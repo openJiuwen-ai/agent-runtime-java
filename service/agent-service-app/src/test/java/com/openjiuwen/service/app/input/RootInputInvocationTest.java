@@ -1,0 +1,105 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
+ */
+
+package com.openjiuwen.service.app.input;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.openjiuwen.service.app.lifecycle.ActiveStreamRegistry;
+import com.openjiuwen.service.app.orchestrator.DefaultServeOrchestrator;
+import com.openjiuwen.service.spec.dto.QueryChunk;
+import com.openjiuwen.service.spec.dto.QueryResponse;
+import com.openjiuwen.service.spec.dto.ServeRequest;
+import com.openjiuwen.service.spec.spi.AgentHandler;
+import com.openjiuwen.service.spec.spi.QueryStreamObserver;
+import com.openjiuwen.service.spec.spi.ServeInputBoundary;
+import com.openjiuwen.service.spec.spi.ServeInputBoundaryFactory;
+import com.openjiuwen.service.spec.spi.ServeRootState;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+class RootInputInvocationTest {
+    private final List<ServeRootState> settlements = new ArrayList<>();
+    private final AgentHandler handler = mock(AgentHandler.class);
+    private final DefaultServeOrchestrator orchestrator = new DefaultServeOrchestrator(handler,
+            new ActiveStreamRegistry());
+
+    @Test
+    void query_failedPreparation_doesNotOpenInput() {
+        ServeRequest request = request();
+        when(handler.prepareTask(request)).thenThrow(new IllegalStateException("not admitted"));
+
+        assertThatThrownBy(() -> orchestrator.query(request)).isInstanceOf(IllegalStateException.class);
+        assertThat(request.getInputTurnContext()).isInstanceOf(ServeInputBoundaryFactory.class);
+        assertThat(settlements).isEmpty();
+    }
+
+    @Test
+    void query_opaqueCancelEnvelope_settlesCancellation() {
+        when(handler.query(any())).thenReturn(new QueryResponse(Map.of("_cancel", "cancelled"), "session"));
+
+        orchestrator.query(request());
+
+        assertThat(settlements).containsExactly(ServeRootState.CANCELLED);
+    }
+
+    @Test
+    void streamQuery_clientDisconnected_doesNotSettleExecutionCancellation() {
+        var downstream = mock(QueryStreamObserver.class);
+        when(downstream.isCancelled()).thenReturn(true);
+        doAnswer(invocation -> {
+            QueryStreamObserver observer = invocation.getArgument(1);
+            observer.onComplete();
+            return null;
+        }).when(handler).streamQuery(any(), any());
+
+        orchestrator.streamQuery(request(), downstream);
+
+        assertThat(settlements).isEmpty();
+    }
+
+    @Test
+    void streamQuery_confirmedCancel_preservesResponseAndSettlesCancellation() {
+        var downstream = mock(QueryStreamObserver.class);
+        var response = new QueryResponse(null, "session", Map.of("usage", 12));
+        doAnswer(invocation -> {
+            QueryStreamObserver observer = invocation.getArgument(1);
+            observer.onNext(new QueryChunk(QueryChunk.TYPE_CANCEL, "runtime cancellation"));
+            observer.onComplete(response);
+            return null;
+        }).when(handler).streamQuery(any(), any());
+
+        orchestrator.streamQuery(request(), downstream);
+
+        verify(downstream).onComplete(response);
+        assertThat(settlements).containsExactly(ServeRootState.CANCELLED);
+    }
+
+    private ServeRequest request() {
+        ServeRequest request = new ServeRequest();
+        request.setConversationId("session");
+        request.setInputTurnContext((ServeInputBoundaryFactory) accepted -> new ServeInputBoundary() {
+            @Override
+            public Object context() {
+                return new Object();
+            }
+
+            @Override
+            public void finish(ServeRootState state) {
+                settlements.add(state);
+            }
+        });
+        return request;
+    }
+}

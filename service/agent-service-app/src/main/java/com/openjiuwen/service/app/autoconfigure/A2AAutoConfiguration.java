@@ -54,6 +54,7 @@ import com.openjiuwen.service.spec.hosting.HostedAgentDefinitions;
 import com.openjiuwen.service.spec.lifecycle.AgentServiceIdentity;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.RuntimeRedisClient;
+import com.openjiuwen.service.spec.spi.ServeInputBoundaryFactory;
 import com.openjiuwen.service.spec.spi.ServeOrchestrator;
 
 import jakarta.annotation.PreDestroy;
@@ -515,10 +516,12 @@ public class A2AAutoConfiguration {
     @ConditionalOnMissingBean({A2AAgentExecutor.class, HostedAgentDefinitions.class})
     public A2AAgentExecutor a2aAgentExecutor(ServeOrchestrator orchestrator, A2AProtocolAdapter adapter,
             ObjectProvider<TaskAdmissionListener> admissionListenerProvider,
-            AdmissionReleaseCoordinator admissionReleaseCoordinator, TaskStore taskStore) {
+            AdmissionReleaseCoordinator admissionReleaseCoordinator, TaskStore taskStore,
+            ObjectProvider<ServeInputBoundaryFactory> inputBoundaryFactory) {
         var executor = new A2AAgentExecutor(orchestrator, adapter, admissionGateProvider.getIfAvailable(),
                 admissionListenerProvider.getIfAvailable(), admissionReleaseCoordinator);
         // Resolve only on dispatch: the orchestrator itself depends on the continuation.
+        executor.setInputBoundaryFactory(inputBoundaryFactory.getIfAvailable());
         executor.setDeferredTaskStore(taskStore);
         executor.setDeferredDispatch(request -> continuationProvider.getObject().submitInput(request));
         return executor;

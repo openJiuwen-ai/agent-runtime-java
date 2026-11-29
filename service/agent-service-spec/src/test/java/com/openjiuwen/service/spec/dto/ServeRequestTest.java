@@ -6,6 +6,8 @@ package com.openjiuwen.service.spec.dto;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
@@ -18,6 +20,20 @@ import java.util.Map;
  * @since 0.1.0
  */
 class ServeRequestTest {
+
+    @Test
+    void inputTurnContext_isExcludedFromJsonAndDebugOutput() throws Exception {
+        var mapper = new ObjectMapper();
+        var request = mapper.readValue("{\"conversationId\":\"s\",\"inputTurnContext\":\"body\"}",
+                ServeRequest.class);
+        assertThat(request.getInputTurnContext()).isNull();
+
+        request.setInputTurnContext("internal-identity");
+        assertThat(mapper.writeValueAsString(request))
+                .doesNotContain("inputTurnContext", "internal-identity");
+        assertThat(request.toString()).doesNotContain("internal-identity");
+    }
+
     @Test
     void returnsMetadataFromSameLatestUserMessageAsQuery() {
         ServeRequest request = new ServeRequest();

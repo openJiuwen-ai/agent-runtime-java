@@ -31,6 +31,7 @@ import com.openjiuwen.service.spec.hosting.HostedAgentDefinitions;
 import com.openjiuwen.service.spec.hosting.ScopedRuntimeRedisClient;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.RuntimeRedisClient;
+import com.openjiuwen.service.spec.spi.ServeInputBoundaryFactory;
 
 import org.a2aproject.sdk.server.events.MainEventBus;
 import org.a2aproject.sdk.server.requesthandlers.DefaultRequestHandler;
@@ -147,6 +148,9 @@ public final class HostedRuntimeAssembler {
                 listener, dependencies.admissionCoordinator());
         localExecutor.set(executor);
         assembly.onClose(executor::close);
+        executor.setInputBoundaryFactory(assembly.component(ServeInputBoundaryFactory.class)
+                .orElseGet(() -> dependencies.beanFactory().getBeanProvider(ServeInputBoundaryFactory.class)
+                        .getIfAvailable()));
         executor.setDeferredTaskStore(store);
         executor.setDeferredDispatch(continuation::submitInput);
         assembly.bind(A2AAgentExecutor.class, executor);

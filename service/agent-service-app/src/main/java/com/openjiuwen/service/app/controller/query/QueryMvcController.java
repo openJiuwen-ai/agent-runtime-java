@@ -15,11 +15,13 @@ import com.openjiuwen.service.spec.lifecycle.AgentReadiness;
 import com.openjiuwen.service.spec.paths.AgentServicePaths;
 import com.openjiuwen.service.spec.security.AuthorizedResource;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
+import com.openjiuwen.service.spec.spi.ServeInputBoundaryFactory;
 import com.openjiuwen.service.spec.spi.ServeOrchestrator;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
@@ -65,11 +67,21 @@ public class QueryMvcController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private HostedIngressResolver hostedResolver;
 
+    private final ObjectProvider<ServeInputBoundaryFactory> inputBoundaryProvider;
+
     public QueryMvcController(ObjectProvider<ServeOrchestrator> orchestratorProvider,
             ObjectProvider<AgentReadiness> readinessProvider, ObjectMapper objectMapper) {
+        this(orchestratorProvider, readinessProvider, objectMapper, null);
+    }
+
+    @Autowired
+    public QueryMvcController(ObjectProvider<ServeOrchestrator> orchestratorProvider,
+            ObjectProvider<AgentReadiness> readinessProvider, ObjectMapper objectMapper,
+            ObjectProvider<ServeInputBoundaryFactory> inputBoundaryProvider) {
         this.orchestratorProvider = orchestratorProvider;
         this.readinessProvider = readinessProvider;
         this.objectMapper = objectMapper;
+        this.inputBoundaryProvider = inputBoundaryProvider;
     }
 
     /**
@@ -132,6 +144,9 @@ public class QueryMvcController {
         if (orchestrator == null) {
             writeJson(response, HttpStatus.SERVICE_UNAVAILABLE.value(), QueryIngressSupport.serviceUnavailable());
             return null;
+        }
+        if (inputBoundaryProvider != null) {
+            validation.serveRequest().setInputTurnContext(inputBoundaryProvider.getIfAvailable());
         }
         if (request.isStream()) {
             return streamResponse(orchestrator, validation.serveRequest(), response);

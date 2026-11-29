@@ -10,12 +10,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.openjiuwen.service.app.lifecycle.ActiveStreamRegistry;
+import com.openjiuwen.service.app.orchestrator.DefaultServeOrchestrator;
 import com.openjiuwen.service.spec.dto.QueryChunk;
 import com.openjiuwen.service.spec.dto.QueryResponse;
 import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.lifecycle.AgentReadiness;
+import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
+import com.openjiuwen.service.spec.spi.ServeInputBoundary;
+import com.openjiuwen.service.spec.spi.ServeInputBoundaryFactory;
 import com.openjiuwen.service.spec.spi.ServeOrchestrator;
+import com.openjiuwen.service.spec.spi.ServeRootState;
 
 import org.a2aproject.sdk.spec.Artifact;
 import org.a2aproject.sdk.spec.TaskArtifactUpdateEvent;
@@ -33,6 +39,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -44,6 +52,37 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @ExtendWith(OutputCaptureExtension.class)
 class QueryMvcControllerTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Test
+    void queryV1_withHostFactory_settlesAnAdmittedHttpInput() throws Exception {
+        var handler = org.mockito.Mockito.mock(AgentHandler.class);
+        var beans = new DefaultListableBeanFactory();
+        List<ServeRootState> settlements = new ArrayList<>();
+        var boundary = org.mockito.Mockito.mock(ServeInputBoundary.class);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            settlements.add(invocation.getArgument(0));
+            return null;
+        }).when(boundary).finish(org.mockito.ArgumentMatchers.any());
+        org.mockito.Mockito.when(handler.query(org.mockito.ArgumentMatchers.any())).thenAnswer(invocation -> {
+            ServeRequest request = invocation.getArgument(0);
+            assertThat(request.getInputTurnContext()).isSameAs(boundary);
+            assertThat(settlements).isEmpty();
+            return new QueryResponse(Map.of("content", "done"), request.getConversationId());
+        });
+        beans.registerSingleton("orchestrator", new DefaultServeOrchestrator(handler, new ActiveStreamRegistry()));
+        beans.registerSingleton("inputFactory", (ServeInputBoundaryFactory) accepted -> boundary);
+        var controller = new QueryMvcController(beans.getBeanProvider(ServeOrchestrator.class),
+                beans.getBeanProvider(AgentReadiness.class), objectMapper,
+                beans.getBeanProvider(ServeInputBoundaryFactory.class));
+
+        MockMvcBuilders.standaloneSetup(controller).build()
+                .perform(post("/v1/query").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"conversation_id":"input-session","message":"hello","stream":false}
+                        """))
+                .andExpect(status().isOk());
+
+        assertThat(settlements).containsExactly(ServeRootState.COMPLETED);
+    }
 
     @Test
     void errorChunkIsWrittenAsActualSseDataBeforeNormalCompletion() throws Exception {

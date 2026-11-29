@@ -10,6 +10,7 @@ import com.openjiuwen.service.app.controller.a2a.A2aPushNotificationCallbackHand
 import com.openjiuwen.service.app.controller.a2a.client.RemoteAgentCaller;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteProjectionHook;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteTaskResultHook;
+import com.openjiuwen.service.app.input.RootInputInvocation;
 import com.openjiuwen.service.app.lifecycle.ActiveStreamRegistry;
 import com.openjiuwen.service.app.lifecycle.StreamCancellationHandle;
 import com.openjiuwen.service.spec.dto.QueryChunk;
@@ -32,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -182,16 +184,18 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
     public QueryResponse query(ServeRequest request) {
         log.info("Orchestrator query START conversationId={}", request.getConversationId());
         Optional<Object> taskToken = Optional.empty();
+        RootInputInvocation input = RootInputInvocation.none();
         try {
             taskToken = agentHandler.prepareTask(request);
+            input = RootInputInvocation.begin(request);
             ServeRequest current = request;
             while (true) {
                 QueryResumeResult resumeResult = syncResumePending(current, NOOP_OBSERVER);
                 if (resumeResult.response() != null) {
-                    return resumeResult.response();
+                    return input.returned(resumeResult.response());
                 }
                 if (resumeResult.request().isEmpty()) {
-                    return buildInterruptQueryResponse(request.getConversationId());
+                    return input.returned(buildInterruptQueryResponse(request.getConversationId()));
                 }
                 current = resumeResult.request().get();
 
@@ -205,20 +209,30 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
                 batchCoordinator.completeResume(current);
                 Map<String, Object> interruptData = extractInterruptFromResponse(response);
                 if (interruptData.isEmpty()) {
-                    return response;
+                    return input.returned(response);
                 }
 
                 Optional<ServeRequest> interruptResult = handleQueryInterrupt(interruptData, current, response,
                     NOOP_OBSERVER);
                 if (interruptResult.isEmpty()) {
-                    return response;
+                    return input.returned(response);
                 }
                 current = interruptResult.get();
             }
+        } catch (RuntimeException | Error failure) {
+            input.failed();
+            throw failure;
         } finally {
             // Empty token means prepareTask acquired nothing (e.g. busy
             // rejection) — completeTask must not disturb the other task.
-            agentHandler.completeTask(taskToken);
+            try {
+                agentHandler.completeTask(taskToken);
+            } catch (RuntimeException | Error failure) {
+                input.cleanupFailed();
+                throw failure;
+            } finally {
+                input.finish(false);
+            }
         }
     }
 
@@ -234,8 +248,14 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
         TerminalQueryStreamObserver terminalObserver = new TerminalQueryStreamObserver(observer);
         ServeRequest current = request;
         Optional<Object> taskToken = Optional.empty();
+        RootInputInvocation input = RootInputInvocation.none();
         try {
             taskToken = agentHandler.prepareTask(request);
+            input = RootInputInvocation.begin(request);
+            QueryStreamObserver observed = input.observe(observer);
+            if (observed != observer) {
+                terminalObserver = new TerminalQueryStreamObserver(observed);
+            }
             while (!handle.isCancelled() && !terminalObserver.isCancelled()) {
                 Optional<ServeRequest> opt = tryResumePending(current, terminalObserver);
                 if (opt.isEmpty()) {
@@ -254,6 +274,11 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
                 }
                 current = interruptResult.get();
             }
+        } catch (RuntimeException | Error failure) {
+            if (!(failure instanceof CancellationException)) {
+                input.failed();
+            }
+            throw failure;
         } finally {
             // Empty token means prepareTask acquired nothing (e.g. busy
             // rejection) — completeTask must not disturb the other task.
@@ -264,6 +289,7 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
                     batchCoordinator.abortResume(current);
                 } finally {
                     streamRegistry.unregister(request.getConversationId(), handle);
+                    input.finish(handle.isCancelled());
                 }
             }
         }
@@ -837,6 +863,7 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
         resume.setUserId(original.getUserId());
         resume.setSpaceId(original.getSpaceId());
         resume.setTenantId(original.getTenantId());
+        resume.setInputTurnContext(original.getInputTurnContext());
         resume.setModelName(resolution.parentModelName());
         // Direct remote replies use the latest ingress metadata; local continuation restores its own metadata.
         Map<String, Object> metadata = RemoteInvocationBatchMapper.cleanRequestMetadata(

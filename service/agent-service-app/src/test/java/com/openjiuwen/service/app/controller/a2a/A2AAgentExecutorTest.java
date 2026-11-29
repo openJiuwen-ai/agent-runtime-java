@@ -18,6 +18,8 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.openjiuwen.service.app.lifecycle.ActiveStreamRegistry;
+import com.openjiuwen.service.app.orchestrator.DefaultServeOrchestrator;
 import com.openjiuwen.service.spec.concurrency.TaskAdmissionGate;
 import com.openjiuwen.service.spec.concurrency.TaskAdmissionListener;
 import com.openjiuwen.service.spec.dto.AgentFailureDescriptor;
@@ -25,7 +27,10 @@ import com.openjiuwen.service.spec.dto.QueryChunk;
 import com.openjiuwen.service.spec.dto.QueryResponse;
 import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.exception.AgentExecutionException;
+import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
+import com.openjiuwen.service.spec.spi.ServeInputBoundary;
+import com.openjiuwen.service.spec.spi.ServeRootState;
 import com.openjiuwen.service.spec.spi.ServeOrchestrator;
 
 import org.a2aproject.sdk.server.ServerCallContext;
@@ -52,12 +57,149 @@ import org.mockito.InOrder;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Unit tests for {@link A2AAgentExecutor}.
  */
 class A2AAgentExecutorTest {
+    @Test
+    void execute_queuedInputs_waitingRoundsHaveDistinctIdentitiesBeforeCompletion() {
+        var handler = mock(AgentHandler.class);
+        var fixture = new InputFixture(handler, false);
+        when(handler.query(any())).thenAnswer(invocation -> {
+            ServeRequest request = invocation.getArgument(0);
+            int round = fixture.turns.size();
+            assertThat(request.getInputTurnContext()).isInstanceOf(ServeInputBoundary.class);
+            assertThat(fixture.settlements).hasSize(round - 1);
+            if (round < 3) {
+                ServeRequest queued = new ServeRequest();
+                queued.setConversationId("ctx-1");
+                queued.setMessages(List.of(Map.of("role", "user", "content", "answer " + round)));
+                assertThat(fixture.executor.deferInput(queued, "next-" + round)).isEqualTo("ACCEPTED");
+                return new QueryResponse(Map.of("_interrupt", Map.of("message", "question")), "ctx-1");
+            }
+            return new QueryResponse(Map.of("content", "done"), "ctx-1");
+        });
+
+        fixture.execute();
+
+        assertThat(fixture.turns).doesNotHaveDuplicates();
+        assertThat(fixture.settlements).containsExactly(ServeRootState.WAITING_INPUT, ServeRootState.WAITING_INPUT,
+                ServeRootState.COMPLETED);
+    }
+
+    @Test
+    void execute_syncWaiting_settlesOnlyAfterEmitterAccepts() {
+        var handler = mock(AgentHandler.class);
+        var fixture = new InputFixture(handler, false);
+        when(handler.query(any()))
+                .thenReturn(new QueryResponse(Map.of("_interrupt", Map.of("message", "which date?")), "ctx-1"));
+        var emitter = mock(AgentEmitter.class);
+        doAnswer(invocation -> {
+            assertThat(fixture.settlements).isEmpty();
+            return null;
+        }).when(emitter).requiresInput(any(Message.class));
+
+        fixture.executor.execute(requestContext("task-1", "ctx-1", false), emitter);
+
+        assertThat(fixture.settlements).containsExactly(ServeRootState.WAITING_INPUT);
+        verify(emitter, never()).complete();
+    }
+
+    @Test
+    void execute_rejectedWaiting_settlesAcceptedFailureOnly() {
+        var handler = mock(AgentHandler.class);
+        var fixture = new InputFixture(handler, false);
+        when(handler.query(any()))
+                .thenReturn(new QueryResponse(Map.of("_interrupt", Map.of("message", "which date?")), "ctx-1"));
+        var emitter = mock(AgentEmitter.class);
+        doThrow(new IllegalStateException("status delivery refused")).when(emitter).requiresInput(any(Message.class));
+
+        fixture.executor.execute(requestContext("task-1", "ctx-1", false), emitter);
+
+        verify(emitter).fail(any(Message.class));
+        assertThat(fixture.settlements).containsExactly(ServeRootState.FAILED);
+    }
+
+    @Test
+    void execute_streamWaitingAndLateFailure_preservesAcceptedWaitingAfterCloseFailure() {
+        var handler = mock(AgentHandler.class);
+        var fixture = new InputFixture(handler, true);
+        doAnswer(answerVoid((ServeRequest request, QueryStreamObserver observer) -> {
+            observer.onNext(new QueryChunk(QueryChunk.TYPE_INTERRUPT, Map.of("message", "which date?")));
+            observer.onError(new IllegalStateException("late side callback"));
+            observer.onComplete();
+        })).when(handler).streamQuery(any(), any());
+        var context = requestContext("task-1", "ctx-1", true);
+        var queue = new CapturingEventQueue();
+        queue.closeFailure = new IllegalStateException("queue close failed");
+
+        fixture.executor.execute(context, new AgentEmitter(context, queue));
+
+        assertThat(fixture.settlements).containsExactly(ServeRootState.WAITING_INPUT);
+        assertThat(queue.events).filteredOn(TaskStatusUpdateEvent.class::isInstance)
+                .map(TaskStatusUpdateEvent.class::cast).map(event -> event.status().state())
+                .contains(TaskState.TASK_STATE_INPUT_REQUIRED)
+                .doesNotContain(TaskState.TASK_STATE_COMPLETED, TaskState.TASK_STATE_FAILED);
+    }
+
+    @Test
+    void execute_activeSyncCancellation_settlesOnlyAfterCancelIsAccepted() {
+        var handler = mock(AgentHandler.class);
+        var fixture = new InputFixture(handler, false);
+        var context = requestContext("task-1", "ctx-1", false);
+        var emitter = mock(AgentEmitter.class);
+        doAnswer(invocation -> {
+            assertThat(fixture.settlements).isEmpty();
+            return null;
+        }).when(emitter).cancel();
+        when(handler.query(any())).thenAnswer(invocation -> {
+            fixture.executor.cancel(context, emitter);
+            return new QueryResponse(Map.of("content", "late result"), "ctx-1");
+        });
+
+        fixture.executor.execute(context, emitter);
+
+        assertThat(fixture.settlements).containsExactly(ServeRootState.CANCELLED);
+        verify(emitter, never()).complete();
+    }
+
+    private static final class InputFixture {
+        private final List<UUID> turns = new ArrayList<>();
+        private final List<ServeRootState> settlements = new ArrayList<>();
+        private final A2AAgentExecutor executor;
+        private final boolean stream;
+
+        private InputFixture(AgentHandler handler, boolean stream) {
+            this.stream = stream;
+            var orchestrator = new DefaultServeOrchestrator(handler, new ActiveStreamRegistry());
+            executor = new A2AAgentExecutor(orchestrator, requestAdapter(stream, Map.of("turnId", "external")));
+            executor.setInputBoundaryFactory(request -> {
+                UUID turn = UUID.randomUUID();
+                turns.add(turn);
+                return new ServeInputBoundary() {
+                    @Override
+                    public Object context() {
+                        return turn;
+                    }
+
+                    @Override
+                    public void finish(ServeRootState state) {
+                        settlements.add(state);
+                    }
+                };
+            });
+        }
+
+        private void execute() {
+            var context = requestContext("task-1", "ctx-1", stream);
+            executor.execute(context, new AgentEmitter(context, new CapturingEventQueue()));
+        }
+    }
+
+
     @Test
     void evictedWaitingTaskIsRecoveredFromStoreOnlyForItsOriginalIdentity() {
         ServeOrchestrator orchestrator = mock(ServeOrchestrator.class);
@@ -1051,6 +1193,15 @@ class A2AAgentExecutorTest {
 
     private static final class CapturingEventQueue extends CountingEventQueue {
         private final List<org.a2aproject.sdk.spec.Event> events = new ArrayList<>();
+        private RuntimeException closeFailure;
+
+        @Override
+        public void close(boolean immediate, boolean clean) {
+            if (closeFailure != null) {
+                throw closeFailure;
+            }
+            super.close(immediate, clean);
+        }
 
         @Override
         public void enqueueItem(EventQueueItem item) {
