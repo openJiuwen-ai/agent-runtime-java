@@ -56,7 +56,6 @@ class QueryMvcControllerTest {
     @Test
     void queryV1_withHostFactory_settlesAnAdmittedHttpInput() throws Exception {
         var handler = org.mockito.Mockito.mock(AgentHandler.class);
-        var beans = new DefaultListableBeanFactory();
         List<ServeRootState> settlements = new ArrayList<>();
         var boundary = org.mockito.Mockito.mock(ServeInputBoundary.class);
         org.mockito.Mockito.doAnswer(invocation -> {
@@ -69,6 +68,7 @@ class QueryMvcControllerTest {
             assertThat(settlements).isEmpty();
             return new QueryResponse(Map.of("content", "done"), request.getConversationId());
         });
+        var beans = new DefaultListableBeanFactory();
         beans.registerSingleton("orchestrator", new DefaultServeOrchestrator(handler, new ActiveStreamRegistry()));
         beans.registerSingleton("inputFactory", (ServeInputBoundaryFactory) accepted -> boundary);
         var controller = new QueryMvcController(beans.getBeanProvider(ServeOrchestrator.class),

@@ -135,6 +135,9 @@ public class A2AAutoConfiguration {
     @Autowired
     private ObjectProvider<TaskAdmissionGate> admissionGateProvider;
 
+    @Autowired
+    private ObjectProvider<ServeInputBoundaryFactory> inputBoundaryProvider;
+
     // Lazy lookup avoids the orchestrator/continuation/executor dependency cycle.
     @Autowired
     private ObjectProvider<A2ATaskContinuation> continuationProvider;
@@ -516,12 +519,11 @@ public class A2AAutoConfiguration {
     @ConditionalOnMissingBean({A2AAgentExecutor.class, HostedAgentDefinitions.class})
     public A2AAgentExecutor a2aAgentExecutor(ServeOrchestrator orchestrator, A2AProtocolAdapter adapter,
             ObjectProvider<TaskAdmissionListener> admissionListenerProvider,
-            AdmissionReleaseCoordinator admissionReleaseCoordinator, TaskStore taskStore,
-            ObjectProvider<ServeInputBoundaryFactory> inputBoundaryFactory) {
+            AdmissionReleaseCoordinator admissionReleaseCoordinator, TaskStore taskStore) {
         var executor = new A2AAgentExecutor(orchestrator, adapter, admissionGateProvider.getIfAvailable(),
                 admissionListenerProvider.getIfAvailable(), admissionReleaseCoordinator);
         // Resolve only on dispatch: the orchestrator itself depends on the continuation.
-        executor.setInputBoundaryFactory(inputBoundaryFactory.getIfAvailable());
+        executor.setInputBoundaryFactory(inputBoundaryProvider.getIfAvailable());
         executor.setDeferredTaskStore(taskStore);
         executor.setDeferredDispatch(request -> continuationProvider.getObject().submitInput(request));
         return executor;

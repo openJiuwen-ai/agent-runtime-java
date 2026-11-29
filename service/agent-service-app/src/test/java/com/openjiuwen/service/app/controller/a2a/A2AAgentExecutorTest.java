@@ -65,7 +65,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 class A2AAgentExecutorTest {
     @Test
-    void execute_queuedInputs_waitingRoundsHaveDistinctIdentitiesBeforeCompletion() {
+    void execute_queuedInputs_settlesDistinctWaitingRounds() {
         var handler = mock(AgentHandler.class);
         var fixture = new InputFixture(handler, false);
         when(handler.query(any())).thenAnswer(invocation -> {
@@ -124,7 +124,7 @@ class A2AAgentExecutorTest {
     }
 
     @Test
-    void execute_streamWaitingAndLateFailure_preservesAcceptedWaitingAfterCloseFailure() {
+    void execute_waitingCloseFailure_retriesWithoutChangingState() {
         var handler = mock(AgentHandler.class);
         var fixture = new InputFixture(handler, true);
         doAnswer(answerVoid((ServeRequest request, QueryStreamObserver observer) -> {
@@ -139,6 +139,7 @@ class A2AAgentExecutorTest {
         fixture.executor.execute(context, new AgentEmitter(context, queue));
 
         assertThat(fixture.settlements).containsExactly(ServeRootState.WAITING_INPUT);
+        assertThat(queue.gracefulCloseCalls).isEqualTo(2);
         assertThat(queue.events).filteredOn(TaskStatusUpdateEvent.class::isInstance)
                 .map(TaskStatusUpdateEvent.class::cast).map(event -> event.status().state())
                 .contains(TaskState.TASK_STATE_INPUT_REQUIRED)
@@ -146,7 +147,7 @@ class A2AAgentExecutorTest {
     }
 
     @Test
-    void execute_activeSyncCancellation_settlesOnlyAfterCancelIsAccepted() {
+    void cancel_activeSyncRound_settlesAcceptedCancellationOnce() {
         var handler = mock(AgentHandler.class);
         var fixture = new InputFixture(handler, false);
         var context = requestContext("task-1", "ctx-1", false);
@@ -157,12 +158,14 @@ class A2AAgentExecutorTest {
         }).when(emitter).cancel();
         when(handler.query(any())).thenAnswer(invocation -> {
             fixture.executor.cancel(context, emitter);
+            fixture.executor.cancel(context, emitter);
             return new QueryResponse(Map.of("content", "late result"), "ctx-1");
         });
 
         fixture.executor.execute(context, emitter);
 
         assertThat(fixture.settlements).containsExactly(ServeRootState.CANCELLED);
+        verify(emitter).cancel();
         verify(emitter, never()).complete();
     }
 
@@ -170,12 +173,12 @@ class A2AAgentExecutorTest {
         private final List<UUID> turns = new ArrayList<>();
         private final List<ServeRootState> settlements = new ArrayList<>();
         private final A2AAgentExecutor executor;
-        private final boolean stream;
+        private final boolean isStreaming;
 
-        private InputFixture(AgentHandler handler, boolean stream) {
-            this.stream = stream;
+        private InputFixture(AgentHandler handler, boolean isStreaming) {
+            this.isStreaming = isStreaming;
             var orchestrator = new DefaultServeOrchestrator(handler, new ActiveStreamRegistry());
-            executor = new A2AAgentExecutor(orchestrator, requestAdapter(stream, Map.of("turnId", "external")));
+            executor = new A2AAgentExecutor(orchestrator, requestAdapter(isStreaming, Map.of("turnId", "external")));
             executor.setInputBoundaryFactory(request -> {
                 UUID turn = UUID.randomUUID();
                 turns.add(turn);
@@ -194,7 +197,7 @@ class A2AAgentExecutorTest {
         }
 
         private void execute() {
-            var context = requestContext("task-1", "ctx-1", stream);
+            var context = requestContext("task-1", "ctx-1", isStreaming);
             executor.execute(context, new AgentEmitter(context, new CapturingEventQueue()));
         }
     }
@@ -1193,14 +1196,16 @@ class A2AAgentExecutorTest {
 
     private static final class CapturingEventQueue extends CountingEventQueue {
         private final List<org.a2aproject.sdk.spec.Event> events = new ArrayList<>();
-        private RuntimeException closeFailure;
+        private int gracefulCloseCalls;
+        private IllegalStateException closeFailure;
 
         @Override
-        public void close(boolean immediate, boolean clean) {
-            if (closeFailure != null) {
+        public void close(boolean isImmediate, boolean shouldNotifyParent) {
+            gracefulCloseCalls++;
+            if (closeFailure != null && gracefulCloseCalls == 1) {
                 throw closeFailure;
             }
-            super.close(immediate, clean);
+            super.close(isImmediate, shouldNotifyParent);
         }
 
         @Override

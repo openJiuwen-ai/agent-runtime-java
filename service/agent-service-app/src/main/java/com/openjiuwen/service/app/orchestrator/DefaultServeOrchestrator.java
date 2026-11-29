@@ -64,10 +64,7 @@ public class DefaultServeOrchestrator implements ServeOrchestrator {
             // Empty token means prepareTask acquired nothing (e.g. busy
             // rejection) — completeTask must not disturb the other task.
             try {
-                agentHandler.completeTask(taskToken);
-            } catch (RuntimeException | Error failure) {
-                input.cleanupFailed();
-                throw failure;
+                input.completeTask(agentHandler, taskToken);
             } finally {
                 input.finish(false);
             }
@@ -100,7 +97,7 @@ public class DefaultServeOrchestrator implements ServeOrchestrator {
             // Empty token means prepareTask acquired nothing (e.g. busy
             // rejection) — completeTask must not disturb the other task.
             try {
-                agentHandler.completeTask(taskToken);
+                input.completeTask(agentHandler, taskToken);
             } finally {
                 streamRegistry.unregister(conversationId, handle);
                 input.finish(handle.isCancelled());

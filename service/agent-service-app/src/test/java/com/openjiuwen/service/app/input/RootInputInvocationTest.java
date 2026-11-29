@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -28,7 +29,9 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
+/** Regression tests for direct input settlement. */
 class RootInputInvocationTest {
     private final List<ServeRootState> settlements = new ArrayList<>();
     private final AgentHandler handler = mock(AgentHandler.class);
@@ -55,7 +58,7 @@ class RootInputInvocationTest {
     }
 
     @Test
-    void streamQuery_clientDisconnected_doesNotSettleExecutionCancellation() {
+    void streamQuery_disconnected_doesNotSettleCancellation() {
         var downstream = mock(QueryStreamObserver.class);
         when(downstream.isCancelled()).thenReturn(true);
         doAnswer(invocation -> {
@@ -70,7 +73,7 @@ class RootInputInvocationTest {
     }
 
     @Test
-    void streamQuery_confirmedCancel_preservesResponseAndSettlesCancellation() {
+    void streamQuery_confirmedCancel_preservesResponse() {
         var downstream = mock(QueryStreamObserver.class);
         var response = new QueryResponse(null, "session", Map.of("usage", 12));
         doAnswer(invocation -> {
@@ -84,6 +87,18 @@ class RootInputInvocationTest {
 
         verify(downstream).onComplete(response);
         assertThat(settlements).containsExactly(ServeRootState.CANCELLED);
+    }
+
+    @Test
+    void streamQuery_cleanupFailureAfterAdmission_settlesFailure() {
+        var downstream = mock(QueryStreamObserver.class);
+        var taskToken = Optional.<Object>of(new Object());
+        when(handler.prepareTask(any())).thenReturn(taskToken);
+        var cleanupFailure = new IllegalStateException("cleanup failed");
+        doThrow(cleanupFailure).when(handler).completeTask(taskToken);
+
+        assertThatThrownBy(() -> orchestrator.streamQuery(request(), downstream)).isSameAs(cleanupFailure);
+        assertThat(settlements).containsExactly(ServeRootState.FAILED);
     }
 
     private ServeRequest request() {

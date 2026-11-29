@@ -57,11 +57,26 @@ public class QueryWebFluxController {
 
     private final ObjectProvider<ServeInputBoundaryFactory> inputBoundaryProvider;
 
+    /**
+     * Creates the reactive controller with its standard query dependencies.
+     *
+     * @param orchestratorProvider query orchestrator provider
+     * @param readinessProvider agent readiness provider
+     * @param objectMapper JSON mapper
+     */
     public QueryWebFluxController(ObjectProvider<ServeOrchestrator> orchestratorProvider,
             ObjectProvider<AgentReadiness> readinessProvider, ObjectMapper objectMapper) {
         this(orchestratorProvider, readinessProvider, objectMapper, null);
     }
 
+    /**
+     * Creates the reactive controller with the optional input boundary extension.
+     *
+     * @param orchestratorProvider query orchestrator provider
+     * @param readinessProvider agent readiness provider
+     * @param objectMapper JSON mapper
+     * @param inputBoundaryProvider optional input boundary provider
+     */
     @Autowired
     public QueryWebFluxController(ObjectProvider<ServeOrchestrator> orchestratorProvider,
             ObjectProvider<AgentReadiness> readinessProvider, ObjectMapper objectMapper,

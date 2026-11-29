@@ -69,11 +69,26 @@ public class QueryMvcController {
 
     private final ObjectProvider<ServeInputBoundaryFactory> inputBoundaryProvider;
 
+    /**
+     * Creates the MVC controller with its standard query dependencies.
+     *
+     * @param orchestratorProvider query orchestrator provider
+     * @param readinessProvider agent readiness provider
+     * @param objectMapper JSON mapper
+     */
     public QueryMvcController(ObjectProvider<ServeOrchestrator> orchestratorProvider,
             ObjectProvider<AgentReadiness> readinessProvider, ObjectMapper objectMapper) {
         this(orchestratorProvider, readinessProvider, objectMapper, null);
     }
 
+    /**
+     * Creates the MVC controller with the optional input boundary extension.
+     *
+     * @param orchestratorProvider query orchestrator provider
+     * @param readinessProvider agent readiness provider
+     * @param objectMapper JSON mapper
+     * @param inputBoundaryProvider optional input boundary provider
+     */
     @Autowired
     public QueryMvcController(ObjectProvider<ServeOrchestrator> orchestratorProvider,
             ObjectProvider<AgentReadiness> readinessProvider, ObjectMapper objectMapper,

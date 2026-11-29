@@ -20,7 +20,6 @@ import java.util.Map;
  * @since 0.1.0
  */
 class ServeRequestTest {
-
     @Test
     void inputTurnContext_isExcludedFromJsonAndDebugOutput() throws Exception {
         var mapper = new ObjectMapper();

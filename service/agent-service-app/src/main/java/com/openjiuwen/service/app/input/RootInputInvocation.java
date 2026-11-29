@@ -7,6 +7,7 @@ package com.openjiuwen.service.app.input;
 import com.openjiuwen.service.spec.dto.QueryChunk;
 import com.openjiuwen.service.spec.dto.QueryResponse;
 import com.openjiuwen.service.spec.dto.ServeRequest;
+import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
 import com.openjiuwen.service.spec.spi.ServeInputBoundary;
 import com.openjiuwen.service.spec.spi.ServeInputBoundaryFactory;
@@ -16,10 +17,15 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** Binds a host-owned input boundary after preparation and reports an accepted runtime result. */
+/**
+ * Binds a host-owned input boundary after preparation and reports an accepted runtime result.
+ *
+ * @since 0.1.5
+ */
 public final class RootInputInvocation {
     private static final Logger log = LoggerFactory.getLogger(RootInputInvocation.class);
     private static final RootInputInvocation NONE = new RootInputInvocation(null);
@@ -27,13 +33,17 @@ public final class RootInputInvocation {
     private final ServeInputBoundary boundary;
     private final AtomicReference<ServeRootState> outcome = new AtomicReference<>();
     private final AtomicBoolean finished = new AtomicBoolean();
-    private volatile ServeRootState signal;
+    private final AtomicReference<ServeRootState> signal = new AtomicReference<>();
 
     private RootInputInvocation(ServeInputBoundary boundary) {
         this.boundary = boundary;
     }
 
-    /** Returns an inactive invocation before the request has been admitted. */
+    /**
+     * Returns an inactive invocation before the request has been admitted.
+     *
+     * @return inactive invocation
+     */
     public static RootInputInvocation none() {
         return NONE;
     }
@@ -69,7 +79,12 @@ public final class RootInputInvocation {
         return settlement;
     }
 
-    /** Records a structured synchronous result. */
+    /**
+     * Records a structured synchronous result.
+     *
+     * @param response returned response
+     * @return the original response
+     */
     public QueryResponse returned(QueryResponse response) {
         if (boundary != null) {
             outcome.compareAndSet(null, stateOf(response));
@@ -77,17 +92,30 @@ public final class RootInputInvocation {
         return response;
     }
 
-    /** Records an execution failure before a successful result was produced. */
+    /**
+     * Records an execution failure before a successful result was produced.
+     */
     public void failed() {
         if (boundary != null) {
             outcome.compareAndSet(null, ServeRootState.FAILED);
         }
     }
 
-    /** A synchronous request whose cleanup failed returns an execution failure. */
-    public void cleanupFailed() {
-        if (boundary != null) {
-            outcome.set(ServeRootState.FAILED);
+    /**
+     * Releases the handler's task resources and records a cleanup failure.
+     *
+     * @param handler handler holding the task resources
+     * @param taskToken resources acquired for the request
+     */
+    public void completeTask(AgentHandler handler, Optional<Object> taskToken) {
+        boolean isClean = false;
+        try {
+            handler.completeTask(taskToken);
+            isClean = true;
+        } finally {
+            if (boundary != null && !isClean) {
+                outcome.updateAndGet(state -> state == ServeRootState.CANCELLED ? state : ServeRootState.FAILED);
+            }
         }
     }
 
@@ -106,16 +134,25 @@ public final class RootInputInvocation {
         return ServeRootState.COMPLETED;
     }
 
-    /** Preserves downstream callbacks while observing delivered runtime stream signals. */
+    /**
+     * Observes delivered runtime stream signals while preserving downstream callbacks.
+     *
+     * @param downstream destination for query callbacks
+     * @return observer to use for the request
+     */
     public QueryStreamObserver observe(QueryStreamObserver downstream) {
         return boundary == null ? downstream : new ObservedStream(this, downstream);
     }
 
-    /** Settles the direct invocation after execution and cleanup. */
-    public void finish(boolean executionCancelled) {
+    /**
+     * Settles the direct invocation after execution and cleanup.
+     *
+     * @param isExecutionCancelled whether the runtime cancelled the execution
+     */
+    public void finish(boolean isExecutionCancelled) {
         if (boundary != null && finished.compareAndSet(false, true)) {
             ServeRootState accepted = outcome.get();
-            publish(boundary, accepted == null && executionCancelled ? ServeRootState.CANCELLED : accepted);
+            publish(boundary, accepted == null && isExecutionCancelled ? ServeRootState.CANCELLED : accepted);
         }
     }
 
@@ -125,7 +162,7 @@ public final class RootInputInvocation {
         }
         try {
             boundary.finish(state);
-        } catch (RuntimeException failure) {
+        } catch (RuntimeException | AssertionError failure) {
             log.warn("Input settlement listener failed: {}", failure.getClass().getSimpleName());
         }
     }
@@ -152,7 +189,11 @@ public final class RootInputInvocation {
             return opened;
         }
 
-        /** Supplies the first result accepted by the outer executor. */
+        /**
+         * Supplies the first result accepted by the outer executor.
+         *
+         * @param state accepted result
+         */
         public void accept(ServeRootState state) {
             ServeInputBoundary opened;
             synchronized (this) {
@@ -170,27 +211,23 @@ public final class RootInputInvocation {
             implements QueryStreamObserver {
         @Override
         public void onNext(QueryChunk chunk) {
-            boolean deliverable = !downstream.isCancelled();
+            boolean isDeliverable = !downstream.isCancelled();
             downstream.onNext(chunk);
-            if (deliverable && !downstream.isCancelled() && chunk != null && chunk.getType() != null) {
-                switch (chunk.getType()) {
-                    case QueryChunk.TYPE_CANCEL -> invocation.signal = ServeRootState.CANCELLED;
-                    case QueryChunk.TYPE_ERROR -> invocation.signal = ServeRootState.FAILED;
-                    case QueryChunk.TYPE_INTERRUPT -> {
-                        if (invocation.signal == null) {
-                            invocation.signal = ServeRootState.WAITING_INPUT;
-                        }
-                    }
-                    default -> { /* Non-terminal content. */ }
-                }
+            if (isDeliverable && !downstream.isCancelled() && chunk != null && chunk.getType() != null) {
+                invocation.signal.updateAndGet(previous -> switch (chunk.getType()) {
+                    case QueryChunk.TYPE_CANCEL -> ServeRootState.CANCELLED;
+                    case QueryChunk.TYPE_ERROR -> ServeRootState.FAILED;
+                    case QueryChunk.TYPE_INTERRUPT -> previous == null ? ServeRootState.WAITING_INPUT : previous;
+                    default -> previous;
+                });
             }
         }
 
         @Override
         public void onError(Throwable error) {
-            boolean deliverable = !downstream.isCancelled();
+            boolean isDeliverable = !downstream.isCancelled();
             downstream.onError(error);
-            if (deliverable) {
+            if (isDeliverable) {
                 invocation.failed();
             }
         }
@@ -206,10 +243,10 @@ public final class RootInputInvocation {
         }
 
         private void complete(Runnable completion) {
-            boolean deliverable = !downstream.isCancelled();
+            boolean isDeliverable = !downstream.isCancelled();
             completion.run();
-            if (deliverable) {
-                ServeRootState state = invocation.signal;
+            if (isDeliverable) {
+                ServeRootState state = invocation.signal.get();
                 invocation.outcome.compareAndSet(null, state == null ? ServeRootState.COMPLETED : state);
             }
         }

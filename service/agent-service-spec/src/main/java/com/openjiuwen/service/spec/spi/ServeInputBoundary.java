@@ -4,7 +4,11 @@
 
 package com.openjiuwen.service.spec.spi;
 
-/** Lifecycle of one admitted input, owned by an in-process extension. */
+/**
+ * Lifecycle of one admitted input, owned by an in-process extension.
+ *
+ * @since 0.1.5
+ */
 public interface ServeInputBoundary {
     /**
      * Returns the extension-owned identity for this input.

@@ -226,10 +226,7 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
             // Empty token means prepareTask acquired nothing (e.g. busy
             // rejection) — completeTask must not disturb the other task.
             try {
-                agentHandler.completeTask(taskToken);
-            } catch (RuntimeException | Error failure) {
-                input.cleanupFailed();
-                throw failure;
+                input.completeTask(agentHandler, taskToken);
             } finally {
                 input.finish(false);
             }
@@ -283,7 +280,7 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
             // Empty token means prepareTask acquired nothing (e.g. busy
             // rejection) — completeTask must not disturb the other task.
             try {
-                completeTaskAndRelease(taskToken, terminalObserver);
+                completeTaskAndRelease(taskToken, terminalObserver, input);
             } finally {
                 try {
                     batchCoordinator.abortResume(current);
@@ -295,9 +292,10 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
         }
     }
 
-    private void completeTaskAndRelease(Optional<Object> taskToken, TerminalQueryStreamObserver observer) {
+    private void completeTaskAndRelease(Optional<Object> taskToken, TerminalQueryStreamObserver observer,
+            RootInputInvocation input) {
         try {
-            agentHandler.completeTask(taskToken);
+            input.completeTask(agentHandler, taskToken);
         } catch (RuntimeException | Error failure) {
             try {
                 observer.releaseTerminalOnFailure(failure);
