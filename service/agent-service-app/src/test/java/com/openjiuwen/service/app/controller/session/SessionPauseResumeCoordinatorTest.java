@@ -14,6 +14,7 @@ import com.openjiuwen.service.spec.spi.ServeOrchestrator;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.ObjectProvider;
@@ -65,6 +66,7 @@ class SessionPauseResumeCoordinatorTest {
     }
 
     @Test
+    @Tag("smoke")
     void pauseAcceptsAsynchronouslyAndInterruptsOnce() throws InterruptedException {
         SessionPauseResumeCoordinator coordinator = newCoordinator();
         CountDownLatch interrupted = new CountDownLatch(1);
@@ -108,6 +110,7 @@ class SessionPauseResumeCoordinatorTest {
     }
 
     @Test
+    @Tag("smoke")
     void resumeAcquiresAdmissionAndContinues() {
         when(gate.tryAcquire()).thenReturn(true);
         SessionPauseResumeCoordinator coordinator = newCoordinator();

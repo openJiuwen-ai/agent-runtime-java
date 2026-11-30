@@ -17,6 +17,7 @@ import com.openjiuwen.service.spec.spi.QueryStreamObserver;
 import com.openjiuwen.service.spec.spi.ServeOrchestrator;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringBootConfiguration;
@@ -104,6 +105,7 @@ class SessionManageEndpointIntegrationTest {
     }
 
     @Test
+    @Tag("smoke")
     @DirtiesContext(methodMode = DirtiesContext.MethodMode.AFTER_METHOD)
     void pauseUnknownSessionConflictsOnIdleVerdict() {
         // 4.3 (current semantics): an unknown session id resolves to IDLE,
@@ -118,6 +120,7 @@ class SessionManageEndpointIntegrationTest {
     }
 
     @Test
+    @Tag("smoke")
     @DirtiesContext(methodMode = DirtiesContext.MethodMode.AFTER_METHOD)
     void terminateIdleSessionIsAcceptedWithoutSideEffects() throws Exception {
         // 3.8: an idle session has no active stream; the terminate must
@@ -158,6 +161,7 @@ class SessionManageEndpointIntegrationTest {
     }
 
     @Test
+    @Tag("smoke")
     @DirtiesContext(methodMode = DirtiesContext.MethodMode.AFTER_METHOD)
     void compactTerminatedSessionIsRejected() throws Exception {
         // 3.11: a terminated session must never be compactable.
@@ -173,6 +177,7 @@ class SessionManageEndpointIntegrationTest {
     }
 
     @Test
+    @Tag("smoke")
     @DirtiesContext(methodMode = DirtiesContext.MethodMode.AFTER_METHOD)
     void terminateIdempotencyReturnsCurrentStateWithoutSideEffects() throws Exception {
         // 4.11 / 4.15: repeated terminate calls after the first acceptance

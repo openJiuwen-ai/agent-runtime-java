@@ -15,6 +15,7 @@ import com.openjiuwen.service.spec.concurrency.ConcurrencyLoadSnapshot;
 import com.openjiuwen.service.spec.lifecycle.AgentReadiness;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.ObjectProvider;
@@ -56,6 +57,7 @@ class SessionManageServiceTest {
     }
 
     @Test
+    @Tag("smoke")
     void pauseRunningSessionAccepted() {
         mockSessionRunning("s-running");
         SessionOperationResult accepted = SessionOperationResult.accepted(SessionState.PAUSED, "ok");
@@ -231,6 +233,7 @@ class SessionManageServiceTest {
     }
 
     @Test
+    @Tag("smoke")
     void compactIdleSessionAccepted() {
         Map<String, Object> compactResult = Map.of("session_id", "s-idle", "result", "compressed");
         when(coordinator.compactSession(Mockito.eq("s-idle"), Mockito.eq("op-1"), Mockito.any()))
