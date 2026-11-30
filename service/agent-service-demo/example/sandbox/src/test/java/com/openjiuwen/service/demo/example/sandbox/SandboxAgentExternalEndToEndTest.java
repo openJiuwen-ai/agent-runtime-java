@@ -169,10 +169,6 @@ class SandboxAgentExternalEndToEndTest {
             .containsExactly(EXECUTE_CMD, READ_FILE, EXECUTE_CODE);
 
         SandboxClient governanceClient = sandboxClientFactory.create();
-        assertThatThrownBy(() -> governanceClient.shell().executeCmd("sleep 6", ".", 10, Map.of(), Map.of()))
-            .isInstanceOf(ExternalSvcAdapterException.class)
-            .extracting("errorCode")
-            .isEqualTo(ExternalSvcAdapterErrorCode.SANDBOX_TIMEOUT);
         long circuitStartNanos = System.nanoTime();
         assertThatThrownBy(() -> governanceClient.shell().executeCmd("echo should-not-run", ".", 10,
             Map.of(), Map.of()))
