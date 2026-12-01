@@ -25,11 +25,14 @@ import com.openjiuwen.service.spec.spi.ServeInputBoundaryFactory;
 import com.openjiuwen.service.spec.spi.ServeRootState;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 
 /** Regression tests for direct input settlement. */
 class RootInputInvocationTest {
@@ -70,6 +73,36 @@ class RootInputInvocationTest {
         orchestrator.streamQuery(request(), downstream);
 
         assertThat(settlements).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void streamQuery_cancelException_distinguishesDisconnect(boolean isDisconnected) {
+        var downstream = mock(QueryStreamObserver.class);
+        when(downstream.isCancelled()).thenReturn(isDisconnected);
+        doThrow(new CancellationException("stream cancelled")).when(handler).streamQuery(any(), any());
+
+        orchestrator.streamQuery(request(), downstream);
+
+        verify(downstream).onComplete();
+        if (isDisconnected) {
+            assertThat(settlements).isEmpty();
+        } else {
+            assertThat(settlements).containsExactly(ServeRootState.CANCELLED);
+        }
+    }
+
+    @Test
+    void streamQuery_lateCancel_keepsCompletedSettlement() {
+        doAnswer(invocation -> {
+            QueryStreamObserver observer = invocation.getArgument(1);
+            observer.onComplete();
+            throw new CancellationException("late cancellation");
+        }).when(handler).streamQuery(any(), any());
+
+        orchestrator.streamQuery(request(), mock(QueryStreamObserver.class));
+
+        assertThat(settlements).containsExactly(ServeRootState.COMPLETED);
     }
 
     @Test

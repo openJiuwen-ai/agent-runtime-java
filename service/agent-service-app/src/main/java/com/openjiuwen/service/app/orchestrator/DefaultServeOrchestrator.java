@@ -85,6 +85,10 @@ public class DefaultServeOrchestrator implements ServeOrchestrator {
             agentHandler.streamQuery(request, wrapObserver(observed, handle));
         } catch (CancellationException ex) {
             log.debug("Stream query cancelled for conversation_id={}", conversationId);
+            // Transport observers also throw CancellationException when the client disconnects.
+            if (handle.isCancelled() || !observer.isCancelled()) {
+                input.cancelled();
+            }
             observer.onComplete();
         } catch (Exception ex) {
             log.error("Stream query failed for conversation_id={}", conversationId, ex);

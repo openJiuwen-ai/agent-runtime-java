@@ -101,6 +101,13 @@ public final class RootInputInvocation {
         }
     }
 
+    /** Records an execution cancellation before another result is accepted. */
+    public void cancelled() {
+        if (boundary != null) {
+            outcome.compareAndSet(null, ServeRootState.CANCELLED);
+        }
+    }
+
     /**
      * Releases the handler's task resources and records a cleanup failure.
      *
