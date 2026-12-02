@@ -6,7 +6,6 @@ package com.openjiuwen.service.demo;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.core.foundation.llm.Model;
 import com.openjiuwen.core.foundation.llm.modelclients.BaseModelClient;
@@ -22,8 +21,6 @@ import com.openjiuwen.core.foundation.llm.schema.UserMessage;
 import com.openjiuwen.core.foundation.llm.schema.VideoGenerationResponse;
 import com.openjiuwen.core.runner.Runner;
 import com.openjiuwen.service.spec.spi.AgentHandler;
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -41,21 +38,13 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
-import java.io.IOException;
-import java.io.OutputStream;
-import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * End-to-end test for the full MCP tool-calling pipeline of the demo agent.
@@ -77,9 +66,6 @@ import java.util.concurrent.atomic.AtomicReference;
 @AutoConfigureTestRestTemplate
 @ActiveProfiles("mcp")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-@org.junit.jupiter.api.condition.DisabledIf(value = "mcpDemoMockNotSupported",
-        disabledReason = "core 0.1.17 将 MCP client 升级为 Java SDK streamable 协议，demo 的简化 JSON-RPC mock 不再匹配；"
-                + "链路已由 core McpEverythingSystemTest 与 runtime DecoratingMcpClientTest/McpGovernanceIntegrationTest 覆盖")
 class DemoMcpToolCallEndToEndTest {
     private static final String TEST_PROVIDER = "DemoMcpToolCallProvider";
 
@@ -93,7 +79,7 @@ class DemoMcpToolCallEndToEndTest {
 
     private static final List<String> TOOL_LISTS_SEEN_BY_MODEL = new CopyOnWriteArrayList<>();
 
-    private static final LocalMcpServer MCP_SERVER = LocalMcpServer.start();
+    private static final SdkStreamableMcpTestServer MCP_SERVER = SdkStreamableMcpTestServer.start();
 
     static {
         if (FACTORY_REGISTERED.compareAndSet(false, true)) {
@@ -122,10 +108,6 @@ class DemoMcpToolCallEndToEndTest {
         registry.add("DEMO_MCP_SERVER_PATH", MCP_SERVER::endpoint);
         registry.add("DEMO_MCP_RETRY_MAX", () -> "0");
         registry.add("DEMO_MCP_CIRCUIT_BREAKER_ENABLED", () -> "false");
-    }
-
-    static boolean mcpDemoMockNotSupported() {
-        return true;
     }
 
     @AfterAll
@@ -211,9 +193,35 @@ class DemoMcpToolCallEndToEndTest {
             }
 
             MODEL_TOOL_CALLS_EMITTED.incrementAndGet();
-            ToolCall toolCall = ToolCall.builder().id("call-1").type("function").name(MCP_TOOL_NAME)
+            ToolCall toolCall = ToolCall.builder().id("call-1").type("function").name(toolNameFromTools(tools))
                     .arguments("{\"text\":\"hello\"}").index(0).build();
             return AssistantMessage.builder().role("assistant").content("").toolCalls(List.of(toolCall)).build();
+        }
+
+        /**
+         * Picks the MCP tool name as offered in the model's tool list. The ability manager exposes MCP tools
+         * under a prefixed name ({@code mcp_<server>_<tool>}), and only calls under that name resolve at
+         * execution time — a real model can only call the tools it sees, so the deterministic model must do
+         * the same instead of emitting the bare server-side tool name.
+         *
+         * @param tools tool list handed to the model by the agent loop, shape unspecified
+         * @return the offered tool name containing the MCP tool name, or the bare MCP tool name as fallback
+         */
+        private static String toolNameFromTools(Object tools) {
+            if (tools != null) {
+                try {
+                    List<?> toolList = MAPPER.convertValue(tools, List.class);
+                    for (Object candidate : toolList) {
+                        if (candidate instanceof Map<?, ?> tool
+                                && String.valueOf(tool.get("name")).contains(MCP_TOOL_NAME)) {
+                            return String.valueOf(tool.get("name"));
+                        }
+                    }
+                } catch (IllegalArgumentException ignored) {
+                    // Fall back to the bare MCP tool name below.
+                }
+            }
+            return MCP_TOOL_NAME;
         }
 
         @Override
@@ -252,121 +260,6 @@ class DemoMcpToolCallEndToEndTest {
                 String model, String size, String resolution, int duration, boolean promptExtend, boolean watermark,
                 String negativePrompt, Integer seed, Map<String, Object> kwargs) {
             throw new UnsupportedOperationException();
-        }
-    }
-
-    /**
-     * Minimal JSON-RPC MCP server exposing a single {@code demo_echo} tool and recording invocations.
-     */
-    private static final class LocalMcpServer {
-        private static final ObjectMapper MAPPER = new ObjectMapper();
-
-        private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
-        };
-
-        private final HttpServer server;
-
-        private final ExecutorService executor;
-
-        private final AtomicInteger toolCallCount = new AtomicInteger(0);
-
-        private final AtomicReference<String> lastToolCallText = new AtomicReference<>();
-
-        private LocalMcpServer(HttpServer server, ExecutorService executor) {
-            this.server = server;
-            this.executor = executor;
-        }
-
-        private static LocalMcpServer start() {
-            try {
-                HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-                ExecutorService executor = newServerExecutor();
-                LocalMcpServer localServer = new LocalMcpServer(server, executor);
-                server.createContext("/mcp", localServer::handle);
-                server.setExecutor(executor);
-                server.start();
-                return localServer;
-            } catch (IOException ex) {
-                throw new IllegalStateException("Failed to start demo MCP server", ex);
-            }
-        }
-
-        private static ThreadPoolExecutor newServerExecutor() {
-            return new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(100),
-                    new ThreadPoolExecutor.AbortPolicy());
-        }
-
-        private String endpoint() {
-            return "http://127.0.0.1:" + server.getAddress().getPort() + "/mcp";
-        }
-
-        private int toolCallCount() {
-            return toolCallCount.get();
-        }
-
-        private String lastToolCallText() {
-            return lastToolCallText.get();
-        }
-
-        private void stop() {
-            server.stop(0);
-            executor.shutdownNow();
-        }
-
-        private void handle(HttpExchange exchange) throws IOException {
-            Map<String, Object> request = MAPPER.readValue(exchange.getRequestBody(), MAP_TYPE);
-            Object method = request.get("method");
-            if ("initialize".equals(method)) {
-                writeJson(exchange, response(request.get("id"), Map.of("protocolVersion", "2024-11-05", "capabilities",
-                        Map.of(), "serverInfo", Map.of("name", "demo-mcp-server", "version", "1.0.0"))));
-                return;
-            }
-            if ("notifications/initialized".equals(method)) {
-                writeNoContent(exchange);
-                return;
-            }
-            if ("tools/list".equals(method)) {
-                writeJson(exchange,
-                        response(request.get("id"), Map.of("tools", List.of(Map.of("name", MCP_TOOL_NAME, "description",
-                                "Echo from demo MCP server", "inputSchema",
-                                Map.of("type", "object", "properties", Map.of("text", Map.of("type", "string"))))))));
-                return;
-            }
-            if ("tools/call".equals(method)) {
-                Map<String, Object> params = asMap(request.get("params"));
-                Map<String, Object> arguments = asMap(params.get("arguments"));
-                String text = String.valueOf(arguments.getOrDefault("text", ""));
-                toolCallCount.incrementAndGet();
-                lastToolCallText.set(text);
-                writeJson(exchange, response(request.get("id"),
-                        Map.of("content", List.of(Map.of("type", "text", "text", "demo_echo:" + text)))));
-                return;
-            }
-            writeJson(exchange, Map.of("jsonrpc", "2.0", "id", request.get("id"), "error",
-                    Map.of("code", -32601, "message", "Method not found")));
-        }
-
-        private Map<String, Object> response(Object id, Map<String, Object> result) {
-            return Map.of("jsonrpc", "2.0", "id", id, "result", result);
-        }
-
-        @SuppressWarnings("unchecked")
-        private Map<String, Object> asMap(Object value) {
-            return value instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
-        }
-
-        private void writeJson(HttpExchange exchange, Map<String, Object> payload) throws IOException {
-            byte[] body = MAPPER.writeValueAsBytes(payload);
-            exchange.getResponseHeaders().set("Content-Type", "application/json");
-            exchange.sendResponseHeaders(200, body.length);
-            try (OutputStream output = exchange.getResponseBody()) {
-                output.write(body);
-            }
-        }
-
-        private void writeNoContent(HttpExchange exchange) throws IOException {
-            exchange.sendResponseHeaders(204, -1);
-            exchange.close();
         }
     }
 }
