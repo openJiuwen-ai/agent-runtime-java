@@ -260,7 +260,7 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
                 }
                 current = opt.get();
 
-                Optional<QueryChunk> interrupt = runAgentAndCaptureInterrupt(current, terminalObserver, handle);
+                Optional<QueryChunk> interrupt = runAgentAndCaptureInterrupt(current, terminalObserver, handle, input);
                 if (interrupt.isEmpty()) {
                     return;
                 }
@@ -349,11 +349,13 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
      *            the query stream observer
      * @param handle
      *            the stream cancellation handle
+     * @param input
+     *            the admitted input invocation
      * @return the interrupt chunk, or empty if the stream completed normally
      */
     private Optional<QueryChunk> runAgentAndCaptureInterrupt(ServeRequest current, QueryStreamObserver observer,
-        StreamCancellationHandle handle) {
-        AgentStreamState state = new AgentStreamState();
+            StreamCancellationHandle handle, RootInputInvocation input) {
+        AgentStreamState state = new AgentStreamState(input);
         try {
             agentHandler.streamQuery(current, agentStreamObserver(current, observer, handle, state));
         } catch (RuntimeException | Error ex) {
@@ -411,7 +413,12 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
             batchCoordinator.completeResume(current);
         }
         if (state.interruptHolder.get() == null) {
-            if (response != null && !handle.isCancelled() && !observer.isCancelled()) {
+            boolean isExecutionCancelled = handle.isCancelled();
+            if (isExecutionCancelled) {
+                // Record cancellation before the deferred empty completion is delivered.
+                state.input.cancelled();
+            }
+            if (response != null && !isExecutionCancelled && !observer.isCancelled()) {
                 observer.onComplete(response);
             } else {
                 observer.onComplete();
@@ -433,6 +440,7 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
     }
 
     private static final class AgentStreamState {
+        private final RootInputInvocation input;
         private final java.util.concurrent.atomic.AtomicReference<QueryChunk> interruptHolder =
                 new java.util.concurrent.atomic.AtomicReference<>();
         private final java.util.concurrent.atomic.AtomicBoolean coreCompleted =
@@ -441,6 +449,10 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
                 new java.util.concurrent.atomic.AtomicBoolean(false);
         private final java.util.concurrent.atomic.AtomicBoolean completionNotified =
                 new java.util.concurrent.atomic.AtomicBoolean(false);
+
+        private AgentStreamState(RootInputInvocation input) {
+            this.input = input;
+        }
     }
 
     /**
