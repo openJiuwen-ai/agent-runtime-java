@@ -101,7 +101,9 @@ public final class RootInputInvocation {
         }
     }
 
-    /** Records an execution cancellation before another result is accepted. */
+    /**
+     * Records an execution cancellation before another result is accepted.
+     */
     public void cancelled() {
         if (boundary != null) {
             outcome.compareAndSet(null, ServeRootState.CANCELLED);
