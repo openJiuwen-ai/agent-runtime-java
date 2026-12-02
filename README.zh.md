@@ -234,6 +234,18 @@ agent-runtime-java/                 # Agent Distributed Runtime（Java）
 
 详细开发指南目前为中文；README 提供中英双语，英文详细文档规划中。
 
+## 特性开发示例
+
+以下为适合外部开发者参与的建议特性。每个特性配套一篇开发文档和一个可运行的演示示例，说明基于 Runtime 的构建过程，可作为特性开发的起点。
+
+| 特性 | 说明 | 开发文档 | 演示demo |
+|------|------|---------|---------|
+| AaaS 默认 Handler | 使用 Agent Core 默认 Handler 托管 `ReActAgent` | [documents/zh/2.开发指南/AaaS.md](documents/zh/2.开发指南/AaaS.md) | [service/agent-service-demo/example/core-handler](service/agent-service-demo/example/core-handler) |
+| 自定义 AgentHandler | 实现 `AgentHandler` 并注册为 Bean | [documents/zh/2.开发指南/AaaS.md](documents/zh/2.开发指南/AaaS.md) | [service/agent-service-demo/example/custom-handler](service/agent-service-demo/example/custom-handler) |
+| 多 Agent 实例托管 | 一个 Runtime 进程注册多个 `AgentHandler`，按实例路由 | [documents/zh/2.开发指南/多Agent实例托管.md](documents/zh/2.开发指南/多Agent实例托管.md) | [service/agent-service-demo/example/hosted](service/agent-service-demo/example/hosted) |
+| A2A | Agent 通过 A2A 协议委派远端 Agent，中断后等待用户确认再恢复 | [documents/zh/2.开发指南/A2A/开发指导.md](documents/zh/2.开发指南/A2A/开发指导.md) | [service/agent-service-demo/example/a2a](service/agent-service-demo/example/a2a) |
+| MCP | 配置 MCP 外部服务，把 MCP Server 绑定给 Agent | [documents/zh/2.开发指南/开发与扩展/外部服务.md](documents/zh/2.开发指南/开发与扩展/外部服务.md) | [service/agent-service-demo/example/mcp](service/agent-service-demo/example/mcp) |
+
 ## 参与贡献
 
 欢迎提交 Issue、改进文档、贡献代码与分享使用经验。详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
