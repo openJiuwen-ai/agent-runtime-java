@@ -69,7 +69,7 @@ service/
 | `agent-service-spec` | 定义路径常量、DTO、`AgentHandler`、`ServeOrchestrator` 等 SPI |
 | `agent-service-app` | 提供 HTTP / A2A Controller、默认编排器、生命周期、自动装配 |
 | `agent-service-adapters-agentcore` | 提供 `JiuwenCoreAgentHandler`，把 Service 接到 Core `Runner` |
-| `agent-service-demo` | 提供 mock handler、真实 LLM/Core 链路和 smoke 示例 |
+| `agent-service-demo` | 提供真实 LLM/Core 链路和 smoke 示例 |
 
 核心调用链保持一个不变量：
 
@@ -94,7 +94,7 @@ Controller 不直接调用 Runner；Runner、远端 HTTP 或其他执行引擎�
 ### 4.2 构建 Runtime
 
 ```bash
-git clone <repository-url>
+git clone https://gitcode.com/openJiuwen/agent-runtime-java.git
 cd agent-runtime-java
 mvn clean install -DskipTests
 ```
@@ -114,7 +114,7 @@ mvn clean test
 mvn -pl agent-service-demo -am spring-boot:run
 ```
 
-默认端口是 `8090`。demo 固定使用真实 Core 链路，启动前必须配置 LLM。
+默认端口是 `8090`。demo 固定使用真实 Core 链路，启动前必须配置 LLM，见第 6 节。
 
 ### 4.4 检查健康状态
 
@@ -128,7 +128,7 @@ curl -s http://localhost:8090/health
 {
   "status": "healthy",
   "app": "demo-agent-service",
-  "version": "0.1.1.post1",
+  "version": "0.1.5",
   "process_up": true,
   "agent_loaded": true
 }
@@ -151,14 +151,13 @@ curl -s http://localhost:8090/v1/query \
   -d '{"conversation_id":"demo-c1","message":"hello","stream":false}'
 ```
 
-mock handler 下返回形态类似：
+返回示例（`content` 由模型生成）：
 
 ```json
 {
   "result": {
     "role": "assistant",
-    "content": "demo:hello",
-    "conversation_id": "demo-c1"
+    "content": "Hello! How can I help you today?"
   },
   "conversation_id": "demo-c1"
 }
@@ -187,20 +186,33 @@ curl -s http://localhost:8090/v1/reset_conversation \
 业务服务通常引入 `agent-service-app` 和一个具体 adapter：
 
 ```xml
-<dependency>
-    <groupId>com.openjiuwen</groupId>
-    <artifactId>agent-service-app</artifactId>
-    <version>0.1.1.post1</version>
-</dependency>
-<dependency>
-    <groupId>com.openjiuwen</groupId>
-    <artifactId>agent-service-adapters-agentcore</artifactId>
-    <version>0.1.1.post1</version>
-</dependency>
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>com.openjiuwen</groupId>
+                <artifactId>agent-runtime-java</artifactId>
+                <version>0.1.5</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.openjiuwen</groupId>
+            <artifactId>agent-service-app</artifactId>
+        </dependency>
+        <!-- 执行后端：默认 Core Handler（JiuwenCoreAgentHandler） -->
+        <dependency>
+            <groupId>com.openjiuwen</groupId>
+            <artifactId>agent-service-adapters-agentcore</artifactId>
+        </dependency>
+    </dependencies>
 ```
 
-`agent-service-app` 提供服务框架；`agent-service-adapters-agentcore` 提供默认 Core Handler。
-如果你完全自定义执行后端，也可以只实现自己的 `AgentHandler`。
+依赖版本由 `agent-runtime-java` BOM 统一管理。`agent-service-app` 提供服务框架；`agent-service-adapters-agentcore` 提供默认 Core Handler。
+如果你完全自定义执行后端，也可以只实现自己的 `AgentHandler`。完整工程见 `service/agent-service-demo/example/core-handler` 和 `custom-handler`。
 
 ### 5.2 创建启动类
 
@@ -232,16 +244,121 @@ spring:
 
 openjiuwen:
   service:
-    version: 0.1.1.post1
-    handler: agentcore
-    agent-id: my-registered-agent-id
+    agent-id: my-agent
+    handler: agentcore   # 默认即为 agentcore
+    version: 0.1.5
     query:
-      mvc:
-        enabled: true
+      webflux:
+        enabled: false               # WebFlux 流式时再开
       legacy-path-enabled: true
+    lifecycle:
+      shutdown-timeout-ms: 30000   # Shutdown 阶段等待活动流结束的上限
+      init-fail-fast: true           # Init 失败是否阻止启动
 ```
 
 `agent-id` 非空且没有自定义 `AgentHandler` Bean 时，`agent-service-adapters-agentcore` 会装配 `JiuwenCoreAgentHandler`。
+`agent-id` 对应的 Agent 需在 Init 阶段注册到 `Runner.resourceMgr()`。配套示例 `service/agent-service-demo/example/core-handler` 在 `AgentInitHook` 中注册一个 `ReActAgent`：
+
+```java
+import com.openjiuwen.core.runner.Runner;
+import com.openjiuwen.core.singleagent.agents.ReActAgent;
+import com.openjiuwen.core.singleagent.agents.ReActAgentConfig;
+import com.openjiuwen.core.singleagent.schema.AgentCard;
+import com.openjiuwen.service.spec.lifecycle.AgentInitHook;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.context.annotation.Bean;
+
+import java.util.List;
+import java.util.Map;
+
+@SpringBootApplication
+public class MyAgentApplication {
+
+    private static final String PROVIDER = "OpenAI";
+
+    private static final String SYSTEM_PROMPT = "You are a helpful assistant. Answer concisely and accurately.";
+
+    private static final int MAX_ITERATIONS = 5;
+
+    private static final int CONTEXT_WINDOW_LIMIT = 10;
+
+    public static void main(String[] args) {
+        SpringApplication.run(MyAgentApplication.class, args);
+    }
+
+    @Bean
+    AgentInitHook registerAgent(@Value("${openjiuwen.service.agent-id}") String agentId) {
+        return context -> Runner.resourceMgr()
+            .addAgent(AgentCard.builder().id(agentId).name(agentId).build(), () -> createAgent(agentId));
+    }
+
+    private static ReActAgent createAgent(String agentId) {
+        ReActAgentConfig agentConfig = ReActAgentConfig.builder()
+            .promptTemplate(List.of(Map.of("role", "system", "content", SYSTEM_PROMPT)))
+            .maxIterations(MAX_ITERATIONS)
+            .build()
+            .configureModelClient(PROVIDER, requireEnv("OPENJIUWEN_API_KEY"), requireEnv("OPENJIUWEN_API_BASE"),
+                requireEnv("OPENJIUWEN_MODEL_NAME"), true)
+            .configureContextEngine(null, CONTEXT_WINDOW_LIMIT, false);
+        ReActAgent agent = new ReActAgent(AgentCard.builder().id(agentId).name(agentId).build());
+        agent.configure(agentConfig);
+        return agent;
+    }
+
+    private static String requireEnv(String name) {
+        String value = System.getenv(name);
+        if (value == null || value.isBlank()) {
+            throw new IllegalStateException("Environment variable " + name + " is required");
+        }
+        return value;
+    }
+}
+```
+
+模型配置从环境变量 `OPENJIUWEN_API_BASE`、`OPENJIUWEN_API_KEY`、`OPENJIUWEN_MODEL_NAME` 读取。在仓库根目录运行：
+
+```bash
+cd service/agent-service-demo/example/core-handler
+mvn -q compile exec:java
+```
+
+输出（`content` 由模型生成）：
+
+```
+MyAgentApplication started on port 56967
+GET /health
+200
+{
+  "status": "healthy",
+  "app": "my-agent-service",
+  "version": "0.1.5",
+  "process_up": true,
+  "agent_loaded": true
+}
+POST /v1/query {"conversation_id":"demo-c1","message":"What is the capital of France? Answer in one short sentence.","stream":false}
+200
+{
+  "result": {
+    "role": "assistant",
+    "content": "The user asks for the capital of France in one short sentence. Simple factual question.The capital of France is Paris."
+  },
+  "conversation_id": "demo-c1"
+}
+POST /v1/query {"conversation_id":"demo-c2","message":"What is the capital of France? Answer in one short sentence.","stream":true}
+200
+data: {"type":"llm_reasoning","index":0,"payload":{"result_type":"answer","content":"The"}}
+... 27 events omitted ...
+data: {"type":"answer","index":0,"payload":{"result_type":"answer","output":"The capital of France is Paris."}}
+POST /v1/reset_conversation {"conversation_id":"demo-c1"}
+200
+{
+  "status": "ok",
+  "message": "Conversation demo-c1 reset"
+}
+```
 
 ### 5.4 方式二：自定义 AgentHandler
 
@@ -255,6 +372,37 @@ import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
 import java.util.LinkedHashMap;
 import java.util.Map;
+
+class MyAgentHandler implements AgentHandler {
+    private final String agentId;
+
+    MyAgentHandler(String agentId) {
+        this.agentId = agentId;
+    }
+
+    @Override
+    public QueryResponse query(ServeRequest request) {
+        return new QueryResponse(result(request), request.getConversationId());
+    }
+
+    @Override
+    public void streamQuery(ServeRequest request, QueryStreamObserver observer) {
+        observer.onNext(new QueryChunk(QueryChunk.TYPE_CHUNK, result(request)));
+        observer.onComplete();
+    }
+
+    private Map<String, Object> result(ServeRequest request) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("role", "assistant");
+        result.put("content", agentId + ": " + request.lastUserQuery());
+        result.put("conversation_id", request.getConversationId());
+        return result;
+    }
+}
+```
+
+```java
+import com.openjiuwen.service.spec.spi.AgentHandler;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -262,32 +410,54 @@ import org.springframework.context.annotation.Configuration;
 class MyAgentConfig {
     @Bean
     AgentHandler agentHandler() {
-        return new AgentHandler() {
-            @Override
-            public QueryResponse query(ServeRequest request) {
-                return new QueryResponse(result(request), request.getConversationId());
-            }
-
-            @Override
-            public void streamQuery(ServeRequest request, QueryStreamObserver observer) {
-                observer.onNext(new QueryChunk(QueryChunk.TYPE_CHUNK, result(request)));
-                observer.onComplete();
-            }
-
-            private Map<String, Object> result(ServeRequest request) {
-                Map<String, Object> result = new LinkedHashMap<>();
-                result.put("role", "assistant");
-                result.put("content", "hello from my agent");
-                result.put("conversation_id", request.getConversationId());
-                return result;
-            }
-        };
+        return new MyAgentHandler("my-agent");
     }
 }
 ```
 
 存在 `@Bean AgentHandler` 时，默认 agentcore adapter 不会覆盖你的实现。
-真实项目中建议把 Handler 拆成独立类，并在 `start()`、`stop()`、`clearSession()` 中处理后端连接、资源释放和会话清理。
+真实项目中建议在 `start()`、`stop()`、`clearSession()` 中处理后端连接、资源释放和会话清理。
+
+配套示例 `service/agent-service-demo/example/custom-handler` 只引入 `agent-service-app`。在仓库根目录运行：
+
+```bash
+cd service/agent-service-demo/example/custom-handler
+mvn -q compile exec:java
+```
+
+输出：
+
+```
+MyAgentApplication started on port 57476
+GET /health
+200
+{
+  "status": "healthy",
+  "app": "my-agent-service",
+  "version": "0.1.5",
+  "process_up": true,
+  "agent_loaded": true
+}
+POST /v1/query {"conversation_id":"demo-c1","message":"hello","stream":false}
+200
+{
+  "result": {
+    "role": "assistant",
+    "content": "my-agent: hello",
+    "conversation_id": "demo-c1"
+  },
+  "conversation_id": "demo-c1"
+}
+POST /v1/query {"conversation_id":"demo-c1","message":"stream hello","stream":true}
+200
+data: {"role":"assistant","content":"my-agent: stream hello","conversation_id":"demo-c1"}
+POST /v1/reset_conversation {"conversation_id":"demo-c1"}
+200
+{
+  "status": "ok",
+  "message": "Conversation demo-c1 reset"
+}
+```
 
 ## 6. 接入真实大模型
 
@@ -313,6 +483,9 @@ Query API -> ServeOrchestrator -> JiuwenCoreAgentHandler -> Runner -> ReActAgent
 
 也就是说，“显式路径 > 环境变量路径 > 自动发现”决定读取哪个文件；Spring 配置与文件值之间则是
 “Spring 配置 > 文件值”。
+
+`agent-service-demo/example/config/application-base.yml` 中的 `openjiuwen.service.llm.*` 取自环境变量
+`OPENJIUWEN_SERVICE_LLM_API_BASE`、`OPENJIUWEN_SERVICE_LLM_API_KEY`、`OPENJIUWEN_SERVICE_LLM_MODEL_NAME`，设置后不需要配置文件。
 
 示例：
 

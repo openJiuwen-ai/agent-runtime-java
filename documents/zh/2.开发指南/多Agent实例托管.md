@@ -19,13 +19,27 @@
 业务应用只需要引入 Runtime 的应用模块，并提供 `AgentHandler` 实现：
 
 ```xml
-<dependency>
-    <groupId>com.openjiuwen</groupId>
-    <artifactId>agent-service-app</artifactId>
-    <version>${agent-runtime.version}</version>
-</dependency>
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>com.openjiuwen</groupId>
+                <artifactId>agent-runtime-java</artifactId>
+                <version>0.1.5</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.openjiuwen</groupId>
+            <artifactId>agent-service-app</artifactId>
+        </dependency>
+    </dependencies>
 ```
 
+依赖版本由 `agent-runtime-java` BOM 统一管理，完整 `pom.xml` 见 `service/agent-service-demo/example/hosted`。
 `AgentHandler` 是 Runtime 的 SPI。Handler 可以是业务自定义实现，也可以来自其他执行适配模块；本文不要求某个具体执行引擎。
 
 ## 注册多个实例
@@ -35,15 +49,15 @@
 ```java
 @Bean
 HostedAgentDefinitions hostedAgents(
-        @Qualifier("workflowHandler") AgentHandler workflow,
-        @Qualifier("dataHandler") AgentHandler data,
-        @Qualifier("assistantHandler") AgentHandler assistant) {
+    @Qualifier("workflowHandler") AgentHandler workflow,
+    @Qualifier("dataHandler") AgentHandler data,
+    @Qualifier("assistantHandler") AgentHandler assistant) {
     return HostedAgentDefinitions.builder()
-            .add("workflow", workflow)
-            .add("data", data)
-            .add("assistant", assistant)
-            .defaultAgent("assistant")
-            .build();
+        .add("workflow", workflow)
+        .add("data", data)
+        .add("assistant", assistant)
+        .defaultAgent("assistant")
+        .build();
 }
 ```
 
@@ -59,12 +73,12 @@ HostedAgentDefinitions hostedAgents(
 | 空集合 | 至少注册一个 Handler |
 | 生命周期 | Runtime 借用已注册 Handler，不创建或复制 Handler 对象 |
 
-Handler Bean 仍然可以单独提供：
+Handler Bean 仍然可以单独提供（`MyAgentHandler` 的实现见 [AaaS · 5.4](AaaS.md#54-方式二自定义-agenthandler)）：
 
 ```java
 @Bean
 AgentHandler assistantHandler() {
-    return new MyAgentHandler();
+    return new MyAgentHandler("assistant");
 }
 ```
 
@@ -218,7 +232,7 @@ Runtime 在启动阶段完成注册校验、依赖装配和实例发布，然后
 ```java
 @Bean
 AgentHandler agentHandler() {
-    return new MyAgentHandler();
+    return new MyAgentHandler("my-agent");
 }
 ```
 
@@ -235,7 +249,104 @@ AgentHandler agentHandler() {
 
 ## 最小调用示例
 
-假设注册了 `workflow` 和 `data` 两个实例，默认实例是 `workflow`：
+配套示例 `service/agent-service-demo/example/hosted` 注册了 `workflow`、`data`、`assistant` 三个实例，默认实例是 `assistant`。在仓库根目录运行：
+
+```bash
+cd service/agent-service-demo/example/hosted
+mvn -q compile exec:java
+```
+
+输出（Agent Card 和 Task 响应有省略）：
+
+```
+MyAgentApplication started on port 57044
+POST /v1/query {"conversation_id":"c1","message":"hello","stream":false}
+200
+{
+  "result": {
+    "role": "assistant",
+    "content": "assistant: hello",
+    "conversation_id": "c1"
+  },
+  "conversation_id": "c1"
+}
+POST /v1/query {"agent_id":"data","conversation_id":"c2","message":"query","stream":false}
+200
+{
+  "result": {
+    "role": "assistant",
+    "content": "data: query",
+    "conversation_id": "c2"
+  },
+  "conversation_id": "c2"
+}
+POST /v1/query {"agent_id":"unknown","conversation_id":"c3","message":"query","stream":false}
+404
+{
+  "type": "error",
+  "error": "Unknown agent",
+  "reason": "HOSTED_AGENT_NOT_FOUND"
+}
+POST /v1/query {"agent_id":7,"conversation_id":"c4","message":"query","stream":false}
+400
+{
+  "timestamp": "2026-12-02T05:35:13.564Z",
+  "status": 400,
+  "error": "Bad Request",
+  "path": "/v1/query"
+}
+GET /a2a/agents
+200
+{
+  "agents": [ "workflow", "data", "assistant" ],
+  "defaultAgent": "assistant"
+}
+GET /a2a/agents/data/.well-known/agent-card.json
+200
+{
+  "name": "Data Agent",
+  "description": "Data query service",
+... 27 lines omitted ...
+  "supportedInterfaces": [ {
+    "protocolBinding": "JSONRPC",
+    "url": "http://127.0.0.1:57044/a2a/agents/data",
+    "tenant": null,
+    "protocolVersion": "1.0"
+  } ],
+  "signatures": [ ],
+  "url": "http://127.0.0.1:57044/a2a/agents/data",
+  "preferredTransport": "JSONRPC",
+  "additionalInterfaces": [ ]
+}
+POST /a2a/agents/data {"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"role":"ROLE_USER","parts":[{"text":"hello"}],"messageId":"m1"}}}
+200
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "task": {
+      "id": "10b0db92-1154-4763-82d1-c1b5ea3eb9c6",
+      "contextId": "9d00a432-e792-422d-b6f2-a72cee45dfae",
+      "status": {
+        "state": "TASK_STATE_COMPLETED",
+        "timestamp": "2026-12-02T05:35:13.6889614Z"
+      },
+      "artifacts": [ {
+        "artifactId": "a6ba45cb-d63c-4822-bf4f-dc2766f253bb",
+        "parts": [ {
+          "text": "data: hello"
+        } ],
+        "metadata": {
+          "_agentcore_terminal": true
+        }
+      } ],
+... 19 lines omitted ...
+    }
+  }
+}
+```
+
+服务常驻后可手工调用：`mvn -q compile exec:java -Dexec.args=serve`，端口为 `8090`。
 
 ```bash
 # 使用默认实例

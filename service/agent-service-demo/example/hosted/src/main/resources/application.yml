@@ -1,0 +1,24 @@
+server:
+  port: 8090
+
+spring:
+  application:
+    name: my-agent-service
+
+openjiuwen:
+  service:
+    a2a:
+      agent-description: Runtime service
+      json-rpc-path: /a2a
+      skills:
+        - id: common-search
+          name: Common Search
+          description: Shared search capability
+      agents:
+        data:
+          agent-name: Data Agent
+          agent-description: Data query service
+          skills:
+            - id: data-query
+              name: Data Query
+              description: Query data

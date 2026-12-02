@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%msg%n</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+    <!-- 示例输出请求和响应；Spring、Tomcat 等框架日志只保留 WARN 及以上 -->
+    <logger name="com.openjiuwen.service.demo.example.hosted" level="INFO"/>
+    <!-- agent_id 类型非法时 Spring MVC 以 WARN 记一行 Resolved [...]，响应里已有 400，这里不再打印 -->
+    <logger name="org.springframework.web.servlet.mvc.support.DefaultHandlerExceptionResolver" level="ERROR"/>
+    <root level="WARN">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+</configuration>

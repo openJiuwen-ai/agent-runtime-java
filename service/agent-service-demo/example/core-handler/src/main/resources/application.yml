@@ -1,0 +1,19 @@
+server:
+  port: 8090
+
+spring:
+  application:
+    name: my-agent-service
+
+openjiuwen:
+  service:
+    agent-id: my-agent
+    handler: agentcore   # 默认即为 agentcore
+    version: 0.1.5
+    query:
+      webflux:
+        enabled: false               # WebFlux 流式时再开
+      legacy-path-enabled: true
+    lifecycle:
+      shutdown-timeout-ms: 30000   # Shutdown 阶段等待活动流结束的上限
+      init-fail-fast: true           # Init 失败是否阻止启动
