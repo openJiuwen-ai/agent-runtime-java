@@ -122,6 +122,8 @@ Provide a `@Bean AgentHandler` or set `openjiuwen.service.agent-id` for the defa
 
 **Agent Runtime Java** maps to **Agent Distributed Runtime (Java)** in the architecture diagram; **`service/`** maps to **Agent Server** inside it.
 
+![Agent Distributed Runtime logical architecture](images/agent-distributed-runtime.png)
+
 ```text
 Middleware (Redis…)  →  Runtime (this repo) · Agent Server (service/)  →  External (LLM, MCP, A2A…)
 ```
@@ -237,19 +239,24 @@ English documentation is planned; README is bilingual; detailed guides are curre
 
 ## Feature Development Examples
 
-The following features are suggested entry points for external developers. Each one comes with a development guide and a runnable demo that show how to build it on the Runtime, and can serve as a starting point for feature development.
+The following features are suggested entry points for external developers. Each one comes with a development guide that shows how to build it on the Runtime, and can serve as a starting point for feature development.
 
-| Feature | Description | Development Guide | Demo |
-|---------|-------------|-------|------|
-| AaaS with default Handler | Host a `ReActAgent` through the default Agent Core Handler | [documents/zh/2.开发指南/AaaS.md](documents/zh/2.开发指南/AaaS.md) | [service/agent-service-demo/example/core-handler](service/agent-service-demo/example/core-handler) |
-| Custom AgentHandler | Implement an `AgentHandler` and register it as a Bean | [documents/zh/2.开发指南/AaaS.md](documents/zh/2.开发指南/AaaS.md) | [service/agent-service-demo/example/custom-handler](service/agent-service-demo/example/custom-handler) |
-| Multi-agent hosting | Register multiple `AgentHandler` instances in one Runtime process, routed by instance | [documents/zh/2.开发指南/多Agent实例托管.md](documents/zh/2.开发指南/多Agent实例托管.md) | [service/agent-service-demo/example/hosted](service/agent-service-demo/example/hosted) |
-| A2A | Agents delegate to remote agents over A2A, with interrupt and resume | [documents/zh/2.开发指南/A2A/开发指导.md](documents/zh/2.开发指南/A2A/开发指导.md) | [service/agent-service-demo/example/a2a](service/agent-service-demo/example/a2a) |
-| MCP | Configure an MCP external service and bind its MCP server to an agent | [documents/zh/2.开发指南/开发与扩展/外部服务.md](documents/zh/2.开发指南/开发与扩展/外部服务.md) | [service/agent-service-demo/example/mcp](service/agent-service-demo/example/mcp) |
+| Feature | Description | Development Guide |
+|---------|-------------|-------|
+| Connecting agent-core-java / third-party agents to the Runtime | Host an agent built with agent-core-java through the default Handler, or connect a third-party agent through a custom `AgentHandler` | [documents/zh/2.开发指南/AaaS.md](documents/zh/2.开发指南/AaaS.md) |
+| A2A | Agents delegate to remote agents over A2A, with interrupt and resume | [documents/zh/2.开发指南/A2A/开发指导.md](documents/zh/2.开发指南/A2A/开发指导.md) |
+| AaaS service | Call the Agent Service over HTTP through `/v1/query`, SSE streaming, `/health`, etc. | [documents/zh/2.开发指南/HTTP对话面.md](documents/zh/2.开发指南/HTTP对话面.md) |
+| External services | Configure external services such as MCP, A2A Remote, Sandbox and Memory for agent outbound calls | [documents/zh/2.开发指南/开发与扩展/外部服务.md](documents/zh/2.开发指南/开发与扩展/外部服务.md) |
+| Middleware | Configure Redis and assemble the Redis client shared by the Checkpointer and the A2A TaskStore | [documents/zh/2.开发指南/开发与扩展/中间件对接（Redis）.md](documents/zh/2.开发指南/开发与扩展/中间件对接（Redis）.md) |
 
 ## Contributing
 
 We welcome issues, documentation improvements, code, and usage feedback. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Community Contacts
+
+- GitCode account: fujilie
+- Email: fujilie@huawei.com
 
 ## License
 

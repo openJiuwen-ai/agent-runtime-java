@@ -121,6 +121,8 @@ Runtime POM 导入同版本线的 Core POM，并包含 Spring Boot 4.0.7 的依�
 
 **Agent Runtime Java** 对应架构图中的 **Agent Distributed Runtime（Java）**；**`service/`** 对应其中的 **Agent Server**。
 
+![Agent Distributed Runtime 逻辑架构](images/agent-distributed-runtime.png)
+
 ```text
 中间件 (Redis…)  →  Runtime（本仓）· Agent Server（service/）  →  外部服务 (LLM, MCP, A2A…)
 ```
@@ -236,19 +238,24 @@ agent-runtime-java/                 # Agent Distributed Runtime（Java）
 
 ## 特性开发示例
 
-以下为适合外部开发者参与的建议特性。每个特性配套一篇开发文档和一个可运行的演示示例，说明基于 Runtime 的构建过程，可作为特性开发的起点。
+以下为适合外部开发者参与的建议特性。每个特性配套一篇开发文档，说明基于 Runtime 的构建过程，可作为特性开发的起点。
 
-| 特性 | 说明 | 开发文档 | 演示demo |
-|------|------|---------|---------|
-| AaaS 默认 Handler | 使用 Agent Core 默认 Handler 托管 `ReActAgent` | [documents/zh/2.开发指南/AaaS.md](documents/zh/2.开发指南/AaaS.md) | [service/agent-service-demo/example/core-handler](service/agent-service-demo/example/core-handler) |
-| 自定义 AgentHandler | 实现 `AgentHandler` 并注册为 Bean | [documents/zh/2.开发指南/AaaS.md](documents/zh/2.开发指南/AaaS.md) | [service/agent-service-demo/example/custom-handler](service/agent-service-demo/example/custom-handler) |
-| 多 Agent 实例托管 | 一个 Runtime 进程注册多个 `AgentHandler`，按实例路由 | [documents/zh/2.开发指南/多Agent实例托管.md](documents/zh/2.开发指南/多Agent实例托管.md) | [service/agent-service-demo/example/hosted](service/agent-service-demo/example/hosted) |
-| A2A | Agent 通过 A2A 协议委派远端 Agent，中断后等待用户确认再恢复 | [documents/zh/2.开发指南/A2A/开发指导.md](documents/zh/2.开发指南/A2A/开发指导.md) | [service/agent-service-demo/example/a2a](service/agent-service-demo/example/a2a) |
-| MCP | 配置 MCP 外部服务，把 MCP Server 绑定给 Agent | [documents/zh/2.开发指南/开发与扩展/外部服务.md](documents/zh/2.开发指南/开发与扩展/外部服务.md) | [service/agent-service-demo/example/mcp](service/agent-service-demo/example/mcp) |
+| 特性 | 说明 | 开发文档 |
+|------|------|---------|
+| 九问 agent-core-java / 第三方 Agent 接入 Runtime | 用 agent-core-java 构建的 Agent 经默认 Handler 托管，第三方 Agent 经自定义 `AgentHandler` 接入 | [documents/zh/2.开发指南/AaaS.md](documents/zh/2.开发指南/AaaS.md) |
+| A2A | Agent 通过 A2A 协议委派远端 Agent，中断后等待用户确认再恢复 | [documents/zh/2.开发指南/A2A/开发指导.md](documents/zh/2.开发指南/A2A/开发指导.md) |
+| AaaS 服务 | 经 `/v1/query`、SSE、`/health` 等 HTTP 接口调用 Agent Service | [documents/zh/2.开发指南/HTTP对话面.md](documents/zh/2.开发指南/HTTP对话面.md) |
+| 外部服务对接 | 配置 MCP、A2A Remote、Sandbox、Memory 等外部服务，接入 Agent 的出站调用 | [documents/zh/2.开发指南/开发与扩展/外部服务.md](documents/zh/2.开发指南/开发与扩展/外部服务.md) |
+| 中间件对接 | 配置 Redis，装配 Checkpointer 与 A2A TaskStore 共用的 Redis 客户端 | [documents/zh/2.开发指南/开发与扩展/中间件对接（Redis）.md](documents/zh/2.开发指南/开发与扩展/中间件对接（Redis）.md) |
 
 ## 参与贡献
 
 欢迎提交 Issue、改进文档、贡献代码与分享使用经验。详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## Community 联系人
+
+- GitCode 账号：fujilie
+- 邮箱：fujilie@huawei.com
 
 ## 开源许可证
 
