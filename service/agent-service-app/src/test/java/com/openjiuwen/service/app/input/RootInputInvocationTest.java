@@ -77,7 +77,7 @@ class RootInputInvocationTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void streamQuery_cancelException_distinguishesDisconnect(boolean isDisconnected) {
+    void streamQuery_cancelException_settlesWithOrWithoutClient(boolean isDisconnected) {
         var downstream = mock(QueryStreamObserver.class);
         when(downstream.isCancelled()).thenReturn(isDisconnected);
         doThrow(new CancellationException("stream cancelled")).when(handler).streamQuery(any(), any());
@@ -85,11 +85,7 @@ class RootInputInvocationTest {
         orchestrator.streamQuery(request(), downstream);
 
         verify(downstream).onComplete();
-        if (isDisconnected) {
-            assertThat(settlements).isEmpty();
-        } else {
-            assertThat(settlements).containsExactly(ServeRootState.CANCELLED);
-        }
+        assertThat(settlements).containsExactly(ServeRootState.CANCELLED);
     }
 
     @Test
