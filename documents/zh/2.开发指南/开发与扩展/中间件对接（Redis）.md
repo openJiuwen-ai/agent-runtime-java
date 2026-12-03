@@ -11,6 +11,8 @@
 - **Checkpointer**：Agent 会话状态。运行时把 Redis 客户端写入 Agent Core 的 `RunnerConfig.checkpointerConfig`，由 Agent Core 的 Redis checkpointer 读写。
 - **A2A TaskStore**：A2A Task 快照，实现为 `RedisTaskStore`。
 
+**说明**：当前依赖的 agent-core-java 0.1.18 下，Redis checkpointer 在新启动的进程里不生效：会话状态保存在进程内存中，服务重启后无法恢复，A2A TaskStore 读写 Redis 不受影响。原因见下文“当前限制”。
+
 ```text
 openjiuwen.service.middleware
         │ checkpointer.type: redis
@@ -47,6 +49,8 @@ openjiuwen:
 | `redis-ref` | `default` | 引用 `redis.<name>` 中的端点名，留空按 `default` 处理 |
 | `ttl-seconds` | `604800` | 会话状态与 A2A Task 快照的过期时间，须大于 0 |
 
+**说明**：受“概述”中的限制影响，`type: redis` 时 `ttl-seconds` 目前只作用于 A2A Task 快照。
+
 | `redis.<name>` 下的配置项 | 默认值 | 说明 |
 | --- | --- | --- |
 | `type` | `standalone` | `standalone` 或 `cluster` |
@@ -55,6 +59,8 @@ openjiuwen:
 | `database` | `0` | 仅 `standalone` 生效，`cluster` 忽略 |
 | `timeout-ms` | `3000` | 连接与读写超时 |
 | `encrypted-password` | 空 | 经 `CredentialDecryptor` 解密；日志只输出是否配置 |
+
+**说明**：示例连接的是未设密码的本机 Redis。生产环境应通过 `encrypted-password` 配置密码，并把 Redis 部署在只有服务节点可以访问的网络中。当前版本没有 TLS 配置项，默认客户端以明文连接 Redis。
 
 Redis Cluster 使用命名端点，`redis-ref` 指向该端点。`cluster` 不会从 `host` / `port` 推导节点：
 
@@ -110,7 +116,7 @@ public class InMemoryRedisStorageAutoConfiguration {
 
 该类注册在插件的 `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports` 中；`before` 保证它先于 `RedisMiddlewareAutoConfiguration` 装配。插件需要实现 `RuntimeRedisClient` 的全部命令，无法实现的命令抛出 `UnsupportedOperationException`。
 
-先构建插件，再把插件的 `target/classes` 加入 classpath 启动 `example/redis`：
+在 `service` 目录下先构建插件，再把插件的 `target/classes` 加入 classpath 启动 `example/redis`：
 
 ```bash
 mvn -pl agent-service-demo/example/redis-inmemory -am package
@@ -235,7 +241,7 @@ PASS round 2 recalls context (multi-turn / checkpointer)
 Redis example smoke checks passed against http://localhost:8091
 ```
 
-输出省略了脚本最后关于跨进程恢复的提示行。流式多轮对话：
+输出省略了脚本最后关于跨进程恢复的提示行。两个脚本的 PASS 行都带有 `checkpointer` 字样，表示脚本在 `checkpointer.type: redis` 的配置下运行；第二轮能回忆出第一轮的内容，是因为上下文保存在进程内存中，不代表 Redis 会话持久化已生效，见下文“当前限制”。流式多轮对话：
 
 ```bash
 bash agent-service-demo/example/redis/smoke-redis-stream.sh
