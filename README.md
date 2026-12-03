@@ -122,6 +122,8 @@ Provide a `@Bean AgentHandler` or set `openjiuwen.service.agent-id` for the defa
 
 **Agent Runtime Java** maps to **Agent Distributed Runtime (Java)** in the architecture diagram; **`service/`** maps to **Agent Server** inside it.
 
+![Agent Distributed Runtime logical architecture](images/agent-distributed-runtime.png)
+
 ```text
 Middleware (Redis…)  →  Runtime (this repo) · Agent Server (service/)  →  External (LLM, MCP, A2A…)
 ```
@@ -235,9 +237,26 @@ Index: [documents/zh/SUMMARY.md](documents/zh/SUMMARY.md) (Chinese).
 
 English documentation is planned; README is bilingual; detailed guides are currently Chinese-only.
 
+## Feature Development Examples
+
+The following features are suggested entry points for external developers. Each one comes with a development guide that shows how to build it on the Runtime, and can serve as a starting point for feature development.
+
+| Feature | Description | Development Guide |
+|---------|-------------|-------|
+| Connecting agent-core-java / third-party agents to the Runtime | Host an agent built with agent-core-java through the default Handler, or connect a third-party agent through a custom `AgentHandler` | [documents/zh/2.开发指南/AaaS.md](documents/zh/2.开发指南/AaaS.md) |
+| A2A | Agents delegate to remote agents over A2A, with interrupt and resume | [documents/zh/2.开发指南/A2A/开发指导.md](documents/zh/2.开发指南/A2A/开发指导.md) |
+| AaaS service | Call the Agent Service over HTTP through `/v1/query`, SSE streaming, `/health`, etc. | [documents/zh/2.开发指南/HTTP对话面.md](documents/zh/2.开发指南/HTTP对话面.md) |
+| External services | Configure external services such as MCP, A2A Remote, Sandbox and Memory for agent outbound calls | [documents/zh/2.开发指南/开发与扩展/外部服务.md](documents/zh/2.开发指南/开发与扩展/外部服务.md) |
+| Middleware | Configure Redis and assemble the Redis client shared by the Checkpointer and the A2A TaskStore | [documents/zh/2.开发指南/开发与扩展/中间件对接（Redis）.md](documents/zh/2.开发指南/开发与扩展/中间件对接（Redis）.md) |
+
 ## Contributing
 
 We welcome issues, documentation improvements, code, and usage feedback. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Community Contacts
+
+- GitCode account: fujilie
+- Email: fujilie@huawei.com
 
 ## License
 
