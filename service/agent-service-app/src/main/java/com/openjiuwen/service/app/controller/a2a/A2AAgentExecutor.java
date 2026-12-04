@@ -4,6 +4,8 @@
 
 package com.openjiuwen.service.app.controller.a2a;
 
+import com.openjiuwen.service.app.input.RootInputInvocation;
+import com.openjiuwen.service.app.input.RootInputInvocation.DeferredSettlement;
 import com.openjiuwen.service.spec.concurrency.TaskAdmissionGate;
 import com.openjiuwen.service.spec.concurrency.TaskAdmissionListener;
 import com.openjiuwen.service.spec.concurrency.TaskAdmissionService;
@@ -13,7 +15,9 @@ import com.openjiuwen.service.spec.dto.QueryResponse;
 import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.exception.AgentExecutionException;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
+import com.openjiuwen.service.spec.spi.ServeInputBoundaryFactory;
 import com.openjiuwen.service.spec.spi.ServeOrchestrator;
+import com.openjiuwen.service.spec.spi.ServeRootState;
 
 import org.a2aproject.sdk.server.agentexecution.AgentExecutor;
 import org.a2aproject.sdk.server.agentexecution.RequestContext;
@@ -24,6 +28,7 @@ import org.a2aproject.sdk.spec.Message;
 import org.a2aproject.sdk.spec.Part;
 import org.a2aproject.sdk.spec.Task;
 import org.a2aproject.sdk.spec.TaskArtifactUpdateEvent;
+import org.a2aproject.sdk.spec.TaskNotCancelableError;
 import org.a2aproject.sdk.spec.TaskState;
 import org.a2aproject.sdk.spec.TaskStatus;
 import org.a2aproject.sdk.spec.TaskStatusUpdateEvent;
@@ -139,7 +144,9 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
 
     private final ChunkMapper chunkMapper = new ChunkMapper();
 
-    private final ConcurrentMap<String, AtomicBoolean> activeCancellations = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, InputRound> activeRounds = new ConcurrentHashMap<>();
+
+    private ServeInputBoundaryFactory inputBoundaryFactory;
 
     public A2AAgentExecutor(ServeOrchestrator orchestrator, A2AProtocolAdapter adapter) {
         this(orchestrator, adapter, null, null, null);
@@ -208,6 +215,15 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
         this.admissionGate = admissionGate;
         this.admissionListener = admissionListener;
         this.admissionCoordinator = admissionCoordinator;
+    }
+
+    /**
+     * Configures the optional in-process extension before publishing this executor.
+     *
+     * @param factory the host's input boundary factory
+     */
+    public void setInputBoundaryFactory(ServeInputBoundaryFactory factory) {
+        this.inputBoundaryFactory = factory;
     }
 
     /**
@@ -342,7 +358,7 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
             findStoredInterrupt(context.getTask()).ifPresent(value -> metadata.put(INTERRUPT, value));
         }
         request.setMetadata(metadata);
-        InputRound round = new InputRound(lease.get(), false);
+        InputRound round = new InputRound(lease.get(), false, true);
         try {
             executeOwnedRequest(context, A2AMessageContext.from(context), request, emitter, round);
         } finally {
@@ -374,7 +390,7 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
             }
         }
         req.setMetadata(metadata);
-        executeRequest(ctx, msgCtx, req, emitter, task == null);
+        executeRequest(ctx, msgCtx, req, emitter, true);
     }
 
     void continueTask(RequestContext ctx, ServeRequest request, AgentEmitter emitter) {
@@ -382,7 +398,7 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
     }
 
     private void executeRequest(RequestContext ctx, A2AMessageContext msgCtx, ServeRequest req, AgentEmitter emitter,
-            boolean isNewTask) {
+            boolean isUserInput) {
         boolean isResuming = ctx.getTask() != null && ctx.getTask().status() != null
                 && ctx.getTask().status().state() == TaskState.TASK_STATE_INPUT_REQUIRED;
         var lease = isResuming
@@ -392,7 +408,7 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
             throw new A2AError(A2AErrorCodes.INTERNAL.code(), "Conversation already executing",
                     Map.of("businessCode", "CONVERSATION_BUSY"));
         }
-        var round = new InputRound(lease.get(), isNewTask);
+        var round = new InputRound(lease.get(), isUserInput && ctx.getTask() == null, isUserInput);
         try {
             executeOwnedRequest(ctx, msgCtx, req, emitter, round);
         } finally {
@@ -472,8 +488,18 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
         log.info("A2A execute START taskId={} contextId={} conversationId={} resume={} stream={}", msgCtx.getTaskId(),
                 msgCtx.getContextId(), req.getConversationId(), !round.isNewTask, req.isStream());
 
+        activeRounds.put(msgCtx.getTaskId(), round);
+        try {
+            waitForRound(ctx, msgCtx, req, emitter, round);
+        } finally {
+            activeRounds.remove(msgCtx.getTaskId(), round);
+        }
+    }
+
+    private void waitForRound(RequestContext ctx, A2AMessageContext msgCtx, ServeRequest req, AgentEmitter emitter,
+            InputRound round) {
         FutureTask<Void> execution = new FutureTask<>(() -> {
-            runAdmittedRound(ctx, msgCtx, req, emitter, round);
+            runAdmittedRound(msgCtx, req, emitter, round);
             return null;
         });
         execution.run();
@@ -496,46 +522,46 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
                     ? runtimeException
                     : new IllegalStateException("Unexpected A2A execution failure", cause);
             log.error("Agent execution failed for contextId={}", ctx.getContextId(), runtimeFailure);
-            round.isWaiting = false;
-            failAndDrain(emitter, msgCtx, runtimeFailure);
+            failAndDrain(emitter, msgCtx, runtimeFailure, round);
         }
     }
 
-    private void runAdmittedRound(RequestContext ctx, A2AMessageContext msgCtx, ServeRequest req,
-            AgentEmitter emitter, InputRound round) {
-        if (round.isNewTask) {
-            emitter.submit(msgCtx.getA2aMessage());
-        }
-        recordDeferredInput(round.lease, emitter, msgCtx);
-        emitter.startWork();
-        if (req.isStream()) {
-            executeStreaming(msgCtx, ctx, req, emitter, round);
-        } else {
-            executeQuery(msgCtx, ctx, req, emitter, round);
-        }
-    }
-
-    private void executeStreaming(A2AMessageContext msgCtx, RequestContext ctx, ServeRequest req, AgentEmitter emitter,
-            InputRound round) {
-        StreamingState state = new StreamingState(msgCtx, emitter, inputScope(req));
-        activeCancellations.put(ctx.getContextId(), state.cancelled);
-        try {
-            ServeRequest current = req;
-            while (true) {
-                RoundObserver observer = new RoundObserver(streamingObserver(state));
-                orchestrator.streamQuery(current, observer);
-                Optional<ServeRequest> next = finishInputRound(round, current, observer.interrupt);
-                if (next.isPresent()) {
-                    state.history.finish(emitter, null);
-                    recordDeferredRound(next.get(), round.lease, emitter, msgCtx);
-                    current = next.get();
-                    continue;
-                }
-                observer.flush();
-                break;
+    private void runAdmittedRound(A2AMessageContext msgCtx, ServeRequest req, AgentEmitter emitter, InputRound round) {
+        if (!round.begin(req, round.isUserInput ? inputBoundaryFactory : null, () -> {
+            if (round.isNewTask) {
+                emitter.submit(msgCtx.getA2aMessage());
             }
-        } finally {
-            activeCancellations.remove(ctx.getContextId());
+            recordDeferredInput(round.lease, emitter, msgCtx);
+            emitter.startWork();
+        })) {
+            return;
+        }
+        if (req.isStream()) {
+            executeStreaming(msgCtx, req, emitter, round);
+        } else {
+            executeQuery(msgCtx, req, emitter, round);
+        }
+    }
+
+    private void executeStreaming(A2AMessageContext msgCtx, ServeRequest req, AgentEmitter emitter, InputRound round) {
+        StreamingState state = new StreamingState(msgCtx, emitter, inputScope(req), round);
+        ServeRequest current = req;
+        while (!round.isCancelled) {
+            RoundObserver observer = new RoundObserver(streamingObserver(state));
+            orchestrator.streamQuery(current, observer);
+            Optional<ServeRequest> next = advanceWaitingInput(round, current, observer.interrupt);
+            if (next.isEmpty()) {
+                observer.flush();
+                return;
+            }
+            ServeRequest followup = next.get();
+            if (!round.begin(followup, inputBoundaryFactory, () -> {
+                state.history.finish(emitter, null);
+                recordDeferredRound(followup, round.lease, emitter, msgCtx);
+            })) {
+                return;
+            }
+            current = followup;
         }
     }
 
@@ -543,7 +569,7 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
         return new QueryStreamObserver() {
             @Override
             public void onNext(QueryChunk chunk) {
-                if (!state.completed.get() && !state.cancelled.get()) {
+                if (!state.completed.get() && !state.round.isCancelled) {
                     handleStreamingChunk(chunk, state);
                 }
             }
@@ -565,7 +591,7 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
 
             @Override
             public boolean isCancelled() {
-                return state.cancelled.get();
+                return state.round.isCancelled;
             }
         };
     }
@@ -582,10 +608,10 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
             log.info("A2A stream ended after failure (COMPLETED suppressed) taskId={}", state.msgCtx.getTaskId());
             return;
         }
-        if (!state.cancelled.get()) {
+        if (!state.round.isCancelled) {
             log.info("A2A stream complete taskId={}", state.msgCtx.getTaskId());
             state.history.finish(state.emitter, response);
-            completeAndDrain(state.emitter, state.msgCtx.getTaskId(), response);
+            completeAndDrain(state.emitter, state.msgCtx.getTaskId(), response, state.round);
             return;
         }
         log.debug("A2A stream cancelled before completion taskId={}", state.msgCtx.getTaskId());
@@ -601,7 +627,7 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
         log.error("A2A agent stream error taskId={} contextId={}", state.msgCtx.getTaskId(),
                 state.msgCtx.getContextId(), error);
         if (state.failed.compareAndSet(false, true)) {
-            failAndDrain(state.emitter, state.msgCtx, error);
+            failAndDrain(state.emitter, state.msgCtx, error, state.round);
         }
     }
 
@@ -612,25 +638,19 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
         if (QueryChunk.TYPE_CANCEL.equals(chunk.getType())) {
             log.info("A2A cancel requested by the execution side taskId={} contextId={} reason={}",
                     state.msgCtx.getTaskId(), state.msgCtx.getContextId(), cancelReason(chunk.getData()));
-            state.cancelled.set(true);
-            cancelTask(state.msgCtx, state.emitter);
+            cancelTask(state.msgCtx, state.emitter, state.round);
             return;
         }
         if (QueryChunk.TYPE_ERROR.equals(chunk.getType())) {
             state.failed.set(true);
-            failAndDrain(state.emitter, state.msgCtx, streamChunkFailure(chunk));
+            failAndDrain(state.emitter, state.msgCtx, streamChunkFailure(chunk), state.round);
             return;
         }
         if (QueryChunk.TYPE_INTERRUPT.equals(chunk.getType())) {
             log.info("A2A interrupt detected taskId={} contextId={} message={}", state.msgCtx.getTaskId(),
                     state.msgCtx.getContextId(), chunk.getData() instanceof Map<?, ?> map ? map.get("message") : null);
             state.history.finish(state.emitter, null);
-            if (chunk.getData() instanceof Map<?, ?> interruptData) {
-                state.emitter.requiresInput(statusMessage(interruptData, state.scope, state.msgCtx.getTaskId()));
-            } else {
-                state.emitter.requiresInput();
-            }
-            closeEventQueue(state.emitter, state.msgCtx.getTaskId());
+            acceptWaiting(state, chunk);
             state.interrupted.set(true);
             return;
         }
@@ -652,24 +672,39 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
         }
     }
 
+    private void acceptWaiting(StreamingState state, QueryChunk chunk) {
+        boolean isAccepted = state.round.emit(ServeRootState.WAITING_INPUT, () -> {
+            if (chunk.getData() instanceof Map<?, ?> interruptData) {
+                state.emitter.requiresInput(statusMessage(interruptData, state.scope, state.msgCtx.getTaskId()));
+            } else {
+                state.emitter.requiresInput();
+            }
+        });
+        if (isAccepted) {
+            closeEventQueue(state.emitter, state.msgCtx.getTaskId());
+        }
+    }
+
     private static final class StreamingState {
         private final A2AMessageContext msgCtx;
         private final AgentEmitter emitter;
         private final A2ADeferredInputQueue.Scope scope;
-        private final AtomicBoolean cancelled = new AtomicBoolean(false);
+        private final InputRound round;
         private final AtomicBoolean interrupted = new AtomicBoolean(false);
         private final AtomicBoolean failed = new AtomicBoolean(false);
         private final AtomicBoolean completed = new AtomicBoolean(false);
         private final A2AReplyHistory history = new A2AReplyHistory();
 
-        private StreamingState(A2AMessageContext msgCtx, AgentEmitter emitter, A2ADeferredInputQueue.Scope scope) {
+        private StreamingState(A2AMessageContext msgCtx, AgentEmitter emitter, A2ADeferredInputQueue.Scope scope,
+                InputRound round) {
             this.msgCtx = msgCtx;
             this.emitter = emitter;
             this.scope = scope;
+            this.round = round;
         }
 
         private boolean decided() {
-            return interrupted.get() || failed.get() || cancelled.get() || completed.get();
+            return round.isCancelled || interrupted.get() || failed.get() || completed.get();
         }
     }
 
@@ -692,38 +727,47 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
         return new IllegalStateException(message);
     }
 
-    private void executeQuery(A2AMessageContext msgCtx, RequestContext ctx, ServeRequest req, AgentEmitter emitter,
-            InputRound round) {
+    private void executeQuery(A2AMessageContext msgCtx, ServeRequest req, AgentEmitter emitter, InputRound round) {
         ServeRequest current = req;
-        while (true) {
+        while (!round.isCancelled) {
             QueryResponse response = orchestrator.query(current);
+            if (round.isCancelled) {
+                return;
+            }
             Map<?, ?> interrupt = response.getResult() instanceof Map<?, ?> result
-                    && result.get(INTERRUPT) instanceof Map<?, ?> value ? value : null;
+                    && !result.containsKey(CANCEL) && result.get(INTERRUPT) instanceof Map<?, ?> value ? value : null;
             if (interrupt != null) {
                 recordInterruptedReply(emitter, response, interrupt);
             }
-            Optional<ServeRequest> next = finishInputRound(round, current, interrupt);
+            Optional<ServeRequest> next = advanceWaitingInput(round, current, interrupt);
             if (next.isEmpty()) {
-                finishQuery(msgCtx, req, emitter, response);
+                finishQuery(msgCtx, current, emitter, response, round);
                 return;
             }
-            recordDeferredRound(next.get(), round.lease, emitter, msgCtx);
-            current = next.get();
+            ServeRequest followup = next.get();
+            if (!round.begin(followup, inputBoundaryFactory,
+                    () -> recordDeferredRound(followup, round.lease, emitter, msgCtx))) {
+                return;
+            }
+            current = followup;
         }
     }
 
-    private void finishQuery(A2AMessageContext msgCtx, ServeRequest req, AgentEmitter emitter, QueryResponse response) {
+    private void finishQuery(A2AMessageContext msgCtx, ServeRequest req, AgentEmitter emitter, QueryResponse response,
+            InputRound round) {
         if (response.getResult() instanceof Map<?, ?> cancelResult && cancelResult.containsKey(CANCEL)) {
             log.info("A2A cancel requested by the execution side taskId={} contextId={} reason={}", msgCtx.getTaskId(),
                     msgCtx.getContextId(), cancelReason(cancelResult.get(CANCEL)));
-            cancelTask(msgCtx, emitter);
+            cancelTask(msgCtx, emitter, round);
             return;
         }
         if (response.getResult() instanceof Map<?, ?> result
                 && result.get(INTERRUPT) instanceof Map<?, ?> interruptData) {
             log.info("A2A query interrupt detected taskId={} contextId={}", msgCtx.getTaskId(), msgCtx.getContextId());
-            emitter.requiresInput(statusMessage(interruptData, inputScope(req), msgCtx.getTaskId()));
-            closeEventQueue(emitter, msgCtx.getTaskId());
+            if (round.emit(ServeRootState.WAITING_INPUT,
+                    () -> emitter.requiresInput(statusMessage(interruptData, inputScope(req), msgCtx.getTaskId())))) {
+                closeEventQueue(emitter, msgCtx.getTaskId());
+            }
             return;
         }
         if (response.getResult() instanceof Map<?, ?> result) {
@@ -734,7 +778,7 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
             }
         }
         new A2AReplyHistory().finish(emitter, response);
-        completeAndDrain(emitter, msgCtx.getTaskId(), response);
+        completeAndDrain(emitter, msgCtx.getTaskId(), response, round);
     }
 
     private static void recordInterruptedReply(AgentEmitter emitter, QueryResponse response, Map<?, ?> interrupt) {
@@ -781,15 +825,26 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
                 request.getConversationId());
     }
 
-    private Optional<ServeRequest> finishInputRound(InputRound round, ServeRequest current, Map<?, ?> interrupt) {
-        round.isWaiting = interrupt != null;
-        var next = interrupt == null
-                ? Optional.<A2ADeferredInputQueue.Lease>empty()
-                : deferredInputs.advance(round.lease);
-        if (next.isEmpty()) {
+    private Optional<ServeRequest> advanceWaitingInput(InputRound round, ServeRequest current, Map<?, ?> interrupt) {
+        if (interrupt == null) {
             return Optional.empty();
         }
-        round.lease = next.get();
+        Optional<A2ADeferredInputQueue.Lease> next;
+        DeferredSettlement waiting;
+        synchronized (round) {
+            if (round.isCancelled) {
+                return Optional.empty();
+            }
+            next = deferredInputs.advance(round.lease);
+            if (next.isEmpty()) {
+                return Optional.empty();
+            }
+            round.lease = next.get();
+            // The queue accepted the pause and assigned the next user input to this owner.
+            round.accepted = ServeRootState.WAITING_INPUT;
+            waiting = round.settlement;
+        }
+        waiting.accept(ServeRootState.WAITING_INPUT);
         ServeRequest request = next.get().input();
         request.setStream(current.isStream());
         Map<String, Object> metadata = new LinkedHashMap<>(request.getMetadata());
@@ -803,7 +858,8 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
 
     private void releaseInputRound(InputRound round, ServeRequest request) {
         // Output projection/draining has finished before the idle slot becomes observable.
-        boolean hasPendingInput = deferredInputs.release(round.lease, !round.isWaiting);
+        boolean hasPendingInput = deferredInputs.release(round.lease,
+                round.accepted != ServeRootState.WAITING_INPUT || round.isCancelled);
         if (hasPendingInput) {
             deferredDispatch.accept(request);
         }
@@ -811,13 +867,65 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
 
     private static final class InputRound {
         private final boolean isNewTask;
+        private final boolean isUserInput;
         private A2ADeferredInputQueue.Lease lease;
-        private boolean isWaiting;
         private boolean hasStarted;
+        private volatile boolean isCancelled;
+        private volatile ServeRootState accepted;
+        private DeferredSettlement settlement;
 
-        private InputRound(A2ADeferredInputQueue.Lease lease, boolean isNewTask) {
+        private InputRound(A2ADeferredInputQueue.Lease lease, boolean isNewTask, boolean isUserInput) {
             this.lease = lease;
             this.isNewTask = isNewTask;
+            this.isUserInput = isUserInput;
+        }
+
+        private synchronized boolean begin(ServeRequest request, ServeInputBoundaryFactory factory, Runnable start) {
+            if (isCancelled) {
+                return false;
+            }
+            settlement = RootInputInvocation.defer(request, factory);
+            accepted = null;
+            start.run();
+            return true;
+        }
+
+        private boolean emit(ServeRootState state, Runnable emission) {
+            DeferredSettlement target;
+            synchronized (this) {
+                if (accepted != null || isCancelled) {
+                    return false;
+                }
+                emission.run();
+                accepted = state;
+                isCancelled = state == ServeRootState.CANCELLED;
+                target = settlement;
+            }
+            if (target != null) {
+                target.accept(state);
+            }
+            return true;
+        }
+
+        private void cancel(AgentEmitter emitter) {
+            DeferredSettlement target = null;
+            synchronized (this) {
+                if (isCancelled) {
+                    return;
+                }
+                if (accepted != null && accepted != ServeRootState.WAITING_INPUT) {
+                    throw new TaskNotCancelableError();
+                }
+                emitter.cancel();
+                isCancelled = true;
+                if (accepted == null) {
+                    accepted = ServeRootState.CANCELLED;
+                    target = settlement;
+                }
+            }
+            if (target != null) {
+                target.accept(ServeRootState.CANCELLED);
+            }
         }
     }
 
@@ -901,15 +1009,13 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
      *
      * @param msgCtx the message context
      * @param emitter the task event emitter
+     * @param round the active request round
      */
-    private void cancelTask(A2AMessageContext msgCtx, AgentEmitter emitter) {
-        AtomicBoolean cancelled = activeCancellations.get(msgCtx.getContextId());
-        if (cancelled != null) {
-            cancelled.set(true);
+    private void cancelTask(A2AMessageContext msgCtx, AgentEmitter emitter, InputRound round) {
+        if (round.emit(ServeRootState.CANCELLED, emitter::cancel)) {
+            orchestrator.cancelActive(msgCtx.getContextId());
+            closeEventQueue(emitter, msgCtx.getTaskId());
         }
-        orchestrator.cancelActive(msgCtx.getContextId());
-        emitter.cancel();
-        closeEventQueue(emitter, msgCtx.getTaskId());
     }
 
     /**
@@ -1005,34 +1111,47 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
             if (queue.isPresent()) {
                 closeWhenDrained(queue.get(), taskId, CLOSE_DRAIN_TIMEOUT_MS);
             }
-        } catch (ReflectiveOperationException | SecurityException e) {
-            log.warn("A2A closeEventQueue failed, falling back to complete() taskId={}", taskId, e);
-            emitter.complete();
+        } catch (ReflectiveOperationException | SecurityException failure) {
+            log.warn("A2A event queue unavailable after accepting a task outcome taskId={}", taskId, failure);
         }
     }
 
     static void closeWhenDrained(org.a2aproject.sdk.server.events.EventQueue queue, String taskId, long timeoutMs) {
         if (awaitInFlightDrained(queue, taskId, timeoutMs)) {
-            queue.close(false, false);
-            log.info("A2A eventQueue closed (INPUT_REQUIRED preserved) taskId={}", taskId);
+            try {
+                queue.close(false, false);
+            } catch (RuntimeException | AssertionError failure) {
+                if (!queue.isClosed()) {
+                    retryQueueClose(queue, taskId);
+                }
+                log.warn("A2A graceful queue close initially failed taskId={}", taskId, failure);
+            }
             return;
         }
         log.warn("A2A eventQueue still has in-flight events after {}ms; leaving it open to preserve INPUT_REQUIRED "
                 + "delivery taskId={}", timeoutMs, taskId);
     }
 
-    private static void completeAndDrain(AgentEmitter emitter, String taskId) {
-        emitter.complete();
-        drainCompletedQueue(emitter, taskId);
+    private static void retryQueueClose(org.a2aproject.sdk.server.events.EventQueue queue, String taskId) {
+        try {
+            // The accepted event has already drained. Retry only the SDK transport close.
+            queue.close(false, false);
+        } catch (RuntimeException | AssertionError failure) {
+            log.warn("A2A graceful queue close retry failed taskId={}", taskId, failure);
+        }
     }
 
-    private static void completeAndDrain(AgentEmitter emitter, String taskId, QueryResponse response) {
-        if (hasResponseMetadata(response)) {
-            emitter.emitEvent(completionEvent(emitter, response));
-        } else {
-            emitter.complete();
+    private static void completeAndDrain(AgentEmitter emitter, String taskId, QueryResponse response,
+            InputRound round) {
+        if (round.emit(ServeRootState.COMPLETED, () -> {
+            if (hasResponseMetadata(response)) {
+                emitter.emitEvent(completionEvent(emitter, response));
+            } else {
+                emitter.complete();
+            }
+        })) {
+            drainCompletedQueue(emitter, taskId);
         }
-        drainCompletedQueue(emitter, taskId);
     }
 
     private static void drainCompletedQueue(AgentEmitter emitter, String taskId) {
@@ -1045,14 +1164,16 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
         }
     }
 
-    private void failAndDrain(AgentEmitter emitter, A2AMessageContext msgCtx, Throwable error) {
+    private void failAndDrain(AgentEmitter emitter, A2AMessageContext msgCtx, Throwable error, InputRound round) {
         Optional<AgentFailureDescriptor> structuredError = structuredError(error);
         String errorMessage = publicErrorMessage(error, structuredError.isPresent());
         AgentFailureDescriptor descriptor = structuredError
                 .orElseGet(() -> new AgentFailureDescriptor(GENERIC_EXECUTION_ERROR, null, false));
         Message message = Message.builder().role(Message.Role.ROLE_AGENT).parts(List.of(new TextPart(errorMessage)))
                 .metadata(Map.of(A2aErrorMetadata.KEY, A2aErrorMetadata.encode(descriptor))).build();
-        emitter.fail(message);
+        if (!round.emit(ServeRootState.FAILED, () -> emitter.fail(message))) {
+            return;
+        }
         String taskId = msgCtx.getTaskId();
         try {
             Optional<org.a2aproject.sdk.server.events.EventQueue> queue = emitterEventQueue(emitter);
@@ -1174,12 +1295,13 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
     @Override
     public void cancel(RequestContext ctx, AgentEmitter emitter) {
         String contextId = ctx.getContextId();
-        AtomicBoolean cancelled = activeCancellations.get(contextId);
-        if (cancelled != null) {
-            cancelled.set(true);
+        InputRound round = activeRounds.get(ctx.getTaskId());
+        if (round == null) {
+            emitter.cancel();
+        } else {
+            round.cancel(emitter);
         }
         orchestrator.cancelActive(contextId);
         deferredInputs.cancelTask(ctx.getTaskId());
-        emitter.cancel();
     }
 }

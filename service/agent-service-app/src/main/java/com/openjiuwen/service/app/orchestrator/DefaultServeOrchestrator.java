@@ -4,6 +4,7 @@
 
 package com.openjiuwen.service.app.orchestrator;
 
+import com.openjiuwen.service.app.input.RootInputInvocation;
 import com.openjiuwen.service.app.lifecycle.ActiveStreamRegistry;
 import com.openjiuwen.service.app.lifecycle.StreamCancellationHandle;
 import com.openjiuwen.service.spec.dto.QueryChunk;
@@ -50,16 +51,23 @@ public class DefaultServeOrchestrator implements ServeOrchestrator {
     public QueryResponse query(ServeRequest request) {
         String conversationId = request.getConversationId();
         Optional<Object> taskToken = Optional.empty();
+        RootInputInvocation input = RootInputInvocation.none();
         try {
             taskToken = agentHandler.prepareTask(request);
-            return agentHandler.query(request);
+            input = RootInputInvocation.begin(request);
+            return input.returned(agentHandler.query(request));
         } catch (Exception ex) {
+            input.failed();
             log.error("Query failed for conversation_id={}", conversationId, ex);
             throw ex;
         } finally {
             // Empty token means prepareTask acquired nothing (e.g. busy
             // rejection) — completeTask must not disturb the other task.
-            agentHandler.completeTask(taskToken);
+            try {
+                input.completeTask(agentHandler, taskToken);
+            } finally {
+                input.finish(false);
+            }
         }
     }
 
@@ -68,26 +76,32 @@ public class DefaultServeOrchestrator implements ServeOrchestrator {
         String conversationId = request.getConversationId() != null ? request.getConversationId() : "";
         StreamCancellationHandle handle = streamRegistry.register(conversationId);
         Optional<Object> taskToken = Optional.empty();
+        RootInputInvocation input = RootInputInvocation.none();
+        QueryStreamObserver observed = observer;
         try {
             taskToken = agentHandler.prepareTask(request);
-            agentHandler.streamQuery(request, wrapObserver(observer, handle));
+            input = RootInputInvocation.begin(request);
+            observed = input.observe(observer);
+            agentHandler.streamQuery(request, wrapObserver(observed, handle));
         } catch (CancellationException ex) {
             log.debug("Stream query cancelled for conversation_id={}", conversationId);
+            input.cancelled();
             observer.onComplete();
         } catch (Exception ex) {
             log.error("Stream query failed for conversation_id={}", conversationId, ex);
             Map<String, Object> errorEvent = new LinkedHashMap<>();
             errorEvent.put("type", "error");
             errorEvent.put("error", ex.getMessage() != null ? ex.getMessage() : ex.toString());
-            observer.onNext(new QueryChunk("error", errorEvent));
-            observer.onError(ex);
+            observed.onNext(new QueryChunk("error", errorEvent));
+            observed.onError(ex);
         } finally {
             // Empty token means prepareTask acquired nothing (e.g. busy
             // rejection) — completeTask must not disturb the other task.
             try {
-                agentHandler.completeTask(taskToken);
+                input.completeTask(agentHandler, taskToken);
             } finally {
                 streamRegistry.unregister(conversationId, handle);
+                input.finish(handle.isCancelled());
             }
         }
     }
