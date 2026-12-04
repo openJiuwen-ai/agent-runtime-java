@@ -121,6 +121,8 @@ Runtime POM 导入同版本线的 Core POM，并包含 Spring Boot 4.0.7 的依�
 
 **Agent Runtime Java** 对应架构图中的 **Agent Distributed Runtime（Java）**；**`service/`** 对应其中的 **Agent Server**。
 
+![Agent Distributed Runtime 逻辑架构](images/agent-distributed-runtime.png)
+
 ```text
 中间件 (Redis…)  →  Runtime（本仓）· Agent Server（service/）  →  外部服务 (LLM, MCP, A2A…)
 ```
@@ -234,9 +236,26 @@ agent-runtime-java/                 # Agent Distributed Runtime（Java）
 
 详细开发指南目前为中文；README 提供中英双语，英文详细文档规划中。
 
+## 特性开发示例
+
+以下为适合外部开发者参与的建议特性。每个特性配套一篇开发文档，说明基于 Runtime 的构建过程，可作为特性开发的起点。
+
+| 特性 | 说明 | 开发文档 |
+|------|------|---------|
+| 九问 agent-core-java / 第三方 Agent 接入 Runtime | 用 agent-core-java 构建的 Agent 经默认 Handler 托管，第三方 Agent 经自定义 `AgentHandler` 接入 | [documents/zh/2.开发指南/AaaS.md](documents/zh/2.开发指南/AaaS.md) |
+| A2A | Agent 通过 A2A 协议委派远端 Agent，中断后等待用户确认再恢复 | [documents/zh/2.开发指南/A2A/开发指导.md](documents/zh/2.开发指南/A2A/开发指导.md) |
+| AaaS 服务 | 经 `/v1/query`、SSE、`/health` 等 HTTP 接口调用 Agent Service | [documents/zh/2.开发指南/HTTP对话面.md](documents/zh/2.开发指南/HTTP对话面.md) |
+| 外部服务对接 | 配置 MCP、A2A Remote、Sandbox、Memory 等外部服务，接入 Agent 的出站调用 | [documents/zh/2.开发指南/开发与扩展/外部服务.md](documents/zh/2.开发指南/开发与扩展/外部服务.md) |
+| 中间件对接 | 配置 Redis，装配 Checkpointer 与 A2A TaskStore 共用的 Redis 客户端 | [documents/zh/2.开发指南/开发与扩展/中间件对接（Redis）.md](documents/zh/2.开发指南/开发与扩展/中间件对接（Redis）.md) |
+
 ## 参与贡献
 
 欢迎提交 Issue、改进文档、贡献代码与分享使用经验。详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## Community 联系人
+
+- GitCode 账号：fujilie
+- 邮箱：fujilie@huawei.com
 
 ## 开源许可证
 
