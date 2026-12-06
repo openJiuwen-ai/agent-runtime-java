@@ -48,6 +48,10 @@ public final class QueryIngressSupport {
      * @return the validation result
      */
     public static ValidationResult validateAndBuild(QueryRequest request, HttpHeaders headers) {
+        if (request == null) {
+            return ValidationResult.error(400, Map.of("type", "error", "error",
+                    "request body must be a JSON object"));
+        }
         request.normalizeMessages();
         if (request.getConversationId() == null || request.getConversationId().isBlank()) {
             return ValidationResult.error(400, Map.of("type", "error", "error", "conversation_id is required"));
