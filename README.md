@@ -87,7 +87,7 @@ More examples (LLM mode, custom handlers, MCP/A2A samples): [service/agent-servi
 
 ```xml
 <properties>
-    <agent-runtime.version>0.1.5</agent-runtime.version>
+    <agent-runtime.version>0.1.6</agent-runtime.version>
 </properties>
 <dependencyManagement>
     <dependencies>

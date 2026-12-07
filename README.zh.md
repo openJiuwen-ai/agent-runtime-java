@@ -87,7 +87,7 @@ curl -s http://localhost:8090/.well-known/agent-card.json
 
 ```xml
 <properties>
-    <agent-runtime.version>0.1.5</agent-runtime.version>
+    <agent-runtime.version>0.1.6</agent-runtime.version>
 </properties>
 <dependencyManagement>
     <dependencies>
