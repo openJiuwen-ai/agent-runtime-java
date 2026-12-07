@@ -33,7 +33,7 @@
 
         <a2a-sdk.version>1.0.0.Final</a2a-sdk.version>
         <!-- Core POM 导入和 JAR 使用同一版本属性。 -->
-        <agent-core.version>0.1.18</agent-core.version>
+        <agent-core.version>0.1.19</agent-core.version>
         <agent-core.git.branch>develop</agent-core.git.branch>
         <agent-core.repo.url>https://gitcode.com/openJiuwen/agent-core-java</agent-core.repo.url>
 
