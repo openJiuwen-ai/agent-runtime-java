@@ -22,6 +22,8 @@
 
 ## 快速开始
 
+![集群模式演示](images/cluster-mode.gif)
+
 ### 环境要求
 
 - **操作系统**：Windows、Linux、macOS。
