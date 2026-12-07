@@ -437,8 +437,9 @@ class A2ATaskLifecycleTest {
         String json = "{\"jsonrpc\":\"2.0\",\"id\":\"request-1\",\"method\":\"" + method
                 + "\",\"params\":" + params + "}";
         var request = new MockHttpServletRequest("POST", "/a2a");
+        request.setContentType("application/json");
         request.setContent(json.getBytes(StandardCharsets.UTF_8));
-        ResponseEntity<?> response = controller.handleJsonRpc(json, request);
+        ResponseEntity<?> response = controller.handleJsonRpc(request);
         assertThat(response.getStatusCode().value()).isEqualTo(200);
         assertThat(response.getBody()).isInstanceOf(String.class);
         return JsonParser.parseString(response.getBody().toString()).getAsJsonObject();

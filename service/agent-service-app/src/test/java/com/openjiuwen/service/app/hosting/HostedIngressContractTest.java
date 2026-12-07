@@ -28,12 +28,19 @@ import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.resttestclient.TestRestTemplate;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureTestRestTemplate;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -47,7 +54,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  */
 @SpringBootTest(classes = HostedIngressContractTest.Application.class,
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"spring.application.name=hosted-ingress-test", "openjiuwen.service.query.webflux.enabled=true"})
+        properties = {"spring.application.name=hosted-ingress-test", "openjiuwen.service.query.webflux.enabled=true",
+                "openjiuwen.service.a2a.max-message-bytes=1024"})
 @AutoConfigureTestRestTemplate
 class HostedIngressContractTest {
     @Autowired
@@ -55,6 +63,9 @@ class HostedIngressContractTest {
 
     @Autowired
     private HostedRuntimeCatalog catalog;
+
+    @LocalServerPort
+    private int port;
 
     private final ObjectMapper mapper = new ObjectMapper();
 
@@ -174,6 +185,32 @@ class HostedIngressContractTest {
         }
         assertThat(catalog.resolve("a").taskStore().get(taskId)).isEqualTo(waiting);
         assertThat(catalog.resolve("b").taskStore().get(taskId)).isNull();
+    }
+
+    @Test
+    void chunkedA2aEnforcesByteLimitOnAllRoutes() throws Exception {
+        HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
+        for (String path : List.of("/a2a", "/a2a/", "/a2a/agents/a")) {
+            Map<String, Object> body = rpc("SendMessage", null, UUID.randomUUID().toString());
+            body.put("id", "边界");
+            byte[] json = mapper.writeValueAsBytes(body);
+            byte[] padded = Arrays.copyOf(json, 1025);
+            Arrays.fill(padded, json.length, padded.length, (byte) ' ');
+            var exact = postChunked(client, path, Arrays.copyOf(padded, 1024));
+            assertThat(exact.statusCode()).isEqualTo(200);
+            assertThat(mapper.readTree(exact.body()).path("result").has("task")).isTrue();
+            var overflow = postChunked(client, path, padded);
+            assertThat(overflow.statusCode()).isEqualTo(413);
+            assertThat(overflow.body()).isEmpty();
+        }
+    }
+
+    private HttpResponse<String> postChunked(HttpClient client, String path, byte[] body) throws Exception {
+        var publisher = HttpRequest.BodyPublishers.ofInputStream(() -> new java.io.ByteArrayInputStream(body));
+        assertThat(publisher.contentLength()).isEqualTo(-1);
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .timeout(Duration.ofSeconds(10)).header("Content-Type", "application/json").POST(publisher).build();
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
     private ResponseEntity<String> post(String path, Object body) {

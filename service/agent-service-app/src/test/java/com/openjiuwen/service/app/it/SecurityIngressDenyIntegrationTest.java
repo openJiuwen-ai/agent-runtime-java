@@ -37,7 +37,8 @@ import java.util.Map;
 @Import(IngressAuthorizationTestSupport.DenyAnnotatedIngressAuthorizerConfig.class)
 @TestPropertySource(properties = {
     "openjiuwen.service.security.enabled=true",
-    "openjiuwen.service.security.auth.enabled=true"
+    "openjiuwen.service.security.auth.enabled=true",
+    "openjiuwen.service.a2a.max-message-bytes=128"
 })
 class SecurityIngressDenyIntegrationTest {
     @Autowired
@@ -58,6 +59,17 @@ class SecurityIngressDenyIntegrationTest {
         ResponseEntity<String> response = rest.postForEntity(AgentServicePaths.RESET_CONVERSATION_V1,
             new HttpEntity<>(Map.of("conversation_id", "conv-reset-deny"), headers), String.class);
         assertAccessDenied(mapper, response, "session", "reset", "policy denied");
+    }
+
+    @Test
+    void oversizedA2aBodyStillReturnsAuthorizationDenial() throws Exception {
+        var headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        String body = " ".repeat(129);
+        headers.setContentLength(body.length());
+        var response = rest.postForEntity(A2AServicePaths.A2A_JSONRPC,
+                new HttpEntity<>(body, headers), String.class);
+        assertAccessDenied(mapper, response, "a2a", "rpc", "policy denied");
     }
 
     @Test

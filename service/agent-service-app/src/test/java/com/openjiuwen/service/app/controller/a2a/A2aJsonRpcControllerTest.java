@@ -67,8 +67,9 @@ class A2aJsonRpcControllerTest {
                           "metadata":{"model_name":%s}}}
                         """.formatted(method, value);
                 var servletRequest = new MockHttpServletRequest();
+                servletRequest.setContentType("application/json");
                 servletRequest.setContent(json.getBytes(StandardCharsets.UTF_8));
-                var response = controller.handleJsonRpc(json, servletRequest);
+                var response = controller.handleJsonRpc(servletRequest);
                 if (!(response.getBody() instanceof String body)) {
                     throw new AssertionError("Expected a JSON-RPC error body");
                 }
@@ -81,7 +82,7 @@ class A2aJsonRpcControllerTest {
     }
 
     @Test
-    void oversizedContentLengthIsRejectedWith413BeforeJsonParsing() {
+    void oversizedContentLengthIsRejectedWith413BeforeJsonParsing() throws Exception {
         RequestHandler requestHandler = mock(RequestHandler.class);
         A2aJsonRpcController controller = new A2aJsonRpcController(requestHandler);
         A2AProperties properties = new A2AProperties();
@@ -90,43 +91,35 @@ class A2aJsonRpcControllerTest {
         jakarta.servlet.http.HttpServletRequest servletRequest = mock(jakarta.servlet.http.HttpServletRequest.class);
         when(servletRequest.getContentLengthLong()).thenReturn(2048L);
 
-        ResponseEntity<?> response = controller.handleJsonRpc(
-                "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"method\":\"SendMessage\",\"params\":{}}", servletRequest);
+        ResponseEntity<?> response = controller.handleJsonRpc(servletRequest);
 
         assertThat(response.getStatusCode().value()).isEqualTo(413);
         assertThat(response.getBody()).isNull();
+        verify(servletRequest, org.mockito.Mockito.never()).getInputStream();
         verifyNoInteractions(requestHandler);
     }
 
-    @Test
-    void missingContentLengthIsRejectedWith413BeforeJsonParsing() {
-        RequestHandler requestHandler = mock(RequestHandler.class);
-        A2aJsonRpcController controller = new A2aJsonRpcController(requestHandler);
-        A2AProperties properties = new A2AProperties();
-        properties.setMaxMessageBytes(1024);
-        controller.setA2aProperties(properties);
-        jakarta.servlet.http.HttpServletRequest servletRequest = mock(jakarta.servlet.http.HttpServletRequest.class);
-        when(servletRequest.getContentLengthLong()).thenReturn(-1L);
 
-        ResponseEntity<?> response = controller.handleJsonRpc(
-                "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"method\":\"SendMessage\",\"params\":{}}", servletRequest);
-
-        assertThat(response.getStatusCode().value()).isEqualTo(413);
-        verifyNoInteractions(requestHandler);
-    }
-
-    @Test
-    void negativeMaxMessageBytesDisablesContentLengthPrecheck() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(longs = {-1, 1024})
+    void unknownLengthWithinLimitDispatches(long limit) {
         RequestHandler requestHandler = mock(RequestHandler.class);
         when(requestHandler.onMessageSend(org.mockito.ArgumentMatchers.any(MessageSendParams.class),
                 org.mockito.ArgumentMatchers.any(ServerCallContext.class))).thenReturn(completedTask());
         A2aJsonRpcController controller = new A2aJsonRpcController(requestHandler);
         A2AProperties properties = new A2AProperties();
-        properties.setMaxMessageBytes(-1);
+        properties.setMaxMessageBytes(limit);
         controller.setA2aProperties(properties);
-        MockHttpServletRequest servletRequest = new MockHttpServletRequest("POST", "/a2a");
+        MockHttpServletRequest servletRequest = new MockHttpServletRequest("POST", "/a2a") {
+            @Override
+            public long getContentLengthLong() {
+                return -1;
+            }
+        };
 
-        ResponseEntity<?> response = controller.handleJsonRpc("""
+        servletRequest.setContentType("application/json");
+
+        servletRequest.setContent("""
                 {
                  "jsonrpc": "2.0",
                  "id": "req-1",
@@ -138,7 +131,8 @@ class A2aJsonRpcControllerTest {
                   }
                  }
                 }
-                """, servletRequest);
+                """.getBytes(StandardCharsets.UTF_8));
+        ResponseEntity<?> response = controller.handleJsonRpc(servletRequest);
 
         assertThat(response.getStatusCode().value()).isEqualTo(200);
         verify(requestHandler).onMessageSend(org.mockito.ArgumentMatchers.any(MessageSendParams.class),
@@ -203,9 +197,10 @@ class A2aJsonRpcControllerTest {
         MockHttpServletRequest servletRequest = new MockHttpServletRequest("POST", "/a2a");
         String request = "{\"jsonrpc\":\"2.0\",\"id\":\"request-1\",\"method\":\"" + A2AMethods.SUBSCRIBE_TO_TASK_METHOD
                 + "\",\"params\":{\"id\":\"task-1\",\"tenant\":\"tenant-1\"}}";
+        servletRequest.setContentType("application/json");
         servletRequest.setContent(request.getBytes(StandardCharsets.UTF_8));
 
-        ResponseEntity<?> response = controller.handleJsonRpc(request, servletRequest);
+        ResponseEntity<?> response = controller.handleJsonRpc(servletRequest);
 
         assertThat(response.getStatusCode().is2xxSuccessful()).isTrue();
         assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.TEXT_EVENT_STREAM);
@@ -232,9 +227,10 @@ class A2aJsonRpcControllerTest {
         // parsing; mirror a well-formed client by setting the request body (which
         // also sets Content-Length on the mock), otherwise the 413 guard rejects
         // the call before it reaches the subscribe routing under test here.
+        servletRequest.setContentType("application/json");
         servletRequest.setContent(request.getBytes(StandardCharsets.UTF_8));
 
-        ResponseEntity<?> response = controller.handleJsonRpc(request, servletRequest);
+        ResponseEntity<?> response = controller.handleJsonRpc(servletRequest);
 
         assertThat(response.getBody()).isInstanceOf(SseEmitter.class);
         SseEmitter emitter = response.getBody() instanceof SseEmitter sseEmitter
@@ -316,8 +312,9 @@ class A2aJsonRpcControllerTest {
             String request = """
                     {"jsonrpc":"2.0","id":"req-1","method":"%s","params":{}}
                     """.formatted(method);
+            servletRequest.setContentType("application/json");
             servletRequest.setContent(request.getBytes(StandardCharsets.UTF_8));
-            ResponseEntity<?> response = controller.handleJsonRpc(request, servletRequest);
+            ResponseEntity<?> response = controller.handleJsonRpc(servletRequest);
 
             JsonObject body = jsonBody(response);
             assertThat(body.getAsJsonObject("error").get("code").getAsInt()).isEqualTo(-32601);
@@ -333,9 +330,10 @@ class A2aJsonRpcControllerTest {
                 org.mockito.ArgumentMatchers.any(ServerCallContext.class))).thenReturn(completedTask());
         A2aJsonRpcController controller = new A2aJsonRpcController(requestHandler);
         MockHttpServletRequest servletRequest = new MockHttpServletRequest("POST", "/a2a");
-        servletRequest.setContent(new byte[]{'{', '}'});
 
-        controller.handleJsonRpc("""
+        servletRequest.setContentType("application/json");
+
+        servletRequest.setContent("""
                 {
                  "jsonrpc": "2.0",
                  "id": "req-1",
@@ -353,7 +351,8 @@ class A2aJsonRpcControllerTest {
                   }
                  }
                 }
-                """, servletRequest);
+                """.getBytes(StandardCharsets.UTF_8));
+        controller.handleJsonRpc(servletRequest);
 
         verify(requestHandler).onMessageSend(org.mockito.ArgumentMatchers.any(MessageSendParams.class),
                 org.mockito.ArgumentMatchers.any(ServerCallContext.class));
@@ -364,9 +363,10 @@ class A2aJsonRpcControllerTest {
         RequestHandler requestHandler = mock(RequestHandler.class);
         A2aJsonRpcController controller = new A2aJsonRpcController(requestHandler);
         MockHttpServletRequest servletRequest = new MockHttpServletRequest("POST", "/a2a");
-        servletRequest.setContent(new byte[]{'{', '}'});
 
-        ResponseEntity<?> response = controller.handleJsonRpc("""
+        servletRequest.setContentType("application/json");
+
+        servletRequest.setContent("""
                 {
                  "jsonrpc": "2.0",
                  "id": "req-1",
@@ -384,7 +384,8 @@ class A2aJsonRpcControllerTest {
                   }
                  }
                 }
-                """, servletRequest);
+                """.getBytes(StandardCharsets.UTF_8));
+        ResponseEntity<?> response = controller.handleJsonRpc(servletRequest);
 
         JsonObject body = jsonBody(response);
         assertThat(body.getAsJsonObject("error").get("code").getAsInt()).isEqualTo(-32602);
@@ -454,9 +455,10 @@ class A2aJsonRpcControllerTest {
         MockHttpServletRequest servletRequest = new MockHttpServletRequest("POST", "/a2a");
         String request = "{\"jsonrpc\":\"2.0\",\"method\":\"" + A2AMethods.GET_TASK_METHOD
                 + "\",\"params\":{\"id\":\"task-1\",\"tenant\":\"tenant-1\"}}";
+        servletRequest.setContentType("application/json");
         servletRequest.setContent(request.getBytes(StandardCharsets.UTF_8));
 
-        ResponseEntity<?> response = controller.handleJsonRpc(request, servletRequest);
+        ResponseEntity<?> response = controller.handleJsonRpc(servletRequest);
 
         JsonObject body = jsonBody(response);
         assertThat(body.get("jsonrpc").getAsString()).isEqualTo("2.0");
@@ -483,8 +485,9 @@ class A2aJsonRpcControllerTest {
                 "parts":[{"text":"暂停"}]}}}
                 """;
         var request = new MockHttpServletRequest("POST", "/a2a");
+        request.setContentType("application/json");
         request.setContent(body.getBytes(StandardCharsets.UTF_8));
-        var response = controller.handleJsonRpc(body, request);
+        var response = controller.handleJsonRpc(request);
         assertThat(jsonBody(response).has("result")).isTrue();
         assertThat(jsonBody(response).getAsJsonObject("result").getAsJsonObject("task").get("id").getAsString())
                 .isEqualTo("task-1");
@@ -505,8 +508,9 @@ class A2aJsonRpcControllerTest {
                 "parts":[{"text":"杭州景点"}]}}}
                 """;
         var request = new MockHttpServletRequest("POST", "/a2a");
+        request.setContentType("application/json");
         request.setContent(body.getBytes(StandardCharsets.UTF_8));
-        assertThat(controller.handleJsonRpc(body, request).getStatusCode().value()).isEqualTo(200);
+        assertThat(controller.handleJsonRpc(request).getStatusCode().value()).isEqualTo(200);
         var capture = ArgumentCaptor.forClass(MessageSendParams.class);
         verify(handler).onMessageSend(capture.capture(), any());
         assertThat(capture.getValue().message().parts().get(0)).isInstanceOfSatisfying(TextPart.class,

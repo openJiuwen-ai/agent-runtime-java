@@ -126,9 +126,10 @@ class CallbackDestinationSecurityTest {
                 "parts", List.of(Map.of("kind", "text", "text", "hello"))), "pushNotificationConfig",
                 Map.of("id", "push-1", "callbackUrl", "http://169.254.169.254/latest/meta-data/"))));
         MockHttpServletRequest servletRequest = new MockHttpServletRequest("POST", "/a2a");
+        servletRequest.setContentType("application/json");
         servletRequest.setContent(request.getBytes(StandardCharsets.UTF_8));
 
-        Object body = controller.handleJsonRpc(request, servletRequest).getBody();
+        Object body = controller.handleJsonRpc(servletRequest).getBody();
 
         assertThat(body).isInstanceOf(String.class);
         if (body instanceof String responseBody) {

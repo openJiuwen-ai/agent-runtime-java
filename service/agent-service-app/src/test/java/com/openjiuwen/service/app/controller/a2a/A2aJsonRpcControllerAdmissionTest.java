@@ -57,7 +57,7 @@ class A2aJsonRpcControllerAdmissionTest {
                                 .status(new TaskStatus(TaskState.TASK_STATE_COMPLETED)).build()));
         controller.setIngressHookProvider(factory.getBeanProvider(A2AIngressHook.class));
 
-        ResponseEntity<?> response = controller.handleJsonRpc(sendMessageJson(), servletRequest());
+        ResponseEntity<?> response = controller.handleJsonRpc(servletRequest(sendMessageJson()));
 
         assertThat(response.getStatusCode().value()).isEqualTo(200);
         assertThat(response.getBody()).asString().contains("control-receipt");
@@ -72,7 +72,7 @@ class A2aJsonRpcControllerAdmissionTest {
         TaskAdmissionGate gate = rejectingGate();
         A2aJsonRpcController controller = newController(handler, gate);
 
-        ResponseEntity<?> response = controller.handleJsonRpc(sendMessageJson(), servletRequest());
+        ResponseEntity<?> response = controller.handleJsonRpc(servletRequest(sendMessageJson()));
 
         assertThat(response.getStatusCode().value()).isEqualTo(503);
         assertThat(response.getBody()).asString().contains("temporarily unavailable");
@@ -92,7 +92,7 @@ class A2aJsonRpcControllerAdmissionTest {
                 .thenReturn(Optional.of(TaskAdmissionService.BUSINESS_CODE_EVENT_QUEUE_STATE_UNAVAILABLE));
         A2aJsonRpcController controller = newController(handler, gate, service);
 
-        ResponseEntity<?> response = controller.handleJsonRpc(sendMessageJson(), servletRequest());
+        ResponseEntity<?> response = controller.handleJsonRpc(servletRequest(sendMessageJson()));
 
         assertThat(response.getStatusCode().value()).isEqualTo(503);
         assertThat(response.getBody()).asString().contains("temporarily unavailable");
@@ -110,7 +110,7 @@ class A2aJsonRpcControllerAdmissionTest {
         when(service.classifyPoolExhaustion()).thenReturn(TaskAdmissionService.BUSINESS_CODE_EVENT_QUEUE_OVERLOADED);
         A2aJsonRpcController controller = newController(handler, gate, service);
 
-        ResponseEntity<?> response = controller.handleJsonRpc(sendMessageJson(), servletRequest());
+        ResponseEntity<?> response = controller.handleJsonRpc(servletRequest(sendMessageJson()));
 
         assertThat(response.getStatusCode().value()).isEqualTo(503);
         assertThat(response.getBody()).asString().contains("temporarily unavailable");
@@ -124,7 +124,7 @@ class A2aJsonRpcControllerAdmissionTest {
         TaskAdmissionGate gate = rejectingGate();
         A2aJsonRpcController controller = newController(handler, gate);
 
-        ResponseEntity<?> response = controller.handleJsonRpc(sendStreamingMessageJson(), servletRequest());
+        ResponseEntity<?> response = controller.handleJsonRpc(servletRequest(sendStreamingMessageJson()));
 
         assertThat(response.getStatusCode().value()).isEqualTo(503);
         verify(handler, never()).onMessageSendStream(any(), any());
@@ -140,7 +140,7 @@ class A2aJsonRpcControllerAdmissionTest {
         when(gate.tryAcquire()).thenReturn(true);
         A2aJsonRpcController controller = newController(handler, gate);
 
-        ResponseEntity<?> response = controller.handleJsonRpc(sendMessageJson(), servletRequest());
+        ResponseEntity<?> response = controller.handleJsonRpc(servletRequest(sendMessageJson()));
 
         assertThat(response.getStatusCode().is2xxSuccessful()).isTrue();
         ArgumentCaptor<ServerCallContext> ctxCaptor = ArgumentCaptor.forClass(ServerCallContext.class);
@@ -160,7 +160,7 @@ class A2aJsonRpcControllerAdmissionTest {
         when(gate.tryAcquire()).thenReturn(true);
         A2aJsonRpcController controller = newController(handler, gate);
 
-        ResponseEntity<?> response = controller.handleJsonRpc(sendStreamingMessageJson(), servletRequest());
+        ResponseEntity<?> response = controller.handleJsonRpc(servletRequest(sendStreamingMessageJson()));
 
         assertThat(response.getStatusCode().is2xxSuccessful()).isTrue();
         ArgumentCaptor<ServerCallContext> ctxCaptor = ArgumentCaptor.forClass(ServerCallContext.class);
@@ -179,7 +179,7 @@ class A2aJsonRpcControllerAdmissionTest {
         when(gate.tryAcquire()).thenReturn(true);
         A2aJsonRpcController controller = newController(handler, gate);
 
-        ResponseEntity<?> response = controller.handleJsonRpc(sendMessageJson(), servletRequest());
+        ResponseEntity<?> response = controller.handleJsonRpc(servletRequest(sendMessageJson()));
 
         assertThat(response.getStatusCode().value()).isEqualTo(200);
         // The executor never ran, so the controller must return the permit.
@@ -196,7 +196,7 @@ class A2aJsonRpcControllerAdmissionTest {
         when(gate.tryAcquire()).thenReturn(true);
         A2aJsonRpcController controller = newController(handler, gate);
 
-        ResponseEntity<?> response = controller.handleJsonRpc(sendMessageJson(), servletRequest());
+        ResponseEntity<?> response = controller.handleJsonRpc(servletRequest(sendMessageJson()));
 
         assertThat(response.getStatusCode().value()).isEqualTo(200);
         verify(gate).release();
@@ -212,7 +212,7 @@ class A2aJsonRpcControllerAdmissionTest {
         when(gate.tryAcquire()).thenReturn(true);
         A2aJsonRpcController controller = newController(handler, gate);
 
-        ResponseEntity<?> response = controller.handleJsonRpc(sendStreamingMessageJson(), servletRequest());
+        ResponseEntity<?> response = controller.handleJsonRpc(servletRequest(sendStreamingMessageJson()));
 
         assertThat(response.getStatusCode().value()).isEqualTo(200);
         verify(gate).release();
@@ -226,7 +226,7 @@ class A2aJsonRpcControllerAdmissionTest {
         when(gate.limit()).thenReturn(-1);
         A2aJsonRpcController controller = newController(handler, gate);
 
-        ResponseEntity<?> response = controller.handleJsonRpc(sendMessageJson(), servletRequest());
+        ResponseEntity<?> response = controller.handleJsonRpc(servletRequest(sendMessageJson()));
 
         assertThat(response.getStatusCode().is2xxSuccessful()).isTrue();
         verify(gate, never()).tryAcquire();
@@ -240,7 +240,7 @@ class A2aJsonRpcControllerAdmissionTest {
         TaskAdmissionGate gate = mock(TaskAdmissionGate.class);
         A2aJsonRpcController controller = newController(handler, gate);
 
-        controller.handleJsonRpc(getTaskJson(), servletRequest());
+        controller.handleJsonRpc(servletRequest(getTaskJson()));
 
         verifyNoInteractions(gate);
     }
@@ -254,7 +254,7 @@ class A2aJsonRpcControllerAdmissionTest {
         A2aJsonRpcController controller = new A2aJsonRpcController(handler);
         controller.setAdmissionGateProvider(provider);
 
-        ResponseEntity<?> response = controller.handleJsonRpc(sendMessageJson(), servletRequest());
+        ResponseEntity<?> response = controller.handleJsonRpc(servletRequest(sendMessageJson()));
 
         assertThat(response.getStatusCode().is2xxSuccessful()).isTrue();
     }
@@ -285,9 +285,10 @@ class A2aJsonRpcControllerAdmissionTest {
         return controller;
     }
 
-    private static MockHttpServletRequest servletRequest() {
+    private static MockHttpServletRequest servletRequest(String json) {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/a2a");
-        request.setContent(new byte[]{'{', '}'});
+        request.setContentType("application/json");
+        request.setContent(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         return request;
     }
 

@@ -152,8 +152,6 @@ class DualRuntimeFailureIntegrationTest {
     private ResponseEntity<String> postA2a(Map<String, Object> body) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
-        // String body so the client sets Content-Length; the /a2a pre-check rejects
-        // chunked (missing Content-Length) requests with 413.
         return rest.postForEntity("/a2a/", new HttpEntity<>(toJson(body), headers), String.class);
     }
 

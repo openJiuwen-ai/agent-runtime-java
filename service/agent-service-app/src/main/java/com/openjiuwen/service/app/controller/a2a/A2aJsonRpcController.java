@@ -42,10 +42,11 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.http.converter.StringHttpMessageConverter;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -79,6 +80,8 @@ public class A2aJsonRpcController {
 
     private final RequestHandler requestHandler;
 
+    private final A2aRequestBodyReader bodyReader;
+
     private ObjectProvider<TaskAdmissionGate> admissionGateProvider;
 
     private ObjectProvider<TaskAdmissionService> admissionServiceProvider;
@@ -96,7 +99,17 @@ public class A2aJsonRpcController {
      * @param requestHandler the A2A SDK request handler
      */
     public A2aJsonRpcController(RequestHandler requestHandler) {
+        this(requestHandler, new StringHttpMessageConverter(StandardCharsets.UTF_8));
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    A2aJsonRpcController(RequestHandler requestHandler, ObjectProvider<StringHttpMessageConverter> converters) {
+        this(requestHandler, converters.getIfAvailable(() -> new StringHttpMessageConverter(StandardCharsets.UTF_8)));
+    }
+
+    private A2aJsonRpcController(RequestHandler requestHandler, StringHttpMessageConverter converter) {
         this.requestHandler = requestHandler;
+        this.bodyReader = new A2aRequestBodyReader(converter);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -122,26 +135,24 @@ public class A2aJsonRpcController {
     /**
      * Handles all A2A JSON-RPC requests via {@code POST} on the standard and no-slash paths.
      *
-     * @param rawBody the raw JSON-RPC request body
      * @param servletRequest the HTTP servlet request
      * @return the JSON-RPC response entity
      */
     @PostMapping({A2AServicePaths.A2A_JSONRPC, A2AServicePaths.A2A_JSONRPC_NO_SLASH, A2AServicePaths.HOSTED_AGENT_RPC})
     @AuthorizedResource(resource = "a2a", action = "rpc")
-    public ResponseEntity<?> handleJsonRpc(@RequestBody(required = false) String rawBody,
-            jakarta.servlet.http.HttpServletRequest servletRequest) {
-        // Content-Length pre-check: reject oversized or
-        // chunked bodies with HTTP 413 before JSON-RPC parsing; -1 disables the check.
+    public ResponseEntity<?> handleJsonRpc(jakarta.servlet.http.HttpServletRequest servletRequest) {
         long maxMessageBytes = a2aProperties != null
                 ? a2aProperties.getMaxMessageBytes()
                 : com.openjiuwen.service.spec.part.A2aPartLimits.DEFAULT_MAX_REQUEST_BODY_BYTES;
         long contentLength = servletRequest.getContentLengthLong();
-        if (maxMessageBytes >= 0 && (contentLength < 0 || contentLength > maxMessageBytes)) {
+        if (maxMessageBytes >= 0 && contentLength > maxMessageBytes) {
             return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).build();
         }
         A2aJsonRpcProtocol.Request request;
         try {
-            request = A2aJsonRpcProtocol.parseRequest(rawBody);
+            request = A2aJsonRpcProtocol.parseRequest(bodyReader.read(servletRequest, maxMessageBytes));
+        } catch (LimitedBodyInputStream.BodyLimitExceededException e) {
+            return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).build();
         } catch (A2aJsonRpcProtocol.RequestException e) {
             return A2aJsonRpcProtocol.errorResponse(e.getRequestId(), e.getError());
         }

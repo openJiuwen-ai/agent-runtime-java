@@ -96,10 +96,9 @@ public class A2AProperties {
     private long taskStoreWriteThrottleMs = 200L;
 
     /**
-     * Max JSON-RPC request body size for {@code /a2a} in bytes. The Content-Length
-     * pre-check rejects requests that are missing Content-Length or exceed this limit
-     * with HTTP 413 before JSON parsing. {@code -1} disables
-     * the pre-check as an emergency switch.
+     * Maximum incoming JSON-RPC body in bytes, including bodies of unknown length.
+     * A declared or actual size above the limit yields HTTP 413. Zero allows only
+     * an empty body through the size check. A negative value disables the limit.
      */
     private long maxMessageBytes = A2aPartLimits.DEFAULT_MAX_REQUEST_BODY_BYTES;
 
