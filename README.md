@@ -22,6 +22,8 @@ See [Scope & roadmap](#scope--roadmap) and [Logical Architecture](documents/zh/2
 
 ## Quick Start
 
+![Cluster mode demo](images/cluster-mode.gif)
+
 ### Requirements
 
 - **OS**: Windows, Linux, macOS.
