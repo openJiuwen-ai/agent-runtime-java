@@ -22,6 +22,8 @@ See [Scope & roadmap](#scope--roadmap) and [Logical Architecture](documents/zh/2
 
 ## Quick Start
 
+![Cluster mode demo](images/cluster-mode.gif)
+
 ### Requirements
 
 - **OS**: Windows, Linux, macOS.
@@ -84,23 +86,45 @@ More examples (LLM mode, custom handlers, MCP/A2A samples): [service/agent-servi
 ### Use as a Maven Dependency
 
 ```xml
-<dependency>
-    <groupId>com.openjiuwen</groupId>
-    <artifactId>agent-service-app</artifactId>
-    <version>0.1.4</version>
-</dependency>
-<dependency>
-    <groupId>com.openjiuwen</groupId>
-    <artifactId>agent-service-adapters-agentcore</artifactId>
-    <version>0.1.4</version>
-</dependency>
+<properties>
+    <agent-runtime.version>0.1.5</agent-runtime.version>
+</properties>
+<dependencyManagement>
+    <dependencies>
+        <dependency>
+            <groupId>com.openjiuwen</groupId>
+            <artifactId>agent-runtime-java</artifactId>
+            <version>${agent-runtime.version}</version>
+            <type>pom</type>
+            <scope>import</scope>
+        </dependency>
+    </dependencies>
+</dependencyManagement>
+<dependencies>
+    <dependency>
+        <groupId>com.openjiuwen</groupId>
+        <artifactId>agent-service-app</artifactId>
+    </dependency>
+    <dependency>
+        <groupId>com.openjiuwen</groupId>
+        <artifactId>agent-service-adapters-agentcore</artifactId>
+    </dependency>
+</dependencies>
 ```
+
+The Runtime POM imports its matching Core POM and includes dependency management
+from Spring Boot 4.0.7. If your application also imports the Spring Boot BOM,
+list it after Runtime to give Runtime precedence for shared coordinates. If your
+application inherits a Boot parent, check `mvn help:effective-pom` for the
+resolved versions and declare any required application overrides explicitly.
 
 Provide a `@Bean AgentHandler` or set `openjiuwen.service.agent-id` for the default Core handler.
 
 ## Architecture
 
 **Agent Runtime Java** maps to **Agent Distributed Runtime (Java)** in the architecture diagram; **`service/`** maps to **Agent Server** inside it.
+
+![Agent Distributed Runtime logical architecture](images/agent-distributed-runtime.png)
 
 ```text
 Middleware (Redis…)  →  Runtime (this repo) · Agent Server (service/)  →  External (LLM, MCP, A2A…)
@@ -145,7 +169,7 @@ Controllers must **not** bypass the orchestrator to call `Runner` directly.
 - **Agent Card**: `GET /.well-known/agent-card.json` (and compatible paths under `/a2a`).
 - **JSON-RPC**: `POST /a2a/` — `SendMessage`, `SendStreamingMessage`.
 - **TaskStore**: in-memory or Redis; remote-agent discovery and delegation via enhanced orchestrator.
-- Details: [A2A Guide](documents/zh/2.开发指南/A2A开发指导.md) (Chinese).
+- Details: [A2A Guide](documents/zh/2.开发指南/A2A/开发指导.md) (Chinese).
 
 ### Adapters
 
@@ -205,7 +229,7 @@ Index: [documents/zh/SUMMARY.md](documents/zh/SUMMARY.md) (Chinese).
 |------|------------|
 | Run demo locally | [Quick Start](documents/zh/2.开发指南/快速开始.md) · [demo README](service/agent-service-demo/README.md) |
 | HTTP API & SSE | [HTTP Data Plane](documents/zh/2.开发指南/HTTP对话面.md) |
-| A2A Server / Client | [A2A Guide](documents/zh/2.开发指南/A2A开发指导.md) · [A2A vs platform](documents/zh/2.开发指南/A2A与平台边界.md) |
+| A2A Server / Client | [A2A Guide](documents/zh/2.开发指南/A2A/开发指导.md) · [A2A vs platform](documents/zh/2.开发指南/A2A/平台边界.md) |
 | Custom Handler | [Adapters & Handler](documents/zh/2.开发指南/Adapters与Handler.md) |
 | Lifecycle & probes | [Lifecycle & Probes](documents/zh/2.开发指南/生命周期与探针.md) |
 | Big picture | [Development Guide](documents/zh/2.开发指南/README.md) · [Logical Architecture](documents/zh/2.开发指南/逻辑架构.md) |
@@ -215,9 +239,26 @@ Index: [documents/zh/SUMMARY.md](documents/zh/SUMMARY.md) (Chinese).
 
 English documentation is planned; README is bilingual; detailed guides are currently Chinese-only.
 
+## Feature Development Examples
+
+The following features are suggested entry points for external developers. Each one comes with a development guide that shows how to build it on the Runtime, and can serve as a starting point for feature development.
+
+| Feature | Description | Development Guide |
+|---------|-------------|-------|
+| Connecting agent-core-java / third-party agents to the Runtime | Host an agent built with agent-core-java through the default Handler, or connect a third-party agent through a custom `AgentHandler` | [documents/zh/2.开发指南/AaaS.md](documents/zh/2.开发指南/AaaS.md) |
+| A2A | Agents delegate to remote agents over A2A, with interrupt and resume | [documents/zh/2.开发指南/A2A/开发指导.md](documents/zh/2.开发指南/A2A/开发指导.md) |
+| AaaS service | Call the Agent Service over HTTP through `/v1/query`, SSE streaming, `/health`, etc. | [documents/zh/2.开发指南/HTTP对话面.md](documents/zh/2.开发指南/HTTP对话面.md) |
+| External services | Configure external services such as MCP, A2A Remote, Sandbox and Memory for agent outbound calls | [documents/zh/2.开发指南/开发与扩展/外部服务.md](documents/zh/2.开发指南/开发与扩展/外部服务.md) |
+| Middleware | Configure Redis and assemble the Redis client shared by the Checkpointer and the A2A TaskStore | [documents/zh/2.开发指南/开发与扩展/中间件对接（Redis）.md](documents/zh/2.开发指南/开发与扩展/中间件对接（Redis）.md) |
+
 ## Contributing
 
 We welcome issues, documentation improvements, code, and usage feedback. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Community Contacts
+
+- GitCode account: fujilie
+- Email: fujilie@huawei.com
 
 ## License
 

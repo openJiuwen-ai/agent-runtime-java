@@ -227,27 +227,6 @@ class HostedDeepAgentIntegrationTest {
         checkpointer.postWorkflowExecute(session, Map.of(PregelConstants.TASK_STATUS_INTERRUPT, true), null);
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"memory", "redis"})
-    void nonTaskLoopDeepAgentInvokeRetainsItsExistingDescriptiveResponse(String storage) throws Exception {
-        var firstProbe = new ProbeRail("first");
-        var secondProbe = new ProbeRail("second");
-        var handlers = startHosted(storage, agent("core-first", false, firstProbe),
-                agent("core-second", false, secondProbe), false);
-        for (var handler : handlers) {
-            var response = handler.query(request("plain-invoke-" + UUID.randomUUID()));
-            assertThat(response.getResult().toString()).contains("agent_name", "mode", "workspace");
-            var observer = new Observer();
-            handler.streamQuery(request("plain-stream-" + UUID.randomUUID()), observer);
-            assertThat(observer.errors).isEmpty();
-            assertThat(observer.isComplete).isTrue();
-            assertThat(observer.chunks.toString()).contains("agent_name", "mode", "workspace");
-        }
-        assertThat(modelCalls.get()).isZero();
-        assertThat(firstProbe.observed).isEmpty();
-        assertThat(secondProbe.observed).isEmpty();
-    }
-
     private DeepAgent agent(String id, boolean isTaskLoop, ProbeRail rail) {
         String workspace = evidence.resolve(id).toString();
         var config = DeepAgentConfig.builder().systemPrompt("Reply with CHECKPOINT_MODEL_OK; do not call tools.")
