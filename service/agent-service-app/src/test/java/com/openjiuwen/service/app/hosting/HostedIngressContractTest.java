@@ -191,7 +191,7 @@ class HostedIngressContractTest {
     void chunkedA2aEnforcesByteLimitOnAllRoutes() throws Exception {
         HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
         for (String path : List.of("/a2a", "/a2a/", "/a2a/agents/a")) {
-            Map<String, Object> body = rpc("SendMessage", null, UUID.randomUUID().toString());
+            Map<String, Object> body = new LinkedHashMap<>(rpc("SendMessage", null, UUID.randomUUID().toString()));
             body.put("id", "边界");
             byte[] json = mapper.writeValueAsBytes(body);
             byte[] padded = Arrays.copyOf(json, 1025);
