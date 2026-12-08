@@ -184,6 +184,14 @@ public class SessionManageService {
         }
         SessionOperationResult result = pauseResumeCoordinator.resume(sessionId, operator);
         if (!result.isAccepted()) {
+            // State-aware rejection mapping: a rejection whose state is
+            // RUNNING is a lost single-flight race - another resume
+            // continuation is already in flight - and answers 409; every
+            // other rejection (full admission gate, unsupported, blank id)
+            // stays the retryable 429.
+            if (result.state() == SessionState.RUNNING) {
+                return ResumeOutcome.conflict(SessionState.RUNNING);
+            }
             return ResumeOutcome.admissionRejected(result.detail());
         }
         logAudit("resume", sessionId, operator, result.detail() + " (source=explicit-api)");

@@ -21,10 +21,16 @@ import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.List;
 import java.util.Map;
+import java.util.ArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 
 /**
  * Tests for the pause/resume orchestration state machine (issue #117):
@@ -347,6 +353,143 @@ class SessionPauseResumeCoordinatorTest {
                         () -> coordinator.compactSession("session-compact-none", "op-13", null))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("No ServeOrchestrator available");
+    }
+
+    @Test
+    void concurrentResumeOnlyOneContinuationWins() throws Exception {
+        // Two resumes racing on one paused session must yield
+        // exactly one accepted continuation; the loser is rejected against
+        // the live single-flight claim instead of starting a second
+        // continuation from the same paused boundary.
+        when(gate.tryAcquire()).thenReturn(true);
+        SessionPauseResumeCoordinator coordinator = newCoordinator();
+
+        ExecutorService raceExecutor = Executors.newFixedThreadPool(2);
+        try {
+            CyclicBarrier barrier = new CyclicBarrier(2);
+            List<Future<SessionOperationResult>> results = new ArrayList<>();
+            for (int i = 0; i < 2; i++) {
+                results.add(raceExecutor.submit(() -> {
+                    barrier.await(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                    return coordinator.resume("session-race", "op-" + Thread.currentThread().getName());
+                }));
+            }
+            SessionOperationResult first = results.get(0).get(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            SessionOperationResult second = results.get(1).get(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+
+            long acceptedCount = Stream.of(first, second).filter(SessionOperationResult::isAccepted).count();
+            long rejectedCount = Stream.of(first, second).filter(result -> !result.isAccepted()).count();
+            assertThat(acceptedCount).isEqualTo(1);
+            assertThat(rejectedCount).isEqualTo(1);
+            Mockito.verify(orchestrator, Mockito.times(1)).resumeSession("session-race");
+            Mockito.verify(gate, Mockito.times(1)).release();
+        } finally {
+            raceExecutor.shutdownNow();
+        }
+    }
+
+    @Test
+    void sequentialSecondResumeIsRejectedAfterClaimOutlivesContinuation() {
+        // The single-flight claim outlives a successful continuation on
+        // purpose: the continuation's RUNNING registration is invisible to
+        // this coordinator, so a third resume arriving before the session is
+        // observable as RUNNING must still be rejected.
+        when(gate.tryAcquire()).thenReturn(true);
+        SessionPauseResumeCoordinator coordinator = newCoordinator();
+
+        SessionOperationResult first = coordinator.resume("session-claim", "op-1");
+        SessionOperationResult second = coordinator.resume("session-claim", "op-2");
+
+        assertThat(first.isAccepted()).isTrue();
+        assertThat(second.isAccepted()).isFalse();
+        assertThat(second.state()).isEqualTo(SessionState.RUNNING);
+        assertThat(second.detail()).contains("already in flight");
+        Mockito.verify(orchestrator, Mockito.times(1)).resumeSession("session-claim");
+    }
+
+    @Test
+    void failedResumeReleasesClaimForRetry() {
+        // A failed continuation releases the claim: retrying the resume must
+        // start a fresh continuation from the still-persisted paused boundary.
+        when(gate.tryAcquire()).thenReturn(true);
+        Mockito.doThrow(new IllegalStateException("continuation failed"))
+                .when(orchestrator).resumeSession("session-retry");
+        SessionPauseResumeCoordinator coordinator = newCoordinator();
+
+        SessionOperationResult failed = coordinator.resume("session-retry", "op-1");
+        Mockito.doNothing().when(orchestrator).resumeSession(Mockito.anyString());
+        SessionOperationResult retried = coordinator.resume("session-retry", "op-2");
+
+        assertThat(failed.isAccepted()).isTrue();
+        assertThat(retried.isAccepted()).isTrue();
+        Mockito.verify(orchestrator, Mockito.times(2)).resumeSession("session-retry");
+    }
+
+    @Test
+    void admissionRejectionReleasesClaimForRetry() {
+        // A full admission gate rejects before the claim is held, so the
+        // session stays resumable once capacity frees up.
+        when(gate.tryAcquire()).thenReturn(false);
+        SessionPauseResumeCoordinator coordinator = newCoordinator();
+
+        SessionOperationResult rejected = coordinator.resume("session-gate-retry", "op-1");
+
+        assertThat(rejected.isAccepted()).isFalse();
+        assertThat(rejected.detail()).contains("gate is full");
+        Mockito.verify(orchestrator, Mockito.never()).resumeSession(Mockito.anyString());
+
+        when(gate.tryAcquire()).thenReturn(true);
+        SessionOperationResult retried = coordinator.resume("session-gate-retry", "op-2");
+
+        assertThat(retried.isAccepted()).isTrue();
+        Mockito.verify(orchestrator, Mockito.times(1)).resumeSession("session-gate-retry");
+    }
+
+    @Test
+    void pauseAfterResumeSupersedesClaimAndAllowsNextResume() {
+        // A pause supersedes a live resume claim: the next resume continues
+        // from the new paused boundary and must not be rejected against the
+        // stale claim of the superseded continuation.
+        when(gate.tryAcquire()).thenReturn(true);
+        SessionPauseResumeCoordinator coordinator = newCoordinator();
+
+        SessionOperationResult resumed = coordinator.resume("session-cycle", "op-1");
+        SessionOperationResult paused = coordinator.pause("session-cycle", "op-2", null);
+        SessionOperationResult resumedAgain = coordinator.resume("session-cycle", "op-3");
+
+        assertThat(resumed.isAccepted()).isTrue();
+        assertThat(paused.isAccepted()).isTrue();
+        assertThat(resumedAgain.isAccepted()).isTrue();
+        Mockito.verify(orchestrator, Mockito.times(2)).resumeSession("session-cycle");
+    }
+
+    @Test
+    void terminateAfterResumeSupersedesClaim() {
+        // A terminate supersedes a live resume claim: the session is final,
+        // the stale claim must not reject anything anymore, and the managed
+        // state reports TERMINATED rather than the pre-resume record.
+        when(gate.tryAcquire()).thenReturn(true);
+        SessionPauseResumeCoordinator coordinator = newCoordinator();
+
+        SessionOperationResult resumed = coordinator.resume("session-final", "op-1");
+        SessionOperationResult terminated = coordinator.terminate("session-final", "op-2");
+        SessionState state = coordinator.managedState("session-final");
+
+        assertThat(resumed.isAccepted()).isTrue();
+        assertThat(terminated.isAccepted()).isTrue();
+        assertThat(state).isEqualTo(SessionState.TERMINATED);
+    }
+
+    @Test
+    void managedStateReportsRunningForLiveResumeClaim() {
+        // A live resume claim reads as RUNNING: state queries must not report
+        // the pre-resume PAUSED record once the continuation is claimed.
+        when(gate.tryAcquire()).thenReturn(true);
+        SessionPauseResumeCoordinator coordinator = newCoordinator();
+
+        coordinator.resume("session-state", "op-1");
+
+        assertThat(coordinator.managedState("session-state")).isEqualTo(SessionState.RUNNING);
     }
 
     private SessionPauseResumeCoordinator newCoordinator() {
