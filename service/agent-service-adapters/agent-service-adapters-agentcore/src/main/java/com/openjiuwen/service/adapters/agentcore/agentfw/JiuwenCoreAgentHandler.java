@@ -338,9 +338,21 @@ public class JiuwenCoreAgentHandler implements AgentHandler {
     }
 
     private void startRunner() {
+        // Assemble the runner config from a runtime-owned base instead of
+        // mutating the process-global config slot: the middleware registrar
+        // writes the checkpointer settings into the local copy, and the
+        // explicit Runner.setConfig installs it through the documented
+        // setConfig-then-start contract. This must happen before anything
+        // touches the Runner class — registerToRunner() reaches
+        // Runner.resourceMgr() and Runner.start() reads the global config —
+        // so the installed config can no longer be lost to Runner class
+        // initialization ordering on cores that still overwrite the global
+        // config in their static initializer.
+        RunnerConfig config = RunnerConfig.DEFAULT_RUNNER_CONFIG.copy();
         if (middlewareAdapterRegistrar != null) {
-            middlewareAdapterRegistrar.applyToRunnerConfig(RunnerConfig.getRunnerConfig());
+            middlewareAdapterRegistrar.applyToRunnerConfig(config);
         }
+        Runner.setConfig(config);
         if (externalSvcAdapterRegistrar != null) {
             externalSvcAdapterRegistrar.registerToRunner();
         }

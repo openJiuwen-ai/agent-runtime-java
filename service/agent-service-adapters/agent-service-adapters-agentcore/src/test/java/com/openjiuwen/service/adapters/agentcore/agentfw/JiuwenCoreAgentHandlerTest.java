@@ -1015,6 +1015,31 @@ class JiuwenCoreAgentHandlerTest {
     }
 
     @Test
+    void startExplicitlyInstallsMiddlewareConfiguredRunnerConfig() {
+        com.openjiuwen.core.session.checkpointer.CheckpointerConfig checkpointerConfig =
+                new com.openjiuwen.core.session.checkpointer.CheckpointerConfig("in_memory", java.util.Map.of());
+        com.openjiuwen.service.adapters.agentcore.middleware.MiddlewareAdapterRegistrar registrar =
+                mock(com.openjiuwen.service.adapters.agentcore.middleware.MiddlewareAdapterRegistrar.class);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            RunnerConfig config = invocation.getArgument(0);
+            config.setCheckpointerConfig(checkpointerConfig);
+            return null;
+        }).when(registrar).applyToRunnerConfig(any());
+        JiuwenCoreAgentHandler handler = new JiuwenCoreAgentHandler("agent-id", registrar, null);
+
+        try {
+            handler.start();
+
+            RunnerConfig installed = RunnerConfig.getRunnerConfig();
+            assertThat(installed.getCheckpointerConfig()).isSameAs(checkpointerConfig);
+            assertThat(Runner.getConfig()).isSameAs(installed);
+        } finally {
+            handler.stop();
+            RunnerConfig.setRunnerConfig(null);
+        }
+    }
+
+    @Test
     void unexpectedRegistrarFailureAllowsStartupRetry() {
         var registrar = mock(ExternalSvcAdapterRegistrar.class);
         var failure = new UnsupportedOperationException("registration unavailable");
