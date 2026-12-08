@@ -11,7 +11,7 @@
 - **Checkpointer**：Agent 会话状态。运行时把 Redis 客户端写入 Agent Core 的 `RunnerConfig.checkpointerConfig`，由 Agent Core 的 Redis checkpointer 读写。
 - **A2A TaskStore**：A2A Task 快照，实现为 `RedisTaskStore`。
 
-**说明**：当前依赖的 agent-core-java 0.1.18 下，Redis checkpointer 在新启动的进程里不生效：会话状态保存在进程内存中，服务重启后无法恢复，A2A TaskStore 读写 Redis 不受影响。原因见下文“当前限制”。
+**说明**：当前依赖的 agent-core-java 0.1.19 下，Redis checkpointer 在新启动的进程里不生效：会话状态保存在进程内存中，服务重启后无法恢复，A2A TaskStore 读写 Redis 不受影响。原因见下文“当前限制”。
 
 ```text
 openjiuwen.service.middleware
@@ -217,7 +217,7 @@ curl -sS http://localhost:8091/health
 ```
 
 ```json
-{"status":"healthy","app":"demo-redis-agent-service","version":"0.1.5","process_up":true,"agent_loaded":true}
+{"status":"healthy","app":"demo-redis-agent-service","version":"0.1.6","process_up":true,"agent_loaded":true}
 ```
 
 `app` 为 `demo-redis-agent-service` 表示连接的是本示例（8091），而不是默认示例（8090）。
@@ -260,7 +260,7 @@ PASS round 2 stream recalls context via SSE (multi-turn / checkpointer)
 Redis streaming smoke checks passed against http://localhost:8091
 ```
 
-**当前限制**：在 agent-core-java 0.1.18 下，新启动的进程里 Redis checkpointer 不生效。`JiuwenCoreAgentHandler.startRunner()` 先把配置写入 `RunnerConfig.getRunnerConfig()`，随后 `Runner.start()` 首次触发 `Runner` 类初始化，把全局 `RunnerConfig` 重置为默认值，`checkpointerConfig` 变为空，会话改由进程内的 `InMemoryCheckpointer` 保存。因此上面两轮对话的上下文保存在进程内存中：Redis 中不出现会话状态键，服务重启后同一 `conversation_id` 的上下文无法恢复。A2A TaskStore 读写 Redis 不受影响。
+**当前限制**：在 agent-core-java 0.1.19 下，新启动的进程里 Redis checkpointer 不生效。`JiuwenCoreAgentHandler.startRunner()` 先把配置写入 `RunnerConfig.getRunnerConfig()`，随后 `Runner.start()` 首次触发 `Runner` 类初始化，把全局 `RunnerConfig` 重置为默认值，`checkpointerConfig` 变为空，会话改由进程内的 `InMemoryCheckpointer` 保存。因此上面两轮对话的上下文保存在进程内存中：Redis 中不出现会话状态键，服务重启后同一 `conversation_id` 的上下文无法恢复。A2A TaskStore 读写 Redis 不受影响。
 
 ## 延伸阅读
 
