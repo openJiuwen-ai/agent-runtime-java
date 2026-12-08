@@ -297,8 +297,35 @@ class SessionManageEndpointIntegrationTest {
         assertThat(accepted).as("exactly one resume wins the race").isEqualTo(1);
         assertThat(conflicts).as("every other resume loses with 409").isEqualTo(concurrency - 1);
         // The forwarder delegates to the handler, so counting handler-side
-        // resumes pins the actual continuation count: one, not eight.
-        assertThat(handlerResumedCount("session-double-resume")).isEqualTo(1);
+        // resumes pins the actual continuation count: one, not eight. The
+        // count converges asynchronously (the winning continuation is
+        // dispatched on the session-operations executor after the 202s), so
+        // the assertion polls until the handler has run instead of reading
+        // the possibly-not-yet-scheduled count.
+        awaitHandlerResumedCount("session-double-resume", 1);
+    }
+
+    /**
+     * Polls until the handler-side resume count of one session reaches the
+     * expected value, bounding the wait so a never-arriving continuation
+     * fails the test instead of hanging it. The handler records the resume
+     * on the asynchronous session-operations executor, so the count observed
+     * right after the HTTP responses may legitimately lag.
+     *
+     * @param sessionId session id to count resumes for
+     * @param expected number of handler resume invocations to await
+     * @throws InterruptedException when the polling sleep is interrupted
+     */
+    private void awaitHandlerResumedCount(String sessionId, int expected) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 10_000L;
+        int observed = handlerResumedCount(sessionId);
+        while (observed < expected && System.currentTimeMillis() < deadline) {
+            Thread.sleep(100L);
+            observed = handlerResumedCount(sessionId);
+        }
+        assertThat(observed)
+                .as("handler-side resume count for %s", sessionId)
+                .isEqualTo(expected);
     }
 
     private ResponseEntity<String> post(String path) {
