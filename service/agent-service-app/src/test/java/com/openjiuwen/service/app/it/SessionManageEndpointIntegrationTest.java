@@ -5,6 +5,7 @@
 package com.openjiuwen.service.app.it;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.fail;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.service.spec.concurrency.ActiveTaskInfo;
@@ -31,11 +32,13 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.annotation.DirtiesContext;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -67,6 +70,9 @@ import java.util.concurrent.TimeUnit;
 class SessionManageEndpointIntegrationTest {
     @Autowired
     private TestRestTemplate rest;
+
+    @Autowired
+    private org.springframework.context.ApplicationContext context;
 
     private final ObjectMapper mapper = new ObjectMapper();
 
@@ -244,12 +250,108 @@ class SessionManageEndpointIntegrationTest {
         assertThat(resume.getBody()).contains("INVALID_SESSION_STATE");
     }
 
+    @Test
+    @DirtiesContext(methodMode = DirtiesContext.MethodMode.AFTER_METHOD)
+    void concurrentResumeIssuesExactlyOneContinuation() throws Exception {
+        // Two concurrent resume requests race on one paused session over
+        // HTTP. Before the single-flight claim, both passed the PAUSED
+        // state check and each scheduled a continuation, so the handler's
+        // resumeSession ran twice (double tool side effects). The claim
+        // must collapse this into one 202 and one 409 with exactly one
+        // handler invocation.
+        StubActiveTaskQuery.markRunning("session-double-resume");
+        post("/api/sessions/session-double-resume/pause");
+        StubActiveTaskQuery.clear();
+        awaitState("session-double-resume", "PAUSED");
+
+        int concurrency = 8;
+        ExecutorService pool = Executors.newFixedThreadPool(concurrency);
+        List<Future<ResponseEntity<String>>> futures;
+        try {
+            CyclicBarrier barrier = new CyclicBarrier(concurrency);
+            futures = new ArrayList<>();
+            for (int i = 0; i < concurrency; i++) {
+                futures.add(pool.submit(() -> {
+                    barrier.await(10, TimeUnit.SECONDS);
+                    return post("/api/sessions/session-double-resume/resume");
+                }));
+            }
+        } finally {
+            pool.shutdown();
+            assertThat(pool.awaitTermination(15, TimeUnit.SECONDS)).isTrue();
+        }
+
+        int accepted = 0;
+        int conflicts = 0;
+        for (Future<ResponseEntity<String>> future : futures) {
+            ResponseEntity<String> response = future.get(10, TimeUnit.SECONDS);
+            if (response.getStatusCode().value() == 202) {
+                accepted++;
+            } else if (response.getStatusCode().value() == 409) {
+                conflicts++;
+            } else {
+                fail("unexpected resume status " + response.getStatusCode().value()
+                        + " with body " + response.getBody());
+            }
+        }
+        assertThat(accepted).as("exactly one resume wins the race").isEqualTo(1);
+        assertThat(conflicts).as("every other resume loses with 409").isEqualTo(concurrency - 1);
+        // The forwarder delegates to the handler, so counting handler-side
+        // resumes pins the actual continuation count: one, not eight. The
+        // count converges asynchronously (the winning continuation is
+        // dispatched on the session-operations executor after the 202s), so
+        // the assertion polls until the handler has run instead of reading
+        // the possibly-not-yet-scheduled count.
+        awaitHandlerResumedCount("session-double-resume", 1);
+    }
+
+    /**
+     * Polls until the handler-side resume count of one session reaches the
+     * expected value, bounding the wait so a never-arriving continuation
+     * fails the test instead of hanging it. The handler records the resume
+     * on the asynchronous session-operations executor, so the count observed
+     * right after the HTTP responses may legitimately lag.
+     *
+     * @param sessionId session id to count resumes for
+     * @param expected number of handler resume invocations to await
+     * @throws InterruptedException when the polling sleep is interrupted
+     */
+    private void awaitHandlerResumedCount(String sessionId, int expected) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 10_000L;
+        int observed = handlerResumedCount(sessionId);
+        while (observed < expected && System.currentTimeMillis() < deadline) {
+            Thread.sleep(100L);
+            observed = handlerResumedCount(sessionId);
+        }
+        assertThat(observed)
+                .as("handler-side resume count for %s", sessionId)
+                .isEqualTo(expected);
+    }
+
     private ResponseEntity<String> post(String path) {
         HttpHeaders headers = new HttpHeaders();
         Map<String, Object> emptyBody = Map.of();
         return rest.postForEntity(path, new HttpEntity<>(emptyBody, headers), String.class);
     }
 
+    /**
+     * Counts handler-side resume invocations for one session, seen through
+     * the real orchestrator forwarder: the actual continuation count the
+     * double-resume regression must pin.
+     *
+     * @param sessionId session id to count resumes for
+     * @return number of handler resumeSession invocations for the session
+     */
+    private int handlerResumedCount(String sessionId) {
+        SessionOpsStubHandler handler = context.getBean(SessionOpsStubHandler.class);
+        int count = 0;
+        for (String resumed : handler.resumedSessions) {
+            if (sessionId.equals(resumed)) {
+                count++;
+            }
+        }
+        return count;
+    }
     @SuppressWarnings("unchecked")
     private Map<String, Object> readBody(ResponseEntity<String> response) throws Exception {
         return mapper.readValue(response.getBody(), Map.class);

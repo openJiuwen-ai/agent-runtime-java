@@ -11,7 +11,7 @@
 - **Checkpointer**：Agent 会话状态。运行时把 Redis 客户端写入 Agent Core 的 `RunnerConfig.checkpointerConfig`，由 Agent Core 的 Redis checkpointer 读写。
 - **A2A TaskStore**：A2A Task 快照，实现为 `RedisTaskStore`。
 
-**说明**：当前依赖的 agent-core-java 0.1.19 下，Redis checkpointer 在新启动的进程里不生效：会话状态保存在进程内存中，服务重启后无法恢复，A2A TaskStore 读写 Redis 不受影响。原因见下文“当前限制”。
+**说明**：`openjiwen.service.middleware.checkpointer.type: redis` 配置后，Agent 会话状态写入 Redis：新启动的进程里 Redis checkpointer 正常生效，服务重启后同一 `conversation_id` 的上下文可恢复。历史上 agent-core-java 0.1.15 ~ 0.1.19 存在"Runner 类初始化覆盖全局配置"导致 Redis checkpointer 静默回落 InMemory 的缺陷，已由 core 修复（静态初始化采纳已写入的全局配置）与 runtime 修复（`startRunner()` 显式安装组装后的 `RunnerConfig`）共同修复；跨进程恢复的验证方式见下文"跨进程恢复验证"。
 
 ```text
 openjiuwen.service.middleware
@@ -241,7 +241,7 @@ PASS round 2 recalls context (multi-turn / checkpointer)
 Redis example smoke checks passed against http://localhost:8091
 ```
 
-输出省略了脚本最后关于跨进程恢复的提示行。两个脚本的 PASS 行都带有 `checkpointer` 字样，表示脚本在 `checkpointer.type: redis` 的配置下运行；第二轮能回忆出第一轮的内容，是因为上下文保存在进程内存中，不代表 Redis 会话持久化已生效，见下文“当前限制”。流式多轮对话：
+输出省略了脚本最后关于跨进程恢复的提示行。两个脚本的 PASS 行都带有 `checkpointer` 字样，表示脚本在 `checkpointer.type: redis` 的配置下运行；第二轮能回忆出第一轮的内容，说明 Redis checkpointer 已在当前进程生效。流式多轮对话：
 
 ```bash
 bash agent-service-demo/example/redis/smoke-redis-stream.sh
@@ -260,7 +260,20 @@ PASS round 2 stream recalls context via SSE (multi-turn / checkpointer)
 Redis streaming smoke checks passed against http://localhost:8091
 ```
 
-**当前限制**：在 agent-core-java 0.1.19 下，新启动的进程里 Redis checkpointer 不生效。`JiuwenCoreAgentHandler.startRunner()` 先把配置写入 `RunnerConfig.getRunnerConfig()`，随后 `Runner.start()` 首次触发 `Runner` 类初始化，把全局 `RunnerConfig` 重置为默认值，`checkpointerConfig` 变为空，会话改由进程内的 `InMemoryCheckpointer` 保存。因此上面两轮对话的上下文保存在进程内存中：Redis 中不出现会话状态键，服务重启后同一 `conversation_id` 的上下文无法恢复。A2A TaskStore 读写 Redis 不受影响。
+**跨进程恢复验证**：停掉并重启示例进程，再用同一 `conversation_id` 重跑第二轮，模型仍能回忆出第一轮内容，即验证 Redis 会话持久化生效（smoke 脚本结尾的提示行描述的就是该验证方式）。
+
+<details>
+<summary>历史缺陷记录（已修复）：Runner 类初始化覆盖全局配置</summary>
+
+agent-core-java 0.1.15 ~ 0.1.19 曾存在缺陷：`JiuwenCoreAgentHandler.startRunner()` 先把配置写入 `RunnerConfig.getRunnerConfig()`，随后 `Runner.start()` 首次触发 `Runner` 类初始化，静态初始化把全局 `RunnerConfig` 重置为默认值，`checkpointerConfig` 变为空，会话改由进程内的 `InMemoryCheckpointer` 保存——新启动的进程里 Redis checkpointer 不生效，Redis 中不出现会话状态键，服务重启后同一 `conversation_id` 的上下文无法恢复（A2A TaskStore 读写 Redis 不受影响）。
+
+修复采取双侧合围：
+
+- **core 侧**：`Runner` 静态初始化改为采纳已写入的全局配置（`RunnerConfig.adoptGlobalOrDefault()`），不再无条件覆盖；
+- **runtime 侧**：`startRunner()` 在触碰 `Runner` 类之前，从 runtime 自有的 `DEFAULT_RUNNER_CONFIG.copy()` 基座组装配置，经 `Runner.setConfig(...)` 显式安装——配置安装不再依赖全局配置槽的写入时序。
+
+升级到包含双侧修复的版本后，`checkpointer.type: redis` 的会话状态持久化即恢复正常。
+</details>
 
 ## 延伸阅读
 
