@@ -140,7 +140,7 @@ public final class AuthorizationRequestBuilder {
      * @return authorization request
      */
     public static AuthorizationRequest build(AuthorizedResource authorizedResource, HttpHeaders headers,
-            String lookupPath, Object[] joinPointArguments) {
+            String lookupPath, List<Object> joinPointArguments) {
         return withHandlerArgs(build(authorizedResource, headers, lookupPath,
                 bodyArgumentOf(authorizedResource, joinPointArguments)), joinPointArguments);
     }
@@ -157,7 +157,7 @@ public final class AuthorizationRequestBuilder {
      * @return authorization request
      */
     public static AuthorizationRequest build(AuthorizedResource authorizedResource, HttpServletRequest request,
-            String lookupPath, Object[] joinPointArguments) {
+            String lookupPath, List<Object> joinPointArguments) {
         return build(authorizedResource, toHeaders(request), lookupPath, joinPointArguments);
     }
 
@@ -169,7 +169,7 @@ public final class AuthorizationRequestBuilder {
      * @param joinPointArguments the handler's join point arguments, may be null
      * @return the body argument candidate, or null when none applies
      */
-    static Object bodyArgumentOf(AuthorizedResource authorizedResource, Object[] joinPointArguments) {
+    static Object bodyArgumentOf(AuthorizedResource authorizedResource, List<Object> joinPointArguments) {
         if (joinPointArguments == null) {
             return null;
         }
@@ -194,13 +194,13 @@ public final class AuthorizationRequestBuilder {
      * @param joinPointArguments the handler's join point arguments, may be null
      * @return authorization request carrying the handler arguments
      */
-    private static AuthorizationRequest withHandlerArgs(AuthorizationRequest request, Object[] joinPointArguments) {
-        if (joinPointArguments == null || joinPointArguments.length == 0) {
+    private static AuthorizationRequest withHandlerArgs(AuthorizationRequest request, List<Object> joinPointArguments) {
+        if (joinPointArguments == null || joinPointArguments.isEmpty()) {
             return request;
         }
         Map<String, Object> handlerArgs = new LinkedHashMap<>();
-        for (int index = 0; index < joinPointArguments.length; index++) {
-            Object argument = joinPointArguments[index];
+        for (int index = 0; index < joinPointArguments.size(); index++) {
+            Object argument = joinPointArguments.get(index);
             if (argument == null) {
                 handlerArgs.put(String.valueOf(index), null);
             } else if (argument instanceof HttpHeaders headers) {

@@ -10,11 +10,13 @@ import com.openjiuwen.service.spec.paths.AgentServicePaths;
 import com.openjiuwen.service.spec.security.AuthorizationRequest;
 import com.openjiuwen.service.spec.security.AuthorizedResource;
 
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -32,7 +34,7 @@ class AuthorizationRequestBuilderHandlerArgsTest {
     void joinPointArgumentsAreSnapshottedPositionally() {
         HttpHeaders headers = new HttpHeaders();
         headers.add("X-User-Id", "op-1");
-        Object[] arguments = {"{\"conversation_id\":\"conv-1\"}", headers};
+        List<Object> arguments = List.of("{\"conversation_id\":\"conv-1\"}", headers);
 
         AuthorizationRequest request = AuthorizationRequestBuilder.build(RESET_ANNOTATION, headers,
                 "/v1/reset", arguments);
@@ -40,12 +42,13 @@ class AuthorizationRequestBuilderHandlerArgsTest {
         Map<String, Object> handlerArgs = handlerArgsOf(request);
         assertThat(handlerArgs).containsEntry("0", "{\"conversation_id\":\"conv-1\"}");
         assertThat(handlerArgs.get("1")).isInstanceOf(Map.class);
-        assertThat((Map<Object, Object>) handlerArgs.get("1")).containsEntry("X-User-Id", List.of("op-1"));
+        assertThat(handlerArgs.get("1")).asInstanceOf(InstanceOfAssertFactories.map(Object.class, Object.class))
+                .containsEntry("X-User-Id", List.of("op-1"));
     }
 
     @Test
     void servletContainerObjectsAreOmitted() {
-        Object[] arguments = {"raw", mockRequest(), mockResponse()};
+        List<Object> arguments = Arrays.asList("raw", mockRequest(), mockResponse());
 
         AuthorizationRequest request = AuthorizationRequestBuilder.build(RESET_ANNOTATION, new HttpHeaders(),
                 "/v1/reset", arguments);
@@ -57,7 +60,7 @@ class AuthorizationRequestBuilderHandlerArgsTest {
 
     @Test
     void nullArgumentKeepsItsPosition() {
-        Object[] arguments = {null, "raw"};
+        List<Object> arguments = Arrays.asList(null, "raw");
 
         AuthorizationRequest request = AuthorizationRequestBuilder.build(RESET_ANNOTATION, new HttpHeaders(),
                 "/v1/reset", arguments);
@@ -70,7 +73,7 @@ class AuthorizationRequestBuilderHandlerArgsTest {
 
     @Test
     void bodyResourceIdAndHandlerArgsCoexist() {
-        Object[] arguments = {new ResetBody("conv-9")};
+        List<Object> arguments = List.of(new ResetBody("conv-9"));
 
         AuthorizationRequest request = AuthorizationRequestBuilder.build(RESET_ANNOTATION, new HttpHeaders(),
                 "/v1/reset", arguments);
@@ -82,7 +85,7 @@ class AuthorizationRequestBuilderHandlerArgsTest {
 
     @Test
     void pathResourceIdAndHandlerArgsCoexist() {
-        Object[] arguments = {"raw"};
+        List<Object> arguments = List.of("raw");
 
         AuthorizationRequest request = AuthorizationRequestBuilder.build(RESET_ANNOTATION, new HttpHeaders(),
                 "/api/sessions/session-3/pause", arguments);
@@ -95,7 +98,7 @@ class AuthorizationRequestBuilderHandlerArgsTest {
     @Test
     void emptyArgumentsKeepTheExtensionAbsent() {
         AuthorizationRequest request = AuthorizationRequestBuilder.build(RESET_ANNOTATION, new HttpHeaders(),
-                "/v1/reset", new Object[0]);
+                "/v1/reset", List.of());
 
         assertThat(request.extensions()).doesNotContainKey(AgentServicePaths.EXTENSION_HANDLER_ARGS);
     }
@@ -112,14 +115,15 @@ class AuthorizationRequestBuilderHandlerArgsTest {
     void headersArgumentIsDefensivelyCopied() {
         HttpHeaders headers = new HttpHeaders();
         headers.add("X-User-Id", "op-1");
-        Object[] arguments = {headers};
+        List<Object> arguments = List.of(headers);
 
         AuthorizationRequest request = AuthorizationRequestBuilder.build(RESET_ANNOTATION, headers,
                 "/v1/reset", arguments);
         headers.add("X-User-Id", "mutated-after-build");
 
         Map<String, Object> handlerArgs = handlerArgsOf(request);
-        assertThat((Map<Object, Object>) handlerArgs.get("0")).containsEntry("X-User-Id", List.of("op-1"));
+        assertThat(handlerArgs.get("0")).asInstanceOf(InstanceOfAssertFactories.map(Object.class, Object.class))
+                .containsEntry("X-User-Id", List.of("op-1"));
     }
 
     @SuppressWarnings("unchecked")
@@ -137,7 +141,7 @@ class AuthorizationRequestBuilderHandlerArgsTest {
 
     private static AuthorizedResource annotationOf(Class<?> stub) {
         try {
-            return stub.getDeclaredMethod("reset", Object[].class).getAnnotation(AuthorizedResource.class);
+            return stub.getDeclaredMethod("reset", Object.class).getAnnotation(AuthorizedResource.class);
         } catch (NoSuchMethodException exception) {
             throw new IllegalStateException("stub method missing", exception);
         }
@@ -145,7 +149,7 @@ class AuthorizationRequestBuilderHandlerArgsTest {
 
     private static final class ResetStub {
         @AuthorizedResource(resource = "session", action = "reset", resourceIdProperty = "conversationId")
-        void reset(Object[] arguments) {
+        void reset(Object arguments) {
             // Annotation carrier only.
         }
     }

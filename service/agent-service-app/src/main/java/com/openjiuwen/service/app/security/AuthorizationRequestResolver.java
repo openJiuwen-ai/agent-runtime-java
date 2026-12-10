@@ -22,6 +22,7 @@ import org.springframework.web.util.UriComponentsBuilder;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 
@@ -55,7 +56,9 @@ public final class AuthorizationRequestResolver {
      * @return authorization request
      */
     public static AuthorizationRequest resolve(ProceedingJoinPoint joinPoint, AuthorizedResource authorizedResource) {
-        Object[] arguments = joinPoint.getArgs();
+        // Arrays.asList over the framework-owned Object[]: a null-tolerant,
+        // zero-copy view kept local to the AspectJ boundary (G.COL.02).
+        List<Object> arguments = Arrays.asList(joinPoint.getArgs());
         RequestAttributes attributes = RequestContextHolder.getRequestAttributes();
         if (attributes instanceof ServletRequestAttributes servletAttributes) {
             HttpServletRequest request = servletAttributes.getRequest();

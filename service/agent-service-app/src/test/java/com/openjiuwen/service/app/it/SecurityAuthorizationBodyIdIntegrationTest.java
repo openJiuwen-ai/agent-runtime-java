@@ -16,6 +16,7 @@ import com.openjiuwen.service.spec.paths.AgentServicePaths;
 import com.openjiuwen.service.spec.security.AuthorizationRequest;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -89,7 +90,7 @@ class SecurityAuthorizationBodyIdIntegrationTest {
     }
 
     @Test
-    void resetConversationV1AlsoExposesHandlerArgumentsForAuthorizerParsing() throws Exception {
+    void resetV1AlsoExposesHandlerArgumentsForAuthorizerParsing() throws Exception {
         recordingAuthorizer.clear();
 
         ResponseEntity<String> response = postJson(AgentServicePaths.RESET_CONVERSATION_V1,
@@ -102,9 +103,8 @@ class SecurityAuthorizationBodyIdIntegrationTest {
         // The reset handler is (ResetConversationRequest, HttpServletResponse):
         // the DTO argument lands in http.args, the response object is dropped.
         assertThat(handlerArgs).hasSize(1);
-        assertThat(handlerArgs.get("0")).isInstanceOf(ResetConversationRequest.class);
-        ResetConversationRequest resetBody = (ResetConversationRequest) handlerArgs.get("0");
-        assertThat(resetBody.getConversationId()).isEqualTo("conv-args-reset");
+        assertThat(handlerArgs.get("0")).isInstanceOfSatisfying(ResetConversationRequest.class,
+            resetBody -> assertThat(resetBody.getConversationId()).isEqualTo("conv-args-reset"));
     }
 
     @Test
@@ -126,10 +126,9 @@ class SecurityAuthorizationBodyIdIntegrationTest {
         // The query handler is (String rawBody, HttpHeaders, HttpServletRequest,
         // HttpServletResponse): raw body and header map land in http.args,
         // servlet objects are dropped.
-        assertThat(handlerArgs).containsKey("0");
-        assertThat((String) handlerArgs.get("0")).contains("conv-args-query");
-        assertThat(handlerArgs.get("1")).isInstanceOf(Map.class);
-        assertThat((Map<Object, Object>) handlerArgs.get("1"))
+        assertThat(handlerArgs.get("0")).asInstanceOf(InstanceOfAssertFactories.STRING)
+                .contains("conv-args-query");
+        assertThat(handlerArgs.get("1")).asInstanceOf(InstanceOfAssertFactories.map(Object.class, Object.class))
                 .containsEntry("X-User-ID", List.of("u1"));
     }
 
