@@ -68,7 +68,7 @@ public class QueryWebFluxController {
      * @return the response mono
      */
     @PostMapping(AgentServicePaths.QUERY_V1_REACTIVE)
-    @AuthorizedResource(resource = "query", action = "execute")
+    @AuthorizedResource(resource = "query", action = "execute", resourceIdProperty = "conversationId")
     public reactor.core.publisher.Mono<ResponseEntity<?>> queryReactive(@RequestBody QueryRequest request,
             @RequestHeader HttpHeaders headers) {
         return handleQuery(request, headers);

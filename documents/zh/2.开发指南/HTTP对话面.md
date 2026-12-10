@@ -199,7 +199,16 @@ running ──pause──▶ paused ──resume──▶ running
 
 管控端点全部标注 `@AuthorizedResource(resource="session", action=...)`，action 取值 `list` / `read` / `pause` / `resume` / `terminate` / `compact`，**没有匿名豁免**——即使 `security.auth.enabled` 未开启的默认链路外，管控面也始终走细粒度鉴权装配。
 
-对 `/api/sessions/{sessionId}/...` 这类会话级路径，路径变量 `sessionId` 会被注入鉴权请求的 extensions（键 `resource.id`），`FineGrainedAuthorizer` SPI 实现可据此做“只允许操作自己的会话”这类资源级判权：
+`resource.id` 材料有两个来源（Issue #117 / #151）：
+
+- `/api/sessions/{sessionId}/...` 这类会话级路径，路径变量 `sessionId` 被注入 extensions；
+- `/v1/query`（含 `/query`、`/v1/query/reactive`）与 `/v1/reset_conversation`（含 `/reset_conversation`）的 `conversation_id` 在请求体中，端点声明 `resourceIdProperty` 后由运行时从 body 提取注入（DTO getter 或 raw JSON 的 `conversation_id` 键，Servlet 与 WebFlux 栈均支持）。
+
+body 提取是尽力而为：提取失败时 extensions 不携带 `resource.id`、请求继续走鉴权，是否放行由 authorizer 决定（对声明了 `resourceIdProperty` 的端点建议 fail-closed）。
+
+此外，Controller 方法 join point 的全部参数（raw body 字符串、headers、DTO 等）会以位置为键放入 `http.args` 扩展（`HttpHeaders` 转纯 Map、servlet 容器对象剔除），authorizer 需要做更复杂的数据解析时可自行取用。
+
+`FineGrainedAuthorizer` SPI 实现可据此做“只允许操作自己的会话”这类资源级判权：
 
 ```java
 public AuthorizationDecision authorize(AuthorizationRequest request) {
@@ -208,7 +217,7 @@ public AuthorizationDecision authorize(AuthorizationRequest request) {
 }
 ```
 
-Servlet 栈从 `request.getRequestURI()` 解析 lookupPath 提取路径变量；WebFlux 栈因无 `HttpServletRequest`，lookupPath 缺省为 null，extensions 为空，鉴权实现需自行降级（fail-closed）。
+Servlet 栈从 `request.getRequestURI()` 解析 lookupPath 提取路径变量；WebFlux 栈因无 `HttpServletRequest`，路径提取通过匹配方法上的 mapping 注解重建（`AuthorizationRequestResolver`），body 提取在两栈行为一致。
 
 ### 配置项（`openjiuwen.service.session-api`）
 
