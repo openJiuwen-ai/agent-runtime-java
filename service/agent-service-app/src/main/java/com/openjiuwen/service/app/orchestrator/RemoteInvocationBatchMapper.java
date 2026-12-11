@@ -46,11 +46,6 @@ import java.util.concurrent.TimeoutException;
  * @since 0.1.0
  */
 final class RemoteInvocationBatchMapper {
-    static final String WAITING_INPUT = "WAITING_INPUT";
-
-    static final String READY_TO_RESUME = "READY_TO_RESUME";
-
-
     private static final Set<String> RESERVED_RESUME_METADATA = Set.of(
             "model_name",
             "_interrupt",
@@ -283,7 +278,7 @@ final class RemoteInvocationBatchMapper {
     String shadowState(RemoteInvocationBatch batch) {
         boolean hasWaitingMember = batch.members.stream()
                 .anyMatch(member -> member.state == MemberState.INPUT_REQUIRED);
-        return hasWaitingMember ? WAITING_INPUT : READY_TO_RESUME;
+        return hasWaitingMember ? "WAITING_INPUT" : "READY_TO_RESUME";
     }
 
     RemoteInvocationBatchCoordinator.BatchResolution resolution(RemoteInvocationBatch batch) {

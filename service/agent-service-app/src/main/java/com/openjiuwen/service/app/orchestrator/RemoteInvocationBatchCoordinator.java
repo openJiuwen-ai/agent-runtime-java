@@ -67,6 +67,8 @@ final class RemoteInvocationBatchCoordinator {
 
     private static final String REMOTE_BATCH = "_remote_batch";
 
+    private static final String READY_TO_RESUME = "READY_TO_RESUME";
+
     private static final String STALE_CONTINUATION = "REMOTE_BATCH_STALE_CONTINUATION";
 
     private static final int SHADOW_LOCK_STRIPES = 64;
@@ -290,7 +292,7 @@ final class RemoteInvocationBatchCoordinator {
     }
 
     private static boolean isReadySnapshot(Map<?, ?> snapshot) {
-        return RemoteInvocationBatchMapper.READY_TO_RESUME.equals(stringValue(snapshot.get("state")));
+        return READY_TO_RESUME.equals(stringValue(snapshot.get("state")));
     }
 
     private static Optional<CompletableFuture<BatchResolution>> missingBatch(String callbackBatchId,
@@ -391,7 +393,7 @@ final class RemoteInvocationBatchCoordinator {
         }
         String shadowState = batchMapper.shadowState(batch);
         saveShadow(batch, shadowState);
-        return RemoteInvocationBatchMapper.READY_TO_RESUME.equals(shadowState)
+        return READY_TO_RESUME.equals(shadowState)
                 && !state.isResumingBatch(batch.parentTaskId, batch.batchId)
                 ? Optional.of(batch.request) : Optional.empty();
     }
@@ -589,13 +591,13 @@ final class RemoteInvocationBatchCoordinator {
         if (!batch.resumedMembers.isEmpty()) {
             mergeCallbackResults(batch, shadowId);
         }
-        String shadowState = batchMapper.shadowState(batch);
-        if (RemoteInvocationBatchMapper.WAITING_INPUT.equals(shadowState) || batch.shouldResume) {
-            saveShadow(batch, shadowState);
+        BatchResolution resolution = batchMapper.resolution(batch);
+        if (!resolution.isReadyToResume() || batch.shouldResume) {
+            saveShadow(batch, batchMapper.shadowState(batch));
         } else {
             deleteShadow(batch.parentTaskId);
         }
-        return batchMapper.resolution(batch);
+        return resolution;
     }
 
     private void mergeCallbackResults(RemoteInvocationBatch batch, String shadowId) {
