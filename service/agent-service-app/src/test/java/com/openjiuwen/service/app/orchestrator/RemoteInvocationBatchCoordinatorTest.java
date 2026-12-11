@@ -981,6 +981,65 @@ class RemoteInvocationBatchCoordinatorTest {
                 Map.entry("call-a", "result-a"), Map.entry("call-b", "result-b"));
     }
 
+    @Test
+    void recoverCallback_lateSuccessAfterTimeout_savesAndResumes() {
+        InMemoryTaskStore store = new InMemoryTaskStore();
+        var resumedCall = new CompletableFuture<RemoteCallOutcome>();
+        RemoteAgentCaller client = (call, observer) -> call.taskId() == null
+                ? CompletableFuture.completedFuture(inputRequired("remote-a", "input")) : resumedCall;
+        AtomicInteger continuations = new AtomicInteger();
+        var coordinator = new RemoteInvocationBatchCoordinator(store, client, "test-agent", 1, 0, 30,
+                request -> continuations.incrementAndGet(), null, null);
+        ServeRequest parent = request("parent-late-success", Map.of());
+        QueryStreamObserver observer = mock(QueryStreamObserver.class);
+        assertThat(coordinator.execute(batch("late-success", "call-a"), parent, observer)
+                .join().isReadyToResume()).isFalse();
+
+        ServeRequest input = request("parent-late-success", Map.of("runtime.remoteToolInputs",
+                Map.of("call-a", "answer")));
+        var resumed = coordinator.resume(input, observer).orElseThrow();
+        resumedCall.completeExceptionally(new TimeoutException("local wait expired"));
+        assertThat(resumed.join().results().get("call-a")).isInstanceOfSatisfying(Map.class,
+                error -> assertThat(error.get("code")).isEqualTo("REMOTE_TIMEOUT"));
+
+        Task callback = completedTask("remote-a", "late-result");
+        assertThat(coordinator.recoverCallback(callback)).isTrue();
+        assertThat(coordinator.recoverCallback(callback)).isTrue();
+
+        var saved = coordinator.resume(parent, observer).orElseThrow().join();
+        assertThat(saved.results()).containsExactly(Map.entry("call-a", "late-result"));
+        assertThat(continuations).hasValue(1);
+    }
+
+    @Test
+    void recoverCallback_lateSuccessAfterReady_updatesWithoutReplay() {
+        InMemoryTaskStore store = new InMemoryTaskStore();
+        RemoteAgentCaller client = (call, observer) -> CompletableFuture.completedFuture(
+                inputRequired("agent-call-a".equals(call.agentName()) ? "remote-a" : "remote-b", "input"));
+        AtomicInteger continuations = new AtomicInteger();
+        var coordinator = new RemoteInvocationBatchCoordinator(store, client, "test-agent", 2, 0, 30,
+                request -> continuations.incrementAndGet(), null, null);
+        ServeRequest parent = request("parent-ready-callback", Map.of());
+        QueryStreamObserver observer = mock(QueryStreamObserver.class);
+        assertThat(coordinator.execute(batch("ready-callback", "call-a", "call-b"), parent, observer)
+                .join().isReadyToResume()).isFalse();
+
+        Task failed = Task.builder().id("remote-a").contextId("remote-context")
+                .status(new TaskStatus(TaskState.TASK_STATE_FAILED)).build();
+        assertThat(coordinator.recoverCallback(failed)).isTrue();
+        assertThat(coordinator.recoverCallback(completedTask("remote-b", "result-b"))).isTrue();
+        assertThat(continuations).hasValue(1);
+
+        assertThat(coordinator.recoverCallback(inputRequiredTask("remote-a", "stale input"))).isTrue();
+        assertThat(coordinator.resume(parent, observer).orElseThrow().join().isReadyToResume()).isTrue();
+        assertThat(coordinator.recoverCallback(completedTask("remote-a", "late-result-a"))).isTrue();
+
+        var saved = coordinator.resume(parent, observer).orElseThrow().join();
+        assertThat(saved.results()).containsExactly(
+                Map.entry("call-a", "late-result-a"), Map.entry("call-b", "result-b"));
+        assertThat(continuations).hasValue(1);
+    }
+
     private static void resumeCallbackRounds(RemoteInvocationBatchCoordinator coordinator, InMemoryTaskStore store,
             String currentModel, int supplementalRounds) {
         ServeRequest supplemental = request("parent-callback",
