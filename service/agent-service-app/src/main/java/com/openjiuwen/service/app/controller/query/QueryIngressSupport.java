@@ -53,6 +53,9 @@ public final class QueryIngressSupport {
         if (request.getConversationId() == null || request.getConversationId().isBlank()) {
             return ValidationResult.error(400, Map.of("type", "error", "error", "conversation_id is required"));
         }
+        if (request.getMessages() == null || request.getMessages().isEmpty()) {
+            return ValidationResult.error(400, Map.of("type", "error", "error", "message or messages is required"));
+        }
         applyTenantHeaders(request, headers);
         return ValidationResult.ok(ServeRequest.fromQueryRequest(request));
     }
