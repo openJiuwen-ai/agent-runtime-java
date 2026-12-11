@@ -69,7 +69,7 @@ service/
 | `agent-service-spec` | 定义路径常量、DTO、`AgentHandler`、`ServeOrchestrator` 等 SPI |
 | `agent-service-app` | 提供 HTTP / A2A Controller、默认编排器、生命周期、自动装配 |
 | `agent-service-adapters-agentcore` | 提供 `JiuwenCoreAgentHandler`，把 Service 接到 Core `Runner` |
-| `agent-service-demo` | 提供 mock handler、真实 LLM/Core 链路和 smoke 示例 |
+| `agent-service-demo` | 提供真实 LLM/Core 链路的最小可运行示例和 smoke 示例 |
 
 核心调用链保持一个不变量：
 
@@ -151,13 +151,13 @@ curl -s http://localhost:8090/v1/query \
   -d '{"conversation_id":"demo-c1","message":"hello","stream":false}'
 ```
 
-mock handler 下返回形态类似：
+返回结构形如（`content` 为模型真实回复）：
 
 ```json
 {
   "result": {
     "role": "assistant",
-    "content": "demo:hello",
+    "content": "你好！有什么可以帮你的吗？",
     "conversation_id": "demo-c1"
   },
   "conversation_id": "demo-c1"

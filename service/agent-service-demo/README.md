@@ -30,7 +30,6 @@ Query API -> ServeOrchestrator -> JiuwenCoreAgentHandler -> Runner -> ReActAgent
 | 类                                                     | 用途                                              |
 |-------------------------------------------------------|-------------------------------------------------|
 | `DemoAgentApplication`                                | 装配 `ReActAgent` + `JiuwenCoreAgentHandler`      |
-| `examples/EchoProxyAgentHandler`                      | 最小自定义 `AgentHandler` 模板（前缀回显，可复制改为 HTTP 代理等）    |
 | `it/AgentCoreHandlerAutoConfigurationIntegrationTest` | AC1：仅 `agent-id`、无 `@Bean`，验证 agentcore 自动装配全链路 |
 
 详见 [Adapters 与 Handler](../../documents/zh/2.开发指南/Adapters与Handler.md#自定义-handler-模板)。

@@ -50,12 +50,33 @@ mvn clean test
 
 ### Run the Demo
 
-Default **mock** handler, port **8090**:
+The demo runs a **real Core pipeline** (`ReActAgent` + `JiuwenCoreAgentHandler`) and requires an OpenAI-compatible LLM configuration — startup fails without it. Port **8090**.
 
-```bash
-cd service
-mvn -pl agent-service-demo -am spring-boot:run
-```
+1. Configure the LLM (pick one):
+
+   **Option A — local yml (recommended)**
+
+   ```bash
+   cp service/agent-service-demo/example/config/application-base_local.example.yml \
+      service/agent-service-demo/example/config/application-base_local.yml
+   # Edit application-base_local.yml: fill api-key / api-base / model-name
+   # under openjiuwen.service.llm
+   ```
+
+   **Option B — apiconfig.json**
+
+   ```bash
+   export OPENJIUWEN_API_CONFIG=/path/to/apiconfig.json
+   ```
+
+2. Start:
+
+   ```bash
+   cd service
+   mvn -pl agent-service-demo -am spring-boot:run
+   ```
+
+See [LLM config details](service/agent-service-demo/example/query/README.md) for both options.
 
 Non-streaming query:
 
@@ -65,7 +86,7 @@ curl -s http://localhost:8090/v1/query \
   -d '{"conversation_id":"demo-c1","message":"hello","stream":false}'
 ```
 
-Expected in mock mode: `{"result":{"content":"demo:hello",...}}`.
+The response contains the model's answer in `result.content`; the exact text depends on your LLM.
 
 Streaming query (SSE):
 
@@ -81,7 +102,7 @@ Agent Card (A2A):
 curl -s http://localhost:8090/.well-known/agent-card.json
 ```
 
-More examples (LLM mode, custom handlers, MCP/A2A samples): [service/agent-service-demo/README.md](service/agent-service-demo/README.md).
+More examples (custom handlers, MCP/A2A samples): [service/agent-service-demo/README.md](service/agent-service-demo/README.md).
 
 ### Use as a Maven Dependency
 
