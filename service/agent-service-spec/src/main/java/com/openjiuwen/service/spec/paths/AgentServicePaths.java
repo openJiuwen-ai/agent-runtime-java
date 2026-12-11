@@ -55,6 +55,17 @@ public final class AgentServicePaths {
     /** Extension key under which the target session id is exposed to authorizers. */
     public static final String EXTENSION_RESOURCE_ID = "resource.id";
 
+    /**
+     * Extension key under which the ingress handler's join point arguments
+     * are exposed to authorizers as a positional map (issue #151: hand over
+     * the full material, parsing stays with the authorizer). Keys are the
+     * handler parameter indexes as strings ({@code "0"}, {@code "1"}, ...);
+     * parameter names replace them once the codebase compiles with
+     * {@code -parameters}. {@code HttpHeaders} arguments are converted to a
+     * plain multi-value map; servlet request/response objects are omitted.
+     */
+    public static final String EXTENSION_HANDLER_ARGS = "http.args";
+
     private AgentServicePaths() {
     }
 }

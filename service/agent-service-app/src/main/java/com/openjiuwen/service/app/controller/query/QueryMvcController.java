@@ -83,7 +83,7 @@ public class QueryMvcController {
      * @throws IOException on write errors
      */
     @PostMapping(AgentServicePaths.QUERY_V1)
-    @AuthorizedResource(resource = "query", action = "execute")
+    @AuthorizedResource(resource = "query", action = "execute", resourceIdProperty = "conversationId")
     public SseEmitter queryV1(@RequestBody String rawBody, @RequestHeader HttpHeaders headers,
             jakarta.servlet.http.HttpServletRequest servletRequest, jakarta.servlet.http.HttpServletResponse response)
             throws IOException {
@@ -323,7 +323,7 @@ class QueryLegacyMvcController {
      * @throws IOException on write errors
      */
     @PostMapping(AgentServicePaths.QUERY_LEGACY)
-    @AuthorizedResource(resource = "query", action = "execute")
+    @AuthorizedResource(resource = "query", action = "execute", resourceIdProperty = "conversationId")
     public SseEmitter queryLegacy(@RequestBody String rawBody, @RequestHeader HttpHeaders headers,
             jakarta.servlet.http.HttpServletRequest servletRequest, jakarta.servlet.http.HttpServletResponse response)
             throws IOException {

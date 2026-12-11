@@ -50,7 +50,7 @@ class AuthorizationRequestResolverWebFluxTest {
     }
 
     @Test
-    void reactiveNonSessionEndpointKeepsEmptyExtensions() throws Exception {
+    void reactiveNonSessionEndpointKeepsResourceIdAbsent() throws Exception {
         AuthorizedResource annotation = ReactiveSessionStub.class
                 .getDeclaredMethod("query", HttpHeaders.class)
                 .getAnnotation(AuthorizedResource.class);
@@ -58,7 +58,7 @@ class AuthorizationRequestResolverWebFluxTest {
         AuthorizationRequest request = AuthorizationRequestResolver.resolve(
                 joinPointOf(new ReactiveSessionStub(), "query", List.of(new HttpHeaders())), annotation);
 
-        assertThat(request.extensions()).isEmpty();
+        assertThat(request.extensions()).doesNotContainKey(AgentServicePaths.EXTENSION_RESOURCE_ID);
     }
 
     @Test
