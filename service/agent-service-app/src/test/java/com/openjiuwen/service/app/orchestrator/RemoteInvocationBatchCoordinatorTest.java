@@ -6,6 +6,7 @@ package com.openjiuwen.service.app.orchestrator;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.doAnswer;
@@ -15,6 +16,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.openjiuwen.service.app.controller.a2a.A2aPartContent;
 import com.openjiuwen.service.app.controller.a2a.client.A2ARemoteAgentClient;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteAgentCaller;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteAgentCaller.EventObserver;
@@ -27,6 +29,7 @@ import com.openjiuwen.service.spec.spi.QueryStreamObserver;
 
 import org.a2aproject.sdk.server.tasks.InMemoryTaskStore;
 import org.a2aproject.sdk.server.tasks.TaskStore;
+import org.a2aproject.sdk.spec.ListTasksParams;
 import org.a2aproject.sdk.spec.Task;
 import org.a2aproject.sdk.spec.Artifact;
 import org.a2aproject.sdk.spec.Message;
@@ -48,11 +51,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -877,6 +884,101 @@ class RemoteInvocationBatchCoordinatorTest {
         }
         assertThat(store.get("shadow:test-agent:parent-callback-hook").metadata().toString())
                 .contains("remote-b").contains("READY_TO_RESUME");
+    }
+
+    @Test
+    void recoverCallback_parallelCompletions_preservesBothResultsAndResumesOnce() throws Exception {
+        // Given two callbacks whose initial shadow listings see the same snapshot.
+        InMemoryTaskStore backingStore = new InMemoryTaskStore();
+        TaskStore store = mock(TaskStore.class, delegatesTo(backingStore));
+        CyclicBarrier snapshotsRead = new CyclicBarrier(2);
+        AtomicInteger listings = new AtomicInteger();
+        doAnswer(invocation -> {
+            var tasks = backingStore.list(invocation.getArgument(0));
+            if (listings.getAndIncrement() < 2) {
+                snapshotsRead.await(5, TimeUnit.SECONDS);
+            }
+            return tasks;
+        }).when(store).list(any(ListTasksParams.class));
+
+        RemoteAgentCaller client = (call, observer) -> CompletableFuture.completedFuture(
+                inputRequired("remote-" + call.agentName(), "callback pending"));
+        AtomicInteger continuations = new AtomicInteger();
+        AtomicInteger resultExtractions = new AtomicInteger();
+        var coordinator = new RemoteInvocationBatchCoordinator(store, client, "test-agent", 2, 0, 30,
+                request -> continuations.incrementAndGet(), null, task -> {
+                    resultExtractions.incrementAndGet();
+                    return A2aPartContent.extractTaskResult(task);
+                });
+        ServeRequest parent = request("parent-parallel-callbacks", Map.of());
+        QueryStreamObserver observer = mock(QueryStreamObserver.class);
+        assertThat(coordinator.execute(batch("parallel-callbacks", "call-a", "call-b"), parent, observer)
+                .join().isReadyToResume()).isFalse();
+        Task first = completedTask("remote-agent-call-a", "result-a");
+        Task second = completedTask("remote-agent-call-b", "result-b");
+
+        // When both completion callbacks run concurrently.
+        ThreadPoolExecutor callbacks = new ThreadPoolExecutor(2, 2, 0, TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(2), task -> new Thread(task, "parallel-remote-callback-test"));
+        try {
+            var firstRecovery = CompletableFuture.supplyAsync(() -> coordinator.recoverCallback(first), callbacks);
+            var secondRecovery = CompletableFuture.supplyAsync(() -> coordinator.recoverCallback(second), callbacks);
+            assertThat(firstRecovery.get(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(secondRecovery.get(10, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            callbacks.shutdownNow();
+        }
+
+        // Then the saved batch is ready and both tool results survived before any replay.
+        assertThat(continuations).hasValue(1);
+        var resolution = coordinator.resume(parent, observer).orElseThrow().join();
+        assertThat(resolution.isReadyToResume()).isTrue();
+        assertThat(resolution.results()).containsExactly(
+                Map.entry("call-a", "result-a"), Map.entry("call-b", "result-b"));
+        assertThat(coordinator.recoverCallback(first)).isTrue();
+        assertThat(continuations).hasValue(1);
+        assertThat(resultExtractions).hasValue(2);
+    }
+
+    @Test
+    void recoverCallback_shadowPublishedAfterInitialLookup_mergesTheEarlyResult() {
+        // Given a callback that starts looking before either remote wait is persisted.
+        InMemoryTaskStore backingStore = new InMemoryTaskStore();
+        TaskStore store = mock(TaskStore.class, delegatesTo(backingStore));
+        var firstWait = new CompletableFuture<RemoteCallOutcome>();
+        var secondWait = new CompletableFuture<RemoteCallOutcome>();
+        RemoteAgentCaller client = (call, observer) -> "agent-call-a".equals(call.agentName()) ? firstWait : secondWait;
+        AtomicInteger continuations = new AtomicInteger();
+        var coordinator = new RemoteInvocationBatchCoordinator(store, client, "test-agent", 2, 0, 30,
+                request -> continuations.incrementAndGet(), null, null);
+        ServeRequest parent = request("parent-early-callback", Map.of());
+        QueryStreamObserver observer = mock(QueryStreamObserver.class);
+        var initialRound = coordinator.execute(batch("early-callback", "call-a", "call-b"), parent, observer);
+        Task first = completedTask("remote-a", "result-a");
+        Task second = completedTask("remote-b", "result-b");
+        AtomicBoolean isFirstLookup = new AtomicBoolean(true);
+        doAnswer(invocation -> {
+            var tasks = backingStore.list(invocation.getArgument(0));
+            if (isFirstLookup.getAndSet(false)) {
+                assertThat(tasks.tasks()).isEmpty();
+                // Publish the batch and apply B before A can finish its first lookup.
+                firstWait.complete(inputRequired("remote-a", "callback pending"));
+                secondWait.complete(inputRequired("remote-b", "callback pending"));
+                assertThat(initialRound.join().isReadyToResume()).isFalse();
+                assertThat(coordinator.recoverCallback(second)).isTrue();
+            }
+            return tasks;
+        }).when(store).list(any(ListTasksParams.class));
+
+        // When A resumes from the stale empty listing.
+        assertThat(coordinator.recoverCallback(first)).isTrue();
+
+        // Then both results are available to the one automatic continuation.
+        assertThat(continuations).hasValue(1);
+        var resolution = coordinator.resume(parent, observer).orElseThrow().join();
+        assertThat(resolution.isReadyToResume()).isTrue();
+        assertThat(resolution.results()).containsExactly(
+                Map.entry("call-a", "result-a"), Map.entry("call-b", "result-b"));
     }
 
     private static void resumeCallbackRounds(RemoteInvocationBatchCoordinator coordinator, InMemoryTaskStore store,

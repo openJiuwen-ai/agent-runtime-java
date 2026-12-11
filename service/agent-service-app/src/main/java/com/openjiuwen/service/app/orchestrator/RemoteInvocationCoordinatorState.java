@@ -54,6 +54,10 @@ final class RemoteInvocationCoordinatorState {
         }
     }
 
+    synchronized void forgetEarlyCallback(Task task) {
+        earlyCallbacksByRemoteTaskId.remove(task.id(), task);
+    }
+
     synchronized List<Task> takeEarlyCallbacks(RemoteInvocationBatch batch) {
         List<Task> callbacks = new ArrayList<>();
         for (Member member : batch.members) {

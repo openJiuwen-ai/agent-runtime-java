@@ -5,6 +5,9 @@
 package com.openjiuwen.service.app.controller.a2a;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 import org.a2aproject.sdk.jsonrpc.common.wrappers.ListTasksResult;
 import org.a2aproject.sdk.server.tasks.TaskPersistenceException;
@@ -18,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongSupplier;
 
 /**
@@ -117,6 +121,31 @@ class WriteThrottlingTaskStoreTest {
 
         // list() flushes the latest in-flight state so a scan reflects it.
         assertThat(delegate.data.get(ID).contextId()).isEqualTo("v1");
+    }
+
+    @Test
+    void list_shadowSaveInProgress_doesNotWriteTheSnapshotAgain() {
+        // Given a remote batch shadow whose synchronous write is still in progress.
+        TaskStore backingStore = mock(TaskStore.class);
+        WriteThrottlingTaskStore throttledStore = new WriteThrottlingTaskStore(backingStore, INTERVAL_MS, clock);
+        Task shadow = Task.builder().id("shadow:test-agent:parent").contextId("conversation")
+                .status(new TaskStatus(TaskState.TASK_STATE_INPUT_REQUIRED))
+                .metadata(Map.of("_remote_batch", Map.of())).build();
+        AtomicBoolean isFirstSave = new AtomicBoolean(true);
+        doAnswer(invocation -> {
+            if (isFirstSave.getAndSet(false)) {
+                // Run the concurrent scan at the point where the write is still in flight.
+                throttledStore.list(new ListTasksParams());
+                assertThat(throttledStore.get(shadow.id())).isNull();
+            }
+            return null;
+        }).when(backingStore).save(shadow, true);
+
+        // When a scan observes the task during that write.
+        throttledStore.save(shadow, true);
+
+        // Then only the original writer persists the interrupted snapshot.
+        verify(backingStore).save(shadow, true);
     }
 
     @Test
