@@ -982,62 +982,97 @@ class RemoteInvocationBatchCoordinatorTest {
     }
 
     @Test
-    void recoverCallback_lateSuccessAfterTimeout_savesAndResumes() {
+    void resumeWait_callbackDuringRemoteCall_keepsBothResults() {
+        // Given a waiting batch and a pending user-initiated remote call for A.
         InMemoryTaskStore store = new InMemoryTaskStore();
-        var resumedCall = new CompletableFuture<RemoteCallOutcome>();
-        RemoteAgentCaller client = (call, observer) -> call.taskId() == null
-                ? CompletableFuture.completedFuture(inputRequired("remote-a", "input")) : resumedCall;
+        var remote = new CompletableFuture<RemoteCallOutcome>();
+        RemoteAgentCaller caller = (call, observer) -> call.taskId() == null
+                ? CompletableFuture.completedFuture(
+                        inputRequired("agent-call-a".equals(call.agentName()) ? "remote-a" : "remote-b", "input"))
+                : remote;
         AtomicInteger continuations = new AtomicInteger();
-        var coordinator = new RemoteInvocationBatchCoordinator(store, client, "test-agent", 1, 0, 30,
+        var coordinator = new RemoteInvocationBatchCoordinator(store, caller, "test-agent", 2, 0, 30,
                 request -> continuations.incrementAndGet(), null, null);
-        ServeRequest parent = request("parent-late-success", Map.of());
+        ServeRequest parent = request("parent-mixed-resume", Map.of());
         QueryStreamObserver observer = mock(QueryStreamObserver.class);
-        assertThat(coordinator.execute(batch("late-success", "call-a"), parent, observer)
+        assertThat(coordinator.execute(batch("mixed-resume", "call-a", "call-b"), parent, observer)
                 .join().isReadyToResume()).isFalse();
-
-        ServeRequest input = request("parent-late-success", Map.of("runtime.remoteToolInputs",
-                Map.of("call-a", "answer")));
+        ServeRequest input = request("parent-mixed-resume",
+                Map.of("runtime.remoteToolInputs", Map.of("call-a", "answer")));
         var resumed = coordinator.resume(input, observer).orElseThrow();
-        resumedCall.completeExceptionally(new TimeoutException("local wait expired"));
-        assertThat(resumed.join().results().get("call-a")).isInstanceOfSatisfying(Map.class,
-                error -> assertThat(error.get("code")).isEqualTo("REMOTE_TIMEOUT"));
 
-        Task callback = completedTask("remote-a", "late-result");
-        assertThat(coordinator.recoverCallback(callback)).isTrue();
-        assertThat(coordinator.recoverCallback(callback)).isTrue();
+        // When B completes by callback while A is running.
+        assertThat(coordinator.recoverCallback(completedTask("remote-b", "result-b"))).isTrue();
+        remote.complete(completed("remote-a", "result-a"));
 
-        var saved = coordinator.resume(parent, observer).orElseThrow().join();
-        assertThat(saved.results()).containsExactly(Map.entry("call-a", "late-result"));
-        assertThat(continuations).hasValue(1);
+        // Then the user-initiated round returns both results and owns resumption.
+        var resolution = resumed.join();
+        assertThat(resolution.isReadyToResume()).isTrue();
+        assertThat(resolution.results()).containsExactly(
+                Map.entry("call-a", "result-a"), Map.entry("call-b", "result-b"));
+        assertThat(continuations).hasValue(0);
     }
 
     @Test
-    void recoverCallback_lateSuccessAfterReady_updatesWithoutReplay() {
+    void resumeWait_callbacksSettleActiveRound_keepsOneOwner() {
+        // Given two waiting members and an active user-initiated call for A.
         InMemoryTaskStore store = new InMemoryTaskStore();
-        RemoteAgentCaller client = (call, observer) -> CompletableFuture.completedFuture(
-                inputRequired("agent-call-a".equals(call.agentName()) ? "remote-a" : "remote-b", "input"));
+        var remote = new CompletableFuture<RemoteCallOutcome>();
+        RemoteAgentCaller caller = (call, observer) -> call.taskId() == null
+                ? CompletableFuture.completedFuture(
+                        inputRequired("agent-call-a".equals(call.agentName()) ? "remote-a" : "remote-b", "input"))
+                : remote;
         AtomicInteger continuations = new AtomicInteger();
-        var coordinator = new RemoteInvocationBatchCoordinator(store, client, "test-agent", 2, 0, 30,
+        var coordinator = new RemoteInvocationBatchCoordinator(store, caller, "test-agent", 2, 0, 30,
                 request -> continuations.incrementAndGet(), null, null);
-        ServeRequest parent = request("parent-ready-callback", Map.of());
+        ServeRequest parent = request("parent-mixed-owner", Map.of());
         QueryStreamObserver observer = mock(QueryStreamObserver.class);
-        assertThat(coordinator.execute(batch("ready-callback", "call-a", "call-b"), parent, observer)
-                .join().isReadyToResume()).isFalse();
+        coordinator.execute(batch("mixed-owner", "call-a", "call-b"), parent, observer).join();
+        ServeRequest input = request("parent-mixed-owner",
+                Map.of("runtime.remoteToolInputs", Map.of("call-a", "answer")));
+        var resumed = coordinator.resume(input, observer).orElseThrow();
 
-        Task failed = Task.builder().id("remote-a").contextId("remote-context")
-                .status(new TaskStatus(TaskState.TASK_STATE_FAILED)).build();
-        assertThat(coordinator.recoverCallback(failed)).isTrue();
+        // When both remote results arrive before the local wait for A times out.
+        assertThat(coordinator.recoverCallback(completedTask("remote-a", "result-a"))).isTrue();
         assertThat(coordinator.recoverCallback(completedTask("remote-b", "result-b"))).isTrue();
-        assertThat(continuations).hasValue(1);
+        remote.completeExceptionally(new TimeoutException("local wait expired"));
 
-        assertThat(coordinator.recoverCallback(inputRequiredTask("remote-a", "stale input"))).isTrue();
-        assertThat(coordinator.resume(parent, observer).orElseThrow().join().isReadyToResume()).isTrue();
-        assertThat(coordinator.recoverCallback(completedTask("remote-a", "late-result-a"))).isTrue();
+        // Then the active round keeps both successful results without a second resume request.
+        assertThat(resumed.join().results()).containsExactly(
+                Map.entry("call-a", "result-a"), Map.entry("call-b", "result-b"));
+        assertThat(continuations).hasValue(0);
+    }
 
-        var saved = coordinator.resume(parent, observer).orElseThrow().join();
-        assertThat(saved.results()).containsExactly(
-                Map.entry("call-a", "late-result-a"), Map.entry("call-b", "result-b"));
-        assertThat(continuations).hasValue(1);
+    @Test
+    void resume_staleCallback_rejectsMissingAndReplacedShadow() {
+        // Given a callback continuation for a completed batch.
+        InMemoryTaskStore store = new InMemoryTaskStore();
+        RemoteAgentCaller caller = (call, observer) -> CompletableFuture.completedFuture(
+                "agent-call-a".equals(call.agentName()) ? inputRequired("remote-a", "input")
+                        : completed("remote-b", "new-result"));
+        AtomicReference<ServeRequest> continuationRequest = new AtomicReference<>();
+        var coordinator = new RemoteInvocationBatchCoordinator(store, caller, "test-agent", 1, 0, 30,
+                continuationRequest::set, null, null);
+        ServeRequest parent = request("parent-stale-callback", Map.of());
+        QueryStreamObserver observer = mock(QueryStreamObserver.class);
+        coordinator.execute(batch("old", "call-a"), parent, observer).join();
+        assertThat(coordinator.recoverCallback(completedTask("remote-a", "old-result"))).isTrue();
+        ServeRequest continuation = continuationRequest.get();
+        String batchId = (String) continuation.getMetadata().get("runtime.remoteBatchId");
+        assertThat(coordinator.resume(continuation, observer).orElseThrow().join().results())
+                .containsExactly(Map.entry("call-a", "old-result"));
+
+        // When the shadow is consumed and eventually replaced by a new batch for the same parent.
+        coordinator.completeResume(request("parent-stale-callback", Map.of(
+                "runtime.remoteBatchId", batchId, "runtime.remoteToolResults", Map.of("call-a", "old-result"))));
+
+        // Then the old continuation can consume neither the missing shadow nor its replacement.
+        assertThatThrownBy(() -> coordinator.resume(continuation, observer).orElseThrow().join())
+                .hasRootCauseMessage("REMOTE_BATCH_STALE_CONTINUATION");
+        var next = coordinator.execute(batch("new", "call-b"), parent, observer).join();
+        assertThat(next.batchId()).isNotEqualTo(batchId);
+        assertThatThrownBy(() -> coordinator.resume(continuation, observer).orElseThrow().join())
+                .hasRootCauseMessage("REMOTE_BATCH_STALE_CONTINUATION");
     }
 
     private static void resumeCallbackRounds(RemoteInvocationBatchCoordinator coordinator, InMemoryTaskStore store,

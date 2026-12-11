@@ -4,6 +4,7 @@
 
 package com.openjiuwen.service.app.controller.a2a;
 
+import com.openjiuwen.service.app.orchestrator.A2AEnabledServeOrchestrator;
 import com.openjiuwen.service.spec.concurrency.TaskAdmissionGate;
 import com.openjiuwen.service.spec.concurrency.TaskAdmissionListener;
 import com.openjiuwen.service.spec.concurrency.TaskAdmissionService;
@@ -394,6 +395,12 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
         }
         var round = new InputRound(lease.get(), isNewTask);
         try {
+            if (ctx.getMessage() == null && orchestrator instanceof A2AEnabledServeOrchestrator a2a
+                    && !a2a.isCurrentCallbackBatch(req)) {
+                round.isWaiting = isResuming;
+                log.debug("Skipping stale remote batch continuation taskId={}", msgCtx.getTaskId());
+                return;
+            }
             executeOwnedRequest(ctx, msgCtx, req, emitter, round);
         } finally {
             releaseInputRound(round, req);

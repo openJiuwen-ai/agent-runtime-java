@@ -222,6 +222,16 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
         }
     }
 
+    /**
+     * Checks the saved batch before a callback continuation starts executing the parent task.
+     *
+     * @param request continuation request from the A2A executor
+     * @return whether the referenced batch is still the current ready batch
+     */
+    public boolean isCurrentCallbackBatch(ServeRequest request) {
+        return batchCoordinator.isCurrentCallbackBatch(request);
+    }
+
     @Override
     public boolean onAccepted(A2aPushNotificationCallback callback) {
         return callback != null && batchCoordinator.recoverCallback(callback.task());

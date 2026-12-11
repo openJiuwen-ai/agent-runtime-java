@@ -40,7 +40,6 @@ import org.slf4j.LoggerFactory;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -68,7 +67,7 @@ final class RemoteInvocationBatchCoordinator {
 
     private static final String REMOTE_BATCH = "_remote_batch";
 
-    private static final String CALLBACK_RESUME_REQUESTED = "callbackResumeRequested";
+    private static final String STALE_CONTINUATION = "REMOTE_BATCH_STALE_CONTINUATION";
 
     private static final int SHADOW_LOCK_STRIPES = 64;
 
@@ -227,32 +226,88 @@ final class RemoteInvocationBatchCoordinator {
      * @return empty when no remote batch shadow exists
      */
     Optional<CompletableFuture<BatchResolution>> resume(ServeRequest request, QueryStreamObserver observer) {
-        if (request.getMetadata().get("runtime.remoteToolResults") instanceof Map<?, ?>
-                && !stringValue(request.getMetadata().get(REMOTE_BATCH_ID)).isBlank()) {
+        String callbackBatchId = stringValue(request.getMetadata().get(REMOTE_BATCH_ID));
+        if (request.getMetadata().get("runtime.remoteToolResults") instanceof Map<?, ?> && !callbackBatchId.isBlank()) {
             return Optional.empty();
         }
         String parentTaskId = parentTaskId(request);
+        String shadowId = shadowTaskId(parentTaskId);
         Map<String, String> targetedInputs = targetedInputs(request);
-        Task shadow = taskStore.get(shadowTaskId(parentTaskId));
-        if (shadow == null || shadow.metadata() == null
-                || !(shadow.metadata().get(REMOTE_BATCH) instanceof Map<?, ?> rawBatch)) {
-            if (!targetedInputs.isEmpty()) {
-                return Optional.of(
-                        CompletableFuture.failedFuture(new IllegalArgumentException("REMOTE_BATCH_PARENT_MISMATCH")));
+        Optional<Map<?, ?>> located = readBatchSnapshot(shadowId);
+        if (located.isEmpty()) {
+            return missingBatch(callbackBatchId, targetedInputs);
+        }
+
+        RemoteInvocationBatch batch;
+        synchronized (shadowLock(shadowId)) {
+            Optional<Map<?, ?>> latest = readBatchSnapshot(shadowId);
+            if (latest.isEmpty()) {
+                return missingBatch(callbackBatchId, targetedInputs);
             }
-            return Optional.empty();
+            Map<?, ?> snapshot = latest.get();
+            String batchId = stringValue(snapshot.get("batchId"));
+            boolean isReady = isReadySnapshot(snapshot);
+            if (!callbackBatchId.isBlank() && (!callbackBatchId.equals(batchId) || !isReady)) {
+                return rejectResume(STALE_CONTINUATION);
+            }
+            String snapshotParentId = stringValue(snapshot.get("parentTaskId"));
+            if ((!snapshotParentId.isBlank() && !snapshotParentId.equals(parentTaskId))
+                    || !batchId.equals(stringValue(located.get().get("batchId")))) {
+                return rejectResume("REMOTE_BATCH_PARENT_MISMATCH");
+            }
+
+            batch = batchMapper.restore(snapshot, request, parentTaskId, new SerialQueryStreamObserver(observer));
+            if (isReady) {
+                if (state.isResumingBatch(parentTaskId, batchId)) {
+                    return rejectActiveBatch(parentTaskId);
+                }
+                return resumeReadyBatch(batch, targetedInputs);
+            }
+            Optional<CompletableFuture<BatchResolution>> rejected = prepareWaitingBatch(batch, targetedInputs,
+                    parentTaskId, request.lastUserQuery());
+            if (rejected.isPresent()) {
+                return rejected;
+            }
         }
-        String snapshotParentTaskId = stringValue(rawBatch.get("parentTaskId"));
-        if (!snapshotParentTaskId.isBlank() && !snapshotParentTaskId.equals(parentTaskId)) {
-            return Optional
-                    .of(CompletableFuture.failedFuture(new IllegalArgumentException("REMOTE_BATCH_PARENT_MISMATCH")));
+        batch.resumedMembers.values().forEach(member -> submit(new PendingInvocation(batch, member, this)));
+        return Optional.of(batch.completion);
+    }
+
+    boolean isCurrentCallbackBatch(ServeRequest request) {
+        String batchId = stringValue(request.getMetadata().get(REMOTE_BATCH_ID));
+        return batchId.isBlank() || readBatchSnapshot(shadowTaskId(parentTaskId(request)))
+                .filter(snapshot -> batchId.equals(stringValue(snapshot.get("batchId"))) && isReadySnapshot(snapshot))
+                .isPresent();
+    }
+
+    private Optional<Map<?, ?>> readBatchSnapshot(String shadowId) {
+        Task shadow = taskStore.get(shadowId);
+        if (shadow != null && shadow.metadata() != null
+                && shadow.metadata().get(REMOTE_BATCH) instanceof Map<?, ?> raw) {
+            return Optional.of(raw);
         }
-        RemoteInvocationBatch batch = batchMapper.restore(rawBatch, request, parentTaskId,
-                new SerialQueryStreamObserver(observer));
-        if (RemoteInvocationBatchMapper.READY_TO_RESUME.equals(stringValue(rawBatch.get("state")))) {
-            return resumeReadyBatch(batch, targetedInputs);
+        return Optional.empty();
+    }
+
+    private static boolean isReadySnapshot(Map<?, ?> snapshot) {
+        return RemoteInvocationBatchMapper.READY_TO_RESUME.equals(stringValue(snapshot.get("state")));
+    }
+
+    private static Optional<CompletableFuture<BatchResolution>> missingBatch(String callbackBatchId,
+            Map<String, String> targetedInputs) {
+        if (!callbackBatchId.isBlank()) {
+            return rejectResume(STALE_CONTINUATION);
         }
-        return resumeWaitingBatch(batch, targetedInputs, parentTaskId, request.lastUserQuery());
+        return targetedInputs.isEmpty() ? Optional.empty() : rejectResume("REMOTE_BATCH_PARENT_MISMATCH");
+    }
+
+    private static Optional<CompletableFuture<BatchResolution>> rejectResume(String code) {
+        return Optional.of(CompletableFuture.failedFuture(new IllegalArgumentException(code)));
+    }
+
+    private static Optional<CompletableFuture<BatchResolution>> rejectActiveBatch(String parentTaskId) {
+        return Optional.of(CompletableFuture
+                .failedFuture(new IllegalStateException("REMOTE_BATCH_ALREADY_ACTIVE: " + parentTaskId)));
     }
 
     boolean recoverCallback(Task task) {
@@ -306,10 +361,10 @@ final class RemoteInvocationBatchCoordinator {
                 return false;
             }
             Member member = matched.get();
-            if (member.state == MemberState.COMPLETED) {
+            if (member.state == MemberState.COMPLETED || isReadySnapshot(rawBatch)) {
                 return true;
             }
-            resumeRequest = saveCallbackOutcome(batch, member, task, rawBatch);
+            resumeRequest = saveCallbackOutcome(batch, member, task);
         }
         resumeRequest.ifPresent(continuation);
         return true;
@@ -328,28 +383,17 @@ final class RemoteInvocationBatchCoordinator {
         return batchMapper.restore(rawBatch, request, parentTaskId, new SerialQueryStreamObserver(NOOP_OBSERVER));
     }
 
-    private Optional<ServeRequest> saveCallbackOutcome(RemoteInvocationBatch batch, Member member, Task task,
-            Map<?, ?> rawBatch) {
-        boolean isAlreadyReady = RemoteInvocationBatchMapper.READY_TO_RESUME.equals(stringValue(rawBatch.get("state")));
+    private Optional<ServeRequest> saveCallbackOutcome(RemoteInvocationBatch batch, Member member, Task task) {
         try {
-            RemoteCallOutcome outcome = batchMapper.callbackOutcome(task);
-            if (isAlreadyReady && outcome.remoteState() != TaskState.TASK_STATE_COMPLETED) {
-                return Optional.empty();
-            }
-            batchMapper.applyOutcome(member, outcome, null);
+            batchMapper.applyOutcome(member, batchMapper.callbackOutcome(task), null);
         } catch (A2aPartContent.ResultHookException error) {
-            if (isAlreadyReady) {
-                return Optional.empty();
-            }
             batchMapper.applyOutcome(member, null, error);
         }
-
         String shadowState = batchMapper.shadowState(batch);
-        boolean isResumeRequested = Boolean.TRUE.equals(rawBatch.get(CALLBACK_RESUME_REQUESTED));
-        boolean shouldSubmit = !isResumeRequested && RemoteInvocationBatchMapper.READY_TO_RESUME.equals(shadowState);
-        // Persist the continuation decision together with the result before submitting outside the lock.
-        saveShadow(batch, shadowState, isResumeRequested || shouldSubmit);
-        return shouldSubmit ? Optional.of(batch.request) : Optional.empty();
+        saveShadow(batch, shadowState);
+        return RemoteInvocationBatchMapper.READY_TO_RESUME.equals(shadowState)
+                && !state.isResumingBatch(batch.parentTaskId, batch.batchId)
+                ? Optional.of(batch.request) : Optional.empty();
     }
 
     private Optional<CompletableFuture<BatchResolution>> resumeReadyBatch(RemoteInvocationBatch batch,
@@ -365,7 +409,7 @@ final class RemoteInvocationBatchCoordinator {
         return Optional.of(CompletableFuture.completedFuture(batchMapper.resolution(batch)));
     }
 
-    private Optional<CompletableFuture<BatchResolution>> resumeWaitingBatch(RemoteInvocationBatch batch,
+    private Optional<CompletableFuture<BatchResolution>> prepareWaitingBatch(RemoteInvocationBatch batch,
             Map<String, String> targetedInputs, String parentTaskId, String lastUserQuery) {
         List<Member> pending = batch.members.stream().filter(member -> member.state == MemberState.INPUT_REQUIRED)
                 .toList();
@@ -392,7 +436,7 @@ final class RemoteInvocationBatchCoordinator {
                         .failedFuture(new IllegalArgumentException("REMOTE_TOOL_INPUT_STATE_CONFLICT: " + toolCallId)));
             }
         }
-        List<Member> selected = new ArrayList<>();
+        Map<String, Member> selected = new LinkedHashMap<>();
         effectiveInputs.forEach((toolCallId, input) -> {
             Member member = membersById.get(toolCallId);
             member.message = input;
@@ -400,14 +444,13 @@ final class RemoteInvocationBatchCoordinator {
             member.inputPrompt = null;
             member.state = MemberState.QUEUED;
             member.queuedAt = Instant.now();
-            selected.add(member);
+            selected.put(toolCallId, member);
         });
+        batch.resumedMembers = selected;
         if (!state.registerBatch(batch)) {
-            return Optional.of(CompletableFuture
-                    .failedFuture(new IllegalStateException("REMOTE_BATCH_ALREADY_ACTIVE: " + parentTaskId)));
+            return rejectActiveBatch(parentTaskId);
         }
-        selected.forEach(member -> submit(new PendingInvocation(batch, member, this)));
-        return Optional.of(batch.completion);
+        return Optional.empty();
     }
 
     private static boolean isBatchShadow(Task task) {
@@ -519,11 +562,18 @@ final class RemoteInvocationBatchCoordinator {
     }
 
     private void finishBatchIfSettled(RemoteInvocationBatch batch) {
-        if (!state.settle(batch)) {
-            return;
-        }
+        String shadowId = shadowTaskId(batch.parentTaskId);
         try {
-            BatchResolution resolution = resolveSettledBatch(batch);
+            BatchResolution resolution;
+            synchronized (shadowLock(shadowId)) {
+                if (!state.settle(batch)) {
+                    return;
+                }
+                resolution = resolveSettledBatch(batch, shadowId);
+            }
+            if (!resolution.isReadyToResume() || resolution.shouldResume()) {
+                replayEarlyCallbacks(batch);
+            }
             batch.observer.awaitDrained();
             state.removeBatch(batch);
             batch.completion.complete(resolution);
@@ -535,35 +585,51 @@ final class RemoteInvocationBatchCoordinator {
         }
     }
 
-    private BatchResolution resolveSettledBatch(RemoteInvocationBatch batch) {
+    private BatchResolution resolveSettledBatch(RemoteInvocationBatch batch, String shadowId) {
+        if (!batch.resumedMembers.isEmpty()) {
+            mergeCallbackResults(batch, shadowId);
+        }
         String shadowState = batchMapper.shadowState(batch);
         if (RemoteInvocationBatchMapper.WAITING_INPUT.equals(shadowState) || batch.shouldResume) {
-            synchronized (shadowLock(shadowTaskId(batch.parentTaskId))) {
-                saveShadow(batch, shadowState, false);
-            }
-            replayEarlyCallbacks(batch);
+            saveShadow(batch, shadowState);
         } else {
             deleteShadow(batch.parentTaskId);
         }
         return batchMapper.resolution(batch);
     }
 
+    private void mergeCallbackResults(RemoteInvocationBatch batch, String shadowId) {
+        Map<?, ?> snapshot = readBatchSnapshot(shadowId)
+                .filter(saved -> batch.batchId.equals(stringValue(saved.get("batchId"))))
+                .orElseThrow(() -> new IllegalStateException(STALE_CONTINUATION));
+        RemoteInvocationBatch latest = batchMapper.restore(snapshot, batch.request, batch.parentTaskId, batch.observer);
+        Map<String, Member> savedMembers = new LinkedHashMap<>();
+        latest.members.forEach(member -> savedMembers.put(member.toolCallId, member));
+        batch.members.replaceAll(member -> mergeMember(batch, member, savedMembers.get(member.toolCallId)));
+    }
+
+    private static Member mergeMember(RemoteInvocationBatch batch, Member local, Member saved) {
+        if (saved == null) {
+            return local;
+        }
+        if (!batch.resumedMembers.containsKey(local.toolCallId)) {
+            return saved;
+        }
+        boolean hasTerminalCallback = saved.state == MemberState.COMPLETED || saved.state == MemberState.FAILED;
+        return hasTerminalCallback && local.state != MemberState.COMPLETED
+                && local.remoteTaskId.equals(saved.remoteTaskId) ? saved : local;
+    }
+
     private void deleteShadow(String parentTaskId) {
-        String shadowId = shadowTaskId(parentTaskId);
         try {
-            synchronized (shadowLock(shadowId)) {
-                taskStore.delete(shadowId);
-            }
+            taskStore.delete(shadowTaskId(parentTaskId));
         } catch (IllegalStateException ex) {
             log.warn("Failed to delete shadow task parentTaskId={}", parentTaskId, ex);
         }
     }
 
-    private void saveShadow(RemoteInvocationBatch batch, String state, boolean isCallbackResumeRequested) {
+    private void saveShadow(RemoteInvocationBatch batch, String state) {
         Map<String, Object> snapshot = batchMapper.snapshot(batch, state);
-        if (isCallbackResumeRequested) {
-            snapshot.put(CALLBACK_RESUME_REQUESTED, true);
-        }
         taskStore.save(Task.builder().id(shadowTaskId(batch.parentTaskId)).contextId(batch.request.getConversationId())
                 .status(new TaskStatus(TaskState.TASK_STATE_INPUT_REQUIRED, null, OffsetDateTime.now()))
                 .metadata(Map.of(REMOTE_BATCH, snapshot)).build(), true);
