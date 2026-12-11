@@ -10,6 +10,7 @@ import com.openjiuwen.service.spec.dto.ServeRequest;
 import org.springframework.http.HttpHeaders;
 
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -103,8 +104,11 @@ public final class QueryIngressSupport {
 
         Map<String, String> headerMap = new LinkedHashMap<>();
         headers.forEach((k, v) -> {
-            if (!EXCLUDED_HEADERS.contains(k.toLowerCase())) {
-                headerMap.put(k.toLowerCase(), v.get(0));
+            // Locale.ROOT: header names are ASCII protocol identifiers; the default
+            // locale (e.g. tr_TR mapping I to dotless ı) must not affect filtering.
+            String normalized = k.toLowerCase(Locale.ROOT);
+            if (!EXCLUDED_HEADERS.contains(normalized)) {
+                headerMap.put(normalized, v.get(0));
             }
         });
         metadata.put("headers", headerMap);

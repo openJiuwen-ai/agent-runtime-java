@@ -16,6 +16,7 @@ import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
 import java.time.Instant;
 import java.util.Enumeration;
+import java.util.Locale;
 
 /**
  * Validates TLS material and keystore certificate expiry at startup.
@@ -59,7 +60,8 @@ public final class TlsStartupValidator {
     }
 
     private static String normalizeClientAuth(String clientAuth) {
-        return clientAuth == null ? "none" : clientAuth.trim().toLowerCase();
+        // Locale.ROOT: want/need/none are protocol keywords, not locale text.
+        return clientAuth == null ? "none" : clientAuth.trim().toLowerCase(Locale.ROOT);
     }
 
     private static void validateCertificateExpiry(SecurityProperties.Tls tlsProperties, TlsMaterial material,
