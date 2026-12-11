@@ -5,7 +5,6 @@
 package com.openjiuwen.service.app.controller.a2a;
 
 import com.google.gson.JsonParseException;
-import com.openjiuwen.service.app.storage.RemoteBatchShadow;
 
 import org.a2aproject.sdk.jsonrpc.common.wrappers.ListTasksResult;
 import org.a2aproject.sdk.server.tasks.TaskPersistenceException;
@@ -121,7 +120,8 @@ public class WriteThrottlingTaskStore implements TaskStore, TaskStateProvider {
 
     @Override
     public void save(Task task, boolean isOverwrite) {
-        if (RemoteBatchShadow.isShadow(task)) {
+        if (task.status() != null && task.status().state() == TaskState.TASK_STATE_INPUT_REQUIRED
+                && task.metadata() != null && task.metadata().get("_remote_batch") instanceof Map<?, ?>) {
             // Batch shadows are already synchronous. A scan must never replay a shadow from the coalescing cache.
             delegate.save(task, isOverwrite);
             return;
