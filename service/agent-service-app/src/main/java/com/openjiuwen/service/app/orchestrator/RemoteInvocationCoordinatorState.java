@@ -34,6 +34,12 @@ final class RemoteInvocationCoordinatorState {
         return activeByParent.containsKey(parentTaskId);
     }
 
+    synchronized boolean isResumingBatch(String parentTaskId, String batchId) {
+        RemoteInvocationBatch active = activeByParent.get(parentTaskId);
+        return active != null && !active.isResolved && active.batchId.equals(batchId)
+                && !active.resumedMembers.isEmpty();
+    }
+
     synchronized boolean registerBatch(RemoteInvocationBatch batch) {
         if (activeByParent.containsKey(batch.parentTaskId)) {
             return false;
@@ -52,6 +58,10 @@ final class RemoteInvocationCoordinatorState {
             String eldest = earlyCallbacksByRemoteTaskId.keySet().iterator().next();
             earlyCallbacksByRemoteTaskId.remove(eldest);
         }
+    }
+
+    synchronized void forgetEarlyCallback(Task task) {
+        earlyCallbacksByRemoteTaskId.remove(task.id(), task);
     }
 
     synchronized List<Task> takeEarlyCallbacks(RemoteInvocationBatch batch) {
