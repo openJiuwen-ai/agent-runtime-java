@@ -5,6 +5,7 @@
 package com.openjiuwen.service.spec.security;
 
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -38,7 +39,8 @@ public record ExternalAuthConfig(String type, String headerName, String token, S
         if (type == null || type.isBlank()) {
             type = "none";
         } else {
-            type = type.trim().toLowerCase();
+            // Locale.ROOT: the type is a protocol keyword, not locale text.
+            type = type.trim().toLowerCase(Locale.ROOT);
         }
         if (headerName == null || headerName.isBlank()) {
             headerName = "Authorization";
