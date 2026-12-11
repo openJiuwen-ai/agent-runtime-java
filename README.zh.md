@@ -50,12 +50,32 @@ mvn clean test
 
 ### 运行 Demo
 
-默认 **mock** handler，端口 **8090**：
+Demo 走**真实 Core 链路**（`ReActAgent` + `JiuwenCoreAgentHandler`），需要先配置 OpenAI 兼容的 LLM，未配置时启动失败。端口 **8090**。
 
-```bash
-cd service
-mvn -pl agent-service-demo -am spring-boot:run
-```
+1. 配置 LLM（二选一）：
+
+   **方式 A — 本地 yml（推荐）**
+
+   ```bash
+   cp service/agent-service-demo/example/config/application-base_local.example.yml \
+      service/agent-service-demo/example/config/application-base_local.yml
+   # 编辑 application-base_local.yml，填写 openjiuwen.service.llm 下的 api-key / api-base / model-name
+   ```
+
+   **方式 B — apiconfig.json**
+
+   ```bash
+   export OPENJIUWEN_API_CONFIG=/path/to/apiconfig.json
+   ```
+
+2. 启动：
+
+   ```bash
+   cd service
+   mvn -pl agent-service-demo -am spring-boot:run
+   ```
+
+两种配置方式的详细说明见 [LLM 配置](service/agent-service-demo/example/query/README.md)。
 
 非流式请求：
 
@@ -65,7 +85,7 @@ curl -s http://localhost:8090/v1/query \
   -d '{"conversation_id":"demo-c1","message":"hello","stream":false}'
 ```
 
-mock 模式下预期：`{"result":{"content":"demo:hello",...}}`。
+返回的 `result.content` 为模型真实回复，具体内容由所配置的 LLM 决定。
 
 流式请求（SSE）：
 
@@ -81,7 +101,7 @@ Agent Card（A2A）：
 curl -s http://localhost:8090/.well-known/agent-card.json
 ```
 
-更多示例（LLM 模式、自定义 Handler、MCP/A2A 样例）见 [service/agent-service-demo/README.md](service/agent-service-demo/README.md)。
+更多示例（自定义 Handler、MCP/A2A 样例）见 [service/agent-service-demo/README.md](service/agent-service-demo/README.md)。
 
 ### 作为依赖使用
 

@@ -226,12 +226,12 @@ MCP / Remote / Sandbox 每个 endpoint 可配置 `tls` / `auth` 子树；`tls.re
 
 ## 自定义 Handler 模板
 
-业务镜像可提供 `@Bean AgentHandler` 覆盖默认装配。最小实现见 `agent-service-demo` 的 `EchoProxyAgentHandler`：
+业务镜像可提供 `@Bean AgentHandler` 覆盖默认装配。最小实现形状：
 
 ```java
 @Bean
 AgentHandler agentHandler() {
-    return new EchoProxyAgentHandler("my-prefix:");
+    return new MyHandler();
 }
 ```
 
@@ -241,7 +241,7 @@ AgentHandler agentHandler() {
 - 生命周期 `start` / `stop` / `clearSession` 按需覆写；**非 Core 后端勿调用 `Runner.start()`**。
 - 若仍走 Core 但需自定义装配，可参考 `JiuwenCoreAgentHandler` 注入 `MiddlewareAdapterRegistrar` / `ExternalSvcAdapterRegistrar`。
 
-同模块还有 `DemoAgentHandler`（Mock）、`example/` 下 MCP / Remote / Sandbox 样例。
+`example/` 下有 MCP、Sandbox、A2A 等特性样例（索引见 [agent-service-demo/example/README.md](../../../service/agent-service-demo/example/README.md)）。
 
 ## 延伸阅读
 

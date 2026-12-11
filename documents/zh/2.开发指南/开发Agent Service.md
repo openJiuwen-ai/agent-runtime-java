@@ -152,7 +152,7 @@ InitHook 支持 `@Order`。
 
 | 项 | demo | 生产镜像 |
 | --- | --- | --- |
-| Handler | `DemoAgentHandler` 或 `JiuwenCoreAgentHandler(LlmAgent)` | `@Bean` 或 `agent-id` |
+| Handler | `JiuwenCoreAgentHandler` + `ReActAgent` | `@Bean` 或 `agent-id` |
 | LLM | `apiconfig.json` / `openjiuwen.service.llm` | 环境变量 / 配置中心 |
 | 中间件 / 外部 | profile + `example/*` | `middleware` / `external` 配置 |
 | Maven 模块 | `agent-service-demo` | 业务 `*-service` 模块 |
