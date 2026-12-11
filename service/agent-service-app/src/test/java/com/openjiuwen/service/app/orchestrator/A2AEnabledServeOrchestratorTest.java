@@ -32,6 +32,9 @@ import com.openjiuwen.service.spec.dto.QueryResponse;
 import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
+import com.openjiuwen.service.spec.spi.ServeInputBoundary;
+import com.openjiuwen.service.spec.spi.ServeInputBoundaryFactory;
+import com.openjiuwen.service.spec.spi.ServeRootState;
 
 import org.a2aproject.sdk.jsonrpc.common.wrappers.ListTasksResult;
 import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
@@ -1385,6 +1388,36 @@ class A2AEnabledServeOrchestratorTest {
             "toolCallId", toolCallId,
             "toolName", toolName,
             "context", Map.of("_interrupt_kind", "client_tool"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true, CANCELLED", "false, COMPLETED"})
+    void streamQuery_runtimeCancellation_settlesByCompletionOrder(boolean isCancelledBeforeCompletion,
+            ServeRootState expected) {
+        String conversationId = "input-cancel-order";
+        var realRegistry = new ActiveStreamRegistry();
+        var realOrchestrator = new A2AEnabledServeOrchestrator(agentHandler, taskStore, a2aClient, realRegistry,
+                "test-agent", 16, 256, 30);
+        var request = req(conversationId);
+        var boundary = mock(ServeInputBoundary.class);
+        when(boundary.context()).thenReturn(new Object());
+        request.setInputTurnContext((ServeInputBoundaryFactory) accepted -> boundary);
+        doAnswer(invocation -> {
+            QueryStreamObserver agentObserver = invocation.getArgument(1);
+            if (isCancelledBeforeCompletion) {
+                realOrchestrator.cancelActive(conversationId);
+            }
+            agentObserver.onComplete();
+            if (!isCancelledBeforeCompletion) {
+                realOrchestrator.cancelActive(conversationId);
+            }
+            return null;
+        }).when(agentHandler).streamQuery(any(), any());
+
+        realOrchestrator.streamQuery(request, mock(QueryStreamObserver.class));
+
+        verify(boundary).finish(expected);
+        verify(boundary, times(1)).finish(any());
     }
 
     @ParameterizedTest

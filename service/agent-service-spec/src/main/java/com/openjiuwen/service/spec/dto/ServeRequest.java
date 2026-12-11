@@ -21,6 +21,12 @@ import java.util.Optional;
  */
 @Data
 public class ServeRequest {
+    /** In-process input factory or admitted boundary. It is never populated from wire data. */
+    @JsonIgnore
+    @lombok.ToString.Exclude
+    @lombok.EqualsAndHashCode.Exclude
+    private transient Object inputTurnContext;
+
     private String conversationId;
 
     /**
