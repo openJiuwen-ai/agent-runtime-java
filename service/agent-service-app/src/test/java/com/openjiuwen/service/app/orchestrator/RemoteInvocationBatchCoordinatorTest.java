@@ -887,7 +887,7 @@ class RemoteInvocationBatchCoordinatorTest {
     }
 
     @Test
-    void recoverCallback_parallelCompletions_preservesBothResultsAndResumesOnce() throws Exception {
+    void recoverCallback_parallelCompletions_keepsResultsAndResumesOnce() throws Exception {
         // Given two callbacks whose initial shadow listings see the same snapshot.
         InMemoryTaskStore backingStore = new InMemoryTaskStore();
         TaskStore store = mock(TaskStore.class, delegatesTo(backingStore));
@@ -941,7 +941,7 @@ class RemoteInvocationBatchCoordinatorTest {
     }
 
     @Test
-    void recoverCallback_shadowPublishedAfterInitialLookup_mergesTheEarlyResult() {
+    void recoverCallback_shadowPublishedDuringLookup_mergesEarlyResult() {
         // Given a callback that starts looking before either remote wait is persisted.
         InMemoryTaskStore backingStore = new InMemoryTaskStore();
         TaskStore store = mock(TaskStore.class, delegatesTo(backingStore));
@@ -954,7 +954,6 @@ class RemoteInvocationBatchCoordinatorTest {
         ServeRequest parent = request("parent-early-callback", Map.of());
         QueryStreamObserver observer = mock(QueryStreamObserver.class);
         var initialRound = coordinator.execute(batch("early-callback", "call-a", "call-b"), parent, observer);
-        Task first = completedTask("remote-a", "result-a");
         Task second = completedTask("remote-b", "result-b");
         AtomicBoolean isFirstLookup = new AtomicBoolean(true);
         doAnswer(invocation -> {
@@ -971,6 +970,7 @@ class RemoteInvocationBatchCoordinatorTest {
         }).when(store).list(any(ListTasksParams.class));
 
         // When A resumes from the stale empty listing.
+        Task first = completedTask("remote-a", "result-a");
         assertThat(coordinator.recoverCallback(first)).isTrue();
 
         // Then both results are available to the one automatic continuation.
