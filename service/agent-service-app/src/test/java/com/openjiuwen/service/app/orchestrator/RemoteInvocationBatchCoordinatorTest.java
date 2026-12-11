@@ -1043,38 +1043,6 @@ class RemoteInvocationBatchCoordinatorTest {
         assertThat(continuations).hasValue(0);
     }
 
-    @Test
-    void resume_staleCallback_rejectsMissingAndReplacedShadow() {
-        // Given a callback continuation for a completed batch.
-        InMemoryTaskStore store = new InMemoryTaskStore();
-        RemoteAgentCaller caller = (call, observer) -> CompletableFuture.completedFuture(
-                "agent-call-a".equals(call.agentName()) ? inputRequired("remote-a", "input")
-                        : completed("remote-b", "new-result"));
-        AtomicReference<ServeRequest> continuationRequest = new AtomicReference<>();
-        var coordinator = new RemoteInvocationBatchCoordinator(store, caller, "test-agent", 1, 0, 30,
-                continuationRequest::set, null, null);
-        ServeRequest parent = request("parent-stale-callback", Map.of());
-        QueryStreamObserver observer = mock(QueryStreamObserver.class);
-        coordinator.execute(batch("old", "call-a"), parent, observer).join();
-        assertThat(coordinator.recoverCallback(completedTask("remote-a", "old-result"))).isTrue();
-        ServeRequest continuation = continuationRequest.get();
-        String batchId = (String) continuation.getMetadata().get("runtime.remoteBatchId");
-        assertThat(coordinator.resume(continuation, observer).orElseThrow().join().results())
-                .containsExactly(Map.entry("call-a", "old-result"));
-
-        // When the shadow is consumed and eventually replaced by a new batch for the same parent.
-        coordinator.completeResume(request("parent-stale-callback", Map.of(
-                "runtime.remoteBatchId", batchId, "runtime.remoteToolResults", Map.of("call-a", "old-result"))));
-
-        // Then the old continuation can consume neither the missing shadow nor its replacement.
-        assertThatThrownBy(() -> coordinator.resume(continuation, observer).orElseThrow().join())
-                .hasRootCauseMessage("REMOTE_BATCH_STALE_CONTINUATION");
-        var next = coordinator.execute(batch("new", "call-b"), parent, observer).join();
-        assertThat(next.batchId()).isNotEqualTo(batchId);
-        assertThatThrownBy(() -> coordinator.resume(continuation, observer).orElseThrow().join())
-                .hasRootCauseMessage("REMOTE_BATCH_STALE_CONTINUATION");
-    }
-
     private static void resumeCallbackRounds(RemoteInvocationBatchCoordinator coordinator, InMemoryTaskStore store,
             String currentModel, int supplementalRounds) {
         ServeRequest supplemental = request("parent-callback",

@@ -16,10 +16,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import com.openjiuwen.service.app.orchestrator.A2AEnabledServeOrchestrator;
 import com.openjiuwen.service.spec.concurrency.TaskAdmissionGate;
 import com.openjiuwen.service.spec.concurrency.TaskAdmissionListener;
 import com.openjiuwen.service.spec.dto.AgentFailureDescriptor;
@@ -60,31 +58,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Unit tests for {@link A2AAgentExecutor}.
  */
 class A2AAgentExecutorTest {
-    @Test
-    void continueTask_staleBatch_leavesParentWaiting() {
-        // Given an old callback request and a parent waiting for input.
-        var orchestrator = mock(A2AEnabledServeOrchestrator.class);
-        var executor = new A2AAgentExecutor(orchestrator, requestAdapter(false, Map.of()));
-        ServeRequest request = new ServeRequest();
-        request.setConversationId("ctx-1");
-        request.setMetadata(Map.of("runtime.parentTaskId", "task-1", "runtime.remoteBatchId", "old-batch"));
-        when(orchestrator.isCurrentCallbackBatch(request)).thenReturn(false);
-        Task waiting = Task.builder().id("task-1").contextId("ctx-1")
-                .status(new TaskStatus(TaskState.TASK_STATE_INPUT_REQUIRED)).build();
-        RequestContext context = new RequestContext.Builder().setTaskId("task-1").setContextId("ctx-1")
-                .setTask(waiting).build();
-        AgentEmitter emitter = mock(AgentEmitter.class);
-
-        // When the old continuation is dispatched.
-        executor.continueTask(context, request, emitter);
-
-        // Then it emits no parent state changes and does not invoke the agent.
-        verify(orchestrator).isCurrentCallbackBatch(request);
-        verify(orchestrator, never()).query(any());
-        verify(orchestrator, never()).streamQuery(any(), any());
-        verifyNoInteractions(emitter);
-    }
-
     @Test
     void evictedWaitingTaskIsRecoveredFromStoreOnlyForItsOriginalIdentity() {
         ServeOrchestrator orchestrator = mock(ServeOrchestrator.class);
