@@ -4,6 +4,8 @@
 
 package com.openjiuwen.service.app.controller.a2a;
 
+import com.openjiuwen.service.app.engine.RemoteResultCallbackReceiver;
+import org.springframework.beans.factory.ObjectProvider;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -46,6 +48,8 @@ public class A2aPushNotificationCallbackController {
 
     private final A2aPushNotificationCallbackHandler callbackHandler;
 
+    private ObjectProvider<RemoteResultCallbackReceiver> callbackReceivers;
+
     private final A2aPushNotificationCapabilityGate capabilityGate;
 
     private final List<Object> callbackLocks = callbackLocks();
@@ -58,6 +62,35 @@ public class A2aPushNotificationCallbackController {
         this.callbackStore = callbackStore;
         this.callbackHandler = callbackHandler;
         this.capabilityGate = capabilityGate;
+    }
+
+    /**
+     * Sets the receivers of tasks that belong to operations the runtime engine waits for. The
+     * optional collaborator is absent in applications that do not use the runtime engine.
+     *
+     * @param providers receivers of tasks of remote operations
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCallbackReceivers(ObjectProvider<RemoteResultCallbackReceiver> providers) {
+        callbackReceivers = providers;
+    }
+
+    /**
+     * Offers a task to the receivers of remote operations.
+     *
+     * @param task the task a remote agent delivered
+     * @return {@code true} when a receiver waits for the task
+     */
+    private boolean receivedByOperation(Task task) {
+        if (callbackReceivers == null) {
+            return false;
+        }
+        for (RemoteResultCallbackReceiver receiver : callbackReceivers) {
+            if (receiver.accept(task)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -146,9 +179,10 @@ public class A2aPushNotificationCallbackController {
             if (result == A2aPushNotificationCallbackStore.SaveResult.DUPLICATE) {
                 return status(HttpStatus.OK, "accepted", notificationId);
             }
-            boolean isHandled = false;
+            boolean isHandled = receivedByOperation(task);
             try {
-                isHandled = selectedHandler.onAccepted(new A2aPushNotificationCallback(notificationId, task));
+                isHandled = isHandled
+                        || selectedHandler.onAccepted(new A2aPushNotificationCallback(notificationId, task));
             } finally {
                 if (!isHandled) {
                     selectedStore.removeIfMatch(notificationId, payloadHash);
