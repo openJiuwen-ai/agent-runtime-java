@@ -20,6 +20,7 @@ import com.openjiuwen.service.spec.engine.OutboundFrame;
 import com.openjiuwen.service.spec.engine.OutputEvent;
 import com.openjiuwen.service.spec.engine.ProtocolDecodeException;
 import com.openjiuwen.service.spec.engine.RuntimeEngine;
+import com.openjiuwen.service.spec.engine.SubscriptionRequest;
 import com.openjiuwen.service.spec.engine.RuntimeError;
 import com.openjiuwen.service.spec.engine.TrustedSubject;
 
@@ -34,8 +35,10 @@ import org.springframework.core.type.AnnotatedTypeMetadata;
 import org.springframework.http.MediaType;
 import reactor.core.publisher.Flux;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
@@ -80,6 +83,9 @@ public class CustomRestEngineController {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
+    /** Route of the events of a goal: what happened so far, then what happens from now on. */
+    public static final String GOAL_EVENTS_ROUTE = "/v1/agents/{agentId}/goals/{goalId}/events";
+
     private final RuntimeEngine engine;
 
     /** The protocol adapter of the application; the default one is for Custom REST. */
@@ -113,6 +119,48 @@ public class CustomRestEngineController {
             return stream(message, agentId, conversationId);
         }
         return answer(message, agentId, conversationId);
+    }
+
+    /**
+     * Streams the events of a goal: the ones the engine kept so far, then the ones it emits from
+     * now on. A page that shows the goal subscribes this way, and finds the key events of the goal
+     * again after it reloaded. The frames are those of the stream of an input.
+     *
+     * @param agentId agent identifier
+     * @param goalId goal identifier
+     * @param after sequence of the last event the caller already has; {@code null} starts from the
+     *     first retained event
+     * @param headers request headers, which name the user
+     * @return the stream of frames
+     */
+    @GetMapping(GOAL_EVENTS_ROUTE)
+    @AuthorizedResource(resource = "goal", action = "read", resourceIdProperty = "goalId")
+    public SseEmitter events(@PathVariable("agentId") String agentId, @PathVariable("goalId") String goalId,
+            @RequestParam(name = "after", required = false) Long after, @RequestHeader Map<String, String> headers) {
+        SseEmitter emitter = new SseEmitter(Duration.ofMinutes(STREAM_TIMEOUT_MINUTES).toMillis());
+        Flux<OutboundFrame> frames = goalEvents(agentId, goalId, after, headers);
+        frames.subscribe(frame -> send(emitter, frame), failure -> {
+            log.warn("Event stream of a goal failed agentId={} goalId={} errorType={}", agentId, goalId,
+                    failure.getClass().getSimpleName(), failure);
+            emitter.completeWithError(failure);
+        }, emitter::complete);
+        return emitter;
+    }
+
+    /**
+     * The frames of the events of a goal: the ones the engine kept so far, then the live ones.
+     *
+     * @param agentId agent identifier
+     * @param goalId goal identifier
+     * @param after sequence of the last event the caller already has; {@code null} starts from the
+     *     first retained event
+     * @param headers request headers, which name the user
+     * @return one frame per event
+     */
+    Flux<OutboundFrame> goalEvents(String agentId, String goalId, Long after, Map<String, String> headers) {
+        Flux<OutputEvent> events = safe(engine.subscribe(new SubscriptionRequest(goalId, null, after,
+                subjectOf(headers))));
+        return custom == null ? protocol.encodeStream(events) : custom.frames(agentId, null, events);
     }
 
     private SseEmitter stream(InboundMessage message, String agentId, String conversationId) {

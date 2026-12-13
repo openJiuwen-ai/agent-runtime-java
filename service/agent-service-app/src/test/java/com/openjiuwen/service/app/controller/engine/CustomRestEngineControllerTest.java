@@ -6,6 +6,21 @@ package com.openjiuwen.service.app.controller.engine;
 
 import com.openjiuwen.service.app.autoconfigure.RuntimeEngineAutoConfiguration;
 import com.openjiuwen.service.spec.engine.Clarification;
+import com.openjiuwen.service.goal.InMemoryGoalService;
+import com.openjiuwen.service.engine.DefaultRuntimeEngine;
+import com.openjiuwen.service.spec.engine.ContentPart;
+import com.openjiuwen.service.spec.engine.GoalAgentRegistration;
+import com.openjiuwen.service.spec.engine.InputDecision;
+import com.openjiuwen.service.spec.engine.TrustedSubject;
+import com.openjiuwen.service.spec.goal.CreateGoal;
+import com.openjiuwen.service.spec.goal.GoalCloseReason;
+import com.openjiuwen.service.spec.goal.GoalContext;
+import com.openjiuwen.service.spec.goal.GoalOutcome;
+import com.openjiuwen.service.spec.goal.GoalQuery;
+import com.openjiuwen.service.spec.goal.GoalService;
+import com.openjiuwen.service.spec.goal.GoalStatus;
+import com.openjiuwen.service.spec.spi.AgentHandler;
+import com.openjiuwen.service.spec.spi.QueryStreamObserver;
 import com.openjiuwen.service.spec.engine.ControlCommand;
 import com.openjiuwen.service.engine.EngineRequestException;
 import com.openjiuwen.service.spec.engine.EventType;
@@ -169,6 +184,103 @@ class CustomRestEngineControllerTest {
         @Override
         public Flux<OutputEvent> stream(InboundMessage message) {
             return failure == null ? Flux.fromIterable(events) : Flux.error(failure);
+        }
+    }
+
+    @Test
+    void goalEvents_afterTheGoalClosed_keepsTheKeyEventsWithTheirSequence() {
+        // Given: a goal that was created and then closed by the agent.
+        GoalService goals = new InMemoryGoalService();
+        DefaultRuntimeEngine engine = new DefaultRuntimeEngine(
+                id -> new GoalAgentRegistration(context -> InputDecision.newGoal(), () -> new ClosingHandler(goals)),
+                null, goals);
+        InboundMessage input = InboundMessage.userInput("agent-1", "session-1", "m1", SUBJECT,
+                List.of(ContentPart.text("book a hotel")));
+        engine.stream(input).collectList().block();
+        String goalId = goals.query(new GoalQuery("agent-1", null, null, List.of(), null, null)).get(0).goalId();
+        CustomRestEngineController controller = new CustomRestEngineController(engine,
+                new com.openjiuwen.service.protocol.customrest.CustomRestProtocolAdapter());
+
+        // When
+        List<String> frames = controller.goalEvents("agent-1", goalId, null, HEADERS)
+                .map(frame -> String.valueOf(frame.data())).collectList().block();
+
+        // Then: the key events of the goal come back in order, each naming the goal.
+        assertThat(frames).as(() -> String.join("\n", frames)).extracting(CustomRestEngineControllerTest::eventOf)
+                .containsExactly("goal_created", "goal_closed", "end");
+        assertThat(frames).allMatch(frame -> frame.contains("\"goal_id\":\"" + goalId + "\""));
+        engine.close();
+    }
+
+    @Test
+    void goalEvents_goalOfAnotherUser_isRefused() {
+        // Given: a goal of user-1 that is open.
+        GoalService goals = new InMemoryGoalService();
+        DefaultRuntimeEngine engine = new DefaultRuntimeEngine(
+                id -> new GoalAgentRegistration(context -> InputDecision.newGoal(), AnsweringHandler::new), null,
+                goals);
+        InboundMessage input = InboundMessage.userInput("agent-1", "session-1", "m1", SUBJECT,
+                List.of(ContentPart.text("book a hotel")));
+        engine.stream(input).collectList().block();
+        String goalId = goals.query(new GoalQuery("agent-1", null, null, List.of(), null, null)).get(0).goalId();
+        CustomRestEngineController controller = new CustomRestEngineController(engine,
+                new com.openjiuwen.service.protocol.customrest.CustomRestProtocolAdapter());
+
+        // When: another user subscribes to the events of the goal.
+        List<String> frames = controller.goalEvents("agent-1", goalId, null, Map.of("x-user-id", "someone-else"))
+                .map(frame -> String.valueOf(frame.data())).collectList().block();
+
+        // Then: the refusal is one frame in the format of the protocol, as for a rejected input.
+        assertThat(frames).hasSize(1);
+        assertThat(frames.get(0)).contains("\"event\":\"error\"").contains("another session or user");
+        engine.close();
+    }
+
+    private static String eventOf(String frame) {
+        int at = frame.indexOf("\"event\":\"");
+        return at < 0 ? frame : frame.substring(at + 9, frame.indexOf('\"', at + 9));
+    }
+
+    private static final TrustedSubject SUBJECT = new TrustedSubject("tenant-1", "user-1", "default");
+
+    private static final Map<String, String> HEADERS = Map.of("x-tenant-id", "tenant-1", "x-user-id", "user-1");
+
+    /** A handler that answers and leaves the goal open. */
+    private static final class AnsweringHandler implements AgentHandler {
+        @Override
+        public com.openjiuwen.service.spec.dto.QueryResponse query(com.openjiuwen.service.spec.dto.ServeRequest request) {
+            throw new UnsupportedOperationException("the engine streams");
+        }
+
+        @Override
+        public void streamQuery(com.openjiuwen.service.spec.dto.ServeRequest request, QueryStreamObserver observer) {
+            observer.onNext(new com.openjiuwen.service.spec.dto.QueryChunk(
+                    com.openjiuwen.service.spec.dto.QueryChunk.TYPE_CHUNK, "done"));
+            observer.onComplete();
+        }
+    }
+
+    /** A handler that closes the goal of its run at once. */
+    private static final class ClosingHandler implements AgentHandler {
+        private final GoalService goals;
+
+        private ClosingHandler(GoalService goalService) {
+            goals = goalService;
+        }
+
+        @Override
+        public com.openjiuwen.service.spec.dto.QueryResponse query(com.openjiuwen.service.spec.dto.ServeRequest request) {
+            throw new UnsupportedOperationException("the engine streams");
+        }
+
+        @Override
+        public void streamQuery(com.openjiuwen.service.spec.dto.ServeRequest request, QueryStreamObserver observer) {
+            GoalContext goal = goals.read(String.valueOf(request.getMetadata().get("runtime.goalId")));
+            goal.setStatus(GoalStatus.CLOSED);
+            goal.setOutcome(GoalOutcome.ACHIEVED);
+            goal.setCloseReason(GoalCloseReason.COMPLETED);
+            goals.commit(goal);
+            observer.onComplete();
         }
     }
 }
