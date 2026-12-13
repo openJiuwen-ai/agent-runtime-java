@@ -24,4 +24,11 @@ public interface GoalRunObserver extends QueryStreamObserver {
      * @param request the call to make
      */
     void remoteCall(RemoteCallRequest request);
+
+    /**
+     * Returns what the run is about: its goal, why it started and what a control asks for.
+     *
+     * @return the context of the run
+     */
+    RunContext context();
 }

@@ -46,8 +46,8 @@ public class ServeRequest {
 
     /**
      * Handle of the agent instance that works on the goal of this request. The runtime engine
-     * sets it from what {@code GoalAgentHandler.prepareGoal} returned; it is never an ingress
-     * parameter.
+     * no longer sets it: the handler itself is the instance that runs a goal. It is never an
+     * ingress parameter.
      */
     @JsonIgnore
     private Object goalToken;

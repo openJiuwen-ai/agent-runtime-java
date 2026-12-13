@@ -10,10 +10,19 @@ import java.util.Map;
 /**
  * Manages the contexts of goals.
  *
- * <p>The agent that works on a goal is the only writer of the context: it reads the context,
- * changes it, and hands the changed object back with {@link #commit(GoalContext)}. The runtime
- * checks the structure and the state change, keeps the record of state changes, and answers
- * queries from the operations plane.
+ * <p>The context of a goal has two writers, each for its own part:
+ *
+ * <ul>
+ *   <li>The runtime engine records whether the goal waits, and why: the state {@code WAITING}
+ *       with its reason, and the return to {@code ACTIVE} when what it waited for arrived.</li>
+ *   <li>The agent that works on the goal records everything else, by reading the context, changing
+ *       it, and handing it back with {@link #commit(GoalContext)}: the description, the plans, the
+ *       facts, and putting the goal aside or closing it.</li>
+ * </ul>
+ *
+ * <p>The service checks the structure and each change of state, keeps the record of state changes,
+ * and answers queries from the operations plane. The state and its reason are one change: a commit
+ * that changes the reason while the state stays {@code WAITING} is recorded like any other.
  *
  * <p>Methods are synchronous and complete without waiting on a network.
  *
@@ -84,6 +93,35 @@ public interface GoalService {
      * @param values entries to add
      */
     void writeSessionRecord(SessionKey key, Map<String, Object> values);
+
+    /**
+     * Returns the part of the context that all goals of a session share.
+     *
+     * <p>The record of the session is turned into a {@link SessionContext}. The runtime engine
+     * writes the inputs of the user, the goals of the session and the conversation; agents may
+     * add what they learned under names that do not start with {@code runtime.}.
+     *
+     * @param key session the context belongs to
+     * @return the shared part of the context; empty when nothing was written
+     */
+    default SessionContext readSharedContext(SessionKey key) {
+        return SessionContext.of(readSessionRecord(key));
+    }
+
+    /**
+     * Returns the part of the context that all goals of the session of a goal share.
+     *
+     * <p>This is how the agent of a goal reads the context of the session it works in, next to
+     * what the goal keeps for itself through {@link #readData(String, String)}.
+     *
+     * @param goalId goal identifier
+     * @return the shared part of the context of the session of the goal
+     * @throws GoalNotFoundException when the goal does not exist
+     */
+    default SessionContext readSharedContext(String goalId) {
+        GoalContext goal = read(goalId);
+        return readSharedContext(new SessionKey(goal.getAgentId(), goal.getSessionId(), goal.getUserId()));
+    }
 
     /**
      * Returns one piece of data the agent keeps for a goal.

@@ -110,6 +110,9 @@ public final class CustomRestProtocolAdapter implements ProtocolAdapter {
     /** Event of a goal that ended. */
     private static final String EVENT_GOAL_CLOSED = "goal_closed";
 
+    /** Event the existing front end knows for a remote capability that needs the user to answer. */
+    public static final String EVENT_TASK_INPUT_REQUIRED = "task_input_required";
+
     /** Event that asks the user which goal an input belongs to. */
     private static final String EVENT_GOAL_CLARIFICATION = "goal_clarification";
     private static final String FIELD_CUSTOM = "custom_rsp_data";
@@ -129,7 +132,6 @@ public final class CustomRestProtocolAdapter implements ProtocolAdapter {
 
     /** Events of the staged agent that are addressed to the user. */
     private static final java.util.Set<String> PUBLIC_AGENT_EVENTS = java.util.Set.of("pause_requested",
-            "task_input_required",
             "service_lead_out",
             "think_chunk", "think_end", "todolist_start", "todolist_item", "todolist_end", "todo_start",
             "todo_end", "todo_skipped", "todo_blocked", "final_answer_chunk", "interrupt_start", "end");
@@ -253,7 +255,9 @@ public final class CustomRestProtocolAdapter implements ProtocolAdapter {
         if (first != null) {
             stream = stream.startWith(new GoalFrame(null, first));
         }
-        return stream
+        // A question of a remote capability reaches the front end as the event it knows, followed
+        // by the interrupt that carries the answer back.
+        return stream.flatMapIterable(frame -> framesOf(frame))
                 .filter(frame -> !frame.custom().isEmpty())
                 .map(frame -> OutboundFrame.of(write(envelope(agentId, conversationId, frame))));
     }
@@ -519,8 +523,47 @@ public final class CustomRestProtocolAdapter implements ProtocolAdapter {
         }
     }
 
+    /** Splits what one event means for this protocol into the frames to send. */
+    private static List<GoalFrame> framesOf(GoalFrame frame) {
+        if ("interrupt_start".equals(frame.custom().get(FIELD_EVENT))
+                && frame.custom().get("operationId") != null) {
+            Map<String, Object> status = new LinkedHashMap<>();
+            status.put(FIELD_EVENT, EVENT_TASK_INPUT_REQUIRED);
+            status.put(FIELD_CONTENT, frame.custom().get(FIELD_CONTENT));
+            return List.of(new GoalFrame(frame.goalId(), status), frame);
+        }
+        return List.of(frame);
+    }
+
     /** The frame to send, with the goal it belongs to. */
     private record GoalFrame(String goalId, Map<String, Object> custom) {
+    }
+
+    /**
+     * Encodes the question that asks the user which goal an input belongs to.
+     *
+     * @param agentId agent identifier for the envelope
+     * @param conversationId conversation identifier for the envelope
+     * @param question the question with the goals to choose from
+     * @return the response
+     */
+    public OutboundResponse encodeClarification(String agentId, String conversationId, Clarification question) {
+        return OutboundResponse.of(200, write(envelope(agentId, conversationId,
+                new GoalFrame(null, clarificationOf(question)))));
+    }
+
+    /**
+     * Encodes the question the agent asks the user.
+     *
+     * @param agentId agent identifier for the envelope
+     * @param conversationId conversation identifier for the envelope
+     * @param goalId goal the question belongs to
+     * @param request the question as the agent stated it
+     * @return the response
+     */
+    public OutboundResponse encodeQuestion(String agentId, String conversationId, String goalId, Object request) {
+        Map<String, Object> frame = interruptOf(request);
+        return OutboundResponse.of(200, write(envelope(agentId, conversationId, new GoalFrame(goalId, frame))));
     }
 
     /** Names the event of a goal state for the user and keeps only what the user needs. */

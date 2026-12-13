@@ -15,7 +15,6 @@ import com.openjiuwen.service.spec.engine.ControlCommand;
 import com.openjiuwen.service.spec.engine.ContentPart;
 import com.openjiuwen.service.spec.engine.EventType;
 import com.openjiuwen.service.spec.engine.GoalExecutionQuery;
-import com.openjiuwen.service.spec.engine.GoalStart;
 import com.openjiuwen.service.spec.engine.InboundMessage;
 import com.openjiuwen.service.spec.engine.InputContext;
 import com.openjiuwen.service.spec.engine.InputDecision;
@@ -44,7 +43,10 @@ import com.openjiuwen.service.spec.goal.GoalContext;
 import com.openjiuwen.service.spec.goal.GoalOutcome;
 import com.openjiuwen.service.spec.goal.GoalService;
 import com.openjiuwen.service.spec.goal.GoalStatus;
-import com.openjiuwen.service.spec.engine.GoalAgentHandler;
+import com.openjiuwen.service.spec.engine.GoalAgentRegistration;
+import com.openjiuwen.service.spec.engine.GoalInputClassifier;
+import com.openjiuwen.service.spec.engine.GoalSessionIds;
+import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.engine.GoalRunObserver;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
 
@@ -84,7 +86,7 @@ class DefaultRuntimeEngineTest {
 
     @BeforeEach
     void setUp() {
-        engine = new DefaultRuntimeEngine(agentId -> "agent-1".equals(agentId) ? handler : null, null, goals);
+        engine = new DefaultRuntimeEngine(agentId -> "agent-1".equals(agentId) ? registration() : null, null, goals);
     }
 
     @AfterEach
@@ -142,16 +144,21 @@ class DefaultRuntimeEngineTest {
                 "toolCallId", "call-1", "toolName", "confirm");
     }
 
+    /** The handler as the engine hosts it: with goals only when the test turned them on. */
+    private GoalAgentRegistration registration() {
+        return new GoalAgentRegistration(handler.withGoals ? handler : null, () -> handler);
+    }
+
     private static RemoteCallRequest ticketCall() {
         return new RemoteCallRequest("call-1", "ticket-agent", Map.of("toolName", "delegate", "message",
                 "book the ticket"));
     }
 
     /** A handler whose behavior is a function of the request it receives. */
-    private static final class ScriptHandler implements GoalAgentHandler {
+    private static final class ScriptHandler implements AgentHandler, GoalInputClassifier, AutoCloseable {
         private final List<ServeRequest> requests = new CopyOnWriteArrayList<>();
         private final AtomicInteger calls = new AtomicInteger();
-        private final List<GoalStart> prepared = new CopyOnWriteArrayList<>();
+        private final AtomicInteger starts = new AtomicInteger();
         private final List<String> released = new CopyOnWriteArrayList<>();
         private final List<InputContext> decisions = new CopyOnWriteArrayList<>();
         private Function<ServeRequest, String> answer = request -> "done";
@@ -160,12 +167,34 @@ class DefaultRuntimeEngineTest {
         private Function<InputContext, InputDecision> decision = context -> InputDecision.newGoal();
         private GoalService goals;
         private boolean withGoals;
-        private int concurrencyLimit = Integer.MAX_VALUE;
 
         @Override
-        public void run(ServeRequest request, QueryStreamObserver observer) {
+        public void start() {
+            starts.incrementAndGet();
+        }
+
+        @Override
+        public QueryResponse query(ServeRequest request) {
+            throw new UnsupportedOperationException("the engine streams");
+        }
+
+        @Override
+        public void close() {
+            released.add(String.valueOf(requests.get(requests.size() - 1).getMetadata().get("runtime.goalId")));
+        }
+
+        @Override
+        public void streamQuery(ServeRequest request, QueryStreamObserver observer) {
             requests.add(request);
             calls.incrementAndGet();
+            if (asksRemoteOnFirstCall && calls.get() == 1) {
+                // The agent hands the call to the engine as an interrupt, as Core reports it.
+                RemoteCallRequest call = ticketCall();
+                observer.onNext(new QueryChunk(QueryChunk.TYPE_INTERRUPT, Map.of("context",
+                        Map.of(RemoteCallRequest.INTERRUPT_KIND_KEY, RemoteCallRequest.REMOTE_CALL_KIND, "agentName",
+                                call.capability()), "toolCallId", call.toolCallId(), "toolName", "delegate")));
+                return;
+            }
             Map<String, Object> pending = interrupt.apply(request);
             if (pending != null) {
                 observer.onNext(new QueryChunk(QueryChunk.TYPE_INTERRUPT, pending));
@@ -178,41 +207,9 @@ class DefaultRuntimeEngineTest {
         }
 
         @Override
-        public void run(ServeRequest request, GoalRunObserver observer) {
-            if (asksRemoteOnFirstCall && calls.get() == 0) {
-                requests.add(request);
-                calls.incrementAndGet();
-                observer.remoteCall(ticketCall());
-                return;
-            }
-            run(request, (QueryStreamObserver) observer);
-        }
-
-        @Override
-        public boolean supportsGoals() {
-            return withGoals;
-        }
-
-        @Override
-        public InputDecision decideInput(InputContext context) {
+        public InputDecision classify(InputContext context) {
             decisions.add(context);
             return decision.apply(context);
-        }
-
-        @Override
-        public Optional<Object> prepareGoal(GoalStart start) {
-            prepared.add(start);
-            return Optional.of("instance-" + start.goalId());
-        }
-
-        @Override
-        public void completeGoal(String goalId, Optional<Object> goalToken) {
-            released.add(goalId + ':' + goalToken.orElse("none"));
-        }
-
-        @Override
-        public int maxConcurrentGoals(String sessionId) {
-            return concurrencyLimit;
         }
     }
 
@@ -236,7 +233,7 @@ class DefaultRuntimeEngineTest {
             assertThat(goal.getUserId()).isEqualTo("user-1");
             assertThat(events).extracting(OutputEvent::type).contains(EventType.MESSAGE, EventType.RESULT);
             assertThat(lastRunState(events)).isEqualTo(RunState.ENDED);
-            assertThat(handler.prepared).hasSize(1);
+            assertThat(handler.starts).hasValue(1);
         }
 
         @Test
@@ -296,7 +293,8 @@ class DefaultRuntimeEngineTest {
             Map<String, Object> metadata = handler.requests.get(0).getMetadata();
             assertThat(metadata).containsEntry(Requests.KEY_GOAL_ID, events.get(0).goalId())
                     .containsEntry(Requests.KEY_TRIGGER, "USER_INPUT").containsKey(Requests.KEY_RUN_ID);
-            assertThat(handler.requests.get(0).getGoalToken()).isEqualTo("instance-" + events.get(0).goalId());
+            assertThat(handler.requests.get(0).getConversationId())
+                    .isEqualTo(GoalSessionIds.ofGoal("session-1", events.get(0).goalId()));
         }
     }
 
@@ -319,7 +317,7 @@ class DefaultRuntimeEngineTest {
             // Then
             assertThat(second.get(0).goalId()).isEqualTo(goalId);
             assertThat(lastRunState(second)).isEqualTo(RunState.ENDED);
-            assertThat(handler.prepared).hasSize(1);
+            assertThat(handler.starts).hasValue(1);
         }
 
         @Test
@@ -347,7 +345,8 @@ class DefaultRuntimeEngineTest {
         void stream_agentStartsSecondGoalWhileFirstWaits_runsInParallelSlots() {
             // Given
             handler.withGoals = true;
-            handler.concurrencyLimit = 1;
+            engine.close();
+            engine = new DefaultRuntimeEngine(agentId -> registration(), null, goals, 64, java.time.Clock.systemUTC(), 1);
             handler.interrupt = request -> handler.calls.get() == 1 ? confirmInterrupt() : null;
             List<OutputEvent> first = runTurn(userInput("m1", "book a hotel"));
 
@@ -357,7 +356,7 @@ class DefaultRuntimeEngineTest {
             // Then
             assertThat(second.get(0).goalId()).isNotEqualTo(first.get(0).goalId());
             assertThat(lastRunState(second)).isEqualTo(RunState.ENDED);
-            assertThat(handler.prepared).hasSize(2);
+            assertThat(handler.starts).hasValue(2);
         }
 
         @Test
@@ -433,7 +432,7 @@ class DefaultRuntimeEngineTest {
 
             // Then
             String goalId = events.get(0).goalId();
-            assertThat(handler.released).containsExactly(goalId + ":instance-" + goalId);
+            assertThat(handler.released).containsExactly(goalId);
             assertThat(lifeOf(goalId)).extracting(OutputEvent::type).contains(EventType.RESULT);
         }
 
@@ -505,7 +504,7 @@ class DefaultRuntimeEngineTest {
             // Given
             FixedRemote remote = new FixedRemote();
             engine.close();
-            engine = new DefaultRuntimeEngine(agentId -> handler, remote, goals);
+            engine = new DefaultRuntimeEngine(agentId -> registration(), remote, goals);
             handler.withGoals = true;
             handler.asksRemoteOnFirstCall = true;
             Receipt receipt = engine.submit(userInput("m1", "book a flight")).block(TIMEOUT);

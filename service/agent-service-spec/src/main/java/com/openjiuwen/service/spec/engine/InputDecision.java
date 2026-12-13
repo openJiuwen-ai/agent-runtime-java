@@ -63,6 +63,19 @@ public record InputDecision(String goalId, boolean modification, String descript
     }
 
     /**
+     * The input changes what a goal that exists is about.
+     *
+     * @param existingGoalId identifier of the goal
+     * @param changedDescription what the goal is about after the change
+     * @return the decision
+     */
+    public static InputDecision modifyGoal(String existingGoalId, String changedDescription) {
+        InputDecision decision = of(existingGoalId, true);
+        return changedDescription == null || changedDescription.isBlank() ? decision
+                : new InputDecision(existingGoalId, true, changedDescription, null);
+    }
+
+    /**
      * The agent could not tell which goal the input belongs to and asks the user.
      *
      * @param question the question with the goals to choose from

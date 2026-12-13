@@ -4,6 +4,7 @@
 
 package com.openjiuwen.service.app.engine;
 
+import com.openjiuwen.service.app.controller.a2a.client.A2ARemoteAgentClient;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteAgentCaller;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteCallOutcome;
 import com.openjiuwen.service.spec.engine.RemoteOutcome;
@@ -114,9 +115,10 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
                     emitter.success(failed(call.operationId(), failure));
                     return;
                 }
-                if (callbackPossible(call.capability())) {
+                if (callbackPossible(call.capability()) && isPending(outcome)) {
                     // With a callback address the client returns as soon as the remote agent took
-                    // the work; the result arrives through the callback.
+                    // the work; the result arrives through the callback. An outcome that is final,
+                    // or a real question, is used as it is even with a callback address.
                     rememberTask(operation, outcome);
                     emitter.success(new RemoteResult(call.operationId(), RemoteOutcome.ACCEPTED, outcome.result(),
                             null));
@@ -132,8 +134,8 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
         return Mono.create(emitter -> {
             Operation operation = operations.get(operationId);
             if (operation == null || operation.remoteTaskId == null) {
-                emitter.success(new RemoteResult(operationId, RemoteOutcome.FAILED, failedResult(
-                        "the remote operation is not waiting for an answer"), null));
+                emitter.success(new RemoteResult(operationId, RemoteOutcome.FAILED,
+                        "the remote operation is not waiting for an answer", null));
                 return;
             }
             emitter.onCancel(() -> forget(operationId));
@@ -149,10 +151,15 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
         });
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>The A2A client of this runtime has no call that asks a remote agent to stop a task. The
+     * operation is dropped here, and a result that arrives later is not handed to a goal any more.
+     * What the remote agent already did is not undone.
+     */
     @Override
     public Mono<Void> cancel(String operationId) {
-        // The A2A client has no call that asks the remote agent to stop; the operation is dropped
-        // and a result that arrives later is not handed to a goal any more.
         forget(operationId);
         return Mono.empty();
     }
@@ -177,10 +184,9 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
                     || operation.remoteTaskId == null && task.contextId() != null
                             && task.contextId().equals(operation.contextId);
             if (known) {
-                if (target != null) {
-                    target.accept(outcomeOf(entry.getKey(), outcomeOf(task), new Artifacts()));
-                }
-                return true;
+                // The task is handled only when the engine took it; otherwise the caller is told
+                // so, for example when the goal closed before the result arrived.
+                return target != null && target.accept(outcomeOf(entry.getKey(), outcomeOf(task), new Artifacts()));
             }
         }
         return false;
@@ -211,6 +217,16 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
      * @param outcome outcome of the A2A client
      * @return the outcome for the runtime engine
      */
+    /**
+     * Whether an outcome only says that the remote agent took the work and will call back. The
+     * client reports this case as a question with a fixed prompt.
+     */
+    private static boolean isPending(RemoteCallOutcome outcome) {
+        TaskState state = outcome.remoteState();
+        return (state == null || !state.isFinal()) && outcome.result() == null
+                && A2ARemoteAgentClient.CALLBACK_PENDING_PROMPT.equals(outcome.inputPrompt());
+    }
+
     private RemoteResult outcomeOf(String operationId, RemoteCallOutcome outcome, Artifacts artifacts) {
         // A remote agent may state the outcome of an existing task without repeating what the
         // task produced; what it produced during the call is then the result.
@@ -232,7 +248,7 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
         }
         forget(operationId);
         String reason = outcome.result() == null || outcome.result().isBlank() ? state.name() : outcome.result();
-        return new RemoteResult(operationId, RemoteOutcome.FAILED, failedResult(reason), null);
+        return new RemoteResult(operationId, RemoteOutcome.FAILED, reason, null);
     }
 
     /** Reads a task that a remote agent delivered from its outcome. */
@@ -266,8 +282,8 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
 
     private RemoteResult failed(String operationId, Throwable failure) {
         forget(operationId);
-        return new RemoteResult(operationId, RemoteOutcome.FAILED, failedResult(failure.getMessage() == null
-                ? failure.getClass().getSimpleName() : failure.getMessage()), null);
+        return new RemoteResult(operationId, RemoteOutcome.FAILED, failure.getMessage() == null
+                ? failure.getClass().getSimpleName() : failure.getMessage(), null);
     }
 
     private void forget(String operationId) {
@@ -335,11 +351,5 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
     private static String contextIdOf(com.openjiuwen.service.spec.engine.RemoteCall call) {
         return call.goalId() == null || call.goalId().isBlank() ? call.operationId() : call.goalId() + '_'
                 + call.operationId();
-    }
-
-    /** Business result of a failed remote call, in the shape the agents read. */
-    private static String failedResult(String reason) {
-        return "{\"success\":false,\"status\":\"failed\",\"output\":\"" + reason.replace("\\", "\\\\").replace("\"",
-                "\\\"") + "\"}";
     }
 }

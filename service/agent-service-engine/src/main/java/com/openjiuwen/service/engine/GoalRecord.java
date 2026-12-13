@@ -4,6 +4,7 @@
 
 package com.openjiuwen.service.engine;
 
+import com.openjiuwen.service.spec.goal.GoalStatus;
 import com.openjiuwen.service.spec.engine.Clarification;
 
 import com.openjiuwen.service.spec.engine.ContentPart;
@@ -46,7 +47,9 @@ final class GoalRecord {
     private volatile Map<String, Object> lastUserMetadata = Map.of();
     private volatile String lastQuestion;
     private volatile Clarification clarification;
+    private volatile String clarifiedInput;
     private boolean creationPending;
+    private volatile GoalStatus announcedStatus;
     private volatile Object goalToken;
     private volatile boolean instancePrepared;
     private volatile boolean cancelled;
@@ -129,6 +132,26 @@ final class GoalRecord {
     }
 
     /** The question to the user that this record carries instead of a run; {@code null} for a normal record. */
+    /** The state of the goal that was last told to the protocols; {@code null} when none was. */
+    GoalStatus announcedStatus() {
+        return announcedStatus;
+    }
+
+    void setAnnouncedStatus(GoalStatus status) {
+        announcedStatus = status;
+    }
+
+    /** Lets go of what only a running goal needs. The history and the events of the record stay. */
+    void release() {
+        inputs.clear();
+        goalToken = null;
+        lastUserInput = List.of();
+        lastUserMetadata = Map.of();
+        lastQuestion = null;
+        waitingFor = null;
+        remoteAwaitingAnswer = null;
+    }
+
     /** Marks the goal as created but not yet told to the protocols. */
     void markCreated() {
         creationPending = true;
@@ -143,6 +166,15 @@ final class GoalRecord {
 
     Clarification clarification() {
         return clarification;
+    }
+
+    /** The input the agent could not place; it belongs to the goal the user chooses. */
+    String clarifiedInput() {
+        return clarifiedInput;
+    }
+
+    void setClarifiedInput(String text) {
+        clarifiedInput = text;
     }
 
     void setClarification(Clarification question) {

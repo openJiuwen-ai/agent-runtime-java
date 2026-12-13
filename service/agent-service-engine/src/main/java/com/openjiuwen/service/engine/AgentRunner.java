@@ -7,26 +7,35 @@ package com.openjiuwen.service.engine;
 import com.openjiuwen.service.spec.dto.QueryChunk;
 import com.openjiuwen.service.spec.dto.QueryResponse;
 import com.openjiuwen.service.spec.dto.ServeRequest;
+import com.openjiuwen.service.spec.engine.ControlAction;
 import com.openjiuwen.service.spec.engine.EventType;
+import com.openjiuwen.service.spec.engine.InputKind;
+import com.openjiuwen.service.spec.engine.RunContext;
+import com.openjiuwen.service.spec.engine.Trigger;
 import com.openjiuwen.service.spec.engine.RuntimeError;
 import com.openjiuwen.service.spec.engine.RuntimeErrorCode;
-import com.openjiuwen.service.spec.engine.GoalAgentHandler;
 import com.openjiuwen.service.spec.engine.GoalRunObserver;
 import com.openjiuwen.service.spec.engine.RemoteCallRequest;
+import com.openjiuwen.service.spec.spi.AgentHandler;
+import com.openjiuwen.service.spec.spi.QueryStreamObserver;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Calls an agent once for one input of a goal and sorts what the agent emits into events.
  *
  * <p>The call is blocking; the caller runs it on a thread set aside for that purpose. While the
- * agent emits, the runner turns each chunk into an output event and hands it to the engine. The
- * agent is asked to stop when the goal was cancelled.
+ * agent emits, the runner turns each chunk into an output event and hands it to the engine. An
+ * interrupt through which the agent hands a remote call to the runtime engine, see
+ * {@link RemoteCallRequest#ofInterrupt(Map)}, is kept apart from the interrupts that ask the user
+ * to answer. The agent is asked to stop when the goal was cancelled.
  *
  * @since 0.1.6
  */
@@ -61,9 +70,9 @@ final class AgentRunner {
         void emit(EventType type, Object payload, String messageId);
     }
 
-    private final GoalAgentHandler handler;
+    private final AgentHandler handler;
 
-    AgentRunner(GoalAgentHandler handler) {
+    AgentRunner(AgentHandler handler) {
         this.handler = handler;
     }
 
@@ -100,10 +109,16 @@ final class AgentRunner {
         List<RuntimeError> errors = new ArrayList<>();
         List<Object> results = new ArrayList<>();
         try {
+            RunContext context = contextOf(request);
             GoalRunObserver observer = new GoalRunObserver() {
                 @Override
+                public RunContext context() {
+                    return context;
+                }
+
+                @Override
                 public void onNext(QueryChunk chunk) {
-                    collect(chunk, interrupts, errors, results, emit, messageId);
+                    collect(chunk, interrupts, remoteCalls, errors, results, emit, messageId);
                 }
 
                 @Override
@@ -135,7 +150,7 @@ final class AgentRunner {
                     return goal.isCancelled();
                 }
             };
-            handler.run(request, observer);
+            handler.streamQuery(request, observer);
         } catch (RuntimeException | Error error) {
             log.warn("Agent call failed goalId={} errorType={}", goal.id(), error.getClass().getSimpleName(), error);
             errors.add(toError(error));
@@ -144,13 +159,24 @@ final class AgentRunner {
     }
 
     private static void collect(QueryChunk chunk, List<Map<String, Object>> interrupts,
-            List<RuntimeError> errors, List<Object> results, Emitter emit, String messageId) {
+            List<RemoteCallRequest> remoteCalls, List<RuntimeError> errors, List<Object> results, Emitter emit,
+            String messageId) {
         String type = chunk.getType() == null ? QueryChunk.TYPE_CHUNK : chunk.getType();
         switch (type) {
             case QueryChunk.TYPE_INTERRUPT:
-                // A remote call is not an interrupt: the agent reports it through
-                // GoalRunObserver.remoteCall. What is left asks the user to answer.
-                interrupts.addAll(UserInterrupts.of(chunk.getData()));
+                // An interrupt that hands a remote call to the runtime engine is not a question
+                // for the user; what is left asks the user to answer.
+                List<Map<String, Object>> questions = new ArrayList<>();
+                for (Map<String, Object> interrupt : UserInterrupts.of(chunk.getData())) {
+                    Optional<RemoteCallRequest> call = RemoteCallRequest.ofInterrupt(interrupt);
+                    if (call.isPresent()) {
+                        remoteCalls.add(call.get());
+                        emit.emit(EventType.REMOTE_CALL, call.get(), messageId);
+                    } else {
+                        questions.add(interrupt);
+                    }
+                }
+                interrupts.addAll(questions);
                 break;
             case QueryChunk.TYPE_CHUNK:
                 results.add(chunk.getData());
@@ -184,6 +210,34 @@ final class AgentRunner {
             return new Round(Outcome.WAITING_FOR_USER, interrupts, remoteCalls, lastOf(results), null);
         }
         return new Round(Outcome.ENDED, interrupts, remoteCalls, lastOf(results), null);
+    }
+
+    /** Reads what the run is about from the request the engine built. */
+    private static RunContext contextOf(ServeRequest request) {
+        Map<String, Object> metadata = request.getMetadata();
+        Trigger trigger = Trigger.valueOf(String.valueOf(metadata.getOrDefault(Requests.KEY_TRIGGER,
+                Trigger.USER_INPUT.name())));
+        InputKind kind;
+        if (trigger == Trigger.CONTROL) {
+            kind = InputKind.CONTROL;
+        } else if (trigger == Trigger.EXTERNAL_RESULT) {
+            kind = InputKind.REMOTE_RESULT;
+        } else {
+            kind = DefaultRuntimeEngine.INPUT_KIND_MODIFICATION.equals(metadata.get(DefaultRuntimeEngine.KEY_INPUT_KIND))
+                    ? InputKind.MODIFICATION : InputKind.INPUT;
+        }
+        ControlAction control = metadata.get(Requests.KEY_CONTROL) instanceof String action
+                ? ControlAction.valueOf(action) : null;
+        Map<String, String> results = new LinkedHashMap<>();
+        if (metadata.get(Requests.KEY_REMOTE_RESULTS) instanceof Map<?, ?> remote) {
+            remote.forEach((key, value) -> results.put(String.valueOf(key), String.valueOf(value)));
+        }
+        return new RunContext(stringOf(metadata.get(Requests.KEY_GOAL_ID)), stringOf(metadata.get(Requests.KEY_RUN_ID)),
+                trigger, kind, control, results);
+    }
+
+    private static String stringOf(Object value) {
+        return value == null ? null : String.valueOf(value);
     }
 
     private static Object lastOf(List<Object> values) {

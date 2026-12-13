@@ -4,6 +4,8 @@
 
 package com.openjiuwen.service.engine;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import com.openjiuwen.service.spec.engine.RemoteCall;
 import com.openjiuwen.service.spec.engine.RemoteCallRequest;
 import com.openjiuwen.service.spec.engine.RemoteInvoker;
@@ -22,10 +24,14 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
 /**
- * Calls remote capabilities for tasks and routes the results back.
+ * Calls remote capabilities for goals and routes the results back.
  *
  * <p>The engine never waits for a remote capability on a thread. It starts the calls and returns;
  * each result arrives later on another thread and wakes the goal when it is its turn.
+ *
+ * <p>Every goal has at most one remote operation waiting for the user at a time, because an answer
+ * of the user could not be told apart otherwise. When a goal closes, its remote operations are
+ * dropped.
  *
  * @since 0.1.6
  */
@@ -35,10 +41,10 @@ final class RemoteCoordinator {
     interface Listener {
 
         /**
-         * Called when every remote call of a goal is settled.
+         * Called when every remote call of a run is settled.
          *
          * @param goal the goal
-         * @param results results keyed by tool call identifier
+         * @param results results keyed by tool call identifier, as text for the agent
          * @param failed whether at least one call failed
          */
         void onResults(GoalRecord goal, Map<String, String> results, boolean failed);
@@ -55,32 +61,53 @@ final class RemoteCoordinator {
 
     private static final Logger log = LoggerFactory.getLogger(RemoteCoordinator.class);
 
-    /** The remote calls of one interrupt, settled together. */
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    /** Why a call counts as failed while another remote capability of the goal asks the user. */
+    static final String ONLY_ONE_QUESTION = "another remote capability of this goal is waiting for the user";
+
+    /** What a failed remote call says when no reason is known. */
+    static final String NO_REASON = "the remote call failed";
+
+    /** The remote calls of one run, settled together. */
     private static final class Batch {
         private final GoalRecord goal;
         private final Map<String, String> operationByToolCall = new LinkedHashMap<>();
-        private final Map<String, String> results = new LinkedHashMap<>();
+        private final Map<String, String> resultsByToolCall = new LinkedHashMap<>();
         private boolean failed;
         private boolean reported;
 
-        private Batch(GoalRecord goal) {
-            this.goal = goal;
+        private Batch(GoalRecord record) {
+            goal = record;
         }
 
         private synchronized boolean isSettled() {
-            return results.size() == operationByToolCall.size();
+            return resultsByToolCall.size() == operationByToolCall.size();
         }
 
         private synchronized void settle(String toolCallId, String result, boolean callFailed) {
-            results.put(toolCallId, result);
+            resultsByToolCall.put(toolCallId, result);
             failed |= callFailed;
         }
+
+        /** Marks the batch as reported when every call is settled; {@code false} when it is not or was already. */
+        private synchronized boolean takeReported() {
+            if (!isSettled() || reported) {
+                return false;
+            }
+            reported = true;
+            return true;
+        }
+    }
+
+    /** One remote operation and what waits for it. */
+    private record Operation(String toolCallId, Batch batch) {
     }
 
     private final RemoteInvoker remote;
     private final Listener listener;
-    private final ConcurrentMap<String, String> toolCallByOperation = new ConcurrentHashMap<>();
-    private final ConcurrentMap<String, Batch> batchByOperation = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, Operation> operationById = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, Batch> batchByGoal = new ConcurrentHashMap<>();
 
     RemoteCoordinator(RemoteInvoker remote, Listener listener) {
         this.remote = remote;
@@ -102,11 +129,11 @@ final class RemoteCoordinator {
         for (RemoteCallRequest request : requests) {
             String operationId = "op-" + UUID.randomUUID();
             batch.operationByToolCall.put(request.toolCallId(), operationId);
-            toolCallByOperation.put(operationId, request.toolCallId());
-            batchByOperation.put(operationId, batch);
+            operationById.put(operationId, new Operation(request.toolCallId(), batch));
             calls.put(operationId, new RemoteCall(goal.goalId(), goal.currentRunId(), operationId,
                     request.capability(), request.request(), subject));
         }
+        batchByGoal.put(goal.goalId(), batch);
         calls.forEach((operationId, call) -> remote.invoke(call).subscribe(result -> settle(operationId, result),
                 error -> settle(operationId, failed(operationId, error))));
         finishIfSettled(batch);
@@ -119,8 +146,7 @@ final class RemoteCoordinator {
      * @return {@code true} when a goal was waiting for the operation
      */
     boolean deliver(RemoteResult result) {
-        Batch batch = batchByOperation.get(result.operationId());
-        if (batch == null) {
+        if (!operationById.containsKey(result.operationId())) {
             log.warn("Remote result without a waiting goal operationId={}", result.operationId());
             return false;
         }
@@ -145,71 +171,143 @@ final class RemoteCoordinator {
     }
 
     /**
-     * Drops an operation whose result nobody waits for any more.
+     * Drops an operation whose result nobody waits for any more. The remote capability is asked
+     * to stop when its protocol allows that; what it already did is not undone.
      *
      * @param operationId identifier of the operation
      */
     void cancel(String operationId) {
-        Batch batch = batchByOperation.remove(operationId);
-        toolCallByOperation.remove(operationId);
-        if (batch == null) {
+        Operation operation = operationById.remove(operationId);
+        if (operation == null) {
             return;
         }
-        batch.operationByToolCall.values().forEach(id -> {
-            batchByOperation.remove(id);
-            toolCallByOperation.remove(id);
-        });
+        operation.batch().operationByToolCall.remove(operation.toolCallId());
+        forgetIfEmpty(operation.batch());
         remote.cancel(operationId).subscribe();
     }
 
+    /**
+     * Drops every operation that is open for a goal, for example because the goal closed. A batch
+     * whose calls are all dropped is not reported: nobody waits for its results.
+     *
+     * @param goalId goal identifier
+     */
+    void cancelGoal(String goalId) {
+        Batch batch = batchByGoal.remove(goalId);
+        if (batch == null) {
+            return;
+        }
+        for (String operationId : List.copyOf(batch.operationByToolCall.values())) {
+            operationById.remove(operationId);
+            remote.cancel(operationId).subscribe();
+        }
+        batch.operationByToolCall.clear();
+        batch.goal.setRemoteAwaitingAnswer(null);
+    }
+
     private void settle(String operationId, RemoteResult result) {
-        Batch batch = batchByOperation.get(operationId);
-        String toolCallId = toolCallByOperation.get(operationId);
-        if (batch == null || toolCallId == null) {
+        Operation operation = operationById.get(operationId);
+        if (operation == null) {
             log.warn("Remote result arrived twice or late operationId={}", operationId);
             return;
         }
+        Batch batch = operation.batch();
         switch (result.outcome()) {
-            case COMPLETED:
-                batch.settle(toolCallId, String.valueOf(result.result()), false);
-                break;
-            case FAILED:
-                batch.settle(toolCallId, String.valueOf(result.result()), true);
-                break;
-            case INPUT_REQUIRED:
-                batch.goal.setRemoteAwaitingAnswer(operationId);
-                listener.onQuestion(batch.goal, operationId, result.question());
-                break;
-            case ACCEPTED:
-            default:
+            case COMPLETED -> batch.settle(operation.toolCallId(), textOf(result.result()), false);
+            case FAILED -> batch.settle(operation.toolCallId(),
+                    failedResult(result.result() == null ? NO_REASON : textOf(result.result())), true);
+            case INPUT_REQUIRED -> {
+                if (!ask(batch.goal, operationId, result.question())) {
+                    // Another capability of the goal already asks the user: this one is released
+                    // and its call counts as failed.
+                    remote.cancel(operationId).subscribe();
+                    batch.settle(operation.toolCallId(), failedResult(ONLY_ONE_QUESTION), true);
+                }
+            }
+            case ACCEPTED -> {
                 // The result arrives later through deliver.
-                break;
+            }
+            default -> log.warn("Remote outcome not known outcome={} operationId={}", result.outcome(), operationId);
         }
         finishIfSettled(batch);
     }
 
+    /** Tells the question of a remote capability to the listener; {@code false} when another one is open. */
+    private boolean ask(GoalRecord goal, String operationId, Object question) {
+        String waiting = goal.remoteAwaitingAnswer();
+        if (waiting != null && !waiting.equals(operationId)) {
+            log.info("Remote capability asked while another one waits goalId={} operationId={}", goal.goalId(),
+                    operationId);
+            return false;
+        }
+        goal.setRemoteAwaitingAnswer(operationId);
+        listener.onQuestion(goal, operationId, question);
+        return true;
+    }
+
     private void finishIfSettled(Batch batch) {
+        GoalRecord goal = batch.goal;
+        if (!batch.takeReported()) {
+            return;
+        }
         Map<String, String> results;
         boolean failed;
         synchronized (batch) {
-            if (!batch.isSettled() || batch.reported) {
-                return;
-            }
-            batch.reported = true;
-            results = Map.copyOf(batch.results);
+            results = Map.copyOf(batch.resultsByToolCall);
             failed = batch.failed;
         }
-        batch.operationByToolCall.values().forEach(operationId -> {
-            batchByOperation.remove(operationId);
-            toolCallByOperation.remove(operationId);
-        });
-        batch.goal.setRemoteAwaitingAnswer(null);
-        listener.onResults(batch.goal, results, failed);
+        batch.operationByToolCall.values().forEach(operationById::remove);
+        batchByGoal.remove(goal.goalId(), batch);
+        // Every call is settled, so no capability of this run waits for an answer any more.
+        goal.setRemoteAwaitingAnswer(null);
+        listener.onResults(goal, results, failed);
+    }
+
+    private void forgetIfEmpty(Batch batch) {
+        if (batch.operationByToolCall.isEmpty()) {
+            batchByGoal.remove(batch.goal.goalId(), batch);
+        }
     }
 
     private RemoteResult failed(String operationId, Throwable error) {
         log.warn("Remote call failed operationId={} errorType={}", operationId, error.getClass().getSimpleName(),
                 error);
         return new RemoteResult(operationId, RemoteOutcome.FAILED, error.getMessage(), null);
+    }
+
+    /**
+     * The content of a completed call as text for the agent: text stays as it is, and anything
+     * else, such as a map or a list, becomes JSON.
+     */
+    static String textOf(Object result) {
+        if (result == null) {
+            return "";
+        }
+        if (result instanceof String text) {
+            return text;
+        }
+        return json(result, String.valueOf(result));
+    }
+
+    /**
+     * The result of a failed remote call, in the shape the agents read: a business result that
+     * says it failed, which is how an agent tells a failed step from one that succeeded.
+     */
+    static String failedResult(String reason) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("success", false);
+        body.put("status", "failed");
+        body.put("output", reason);
+        return json(body, null);
+    }
+
+    /** Writes a value as JSON, or returns the fallback when it cannot be written. */
+    private static String json(Object value, String fallback) {
+        try {
+            return MAPPER.writeValueAsString(value);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException exception) {
+            log.warn("Value could not be written as JSON errorType={}", exception.getClass().getSimpleName());
+            return fallback;
+        }
     }
 }

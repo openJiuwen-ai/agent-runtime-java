@@ -4,8 +4,10 @@
 
 package com.openjiuwen.service.engine;
 
+
 import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.engine.ContentPart;
+import com.openjiuwen.service.spec.engine.GoalSessionIds;
 import com.openjiuwen.service.spec.engine.InboundMessage;
 
 import java.util.ArrayList;
@@ -77,7 +79,9 @@ final class Requests {
     static ServeRequest forInput(GoalRecord record, InboundMessage input, Map<String, String> remoteToolResults,
             String control, String runId) {
         ServeRequest request = new ServeRequest();
-        request.setConversationId(record.sessionId());
+        // A goal works in a session of its own, so that goals never mix what they keep.
+        request.setConversationId(record.hasGoal() ? GoalSessionIds.ofGoal(record.sessionId(), record.goalId())
+                : record.sessionId());
         request.setUserId(record.subject().userId());
         request.setSpaceId(record.subject().spaceId());
         request.setTenantId(record.subject().tenantId());
@@ -95,15 +99,25 @@ final class Requests {
         if (control != null) {
             metadata.put(KEY_CONTROL, control);
         }
+        Map<String, Object> message = input.content().isEmpty() ? null : userMessage(input);
+        if (message != null && DefaultRuntimeEngine.INPUT_KIND_MODIFICATION.equals(metadata.get(
+                DefaultRuntimeEngine.KEY_INPUT_KIND)) && message.get("content") instanceof String text
+                && metadata.get(DefaultRuntimeEngine.KEY_MODIFIED_DESCRIPTION) instanceof String changed
+                && !changed.isBlank()) {
+            // The input changes what the goal is about. The agent receives what the goal is about
+            // now, as it was described from the words of the user; the words themselves stay
+            // available to the agent under the key of the input text.
+            metadata.put(DefaultRuntimeEngine.KEY_INPUT_TEXT, text);
+            message.put("content", changed);
+        }
         request.setMetadata(metadata);
-        if (!input.content().isEmpty()) {
+        if (message != null) {
             // A remote result carries the input it answers, so that the agent still knows what
             // the user asked for.
-            request.setMessages(List.of(userMessage(input)));
+            request.setMessages(List.of(message));
         } else {
             request.setMessages(new ArrayList<>());
         }
-        request.setGoalToken(record.goalToken());
         return request;
     }
 
