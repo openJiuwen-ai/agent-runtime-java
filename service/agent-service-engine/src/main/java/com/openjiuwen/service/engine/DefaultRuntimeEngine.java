@@ -452,6 +452,11 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                 if (message.trigger() == Trigger.USER_INPUT) {
                     sessions.input(record, message.text());
                 }
+                if (record.hasGoal()) {
+                    // A goal refers to the shared part of the session as it is now, and keeps
+                    // referring to it.
+                    sessions.markBaseline(record);
+                }
             }
             if (idle) {
                 Registry.queue(session, record);
@@ -897,9 +902,18 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         record.events().emit(runId, input.messageId(), EventType.RUN_STATE, RunState.RUNNING);
         String control = input.trigger() == Trigger.CONTROL
                 ? String.valueOf(input.metadata().get(Requests.KEY_CONTROL)) : null;
-        ServeRequest request = Requests.forInput(record, input, remoteResults(input), control, runId);
-        AgentRunner.Emitter emitter = (type, payload, messageId) -> record.events().emit(runId, messageId, type,
-                payload);
+        ServeRequest request = Requests.forInput(record, input, remoteResults(input), control, runId,
+                sessions::sharedFor);
+        AgentRunner.Emitter emitter = (type, payload, messageId) -> {
+            record.events().emit(runId, messageId, type, payload);
+            if (type == EventType.MESSAGE && payload instanceof Map<?, ?> map && "message".equals(map.get("event"))
+                    && map.get("content") instanceof String text && !text.isBlank()) {
+                // What the agent told the user besides its answer is part of the conversation.
+                synchronized (record) {
+                    sessions.message(record, text);
+                }
+            }
+        };
         AgentRunner.Round round = new AgentRunner(handler).run(record, request, emitter, input.messageId());
         finish(record, session, input, round);
         record.events().emit(runId, input.messageId(), EventType.RUN_STATE, stateOf(round));

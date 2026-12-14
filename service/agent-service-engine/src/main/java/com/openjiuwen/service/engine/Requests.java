@@ -44,6 +44,9 @@ final class Requests {
     /** Key of a control request in the request metadata. */
     static final String KEY_CONTROL = "runtime.control";
 
+    /** Key of the shared part of the session a goal refers to, in the request metadata of the goal's first run. */
+    public static final String KEY_SHARED_PART = "runtime.sharedPart";
+
     private Requests() {
     }
 
@@ -77,7 +80,7 @@ final class Requests {
      * @return the request
      */
     static ServeRequest forInput(GoalRecord record, InboundMessage input, Map<String, String> remoteToolResults,
-            String control, String runId) {
+            String control, String runId, java.util.function.Function<GoalRecord, Object> sharedPartOf) {
         ServeRequest request = new ServeRequest();
         // A goal works in a session of its own, so that goals never mix what they keep.
         request.setConversationId(record.hasGoal() ? GoalSessionIds.ofGoal(record.sessionId(), record.goalId())
@@ -98,6 +101,15 @@ final class Requests {
         }
         if (control != null) {
             metadata.put(KEY_CONTROL, control);
+        }
+        if (!record.isSharedPartHanded() && record.hasGoal()) {
+            // The goal refers to the shared part of the session as it was when the goal was
+            // created. It is handed over once, with the first run.
+            Object sharedPart = sharedPartOf == null ? null : sharedPartOf.apply(record);
+            if (sharedPart != null) {
+                metadata.put(KEY_SHARED_PART, sharedPart);
+                record.setSharedPartHanded(true);
+            }
         }
         Map<String, Object> message = input.content().isEmpty() ? null : userMessage(input);
         if (message != null && DefaultRuntimeEngine.INPUT_KIND_MODIFICATION.equals(metadata.get(

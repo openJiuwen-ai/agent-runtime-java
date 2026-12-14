@@ -95,7 +95,11 @@ public interface GoalService {
     void writeSessionRecord(SessionKey key, Map<String, Object> values);
 
     /**
-     * Returns the part of the context that all goals of a session share.
+     * Returns the part of the context that all goals of the session share.
+     *
+     * <p>A goal refers to the shared part as it was when the goal was created: see
+     * {@link GoalContext#getSharedBaseline()}. The conversation the goal refers to ends at its
+     * baseline.
      *
      * <p>The record of the session is turned into a {@link SessionContext}. The runtime engine
      * writes the inputs of the user, the goals of the session and the conversation; agents may

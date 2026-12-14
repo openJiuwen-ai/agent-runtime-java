@@ -46,6 +46,7 @@ public final class GoalContext {
     private List<GoalStatusChange> statusChanges = new ArrayList<>();
     private Instant createdAt;
     private Instant closedAt;
+    private Long sharedBaseline;
 
     /**
      * Returns the identifier of the goal.
@@ -438,6 +439,31 @@ public final class GoalContext {
      */
     public Instant getClosedAt() {
         return closedAt;
+    }
+
+    /**
+     * Returns where the shared part of the session ends for this goal.
+     *
+     * <p>The session keeps a shared part: the inputs of the user, the answers of the goals and how
+     * each goal stands. A goal refers to that part as it was when the goal was created, and keeps
+     * referring to it: what happens later in the session does not change what the goal sees. The
+     * number is how many entries the conversation of the session had at that moment.
+     *
+     * @return the number of entries of the conversation the goal refers to, or {@code null} when
+     *     the goal refers to none
+     * @since 0.1.6
+     */
+    public Long getSharedBaseline() {
+        return sharedBaseline;
+    }
+
+    /**
+     * Sets where the shared part of the session ends for this goal. Only the runtime sets it, once.
+     *
+     * @param newSharedBaseline the number of entries of the conversation the goal refers to
+     */
+    public void setSharedBaseline(Long newSharedBaseline) {
+        this.sharedBaseline = newSharedBaseline;
     }
 
     /**

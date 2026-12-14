@@ -70,9 +70,19 @@ public record SessionContext(List<Input> inputs, List<SessionGoal> goals, List<M
      * @param status state of the goal, such as {@code ACTIVE} or {@code CLOSED}
      * @param outcome how the goal ended; {@code null} while it is open
      * @param conclusion what the goal achieved, as the agent stated it; {@code null} until then
+     * @param steps the steps of the latest plan, each with its state; empty before a plan was made
      */
     public record SessionGoal(String goalId, String description, String inputText, String status, String outcome,
-            String conclusion) {
+            String conclusion, List<Step> steps) {
+    }
+
+    /**
+     * A step of a goal's plan.
+     *
+     * @param capability the service that does the step
+     * @param status state of the step, such as {@code PENDING}, {@code RUNNING} or {@code SUCCEEDED}
+     */
+    public record Step(String capability, String status) {
     }
 
     /**
@@ -81,8 +91,9 @@ public record SessionContext(List<Input> inputs, List<SessionGoal> goals, List<M
      * @param fromUser {@code true} for an input of the user, {@code false} for an answer
      * @param text what was said
      * @param goalId the goal the entry belongs to; {@code null} when it belongs to none
+     * @param seq number of the entry in the conversation, growing with every entry
      */
-    public record Message(boolean fromUser, String text, String goalId) {
+    public record Message(boolean fromUser, String text, String goalId, long seq) {
     }
 
     /**
@@ -105,16 +116,22 @@ public record SessionContext(List<Input> inputs, List<SessionGoal> goals, List<M
         List<SessionGoal> goals = new ArrayList<>();
         for (Object entry : list(record.get(GOALS))) {
             if (entry instanceof Map<?, ?> map) {
+                List<Step> steps = new ArrayList<>();
+                for (Object step : list(map.get("steps"))) {
+                    if (step instanceof Map<?, ?> detail) {
+                        steps.add(new Step(text(detail.get("capability")), text(detail.get("status"))));
+                    }
+                }
                 goals.add(new SessionGoal(text(map.get("goalId")), text(map.get("description")),
                         text(map.get("inputText")), text(map.get("status")), text(map.get("outcome")),
-                        text(map.get("conclusion"))));
+                        text(map.get("conclusion")), steps));
             }
         }
         List<Message> history = new ArrayList<>();
         for (Object entry : list(record.get(HISTORY))) {
             if (entry instanceof Map<?, ?> map) {
                 history.add(new Message(Boolean.TRUE.equals(map.get("fromUser")), text(map.get("text")),
-                        text(map.get("goalId"))));
+                        text(map.get("goalId")), map.get("seq") instanceof Number seq ? seq.longValue() : 0L));
             }
         }
         Map<String, Object> agentData = new LinkedHashMap<>();

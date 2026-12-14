@@ -53,6 +53,9 @@ final class GoalRecord {
     private volatile Object goalToken;
     private volatile boolean instancePrepared;
 
+    /** Whether the shared part of the session was handed to the agent with the first run of the goal. */
+    private volatile boolean sharedPartHanded;
+
     /** Whether the agent put the goal aside with the run that ended last; cleared when a run starts. */
     private volatile boolean putAside;
     private volatile boolean cancelled;
@@ -214,6 +217,14 @@ final class GoalRecord {
     }
 
     /** Whether the agent put the goal aside and no run has started since. */
+    boolean isSharedPartHanded() {
+        return sharedPartHanded;
+    }
+
+    void setSharedPartHanded(boolean value) {
+        sharedPartHanded = value;
+    }
+
     boolean isPutAside() {
         return putAside;
     }

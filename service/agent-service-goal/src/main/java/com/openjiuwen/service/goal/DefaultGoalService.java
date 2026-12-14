@@ -289,6 +289,10 @@ public class DefaultGoalService implements GoalService {
         } else {
             submitted.setClosedAt(current.getClosedAt());
         }
+        if (submitted.getSharedBaseline() == null) {
+            // Set once by the runtime when the goal was created; a commit does not drop it.
+            submitted.setSharedBaseline(current.getSharedBaseline());
+        }
         return submitted;
     }
 
@@ -336,6 +340,7 @@ public class DefaultGoalService implements GoalService {
         copy.setStatusChanges(source.getStatusChanges());
         copy.setCreatedAt(source.getCreatedAt());
         copy.setClosedAt(source.getClosedAt());
+        copy.setSharedBaseline(source.getSharedBaseline());
         return copy;
     }
 
