@@ -119,7 +119,7 @@ class DefaultGoalInputClassifierTest {
         // When
         String text = DefaultGoalInputClassifier.userPart("确认", List.of(HOTEL),
                 List.of(new SessionEntry(Instant.EPOCH, "goal-1", true, "订酒店"),
-                        new SessionEntry(Instant.EPOCH, "goal-1", false, "确认吗？")));
+                        new SessionEntry(Instant.EPOCH, "goal-1", false, "确认吗？")), Map.of());;
 
         // Then
         assertThat(text).contains("goalId: goal-1").contains("预订上海的酒店").contains("正在等待用户答复")
@@ -171,5 +171,31 @@ class DefaultGoalInputClassifierTest {
         assertThatThrownBy(() -> classifier.classify(new InputContext(
                 request("确认"), List.of(), List.of())))
                 .isInstanceOf(InputDecisionException.class);
+    }
+
+    @Test
+    void classify_agentWroteIntoTheSharedContext_itIsToldToTheModel() {
+        // Given
+        StringBuilder told = new StringBuilder();
+        DefaultGoalInputClassifier classifier = new DefaultGoalInputClassifier((system, user) -> {
+            told.append(user);
+            return "{\"action\":\"NEW\",\"description\":\"查询上海的酒店\"}";
+        }, "");
+        Map<String, Object> shared = Map.of("edp.suggestion", "{\"offers\":[{\"capabilityId\":\"cap.hotel.search\"}]}");
+
+        // When
+        classifier.classify(new InputContext(request("好的"), List.of(), List.of(), shared));
+
+        // Then
+        // The shared information comes before the input: the input stays the last line.
+        assertThat(told.toString()).contains("Agent 记录在本会话中的共享信息").contains("edp.suggestion")
+                .contains("cap.hotel.search").endsWith("最新输入：好的");
+    }
+
+    @Test
+    void sharedText_entriesAnAgentCleared_areNotTold() {
+        assertThat(DefaultGoalInputClassifier.sharedText(Map.of("cleared", "", "kept", "suggestion"))).isNotBlank()
+                .contains("kept = \"suggestion\"").doesNotContain("cleared");
+        assertThat(DefaultGoalInputClassifier.sharedText(Map.of("cleared", ""))).isEmpty();
     }
 }

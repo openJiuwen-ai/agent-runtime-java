@@ -4,6 +4,7 @@
 
 package com.openjiuwen.service.engine;
 
+import com.openjiuwen.service.spec.engine.InboundMessage;
 import com.openjiuwen.service.spec.goal.GoalContext;
 import com.openjiuwen.service.spec.goal.GoalNotFoundException;
 import com.openjiuwen.service.spec.goal.GoalService;
@@ -153,6 +154,26 @@ final class SessionRecords {
             entries.remove(0);
         }
         return entries;
+    }
+
+    /**
+     * Returns what the agents of the session wrote into the shared part of the context.
+     *
+     * @param message an input of the session
+     * @return the entries by name; empty when nothing was written
+     */
+    Map<String, Object> agentData(InboundMessage message) {
+        if (goals == null) {
+            return Map.of();
+        }
+        try {
+            return goals.readSharedContext(new SessionKey(message.agentId(), message.sessionId(),
+                    message.subject().userId())).agentData();
+        } catch (GoalValidationException rejected) {
+            log.debug("Shared context of the session was not read sessionId={} reason={}", message.sessionId(),
+                    rejected.getMessage());
+            return Map.of();
+        }
     }
 
     private static List<?> list(Object value) {

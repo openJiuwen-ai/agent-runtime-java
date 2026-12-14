@@ -25,6 +25,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.BiFunction;
 
 /**
@@ -71,6 +72,9 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
             - “确认”“同意”“好的”“编号”这类简短答复，属于正在等待用户答复的那个目标；只有一个目标在等待时，必须归到它。
             - 用户说“另外”“再帮我”“还有一件事”或提出一件新的事情时，是新的诉求 NEW。
             - 用户的答复针对哪个目标，优先看该目标“向用户提出的问题”与最新输入是否对应。
+            - 如果给出了“Agent 记录的共享信息”，其中可能有 Agent 刚向用户带出的服务建议。用户用简短的话
+              （如“好的”“需要”“订吧”“帮我查一下”）接受其中一条建议时，是要办理建议的那项服务，
+              属于新的诉求 NEW，不是对已有目标的答复；description 写成建议的服务，例如“查询上海的酒店”。
 
             goalId 必须原样复制下面“未关闭的目标”中某一项的 goalId，不能填写任何其他编号；NEW 和 CLARIFY 时留空。
             description 在 NEW 和 MODIFY 时必填，在 CONTINUE 时留空。
@@ -101,7 +105,8 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
         String input = textOf(context);
         String answer;
         try {
-            answer = String.valueOf(model.apply(SYSTEM + guidance, userPart(input, context.openGoals(), context.history())));
+            answer = String.valueOf(model.apply(SYSTEM + guidance,
+                userPart(input, context.openGoals(), context.history(), context.shared())));
         } catch (RuntimeException failure) {
             log.warn("Input was not classified errorType={}", failure.getClass().getSimpleName());
             throw rejected("the input could not be placed because the model did not answer");
@@ -115,7 +120,8 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
     }
 
     /** Builds what the model reads: the goals, the conversation and the input. */
-    static String userPart(String input, List<GoalView> openGoals, List<SessionEntry> history) {
+    static String userPart(String input, List<GoalView> openGoals, List<SessionEntry> history,
+            Map<String, Object> shared) {
         StringBuilder text = new StringBuilder();
         text.append("未关闭的目标：\n");
         if (openGoals.isEmpty()) {
@@ -154,8 +160,39 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
             text.append(index - from + 1).append(". ").append(entry.fromUser() ? "用户" : "系统").append("：")
                     .append(entry.text()).append('\n');
         }
-        text.append("\n最新输入：").append(input);
+        // What the agents wrote into the shared part of the session comes before the input, so
+        // that the input stays the last line.
+        String sharedText = sharedText(shared);
+        if (!sharedText.isEmpty()) {
+            text.append("\n").append(sharedText).append('\n');
+        }
+        text.append("最新输入：").append(input);
         return text.toString();
+    }
+
+    /** What the agents of the session wrote into the shared part of the context, as text; empty when nothing was written. */
+    static String sharedText(Map<String, Object> shared) {
+        StringBuilder text = new StringBuilder();
+        shared.forEach((name, value) -> {
+            // An entry an agent cleared carries nothing.
+            if (value == null || String.valueOf(value).isBlank()) {
+                return;
+            }
+            if (text.isEmpty()) {
+                text.append("Agent 记录在本会话中的共享信息（JSON，可能包含它刚带出的服务建议）：\n");
+            }
+            text.append(name).append(" = ").append(oneLine(value)).append('\n');
+        });
+        return text.toString();
+    }
+
+    /** Writes a value as one line of JSON. */
+    private static String oneLine(Object value) {
+        try {
+            return MAPPER.writeValueAsString(value);
+        } catch (IOException failure) {
+            return String.valueOf(value);
+        }
     }
 
     private static GoalPlan latestPlan(GoalView view) {

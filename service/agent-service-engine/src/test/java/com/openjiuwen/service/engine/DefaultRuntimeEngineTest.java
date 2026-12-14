@@ -44,6 +44,9 @@ import com.openjiuwen.service.spec.goal.GoalOutcome;
 import com.openjiuwen.service.spec.goal.GoalService;
 import com.openjiuwen.service.spec.goal.GoalStatus;
 import com.openjiuwen.service.spec.engine.GoalAgentRegistration;
+import com.openjiuwen.service.spec.engine.RemoteResultSink;
+import com.openjiuwen.service.spec.goal.GoalQuery;
+import com.openjiuwen.service.spec.goal.GoalSuspendReason;
 import com.openjiuwen.service.spec.engine.GoalInputClassifier;
 import com.openjiuwen.service.spec.engine.GoalSessionIds;
 import com.openjiuwen.service.spec.spi.AgentHandler;
@@ -167,6 +170,7 @@ class DefaultRuntimeEngineTest {
         private Function<InputContext, InputDecision> decision = context -> InputDecision.newGoal();
         private GoalService goals;
         private boolean withGoals;
+        private java.util.function.Consumer<String> onPause;
 
         @Override
         public void start() {
@@ -187,6 +191,10 @@ class DefaultRuntimeEngineTest {
         public void streamQuery(ServeRequest request, QueryStreamObserver observer) {
             requests.add(request);
             calls.incrementAndGet();
+            if ("PAUSE_GOAL".equals(String.valueOf(request.getMetadata().get(Requests.KEY_CONTROL))) && onPause != null) {
+                // What the agent does when the user pauses the goal: it puts the goal aside.
+                onPause.accept(String.valueOf(request.getMetadata().get(Requests.KEY_GOAL_ID)));
+            }
             if (asksRemoteOnFirstCall && calls.get() == 1) {
                 // The agent hands the call to the engine as an interrupt, as Core reports it.
                 RemoteCallRequest call = ticketCall();
@@ -479,6 +487,38 @@ class DefaultRuntimeEngineTest {
     class RemoteCalls {
 
         /** Answers every remote call with a fixed result. */
+        /** A remote capability that accepts a call and delivers its result when the test says so. */
+        private final class LateRemote implements RemoteInvoker {
+            private final List<RemoteCall> calls = new CopyOnWriteArrayList<>();
+
+            private RemoteResultSink sink;
+
+            @Override
+            public Mono<RemoteResult> invoke(RemoteCall call) {
+                calls.add(call);
+                return Mono.just(new RemoteResult(call.operationId(), RemoteOutcome.ACCEPTED, null, null));
+            }
+
+            @Override
+            public Mono<RemoteResult> reply(String operationId, Object answer) {
+                return Mono.just(new RemoteResult(operationId, RemoteOutcome.COMPLETED, "answered", null));
+            }
+
+            @Override
+            public Mono<Void> cancel(String operationId) {
+                return Mono.empty();
+            }
+
+            @Override
+            public void bind(RemoteResultSink results) {
+                sink = results;
+            }
+
+            boolean deliver(RemoteResult result) {
+                return sink.accept(result);
+            }
+        }
+
         private final class FixedRemote implements RemoteInvoker {
             private final List<RemoteCall> calls = new CopyOnWriteArrayList<>();
 
@@ -519,6 +559,62 @@ class DefaultRuntimeEngineTest {
             assertThat(handler.requests.get(1).getMetadata().get(Requests.KEY_REMOTE_RESULTS))
                     .isEqualTo(Map.of("call-1", "ticket-ok"));
             assertThat(lastRunState(events)).isEqualTo(RunState.ENDED);
+        }
+
+        @Test
+        void run_goalPausedWhileARemoteResultIsPending_lateResultDoesNotTakeItUpAgain() {
+            // Given: a goal that waits for the result of a remote call.
+            LateRemote remote = new LateRemote();
+            engine.close();
+            engine = new DefaultRuntimeEngine(agentId -> registration(), remote, goals);
+            handler.withGoals = true;
+            handler.asksRemoteOnFirstCall = true;
+            handler.goals = goals;
+            handler.answer = request -> {
+                if ("CANCEL_RUN".equals(String.valueOf(request.getMetadata().get(Requests.KEY_CONTROL)))) {
+                    return "not used";
+                }
+                return "paused";
+            };
+            handler.onPause = goalId -> {
+                GoalContext goal = goals.read(goalId);
+                goal.setStatus(GoalStatus.SUSPENDED);
+                goal.setSuspendReason(GoalSuspendReason.USER_PAUSED);
+                goals.commit(goal);
+            };
+            engine.submit(userInput("m1", "book a flight")).block(TIMEOUT);
+            String goalId = goals.query(new GoalQuery("agent-1", "session-1", null, List.of(), null, null)).get(0)
+                    .goalId();
+            waitUntil(() -> handler.requests.size() == 1 && remote.calls.size() == 1);
+
+            // When: the user pauses the goal, and the result of the call arrives late.
+            engine.control(new ControlCommand("agent-1", "session-1", Target.goal(goalId), ControlAction.PAUSE_GOAL,
+                    USER)).block(TIMEOUT);
+            // ... and the run that paused the goal has ended.
+            waitUntil(() -> handler.requests.size() == 2 && !engine.goal(goalId).block(TIMEOUT).isRunning());
+            boolean waited = remote.deliver(new RemoteResult(remote.calls.get(0).operationId(), RemoteOutcome.COMPLETED,
+                    "late ticket", null));
+            try {
+                Thread.sleep(800);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+
+            // Then: the late result does not run the goal again.
+            assertThat(waited).as("a goal still waits for the call").isFalse();
+            assertThat(handler.requests).as("runs of the goal: %s", handler.requests.stream()
+                    .map(request -> String.valueOf(request.getMetadata().get(Requests.KEY_TRIGGER)) + "/"
+                            + request.getMetadata().get(Requests.KEY_REMOTE_RESULTS))
+                    .toList()).hasSize(2);
+            assertThat(goals.read(goalId).getStatus()).isEqualTo(GoalStatus.SUSPENDED);
+        }
+
+        private void waitUntil(java.util.function.BooleanSupplier condition) {
+            long deadline = System.nanoTime() + TIMEOUT.toNanos();
+            while (!condition.getAsBoolean() && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+            assertThat(condition.getAsBoolean()).as("the engine reached the expected state").isTrue();
         }
 
         @Test

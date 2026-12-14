@@ -511,7 +511,8 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         try {
             decision = agent.classifier().classify(
                     new InputContext(Requests.forClassification(message),
-                            Registry.history(session, subjectKey(message.subject())), openGoals));
+                            Registry.history(session, subjectKey(message.subject())), openGoals,
+                            sessions.agentData(message)));
         } catch (InputDecisionException failure) {
             // The agent could not place the input: it is rejected and reaches no goal.
             throw new EngineRequestException(failure.error());
@@ -884,6 +885,8 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             return;
         }
         String runId = record.newRunId();
+        // A run takes the goal up again, whichever way it was started.
+        record.setPutAside(false);
         boolean resumed = record.waitingFor() != null;
         record.setWaitingFor(null);
         record.setLastQuestion(null);
@@ -945,6 +948,31 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                     record.setClosed(true);
                 }
                 break;
+        }
+        if (record.hasGoal() && goals != null && round.outcome() != AgentRunner.Outcome.WAITING_FOR_REMOTE) {
+            dropRemoteCallsOfSuspendedGoal(record);
+        }
+    }
+
+    /**
+     * Notes whether the agent put the goal aside with the run that just ended, and then drops its
+     * remote calls. The user paused the goal while it waited for a remote result: nothing waits
+     * for that result any more, and one that arrives late must not take the goal up again. When
+     * the goal is resumed, the agent makes the call again.
+     *
+     * @param record the goal
+     */
+    private void dropRemoteCallsOfSuspendedGoal(GoalRecord record) {
+        boolean putAside;
+        try {
+            putAside = goals.read(record.goalId()).getStatus() == GoalStatus.SUSPENDED;
+        } catch (GoalNotFoundException missing) {
+            // The goal is gone: its calls were dropped when it closed.
+            return;
+        }
+        record.setPutAside(putAside);
+        if (putAside) {
+            remote.cancelGoal(record.goalId());
         }
     }
 
@@ -1095,7 +1123,9 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
 
         @Override
         public void onResults(GoalRecord record, Map<String, String> results, boolean failed) {
-            if (!record.isOpen()) {
+            if (!record.isOpen() || record.isPutAside()) {
+                // A goal the agent put aside is not taken up again by a result that arrives late;
+                // the agent makes the call again when the user resumes the goal.
                 return;
             }
             // The result is delivered with what the user's request carried, so that the agent

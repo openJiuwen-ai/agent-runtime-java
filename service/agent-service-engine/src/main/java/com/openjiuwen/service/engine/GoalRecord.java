@@ -52,6 +52,9 @@ final class GoalRecord {
     private volatile GoalStatus announcedStatus;
     private volatile Object goalToken;
     private volatile boolean instancePrepared;
+
+    /** Whether the agent put the goal aside with the run that ended last; cleared when a run starts. */
+    private volatile boolean putAside;
     private volatile boolean cancelled;
     private volatile boolean closed;
     private String lastRunId;
@@ -208,6 +211,15 @@ final class GoalRecord {
 
     boolean isInstancePrepared() {
         return instancePrepared;
+    }
+
+    /** Whether the agent put the goal aside and no run has started since. */
+    boolean isPutAside() {
+        return putAside;
+    }
+
+    void setPutAside(boolean value) {
+        putAside = value;
     }
 
     void setInstancePrepared(boolean instancePrepared) {
