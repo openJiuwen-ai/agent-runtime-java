@@ -16,9 +16,17 @@ import static org.mockito.Mockito.when;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.openjiuwen.service.app.autoconfigure.A2AAutoConfiguration;
+import com.openjiuwen.service.app.controller.a2a.client.RemoteAgentCaller;
+import com.openjiuwen.service.app.controller.a2a.client.RemoteCall;
+import com.openjiuwen.service.app.controller.a2a.client.RemoteCallOutcome;
+import com.openjiuwen.service.app.lifecycle.ActiveStreamRegistry;
+import com.openjiuwen.service.app.orchestrator.A2AEnabledServeOrchestrator;
+import com.openjiuwen.service.spec.dto.AgentFailureDescriptor;
 import com.openjiuwen.service.spec.dto.QueryChunk;
 import com.openjiuwen.service.spec.dto.QueryResponse;
 import com.openjiuwen.service.spec.dto.ServeRequest;
+import com.openjiuwen.service.spec.exception.AgentExecutionException;
+import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
 import com.openjiuwen.service.spec.spi.ServeOrchestrator;
 
@@ -49,6 +57,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
 
@@ -158,6 +168,82 @@ class A2ATaskLifecycleTest {
         assertHistory(get(done.id()), "Locate the problem", "Which page?", "Locate the problem", "Resolved");
         assertThat(get(done.id()).history()).extracting(Message::messageId).doesNotHaveDuplicates();
         verify(orchestrator, times(2)).query(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void resume_corruptLocalCheckpoint_failsOriginalTaskBeforeRemoteDispatch(boolean isStreaming)
+            throws InterruptedException, ExecutionException, TimeoutException {
+        // Given
+        var agentHandler = new CheckpointTestHandler();
+        var remote = mock(RemoteAgentCaller.class);
+        var waitingForInput = new RemoteCallOutcome("remote-task", TaskState.TASK_STATE_INPUT_REQUIRED,
+                "INPUT_REQUIRED", null, "Which page?");
+        var waitingForMoreInput = new RemoteCallOutcome("remote-task", TaskState.TASK_STATE_INPUT_REQUIRED,
+                "INPUT_REQUIRED", null, "Which section?");
+        when(remote.callOutcome(any(), any())).thenAnswer(call -> {
+            RemoteCall remoteCall = call.getArgument(0);
+            return CompletableFuture.completedFuture(
+                    remoteCall.taskId() == null ? waitingForInput : waitingForMoreInput);
+        });
+        var runtime = new A2AEnabledServeOrchestrator(agentHandler, store, remote, new ActiveStreamRegistry(),
+                "local-agent", 4, 8, 30);
+        when(orchestrator.query(any())).thenAnswer(call -> runtime.query(call.getArgument(0)));
+        doAnswer(answerVoid(runtime::streamQuery)).when(orchestrator).streamQuery(any(), any());
+        Task waiting = send(input("first-message", null));
+        assertThat(waiting.status().state()).isEqualTo(TaskState.TASK_STATE_INPUT_REQUIRED);
+
+        // When
+        MessageSendParams resume = input("resume-message", waiting.id());
+        Task failed;
+        if (isStreaming) {
+            List<StreamingEventKind> events = collect(handler.onMessageSendStream(resume, streamContext()));
+            assertThat(events).filteredOn(TaskStatusUpdateEvent.class::isInstance)
+                    .map(TaskStatusUpdateEvent.class::cast)
+                    .anySatisfy(event -> {
+                        assertThat(event.taskId()).isEqualTo(waiting.id());
+                        assertThat(event.contextId()).isEqualTo(waiting.contextId());
+                        assertThat(event.status().state()).isEqualTo(TaskState.TASK_STATE_FAILED);
+                        assertThat(A2aErrorMetadata.decode(event.status().message().metadata()))
+                                .contains(new AgentFailureDescriptor("LOCAL_CHECKPOINT_RECOVERY_FAILED", null, false));
+                    });
+            failed = get(waiting.id());
+        } else {
+            failed = send(resume);
+        }
+
+        // Then
+        assertThat(failed.id()).isEqualTo(waiting.id());
+        assertThat(failed.contextId()).isEqualTo(waiting.contextId());
+        assertThat(failed.status().state()).isEqualTo(TaskState.TASK_STATE_FAILED);
+        Task stored = get(waiting.id());
+        assertThat(A2aErrorMetadata.decode(stored.status().message().metadata()))
+                .contains(new AgentFailureDescriptor("LOCAL_CHECKPOINT_RECOVERY_FAILED", null, false));
+        assertThat(A2aPartContent.extract(stored.status().message().parts()))
+                .isEqualTo("Local agent checkpoint recovery failed");
+        verify(remote, times(1)).callOutcome(any(), any());
+    }
+
+    private static final class CheckpointTestHandler implements AgentHandler {
+        @Override
+        public QueryResponse query(ServeRequest request) {
+            Map<String, Object> item = Map.of("toolCallId", "call-1", "message", "Read page",
+                    "context", Map.of("_interrupt_kind", "a2a_delegate", "agentName", "remote-agent"));
+            return new QueryResponse(Map.of("_interrupt", Map.of("batchId", "batch-1", "items", List.of(item))),
+                    request.getConversationId());
+        }
+
+        @Override
+        public void streamQuery(ServeRequest request, QueryStreamObserver observer) {
+            throw new AssertionError("Unexpected local agent execution during remote resume");
+        }
+
+        @Override
+        public void validateLocalCheckpointForResume(ServeRequest request) {
+            throw new AgentExecutionException("Local agent checkpoint recovery failed",
+                    new AgentFailureDescriptor("LOCAL_CHECKPOINT_RECOVERY_FAILED", null, false),
+                    new IllegalArgumentException("Invalid checkpoint"));
+        }
     }
 
     @Test

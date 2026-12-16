@@ -19,6 +19,7 @@ import com.openjiuwen.core.common.exception.BaseError;
 import com.openjiuwen.core.common.exception.StatusCode;
 import com.openjiuwen.core.context.ContextEngine;
 import com.openjiuwen.core.controller.schema.ControllerOutput;
+import com.openjiuwen.core.foundation.store.BasedKVStorePipeline;
 import com.openjiuwen.core.multitenant.TenantContext;
 import com.openjiuwen.core.multitenant.TenantContextHolder;
 import com.openjiuwen.core.runner.Runner;
@@ -45,6 +46,8 @@ import com.openjiuwen.core.singleagent.interrupt.InterruptRequest;
 import com.openjiuwen.core.singleagent.interrupt.ToolCallInterruptRequest;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
 import com.openjiuwen.core.workflow.WorkflowOutput;
+import com.openjiuwen.extensions.checkpointer.redis.RedisCheckpointer;
+import com.openjiuwen.extensions.store.kv.RedisStore;
 import com.openjiuwen.service.adapters.agentcore.external.ExternalSvcAdapterRegistrar;
 import com.openjiuwen.service.spec.dto.AgentFailureDescriptor;
 import com.openjiuwen.service.spec.dto.QueryChunk;
@@ -57,11 +60,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -72,6 +77,43 @@ import java.util.concurrent.atomic.AtomicReference;
  * @since 2026-07-03
  */
 class JiuwenCoreAgentHandlerTest {
+    @ParameterizedTest
+    @CsvSource({"invalid, '{}', Unsupported Redis checkpoint dump type: invalid",
+            "json, broken, Failed to deserialize JSON"})
+    void validateLocalCheckpointForResume_corruptCheckpoint_reportsRecoveryFailure(
+            String dumpType, String payload, String failureMessage) {
+        // Given
+        RedisStore redis = mock(RedisStore.class);
+        when(redis.pipeline()).thenAnswer(call -> new BasedKVStorePipeline(operations -> {
+            assertThat(operations).extracting(BasedKVStorePipeline.PipelineOperation::key).containsExactly(
+                    "tenant-1:conversation-1:agent:agent-1:agent_state_blobs_dump_type",
+                    "tenant-1:conversation-1:agent:agent-1:agent_state_blobs");
+            return CompletableFuture.completedFuture(List.of(dumpType, payload.getBytes(StandardCharsets.UTF_8)));
+        }));
+        Checkpointer previousCheckpointer = CheckpointerFactory.getCheckpointer();
+        TenantContext previousTenant = TenantContextHolder.getCurrentTenant();
+        CheckpointerFactory.setDefaultCheckpointer(new RedisCheckpointer(redis, Map.of()));
+        TenantContextHolder.setCurrentTenant(TenantContext.builder().tenantId("tenant-1").build());
+        var handler = new JiuwenCoreAgentHandler("agent-1");
+        ServeRequest request = new ServeRequest();
+        request.setConversationId("conversation-1");
+        try {
+            // When and then
+            assertThatThrownBy(() -> handler.validateLocalCheckpointForResume(request))
+                    .isInstanceOfSatisfying(AgentExecutionException.class, failure -> {
+                        assertThat(failure.getDescriptor().code()).isEqualTo("LOCAL_CHECKPOINT_RECOVERY_FAILED");
+                        assertThat(failure.getCause().getCause()).hasMessage(failureMessage);
+                    });
+        } finally {
+            CheckpointerFactory.setDefaultCheckpointer(previousCheckpointer);
+            if (previousTenant == null) {
+                TenantContextHolder.clearCurrentTenant();
+            } else {
+                TenantContextHolder.setCurrentTenant(previousTenant);
+            }
+        }
+    }
+
     @ParameterizedTest
     @CsvSource({"interaction,true", "interaction,false", "__interaction__,true", "__interaction__,false"})
     void coreInterruptKeepsDispatchAndClientContext(String type, boolean hasNestedContext) {

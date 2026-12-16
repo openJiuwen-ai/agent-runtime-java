@@ -51,6 +51,11 @@ public final class AgentHandlerHolder implements AgentHandler {
     }
 
     @Override
+    public void validateLocalCheckpointForResume(ServeRequest request) {
+        requireHandler().validateLocalCheckpointForResume(request);
+    }
+
+    @Override
     public void start() {
         AgentHandler handler = delegate;
         if (handler != null) {

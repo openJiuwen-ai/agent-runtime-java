@@ -15,6 +15,7 @@ import com.openjiuwen.service.app.lifecycle.StreamCancellationHandle;
 import com.openjiuwen.service.spec.dto.QueryChunk;
 import com.openjiuwen.service.spec.dto.QueryResponse;
 import com.openjiuwen.service.spec.dto.ServeRequest;
+import com.openjiuwen.service.spec.exception.AgentExecutionException;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
 import com.openjiuwen.service.spec.spi.ServeOrchestrator;
@@ -300,7 +301,7 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
             return Optional.of(current);
         }
         Optional<java.util.concurrent.CompletableFuture<RemoteInvocationBatchCoordinator.BatchResolution>> batchResume =
-            batchCoordinator.resume(current, observer);
+            batchCoordinator.resume(current, observer, agentHandler::validateLocalCheckpointForResume);
         if (batchResume.isPresent()) {
             try {
                 return streamBatchResolution(current, batchResume.get().get(), observer);
@@ -654,13 +655,16 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
             return QueryResumeResult.continueWith(current);
         }
         Optional<java.util.concurrent.CompletableFuture<RemoteInvocationBatchCoordinator.BatchResolution>> batchResume =
-            batchCoordinator.resume(current, outputObserver);
+            batchCoordinator.resume(current, outputObserver, agentHandler::validateLocalCheckpointForResume);
         if (batchResume.isPresent()) {
             try {
                 return queryBatchResolution(current, batchResume.get().get(), null);
             } catch (InterruptedException ex) {
                 return QueryResumeResult.stop();
             } catch (ExecutionException ex) {
+                if (ex.getCause() instanceof AgentExecutionException failure) {
+                    throw failure;
+                }
                 throw new IllegalStateException("Remote batch resume failed", ex.getCause());
             }
         }

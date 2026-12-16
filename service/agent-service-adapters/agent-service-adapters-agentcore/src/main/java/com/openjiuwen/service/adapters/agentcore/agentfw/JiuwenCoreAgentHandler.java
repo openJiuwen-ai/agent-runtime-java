@@ -36,6 +36,7 @@ import com.openjiuwen.core.singleagent.interrupt.InterruptConstants;
 import com.openjiuwen.core.singleagent.interrupt.InterruptRequest;
 import com.openjiuwen.core.singleagent.interrupt.ToolCallInterruptRequest;
 import com.openjiuwen.core.workflow.WorkflowOutput;
+import com.openjiuwen.extensions.checkpointer.redis.RedisCheckpointer;
 import com.openjiuwen.harness.deep_agent.DeepAgent;
 import com.openjiuwen.harness.tools.CheckpointerRedisTodoStorageProvider;
 import com.openjiuwen.harness.tools.multimodal.ImageMimeSniffer;
@@ -66,6 +67,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -1291,11 +1293,31 @@ public class JiuwenCoreAgentHandler implements AgentHandler {
         if (hasAgentCard(agent) && !useRequestScopedSession(request)) {
             return sessionId;
         }
-        Object card = resolveSessionCard();
-        AgentSessionApi session = AgentSession.createAgentSession(sessionId, sessionEnvs(request), card);
+        AgentSessionApi session = createRequestSession(request, sessionId);
         session.preRun(Map.of("inputs", Map.of()));
         session.markPreRunDone();
         return session;
+    }
+
+    @Override
+    public void validateLocalCheckpointForResume(ServeRequest request) {
+        if (!(CheckpointerFactory.getCheckpointer() instanceof RedisCheckpointer checkpointer)) {
+            return;
+        }
+
+        // Use the same session identity and caller tenant scope as the normal restore.
+        AgentSession session = createRequestSession(request, resolveSessionId(request));
+        try {
+            checkpointer.preAgentExecute(session.getInner(), null);
+        } catch (CompletionException failure) {
+            throw new AgentExecutionException(
+                    "Local agent checkpoint recovery failed",
+                    new AgentFailureDescriptor("LOCAL_CHECKPOINT_RECOVERY_FAILED", null, false), failure);
+        }
+    }
+
+    private AgentSession createRequestSession(ServeRequest request, String sessionId) {
+        return AgentSession.createAgentSession(sessionId, sessionEnvs(request), resolveSessionCard());
     }
 
     /**

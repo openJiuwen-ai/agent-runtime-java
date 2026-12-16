@@ -131,6 +131,16 @@ public interface AgentHandler {
     }
 
     /**
+     * Checks whether local state needed after a waiting remote delegation can be restored.
+     *
+     * @param request the validated continuation of the original task
+     * @throws AgentExecutionException if local state recovery fails
+     */
+    default void validateLocalCheckpointForResume(ServeRequest request) {
+        // Handlers without a local checkpoint can continue without a recovery check.
+    }
+
+    /**
      * Called once before the handler starts processing a request.
      * Implementations may use this to acquire resources scoped to that
      * processing (e.g. a dedicated agent instance) and release them via

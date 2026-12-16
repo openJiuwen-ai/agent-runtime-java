@@ -30,6 +30,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 
 /**
  * Verifies instance-local recovery and unchanged remote task correlation.
@@ -37,6 +38,8 @@ import java.util.concurrent.CompletableFuture;
  * @since 0.1.2
  */
 class HostedRemoteRecoveryTest {
+    private static final Consumer<ServeRequest> NO_CHECKPOINT_VALIDATION = request -> { };
+
     private final RemoteInvocationDispatcher dispatcher = new RemoteInvocationDispatcher(2, 4, Duration.ofSeconds(30));
 
     @Test
@@ -174,7 +177,7 @@ class HostedRemoteRecoveryTest {
         var metadata = new LinkedHashMap<>(request.getMetadata());
         metadata.put("runtime.remoteToolInputs", Map.of("same-call", input));
         request.setMetadata(metadata);
-        return target.coordinator.resume(request, mock(QueryStreamObserver.class)).orElseThrow();
+        return target.coordinator.resume(request, mock(QueryStreamObserver.class), NO_CHECKPOINT_VALIDATION).orElseThrow();
     }
 
     private static void assertReady(Target target, String result) {
@@ -183,7 +186,8 @@ class HostedRemoteRecoveryTest {
         assertThat(request.getConversationId()).isEqualTo("same-conversation");
         assertThat(request.getMetadata()).containsEntry("runtime.parentTaskId", "same-parent")
                 .containsEntry("runtime.remoteBatchId", snapshot(target).get("batchId"));
-        var resolution = target.coordinator.resume(request, mock(QueryStreamObserver.class)).orElseThrow().join();
+        var resolution = target.coordinator.resume(request, mock(QueryStreamObserver.class), NO_CHECKPOINT_VALIDATION)
+                .orElseThrow().join();
         assertThat(resolution.isReadyToResume()).isTrue();
         assertThat(resolution.results()).containsOnly(Map.entry("same-call", result));
     }

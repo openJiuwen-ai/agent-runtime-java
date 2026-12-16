@@ -21,6 +21,7 @@ import com.openjiuwen.service.app.orchestrator.RemoteInvocationCoordinatorState.
 import com.openjiuwen.service.app.orchestrator.RemoteInvocationCoordinatorState.Submission;
 import com.openjiuwen.service.spec.dto.QueryChunk;
 import com.openjiuwen.service.spec.dto.ServeRequest;
+import com.openjiuwen.service.spec.exception.AgentExecutionException;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
 
 import org.a2aproject.sdk.server.tasks.TaskStore;
@@ -223,9 +224,11 @@ final class RemoteInvocationBatchCoordinator {
      *
      * @param request current parent request containing trusted targeted inputs
      * @param observer parent observer for remote business output
+     * @param checkpointValidator local recovery check for a waiting delegation
      * @return empty when no remote batch shadow exists
      */
-    Optional<CompletableFuture<BatchResolution>> resume(ServeRequest request, QueryStreamObserver observer) {
+    Optional<CompletableFuture<BatchResolution>> resume(ServeRequest request, QueryStreamObserver observer,
+            Consumer<ServeRequest> checkpointValidator) {
         if (request.getMetadata().get("runtime.remoteToolResults") instanceof Map<?, ?>
                 && !stringValue(request.getMetadata().get(REMOTE_BATCH_ID)).isBlank()) {
             return Optional.empty();
@@ -264,6 +267,20 @@ final class RemoteInvocationBatchCoordinator {
                     parentTaskId, request.lastUserQuery());
             if (rejected.isPresent()) {
                 return rejected;
+            }
+        }
+        if (batch.shouldResume) {
+            boolean isValidated = false;
+            try {
+                checkpointValidator.accept(batch.request);
+                isValidated = true;
+            } catch (AgentExecutionException failure) {
+                batch.completion.completeExceptionally(failure);
+                return Optional.of(batch.completion);
+            } finally {
+                if (!isValidated) {
+                    state.removeBatch(batch);
+                }
             }
         }
         batch.resumedMembers.values().forEach(member -> submit(new PendingInvocation(batch, member, this)));

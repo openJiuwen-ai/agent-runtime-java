@@ -23,8 +23,10 @@ import com.openjiuwen.service.app.controller.a2a.client.RemoteAgentCaller.EventO
 import com.openjiuwen.service.app.controller.a2a.client.RemoteCall;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteCallOutcome;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteProjectionHook;
+import com.openjiuwen.service.spec.dto.AgentFailureDescriptor;
 import com.openjiuwen.service.spec.dto.QueryChunk;
 import com.openjiuwen.service.spec.dto.ServeRequest;
+import com.openjiuwen.service.spec.exception.AgentExecutionException;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
 
 import org.a2aproject.sdk.server.tasks.InMemoryTaskStore;
@@ -62,6 +64,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 /**
  * Verifies bounded parallel remote invocation, output forwarding, persistence, and targeted resume behavior.
@@ -69,6 +72,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * @since 0.1.0
  */
 class RemoteInvocationBatchCoordinatorTest {
+    private static final Consumer<ServeRequest> NO_CHECKPOINT_VALIDATION = request -> { };
+
     private static final int REMOTE_OUTPUT_COUNT = 256;
 
     @ParameterizedTest
@@ -521,7 +526,10 @@ class RemoteInvocationBatchCoordinatorTest {
 
         QueryStreamObserver observer = mock(QueryStreamObserver.class);
         Optional<CompletableFuture<RemoteInvocationBatchCoordinator.BatchResolution>> resumed =
-            coordinator.resume(resumeRequest, observer);
+            coordinator.resume(resumeRequest, observer, current -> {
+                assertThat(current).isSameAs(resumeRequest);
+                verify(client, times(3)).callOutcome(any(), any());
+            });
         assertThat(resumed).isPresent();
         resumedB.complete(completed("remote-b", "result-b"));
 
@@ -543,12 +551,40 @@ class RemoteInvocationBatchCoordinatorTest {
             Map.of("runtime.remoteToolInputs", Map.of("call-b", "answer-b")));
 
         Optional<CompletableFuture<RemoteInvocationBatchCoordinator.BatchResolution>> resumed =
-            fixture.coordinator.resume(resumeRequest, mock(QueryStreamObserver.class));
+            fixture.coordinator.resume(resumeRequest, mock(QueryStreamObserver.class), NO_CHECKPOINT_VALIDATION);
 
         assertThat(resumed).isPresent();
         assertThatThrownBy(() -> resumed.orElseThrow().join())
             .hasRootCauseMessage("REMOTE_BATCH_PARENT_MISMATCH");
         verify(fixture.client, times(3)).callOutcome(any(), any());
+    }
+
+    @Test
+    void resume_failedCheckpointValidation_releasesBatchWithoutDispatch() {
+        // Given
+        WaitingBatch fixture = waitingBatch("parent-checkpoint");
+        ServeRequest input = request("parent-checkpoint",
+                Map.of("runtime.remoteToolInputs", Map.of("call-b", "answer")));
+        QueryStreamObserver observer = mock(QueryStreamObserver.class);
+        var failure = new AgentExecutionException("Local agent checkpoint recovery failed",
+                new AgentFailureDescriptor("LOCAL_CHECKPOINT_RECOVERY_FAILED", null, false), null);
+
+        // When
+        var failed = fixture.coordinator.resume(input, observer, current -> {
+            assertThat(current).isSameAs(input);
+            assertThatThrownBy(() -> fixture.coordinator.resume(input, observer, NO_CHECKPOINT_VALIDATION)
+                    .orElseThrow().join()).hasRootCauseMessage("REMOTE_BATCH_ALREADY_ACTIVE: parent-checkpoint");
+            throw failure;
+        }).orElseThrow();
+
+        // Then
+        assertThatThrownBy(failed::join).hasCause(failure);
+        verify(fixture.client, times(3)).callOutcome(any(), any());
+        doAnswer(call -> CompletableFuture.completedFuture(completed("remote-b", "result-b")))
+                .when(fixture.client).callOutcome(any(), any());
+        var recovered = fixture.coordinator.resume(input, observer, NO_CHECKPOINT_VALIDATION).orElseThrow().join();
+        assertThat(recovered.interrupt().toString()).contains("call-c").doesNotContain("call-b");
+        verify(fixture.client, times(4)).callOutcome(any(), any());
     }
 
     @Test
@@ -558,14 +594,14 @@ class RemoteInvocationBatchCoordinatorTest {
         Optional<CompletableFuture<RemoteInvocationBatchCoordinator.BatchResolution>> unknown =
             fixture.coordinator.resume(request("parent-target-validation",
                 Map.of("runtime.remoteToolInputs", Map.of("call-unknown", "answer"))),
-                mock(QueryStreamObserver.class));
+                mock(QueryStreamObserver.class), NO_CHECKPOINT_VALIDATION);
         assertThatThrownBy(() -> unknown.orElseThrow().join())
             .hasRootCauseMessage("REMOTE_TOOL_INPUT_TARGET_UNKNOWN: call-unknown");
 
         Optional<CompletableFuture<RemoteInvocationBatchCoordinator.BatchResolution>> completed =
             fixture.coordinator.resume(request("parent-target-validation",
                 Map.of("runtime.remoteToolInputs", Map.of("call-a", "answer"))),
-                mock(QueryStreamObserver.class));
+                mock(QueryStreamObserver.class), NO_CHECKPOINT_VALIDATION);
         assertThatThrownBy(() -> completed.orElseThrow().join())
             .hasRootCauseMessage("REMOTE_TOOL_INPUT_STATE_CONFLICT: call-a");
     }
@@ -575,7 +611,8 @@ class RemoteInvocationBatchCoordinatorTest {
         WaitingBatch fixture = waitingBatch("parent-target-required");
 
         Optional<CompletableFuture<RemoteInvocationBatchCoordinator.BatchResolution>> resumed =
-            fixture.coordinator.resume(request("parent-target-required", Map.of()), mock(QueryStreamObserver.class));
+            fixture.coordinator.resume(request("parent-target-required", Map.of()),
+                mock(QueryStreamObserver.class), NO_CHECKPOINT_VALIDATION);
 
         assertThatThrownBy(() -> resumed.orElseThrow().join())
             .hasRootCauseMessage("REMOTE_TOOL_INPUT_TARGET_REQUIRED");
@@ -718,7 +755,7 @@ class RemoteInvocationBatchCoordinatorTest {
         assertThat(coordinator.claimCoreResume(request, result.join().batchId())).isTrue();
         assertThat(coordinator.claimCoreResume(request, result.join().batchId())).isFalse();
         Optional<CompletableFuture<RemoteInvocationBatchCoordinator.BatchResolution>> retry =
-            coordinator.resume(request, mock(QueryStreamObserver.class));
+            coordinator.resume(request, mock(QueryStreamObserver.class), NO_CHECKPOINT_VALIDATION);
         assertThat(retry).isPresent();
         assertThat(retry.orElseThrow().join().isReadyToResume()).isTrue();
         verify(client).callOutcome(any(), any());
@@ -762,7 +799,7 @@ class RemoteInvocationBatchCoordinatorTest {
             Map.of("runtime.remoteToolInputs", Map.of("call-unknown", "stale")));
 
         Optional<CompletableFuture<RemoteInvocationBatchCoordinator.BatchResolution>> retry =
-            coordinator.resume(stale, mock(QueryStreamObserver.class));
+            coordinator.resume(stale, mock(QueryStreamObserver.class), NO_CHECKPOINT_VALIDATION);
 
         assertThat(retry).isPresent();
         assertThatThrownBy(() -> retry.orElseThrow().join())
@@ -868,7 +905,8 @@ class RemoteInvocationBatchCoordinatorTest {
         assertThat(receivedTask.get()).isSameAs(callback);
         assertThat(callback.status().state()).isEqualTo(TaskState.TASK_STATE_WORKING);
         assertThat(continuations).hasValue(1);
-        var resolution = coordinator.resume(request("parent-callback-hook", Map.of()), mock(QueryStreamObserver.class))
+        var resolution = coordinator.resume(request("parent-callback-hook", Map.of()),
+                mock(QueryStreamObserver.class), NO_CHECKPOINT_VALIDATION)
                 .orElseThrow().join();
         assertThat(resolution.isReadyToResume()).isTrue();
         assertThat(resolution.results().get("call-a")).isEqualTo("normal-result");
@@ -931,7 +969,7 @@ class RemoteInvocationBatchCoordinatorTest {
 
         // Then the saved batch is ready and both tool results survived before any replay.
         assertThat(continuations).hasValue(1);
-        var resolution = coordinator.resume(parent, observer).orElseThrow().join();
+        var resolution = coordinator.resume(parent, observer, NO_CHECKPOINT_VALIDATION).orElseThrow().join();
         assertThat(resolution.isReadyToResume()).isTrue();
         assertThat(resolution.results()).containsExactly(
                 Map.entry("call-a", "result-a"), Map.entry("call-b", "result-b"));
@@ -975,7 +1013,7 @@ class RemoteInvocationBatchCoordinatorTest {
 
         // Then both results are available to the one automatic continuation.
         assertThat(continuations).hasValue(1);
-        var resolution = coordinator.resume(parent, observer).orElseThrow().join();
+        var resolution = coordinator.resume(parent, observer, NO_CHECKPOINT_VALIDATION).orElseThrow().join();
         assertThat(resolution.isReadyToResume()).isTrue();
         assertThat(resolution.results()).containsExactly(
                 Map.entry("call-a", "result-a"), Map.entry("call-b", "result-b"));
@@ -999,7 +1037,7 @@ class RemoteInvocationBatchCoordinatorTest {
                 .join().isReadyToResume()).isFalse();
         ServeRequest input = request("parent-mixed-resume",
                 Map.of("runtime.remoteToolInputs", Map.of("call-a", "answer")));
-        var resumed = coordinator.resume(input, observer).orElseThrow();
+        var resumed = coordinator.resume(input, observer, NO_CHECKPOINT_VALIDATION).orElseThrow();
 
         // When B completes by callback while A is running.
         assertThat(coordinator.recoverCallback(completedTask("remote-b", "result-b"))).isTrue();
@@ -1030,7 +1068,7 @@ class RemoteInvocationBatchCoordinatorTest {
         coordinator.execute(batch("mixed-owner", "call-a", "call-b"), parent, observer).join();
         ServeRequest input = request("parent-mixed-owner",
                 Map.of("runtime.remoteToolInputs", Map.of("call-a", "answer")));
-        var resumed = coordinator.resume(input, observer).orElseThrow();
+        var resumed = coordinator.resume(input, observer, NO_CHECKPOINT_VALIDATION).orElseThrow();
 
         // When both remote results arrive before the local wait for A times out.
         assertThat(coordinator.recoverCallback(completedTask("remote-a", "result-a"))).isTrue();
@@ -1050,7 +1088,8 @@ class RemoteInvocationBatchCoordinatorTest {
         supplemental.setMessages(List.of(Map.of("role", "user", "content", "new answer")));
         supplemental.setModelName(currentModel);
         for (int round = 0; round < supplementalRounds; round++) {
-            var resolution = coordinator.resume(supplemental, mock(QueryStreamObserver.class)).orElseThrow().join();
+            var resolution = coordinator.resume(supplemental, mock(QueryStreamObserver.class), NO_CHECKPOINT_VALIDATION)
+                    .orElseThrow().join();
             assertThat(resolution.parentModelName()).isEqualTo(currentModel);
             assertThat(resolution.isReadyToResume()).isFalse();
             Object saved = store.get("shadow:test-agent:parent-callback").metadata().get("_remote_batch");
@@ -1096,7 +1135,8 @@ class RemoteInvocationBatchCoordinatorTest {
                 Map.of("runtime.remoteToolInputs", Map.of("call-a", "answer")));
         supplemental.setModelName(currentModel);
 
-        var resolution = coordinator.resume(supplemental, mock(QueryStreamObserver.class)).orElseThrow().join();
+        var resolution = coordinator.resume(supplemental, mock(QueryStreamObserver.class), NO_CHECKPOINT_VALIDATION)
+                .orElseThrow().join();
 
         assertThat(resolution.parentModelName()).isEqualTo(currentModel);
         assertThat(resolution.isReadyToResume()).isEqualTo(isReady);
@@ -1128,7 +1168,7 @@ class RemoteInvocationBatchCoordinatorTest {
         org.mockito.Mockito.doReturn(resumedB).when(client).callOutcome(any(), any());
         Optional<CompletableFuture<RemoteInvocationBatchCoordinator.BatchResolution>> resumed = coordinator.resume(
             request("parent-failed-snapshot", Map.of("runtime.remoteToolInputs", Map.of("call-b", "answer-b"))),
-            mock(QueryStreamObserver.class));
+            mock(QueryStreamObserver.class), NO_CHECKPOINT_VALIDATION);
         resumedB.complete(completed("remote-b", "result-b"));
 
         Object failedResult = resumed.orElseThrow().join().results().get("call-a");
@@ -1216,7 +1256,7 @@ class RemoteInvocationBatchCoordinatorTest {
                 "headers", Map.of("x-request", "two"), "body", Map.of("step", 2),
                 "runtime.remoteToolInputs", Map.of("call-a", "answer")));
         Optional<CompletableFuture<RemoteInvocationBatchCoordinator.BatchResolution>> resumed =
-                coordinator.resume(directResume, mock(QueryStreamObserver.class));
+                coordinator.resume(directResume, mock(QueryStreamObserver.class), NO_CHECKPOINT_VALIDATION);
         ArgumentCaptor<RemoteCall> secondCall = ArgumentCaptor.forClass(RemoteCall.class);
         verify(client).callOutcome(secondCall.capture(), any());
         assertThat(secondCall.getValue().metadata()).containsEntry("headers", Map.of("x-request", "two"));
@@ -1283,7 +1323,7 @@ class RemoteInvocationBatchCoordinatorTest {
             "call-a", "answer-a", "call-b", "answer-b", "call-c", "answer-c")));
 
         Optional<CompletableFuture<RemoteInvocationBatchCoordinator.BatchResolution>> resumed =
-            coordinator.resume(resumeRequest, mock(QueryStreamObserver.class));
+            coordinator.resume(resumeRequest, mock(QueryStreamObserver.class), NO_CHECKPOINT_VALIDATION);
         assertThat(resumed).isPresent();
 
         assertResumedContexts(client, initialContexts);

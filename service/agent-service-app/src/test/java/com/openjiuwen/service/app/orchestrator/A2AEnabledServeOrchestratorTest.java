@@ -1238,6 +1238,8 @@ class A2AEnabledServeOrchestratorTest {
         third.getMetadata().put("_interrupt", Map.of("message", "current interrupt"));
         runMetadataRequest(third, isStreaming);
 
+        verify(agentHandler).validateLocalCheckpointForResume(second);
+        verify(agentHandler).validateLocalCheckpointForResume(third);
         assertMetadataRoundTrip(calls, localRequests, parentMetadata, third, isStreaming);
 
         ServeRequest fresh = metadataRequest(Map.of("fresh", true), isStreaming, "new-local-input");
