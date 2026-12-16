@@ -6,6 +6,7 @@ package com.openjiuwen.service.app.controller.a2a;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -57,7 +58,7 @@ class ResilientMainEventBusProcessorTest {
         ResilientMainEventBusProcessor processor = new ResilientMainEventBusProcessor(bus, mock(TaskStore.class),
                 mock(PushNotificationSender.class), mock(QueueManager.class), 0L);
 
-        Logger logger = (Logger) LoggerFactory.getLogger(ResilientMainEventBusProcessor.class);
+        Logger logger = assertInstanceOf(Logger.class, LoggerFactory.getLogger(ResilientMainEventBusProcessor.class));
         Level originalLevel = logger.getLevel();
         Appender<ILoggingEvent> appender = mock();
         doThrow(new OutOfMemoryError("restart logging")).when(appender).doAppend(any());
