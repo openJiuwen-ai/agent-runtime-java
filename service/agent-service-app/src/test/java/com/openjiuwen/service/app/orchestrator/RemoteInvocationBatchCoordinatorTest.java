@@ -878,17 +878,7 @@ class RemoteInvocationBatchCoordinatorTest {
         var coordinator = new RemoteInvocationBatchCoordinator(store, client, "test-agent", 2, 0, 30,
                 request -> continuations.incrementAndGet(), null, task -> {
                     receivedTask.set(task);
-                    return switch (selection) {
-                        case "empty" -> "";
-                        case "null" -> null;
-                        case "throw" -> throw new IllegalStateException("429 malformed json-rpc protocol");
-                        default -> {
-                            if (task.status().message().parts().get(0) instanceof TextPart textPart) {
-                                yield textPart.text();
-                            }
-                            throw new IllegalStateException("Expected a text Status part in the callback fixture");
-                        }
-                    };
+                    return callbackHookResult(task, selection);
                 });
         var initial = coordinator.execute(batch("callback-hook", "call-a", "call-b"),
                 request("parent-callback-hook", Map.of()), mock(QueryStreamObserver.class)).join();
@@ -922,6 +912,20 @@ class RemoteInvocationBatchCoordinatorTest {
         }
         assertThat(store.get("shadow:test-agent:parent-callback-hook").metadata().toString())
                 .contains("remote-b").contains("READY_TO_RESUME");
+    }
+
+    private static String callbackHookResult(Task task, String selection) {
+        return switch (selection) {
+            case "empty" -> "";
+            case "null" -> null;
+            case "throw" -> throw new IllegalStateException("429 malformed json-rpc protocol");
+            default -> {
+                if (task.status().message().parts().get(0) instanceof TextPart textPart) {
+                    yield textPart.text();
+                }
+                throw new IllegalStateException("Expected a text Status part in the callback fixture");
+            }
+        };
     }
 
     @Test

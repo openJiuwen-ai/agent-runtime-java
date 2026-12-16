@@ -269,6 +269,11 @@ final class RemoteInvocationBatchCoordinator {
                 return rejected;
             }
         }
+        return Optional.of(resumeWaitingBatch(batch, checkpointValidator));
+    }
+
+    private CompletableFuture<BatchResolution> resumeWaitingBatch(RemoteInvocationBatch batch,
+            Consumer<ServeRequest> checkpointValidator) {
         if (batch.shouldResume) {
             boolean isValidated = false;
             try {
@@ -276,7 +281,7 @@ final class RemoteInvocationBatchCoordinator {
                 isValidated = true;
             } catch (AgentExecutionException failure) {
                 batch.completion.completeExceptionally(failure);
-                return Optional.of(batch.completion);
+                return batch.completion;
             } finally {
                 if (!isValidated) {
                     state.removeBatch(batch);
@@ -284,7 +289,7 @@ final class RemoteInvocationBatchCoordinator {
             }
         }
         batch.resumedMembers.values().forEach(member -> submit(new PendingInvocation(batch, member, this)));
-        return Optional.of(batch.completion);
+        return batch.completion;
     }
 
     private Optional<Map<?, ?>> readBatchSnapshot(String shadowId) {

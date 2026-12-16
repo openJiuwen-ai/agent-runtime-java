@@ -172,7 +172,7 @@ class A2ATaskLifecycleTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void resume_corruptLocalCheckpoint_failsOriginalTaskBeforeRemoteDispatch(boolean isStreaming)
+    void resume_corruptCheckpoint_failsTaskBeforeRemoteDispatch(boolean isStreaming)
             throws InterruptedException, ExecutionException, TimeoutException {
         // Given
         var agentHandler = new CheckpointTestHandler();

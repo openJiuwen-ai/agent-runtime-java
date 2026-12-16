@@ -80,7 +80,7 @@ class JiuwenCoreAgentHandlerTest {
     @ParameterizedTest
     @CsvSource({"invalid, '{}', Unsupported Redis checkpoint dump type: invalid",
             "json, broken, Failed to deserialize JSON"})
-    void validateLocalCheckpointForResume_corruptCheckpoint_reportsRecoveryFailure(
+    void validateLocalCheckpointForResume_corruptCheckpoint_fails(
             String dumpType, String payload, String failureMessage) {
         // Given
         RedisStore redis = mock(RedisStore.class);

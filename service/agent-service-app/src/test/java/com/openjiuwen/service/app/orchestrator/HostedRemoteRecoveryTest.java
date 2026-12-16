@@ -177,7 +177,8 @@ class HostedRemoteRecoveryTest {
         var metadata = new LinkedHashMap<>(request.getMetadata());
         metadata.put("runtime.remoteToolInputs", Map.of("same-call", input));
         request.setMetadata(metadata);
-        return target.coordinator.resume(request, mock(QueryStreamObserver.class), NO_CHECKPOINT_VALIDATION).orElseThrow();
+        return target.coordinator.resume(request, mock(QueryStreamObserver.class), NO_CHECKPOINT_VALIDATION)
+                .orElseThrow();
     }
 
     private static void assertReady(Target target, String result) {
