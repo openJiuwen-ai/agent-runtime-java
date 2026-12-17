@@ -31,6 +31,7 @@ import com.openjiuwen.service.spec.hosting.HostedAgentDefinitions;
 import com.openjiuwen.service.spec.hosting.ScopedRuntimeRedisClient;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.RuntimeRedisClient;
+import com.openjiuwen.service.spec.spi.ServeInputBoundaryFactory;
 
 import org.a2aproject.sdk.server.events.MainEventBus;
 import org.a2aproject.sdk.server.requesthandlers.DefaultRequestHandler;
@@ -142,9 +143,7 @@ public final class HostedRuntimeAssembler {
                 assembly.agentId(), dependencies.dispatcher(), continuation, dependencies.remoteProjectionHook(),
                 dependencies.remoteTaskResultHook());
         assembly.onClose(orchestrator::stopDispatching);
-        var listener = assembly.component(TaskAdmissionListener.class).orElse(null);
-        var executor = new A2AAgentExecutor(orchestrator, dependencies.protocol(), dependencies.admissionGate(),
-                listener, dependencies.admissionCoordinator());
+        var executor = createExecutor(assembly, orchestrator);
         localExecutor.set(executor);
         assembly.onClose(executor::close);
         executor.setDeferredTaskStore(store);
@@ -167,6 +166,16 @@ public final class HostedRuntimeAssembler {
         }
         assembly.execution = new HostedAgentRuntime.Execution(orchestrator, requestHandler, store, streams,
                 continuation, processor, new InMemoryA2aPushNotificationCallbackStore());
+    }
+
+    private A2AAgentExecutor createExecutor(Assembly assembly, A2AEnabledServeOrchestrator orchestrator) {
+        var listener = assembly.component(TaskAdmissionListener.class).orElse(null);
+        var executor = new A2AAgentExecutor(orchestrator, dependencies.protocol(), dependencies.admissionGate(),
+                listener, dependencies.admissionCoordinator());
+        executor.setInputBoundaryFactory(assembly.component(ServeInputBoundaryFactory.class)
+                .orElseGet(() -> dependencies.beanFactory().getBeanProvider(ServeInputBoundaryFactory.class)
+                        .getIfAvailable()));
+        return executor;
     }
 
     private RemoteAgentCaller boundCaller(String agentId) {

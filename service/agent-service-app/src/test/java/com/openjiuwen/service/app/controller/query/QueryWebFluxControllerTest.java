@@ -5,15 +5,27 @@
 package com.openjiuwen.service.app.controller.query;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.openjiuwen.service.app.lifecycle.ActiveStreamRegistry;
+import com.openjiuwen.service.app.orchestrator.DefaultServeOrchestrator;
 import com.openjiuwen.service.spec.dto.QueryChunk;
 import com.openjiuwen.service.spec.dto.QueryRequest;
 import com.openjiuwen.service.spec.dto.QueryResponse;
 import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.lifecycle.AgentReadiness;
+import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
+import com.openjiuwen.service.spec.spi.ServeInputBoundary;
+import com.openjiuwen.service.spec.spi.ServeInputBoundaryFactory;
 import com.openjiuwen.service.spec.spi.ServeOrchestrator;
+import com.openjiuwen.service.spec.spi.ServeRootState;
 
 import reactor.core.publisher.Flux;
 import reactor.test.StepVerifier;
@@ -24,8 +36,12 @@ import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.web.reactive.server.WebTestClient;
+
+import java.util.Map;
 
 /**
  * Tests WebFlux query controller behavior.
@@ -34,6 +50,31 @@ import org.springframework.http.ResponseEntity;
  */
 @ExtendWith(OutputCaptureExtension.class)
 class QueryWebFluxControllerTest {
+    @Test
+    void queryReactive_withHostFactory_settlesAnAdmittedHttpInput() {
+        var handler = mock(AgentHandler.class);
+        var boundary = mock(ServeInputBoundary.class);
+        when(handler.query(any())).thenAnswer(invocation -> {
+            ServeRequest request = invocation.getArgument(0);
+            assertThat(request.getInputTurnContext()).isSameAs(boundary);
+            verify(boundary, never()).finish(any());
+            return new QueryResponse(Map.of("content", "done"), request.getConversationId());
+        });
+        var beans = new DefaultListableBeanFactory();
+        beans.registerSingleton("serveOrchestrator", new DefaultServeOrchestrator(handler, new ActiveStreamRegistry()));
+        beans.registerSingleton("inputFactory", (ServeInputBoundaryFactory) accepted -> boundary);
+        var controller = new QueryWebFluxController(beans.getBeanProvider(ServeOrchestrator.class),
+                beans.getBeanProvider(AgentReadiness.class), new ObjectMapper(),
+                beans.getBeanProvider(ServeInputBoundaryFactory.class));
+
+        WebTestClient.bindToController(controller).build()
+                .post().uri("/v1/query/reactive").contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("{\"conversation_id\":\"input-session\",\"message\":\"hello\",\"stream\":false}")
+                .exchange().expectStatus().isOk().expectBody();
+
+        verify(boundary).finish(ServeRootState.COMPLETED);
+        verify(boundary, times(1)).finish(any());
+    }
     @Test
     void errorDataSurvivesSseEncodingAndPartialOutputDoesNotMaskFailure() {
         var orchestrator = org.mockito.Mockito.mock(ServeOrchestrator.class);

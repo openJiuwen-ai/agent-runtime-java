@@ -54,6 +54,7 @@ import com.openjiuwen.service.spec.hosting.HostedAgentDefinitions;
 import com.openjiuwen.service.spec.lifecycle.AgentServiceIdentity;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.RuntimeRedisClient;
+import com.openjiuwen.service.spec.spi.ServeInputBoundaryFactory;
 import com.openjiuwen.service.spec.spi.ServeOrchestrator;
 
 import jakarta.annotation.PreDestroy;
@@ -133,6 +134,9 @@ public class A2AAutoConfiguration {
      */
     @Autowired
     private ObjectProvider<TaskAdmissionGate> admissionGateProvider;
+
+    @Autowired
+    private ObjectProvider<ServeInputBoundaryFactory> inputBoundaryProvider;
 
     // Lazy lookup avoids the orchestrator/continuation/executor dependency cycle.
     @Autowired
@@ -519,6 +523,7 @@ public class A2AAutoConfiguration {
         var executor = new A2AAgentExecutor(orchestrator, adapter, admissionGateProvider.getIfAvailable(),
                 admissionListenerProvider.getIfAvailable(), admissionReleaseCoordinator);
         // Resolve only on dispatch: the orchestrator itself depends on the continuation.
+        executor.setInputBoundaryFactory(inputBoundaryProvider.getIfAvailable());
         executor.setDeferredTaskStore(taskStore);
         executor.setDeferredDispatch(request -> continuationProvider.getObject().submitInput(request));
         return executor;
