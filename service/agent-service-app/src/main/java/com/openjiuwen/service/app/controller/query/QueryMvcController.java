@@ -102,7 +102,14 @@ public class QueryMvcController {
      */
     SseEmitter handleQuery(String rawBody, HttpHeaders headers, jakarta.servlet.http.HttpServletRequest servletRequest,
             jakarta.servlet.http.HttpServletResponse response) throws IOException {
-        QueryRequest request = parseQueryRequest(rawBody, servletRequest);
+        QueryRequest request;
+        try {
+            request = parseQueryRequest(rawBody, servletRequest);
+        } catch (com.fasterxml.jackson.databind.JsonMappingException failure) {
+            writeJson(response, HttpStatus.BAD_REQUEST.value(), Map.of("type", "error", "error",
+                    "request body must be a JSON object"));
+            return null;
+        }
         QueryIngressSupport.ValidationResult validation = QueryIngressSupport.validateAndBuild(request, headers);
         if (!validation.isValid()) {
             writeJson(response, validation.errorStatus(), validation.errorBody());
