@@ -1,0 +1,20 @@
+# Source · openJiuwen contributors, GitCode, 2026 (code repositories)
+# https://gitcode.com/openJiuwen/agent-runtime-java/tree/dd1d4de96cbae4221bc772d572985b304cf85622
+# https://gitcode.com/openJiuwen/agent-core-java/tree/05258711e55872ab90a31bece3f782298c81c8f3/.agents
+version: 1
+repository: agent-runtime-java
+directories:
+  specs/query_ingress:
+    module: query-ingress
+    java_roots:
+    - service/agent-service-app/src/main/java/com/openjiuwen/service/app/controller
+  specs/security:
+    module: security
+    java_roots:
+    - service/agent-service-app/src/main/java/com/openjiuwen/service/app/security
+    - service/agent-service-spec/src/main/java/com/openjiuwen/service/spec/security
+  specs/lifecycle:
+    module: lifecycle
+    java_roots:
+    - service/agent-service-app/src/main/java/com/openjiuwen/service/app/lifecycle
+    - service/agent-service-app/src/main/java/com/openjiuwen/service/app/config

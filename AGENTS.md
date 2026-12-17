@@ -39,6 +39,50 @@ deployable **Agent Service** (HTTP + A2A). Module layout under `service/`:
 - Prefer small, targeted diffs. Do not refactor unrelated areas
   opportunistically.
 
+## Documentation Main Line
+
+`.agents/` is the main line for design, specifications and delivery records.
+Start there, whether the task is an investigation, a review or a whole work
+item:
+
+- `.agents/README.md` routes a question to the page or skill that answers it.
+- `.agents/skills/jw-*/` hold the entry skills for design, development,
+  testing and review. They link to the deeper guidance when a task needs it.
+- `.agents/agent-docs/` holds what stays true after a work item closes:
+  current contracts under `specs/`, the design register under `designs/`,
+  module boundaries under `architecture/`, and feature and fix records under
+  `features/` and `bugfix/`.
+
+`.claude/` is a referenced component library, not a second entry point. Its
+rules (`coding-standard.md`, `architecture.md`, `test-flow.md`) and its
+DevFlow skills supply depth on a topic; read them when a `.agents` page or the
+task points there.
+
+### DevFlow working files and promotion targets
+
+When a task runs as a DevFlow work item, this repository overrides the
+default long-lived document locations that `devflow-ship` and `using-devflow`
+describe:
+
+| Working file | Promote to | Keep |
+| --- | --- | --- |
+| `spec.md` | `.agents/agent-docs/specs/<topic>/S_<nn>_<slug>.md` | The accepted behavior as the branch now behaves. Split it by topic. |
+| `design.md` | `.agents/agent-docs/designs/active/`, moved to `archive/` once the work item closes | Only decisions that still constrain later work. |
+| `component-design-draft.md` | `.agents/agent-docs/architecture/` | The revised module boundary. |
+| `closeout.md` | A record under `features/` or `bugfix/`, plus `DOCUMENT_HISTORY_INDEX.md` | What a caller can now observe. |
+
+The work item directory stays at the DevFlow default, `features/<id>/`, and is
+kept in place for traceability. Review rounds, plan checkboxes and
+traceability tables stay with the work item; they are not promoted. A
+specification, a feature record or a fix record follows the
+[document metadata](.agents/skills/jw-design/references/document-metadata.md)
+header. A design note follows the
+[design outline](.agents/skills/jw-design/assets/templates/design.md) and the
+rules in the [design register](.agents/agent-docs/designs/INDEX.md). Register
+each promoted page in its nearest index, as the
+[document lifecycle](.agents/skills/jw-design/references/lifecycle.md)
+describes.
+
 ## Core Architecture Rules
 
 - **Module boundary discipline**: `spec` → `adapters` → `app` (one-way).
@@ -116,6 +160,10 @@ and dependencyManagement for the whole repo). Run with JDK 17 or newer:
 
 ## Reference Guides
 
+- Design, specifications and delivery records (the main line):
+  [`.agents/README.md`](.agents/README.md),
+  [behavior guide](.agents/agent-docs/INDEX.md),
+  [specifications](.agents/agent-docs/specs/INDEX.md)
 - Coding standards quick reference: `.claude/rules/coding-standard.md`
   (full 144-rule detail: agent-core-java
   `.claude/skills/coding-standard-full/` — same rule set applies)
@@ -124,7 +172,7 @@ and dependencyManagement for the whole repo). Run with JDK 17 or newer:
 - Dependency rules (incl. a2a-sdk/gson/protobuf compatibility):
   `.claude/rules/dependency-management.md`
 - Dev workflow skills (specify/design/tdd/clean-code/review/fix/ship):
-  `.claude/skills/devflow-*/`
+  `.claude/skills/devflow-*/`; promotion targets are overridden above
 - DevFlow entry point and workflow selection: `.claude/skills/using-devflow/`
 - Templates and test scenarios: `.claude/templates/`, `.claude/test-scenarios/`
 - Permissions and env vars: `.claude/settings.json`

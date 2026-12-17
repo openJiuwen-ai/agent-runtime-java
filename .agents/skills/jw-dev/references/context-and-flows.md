@@ -1,0 +1,15 @@
+# Trace a call across service modules
+
+> Source · openJiuwen contributors, [agent-runtime-java @ dd1d4de9](https://gitcode.com/openJiuwen/agent-runtime-java/tree/dd1d4de96cbae4221bc772d572985b304cf85622), GitCode, 2026 (code repository). Layout adapted from [agent-core-java @ 05258711e55872ab90a31bece3f782298c81c8f3](https://gitcode.com/openJiuwen/agent-core-java/tree/05258711e55872ab90a31bece3f782298c81c8f3/.agents), GitCode, 2026 (code repository).
+
+Begin with the endpoint. Its path constant lives in `agent-service-spec`, its controller in `agent-service-app`. The same behavior can have one contract, several bindings and one ingress; identify each before changing it.
+
+| Path | Trace |
+| --- | --- |
+| Query | [`QueryMvcController`](../../../../service/agent-service-app/src/main/java/com/openjiuwen/service/app/controller/query/QueryMvcController.java) or [`QueryWebFluxController`](../../../../service/agent-service-app/src/main/java/com/openjiuwen/service/app/controller/query/QueryWebFluxController.java) → [`QueryIngressSupport`](../../../../service/agent-service-app/src/main/java/com/openjiuwen/service/app/controller/query/QueryIngressSupport.java) for validation → [`ServeOrchestrator`](../../../../service/agent-service-spec/src/main/java/com/openjiuwen/service/spec/spi/ServeOrchestrator.java) → [`AgentHandler`](../../../../service/agent-service-spec/src/main/java/com/openjiuwen/service/spec/spi/AgentHandler.java). |
+| Authorized endpoint | Annotated controller method → [`ResourceAuthorizationAspect`](../../../../service/agent-service-app/src/main/java/com/openjiuwen/service/app/security/ResourceAuthorizationAspect.java) → authorizer → method body. |
+| Reset conversation | [`ResetConversationMvcController`](../../../../service/agent-service-app/src/main/java/com/openjiuwen/service/app/controller/reset/ResetConversationMvcController.java) → orchestrator `resetConversation` → stream cancellation, then handler `clearSession`. |
+| A2A JSON-RPC | [`A2aJsonRpcController`](../../../../service/agent-service-app/src/main/java/com/openjiuwen/service/app/controller/a2a/A2aJsonRpcController.java) `dispatch` → method handler → orchestrator or task store. |
+| Startup | [`DefaultAgentLifecycleManager`](../../../../service/agent-service-app/src/main/java/com/openjiuwen/service/app/lifecycle/DefaultAgentLifecycleManager.java) `runInitPhase` → [`InitPhaseExecutor`](../../../../service/agent-service-app/src/main/java/com/openjiuwen/service/app/lifecycle/InitPhaseExecutor.java) → [`AgentHandlerHolder`](../../../../service/agent-service-app/src/main/java/com/openjiuwen/service/app/lifecycle/AgentHandlerHolder.java), which starts the handler. |
+
+Write down each identity that crosses a thread or storage boundary: the conversation ID, the session ID and the stream handle. Follow the same identifiers back through cancellation and completion. Check that a new invocation cannot inherit a stale registration. The [query ingress overview](../../../agent-docs/architecture/query-ingress/overview.md) names the three owners for a query request.
