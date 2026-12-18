@@ -7,6 +7,7 @@ package com.openjiuwen.service.adapters.agentcore.agentfw;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
@@ -45,6 +46,7 @@ import com.openjiuwen.core.singleagent.interrupt.InterruptRequest;
 import com.openjiuwen.core.singleagent.interrupt.ToolCallInterruptRequest;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
 import com.openjiuwen.core.workflow.WorkflowOutput;
+import com.openjiuwen.harness.deep_agent.SessionBusyException;
 import com.openjiuwen.service.adapters.agentcore.external.ExternalSvcAdapterRegistrar;
 import com.openjiuwen.service.spec.dto.AgentFailureDescriptor;
 import com.openjiuwen.service.spec.dto.QueryChunk;
@@ -618,6 +620,54 @@ class JiuwenCoreAgentHandlerTest {
 
         assertThatThrownBy(() -> handler.query(request("c-runtime-error", "fail")))
                 .isSameAs(failure);
+    }
+
+    @Test
+    void sessionBusyConflictTranslatesToConversationBusyDescriptor() {
+        var handler = spy(new JiuwenCoreAgentHandler(new InvokeEchoAgent()));
+        doThrow(new SessionBusyException("c-busy-sync")).when(handler).executeAgent(anyMap(), any());
+
+        assertThatThrownBy(() -> handler.query(request("c-busy-sync", "fail")))
+                .isInstanceOfSatisfying(AgentExecutionException.class, failure -> {
+                    assertThat(failure).hasMessage("Task loop already active for session: c-busy-sync");
+                    assertThat(failure.getDescriptor())
+                            .isEqualTo(new AgentFailureDescriptor("CONVERSATION_BUSY", null, true));
+                });
+    }
+
+    @Test
+    void streamSessionBusyConflictTranslatesToConversationBusyDescriptor() {
+        var handler = spy(new JiuwenCoreAgentHandler(new InvokeEchoAgent()));
+        doThrow(new SessionBusyException("c-busy-stream")).when(handler).executeAgentStreaming(anyMap(), any(),
+                anyList());
+        List<QueryChunk> chunks = new ArrayList<>();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+
+        handler.streamQuery(request("c-busy-stream", "fail"), new QueryStreamObserver() {
+            @Override
+            public void onNext(QueryChunk chunk) {
+                chunks.add(chunk);
+            }
+
+            @Override
+            public void onError(Throwable error) {
+                failure.set(error);
+            }
+
+            @Override
+            public void onComplete() {
+            }
+        });
+
+        assertThat(failure.get()).isInstanceOfSatisfying(AgentExecutionException.class, execution -> {
+            assertThat(execution.getDescriptor())
+                    .isEqualTo(new AgentFailureDescriptor("CONVERSATION_BUSY", null, true));
+        });
+        assertThat(chunks).singleElement().satisfies(chunk -> {
+            assertThat(chunk.getType()).isEqualTo(QueryChunk.TYPE_ERROR);
+            assertThat(chunk.getData()).isInstanceOfSatisfying(Map.class, data -> assertThat(data)
+                    .containsEntry("failure", new AgentFailureDescriptor("CONVERSATION_BUSY", null, true)));
+        });
     }
 
     @Test

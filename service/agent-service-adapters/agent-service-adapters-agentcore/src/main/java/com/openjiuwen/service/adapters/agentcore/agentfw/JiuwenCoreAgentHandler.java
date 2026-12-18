@@ -37,6 +37,7 @@ import com.openjiuwen.core.singleagent.interrupt.InterruptRequest;
 import com.openjiuwen.core.singleagent.interrupt.ToolCallInterruptRequest;
 import com.openjiuwen.core.workflow.WorkflowOutput;
 import com.openjiuwen.harness.deep_agent.DeepAgent;
+import com.openjiuwen.harness.deep_agent.SessionBusyException;
 import com.openjiuwen.harness.tools.CheckpointerRedisTodoStorageProvider;
 import com.openjiuwen.harness.tools.multimodal.ImageMimeSniffer;
 import com.openjiuwen.service.adapters.agentcore.external.ExternalSvcAdapterRegistrar;
@@ -1550,6 +1551,10 @@ public class JiuwenCoreAgentHandler implements AgentHandler {
                 AgentFailureDescriptor descriptor = new AgentFailureDescriptor(code, baseError.getCode(),
                         baseError.isRecoverable());
                 return new AgentExecutionException(baseError.getMessage(), descriptor, failure);
+            }
+            if (current instanceof SessionBusyException busy) {
+                return new AgentExecutionException(busy.getMessage(),
+                        new AgentFailureDescriptor("CONVERSATION_BUSY", null, true), busy);
             }
             current = current.getCause();
         }
