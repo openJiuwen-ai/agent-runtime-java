@@ -12,6 +12,7 @@ import com.openjiuwen.service.app.a2a.catalog.RemoteAgentEntry;
 import com.openjiuwen.service.app.a2a.catalog.RemoteInstanceCandidate;
 import com.openjiuwen.service.app.controller.a2a.A2aErrorMetadata;
 import com.openjiuwen.service.app.controller.a2a.A2aPartContent;
+import com.openjiuwen.service.spec.concurrency.TaskAdmissionService;
 import com.openjiuwen.service.spec.dto.AgentFailureDescriptor;
 import com.openjiuwen.service.spec.security.ExternalTargetRef;
 
@@ -30,6 +31,8 @@ import org.a2aproject.sdk.client.transport.jsonrpc.JSONRPCTransport;
 import org.a2aproject.sdk.client.transport.jsonrpc.JSONRPCTransportConfig;
 import org.a2aproject.sdk.spec.A2AClientException;
 import org.a2aproject.sdk.spec.A2AClientHTTPError;
+import org.a2aproject.sdk.spec.A2AError;
+import org.a2aproject.sdk.spec.A2AErrorCodes;
 import org.a2aproject.sdk.spec.A2AException;
 import org.a2aproject.sdk.spec.A2AServerException;
 import org.a2aproject.sdk.spec.AgentCard;
@@ -112,6 +115,16 @@ public class A2ARemoteAgentClient implements RemoteAgentCaller {
     private static final int DEFAULT_IO_CONCURRENCY = 16;
     private static final int MAX_RETRY_ATTEMPTS = 3;
     private static final long CANCEL_POLL_INTERVAL_NANOS = 50_000_000L;
+
+    /**
+     * Admission business codes that mark a rejection as pre-acceptance: the
+     * remote refused the send before creating a task, so a re-send cannot
+     * duplicate side effects (issue #169).
+     */
+    private static final Set<String> PRE_ADMISSION_REJECTION_CODES = Set.of(
+            TaskAdmissionService.BUSINESS_CODE_EVENT_QUEUE_STATE_UNAVAILABLE,
+            TaskAdmissionService.BUSINESS_CODE_EVENT_QUEUE_OVERLOADED,
+            TaskAdmissionService.BUSINESS_CODE_CONCURRENCY_LIMIT_REACHED);
 
     /**
      * Extra wait on top of the attempt timeout in {@code awaitFirstEvent}: the
@@ -941,15 +954,20 @@ public class A2ARemoteAgentClient implements RemoteAgentCaller {
     /**
      * Classifies an {@code sendMessage} failure as transient (retryable) or permanent.
      *
-     * <p>Only transport-level failures that guarantee the request was not accepted by
-     * the remote are retried: remote 5xx responses ({@code A2AClientHTTPError} with
-     * status {@code >= 500}, bare or wrapped) and connection faults
-     * ({@code A2AClientException} whose cause chain carries a {@link ConnectException},
-     * {@link HttpTimeoutException}, or {@link SocketTimeoutException} — how the JSON-RPC
-     * transport surfaces an I/O failure).</p>
+     * <p>Only failures that guarantee the request was not accepted by the remote
+     * are retried: transport-level faults (remote 5xx responses —
+     * {@code A2AClientHTTPError} with status {@code >= 500}, bare or wrapped — and
+     * connection faults: {@code A2AClientException} whose cause chain carries a
+     * {@link ConnectException}, {@link HttpTimeoutException}, or
+     * {@link SocketTimeoutException}), and pre-admission rejections: JSON-RPC
+     * error envelopes whose {@code data.businessCode} is one of the admission
+     * rejection codes ({@link TaskAdmissionService}). The streaming transport
+     * parses a 503 rejection body into an {@code InternalError} envelope and
+     * drops the HTTP status, so the businessCode is the only remaining signal
+     * that the remote refused the send before creating a task (issue #169).</p>
      *
      * <p>Permanent failures fail fast: remote 4xx rejections, client argument errors,
-     * JSON protocol errors, JSON-RPC error envelopes (the remote accepted and
+     * JSON protocol errors, other JSON-RPC error envelopes (the remote accepted and
      * processed the send, so a re-send could duplicate the task), and server-side
      * business failures ({@link A2AServerException}). Unclassified
      * runtime failures are treated as permanent (conservative: no side-effect risk).</p>
@@ -968,10 +986,31 @@ public class A2ARemoteAgentClient implements RemoteAgentCaller {
         if (failure instanceof A2AClientHTTPError httpError) {
             return httpError.getCode() >= 500;
         }
+        if (isPreAdmissionRejection(failure)) {
+            return true;
+        }
         // The JSON-RPC transport wraps I/O faults, HTTP status errors, and remote
         // JSON-RPC error envelopes alike in A2AClientException; the cause chain
         // tells them apart.
         return failure instanceof A2AClientException && hasTransportFaultCause(failure);
+    }
+
+    private static boolean isPreAdmissionRejection(Throwable failure) {
+        for (Throwable current = failure; current != null; current = current.getCause()) {
+            if (current instanceof A2AError error && isPreAdmissionRejectionCode(error)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isPreAdmissionRejectionCode(A2AError error) {
+        Integer code = error.getCode();
+        if (code == null || code != A2AErrorCodes.INTERNAL.code() || error.getDetails() == null) {
+            return false;
+        }
+        Object businessCode = error.getDetails().get("businessCode");
+        return businessCode instanceof String text && PRE_ADMISSION_REJECTION_CODES.contains(text);
     }
 
     private static boolean hasTransportFaultCause(Throwable failure) {
