@@ -59,6 +59,7 @@ import com.openjiuwen.service.spec.spi.ServeOrchestrator;
 import jakarta.annotation.PreDestroy;
 
 import org.a2aproject.sdk.server.agentexecution.AgentExecutor;
+import org.a2aproject.sdk.server.auth.TaskAuthorizationProvider;
 import org.a2aproject.sdk.server.config.A2AConfigProvider;
 import org.a2aproject.sdk.server.config.DefaultValuesConfigProvider;
 import org.a2aproject.sdk.server.events.MainEventBus;
@@ -78,11 +79,13 @@ import org.a2aproject.sdk.spec.Event;
 import org.a2aproject.sdk.spec.TaskStatusUpdateEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.FactoryBean;
 import org.springframework.beans.factory.NoUniqueBeanDefinitionException;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.config.AutowireCapableBeanFactory;
+import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -90,6 +93,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.context.annotation.Scope;
 import org.springframework.core.env.Environment;
 import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
 
@@ -119,7 +123,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class A2AAutoConfiguration {
     private static final Logger log = LoggerFactory.getLogger(A2AAutoConfiguration.class);
 
-    private static final Map<String, String> A2A_RUNTIME_DEFAULTS = Map.of("a2a.blocking.agent.timeout.seconds", "300");
+    private static final Map<String, String> A2A_RUNTIME_DEFAULTS = Map.of(
+            "a2a.blocking.agent.timeout.seconds", "300",
+            "a2a.authorization.required", "false");
 
     private final List<Runnable> taskStoreCleanup = new ArrayList<>();
 
@@ -128,8 +134,7 @@ public class A2AAutoConfiguration {
 
     /**
      * Admission gate provider (optional; the gate bean typically comes from the
-     * ext module's concurrency auto-configuration). Field-injected so the
-     * {@code a2aRequestHandler} bean method stays within five parameters.
+     * ext module's concurrency auto-configuration).
      */
     @Autowired
     private ObjectProvider<TaskAdmissionGate> admissionGateProvider;
@@ -418,11 +423,12 @@ public class A2AAutoConfiguration {
     public MainEventBusProcessor a2aMainEventBusProcessor(MainEventBus mainEventBus, TaskStore taskStore,
             PushNotificationSender pushSender, QueueManager queueManager,
             AdmissionReleaseCoordinator admissionReleaseCoordinator) {
-        return createEventProcessor(mainEventBus, taskStore, pushSender, queueManager, admissionReleaseCoordinator);
+        return configureProcessor(new ResilientMainEventBusProcessor(mainEventBus, taskStore, pushSender, queueManager),
+                queueManager, admissionReleaseCoordinator);
     }
 
     /**
-     * Builds the existing event processor with its original finalization
+     * Builds an externally scheduled event processor with its original finalization
      * callback, extended with the admission-release signals: the interrupted
      * filter and {@code consequenceLanded} release trigger in both event
      * callbacks, plus the consumption heartbeat. The heartbeat feeds the
@@ -442,8 +448,18 @@ public class A2AAutoConfiguration {
     public static MainEventBusProcessor createEventProcessor(MainEventBus mainEventBus, TaskStore taskStore,
             PushNotificationSender pushSender, QueueManager queueManager,
             AdmissionReleaseCoordinator admissionReleaseCoordinator) {
-        ResilientMainEventBusProcessor processor = new ResilientMainEventBusProcessor(mainEventBus, taskStore,
-                pushSender, queueManager);
+        var processor = new ResilientMainEventBusProcessor(mainEventBus, taskStore, pushSender, queueManager) {
+            @Override
+            public void start() {
+                // SDK 1.5 starts the processor when building a handler. HostedLifecycleCoordinator
+                // submits this same Runnable after initialization and owns its shutdown.
+            }
+        };
+        return configureProcessor(processor, queueManager, admissionReleaseCoordinator);
+    }
+
+    private static MainEventBusProcessor configureProcessor(MainEventBusProcessor processor,
+            QueueManager queueManager, AdmissionReleaseCoordinator admissionReleaseCoordinator) {
         processor.setCallback(new MainEventBusProcessorCallback() {
             @Override
             public void onEventProcessed(String taskId, Event event) {
@@ -732,8 +748,44 @@ public class A2AAutoConfiguration {
     }
 
     /**
+     * Each hosted target needs its own builder. Spring supplies the optional SDK authorization SPI.
+     *
+     * @param config effective A2A runtime settings
+     * @param providers task authorization providers registered with Spring
+     * @return a fresh SDK builder for this runtime
+     */
+    @Bean
+    @Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)
+    @ConditionalOnMissingBean
+    public DefaultRequestHandler.Builder a2aRequestHandlerBuilder(A2AConfigProvider config,
+            ObjectProvider<TaskAuthorizationProvider> providers) {
+        TaskAuthorizationProvider provider = providers.getIfAvailable();
+        String setting = config.getValue("a2a.authorization.required");
+        if (!"true".equalsIgnoreCase(setting) && !"false".equalsIgnoreCase(setting)) {
+            throw new IllegalArgumentException("a2a.authorization.required must be true or false");
+        }
+        boolean required = Boolean.parseBoolean(setting);
+        if (required && provider == null) {
+            throw new IllegalStateException(
+                    "a2a.authorization.required=true requires a TaskAuthorizationProvider bean");
+        }
+        return DefaultRequestHandler.builder()
+                .authorizationProvider(provider)
+                .authorizationRequired(required)
+                .agentCompletionTimeoutSeconds(Integer.parseInt(config.getValue("a2a.blocking.agent.timeout.seconds")))
+                .consumptionCompletionTimeoutSeconds(
+                        Integer.parseInt(config.getValue("a2a.blocking.consumption.timeout.seconds")))
+                .reconciliationTimeoutSeconds(
+                        Integer.parseInt(config.getValue("a2a.blocking.reconciliation.timeout.seconds")))
+                .populateReferredTasks(
+                        Boolean.parseBoolean(config.getValue("a2a.request-context.populate-referred-tasks")))
+                .pushNotificationsEnabled(Boolean.parseBoolean(config.getValue("a2a.push-notification.enabled")));
+    }
+
+    /**
      * Creates the A2A request handler bean with explicit thread pool executors.
      *
+     * @param builder configured SDK builder
      * @param agentExecutor the agent executor
      * @param taskStore the task store
      * @param queueManager the queue manager
@@ -743,13 +795,30 @@ public class A2AAutoConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean({RequestHandler.class, HostedAgentDefinitions.class})
-    public RequestHandler a2aRequestHandler(A2AAgentExecutor agentExecutor, TaskStore taskStore,
+    public FactoryBean<RequestHandler> a2aRequestHandler(DefaultRequestHandler.Builder builder,
+            A2AAgentExecutor agentExecutor, TaskStore taskStore,
             QueueManager queueManager, PushNotificationConfigStore pushConfigStore,
             A2AExecutionResources executionResources) {
         validateAdmissionCapacity(admissionGateProvider.getIfAvailable(), executionResources);
-        return DefaultRequestHandler.create(agentExecutor, taskStore, queueManager, pushConfigStore,
-                executionResources.eventBusProcessor(), executionResources.agentExecutor(),
-                executionResources.eventConsumerExecutor());
+        RequestHandler handler = builder.agentExecutor(agentExecutor).taskStore(taskStore).queueManager(queueManager)
+                .pushConfigStore(pushConfigStore).mainEventBusProcessor(executionResources.eventBusProcessor())
+                .executor(executionResources.agentExecutor())
+                .eventConsumerExecutor(executionResources.eventConsumerExecutor()).build();
+        return new SdkHandlerFactory(handler);
+    }
+
+    // Expose the builder product without running the SDK's CDI @PostConstruct a second time.
+    // That initialization would replace the Spring authorization provider with a CDI lookup.
+    private record SdkHandlerFactory(RequestHandler handler) implements FactoryBean<RequestHandler> {
+        @Override
+        public RequestHandler getObject() {
+            return handler;
+        }
+
+        @Override
+        public Class<?> getObjectType() {
+            return RequestHandler.class;
+        }
     }
 
     private static void validateAdmissionCapacity(TaskAdmissionGate admissionGate, A2AExecutionResources resources) {

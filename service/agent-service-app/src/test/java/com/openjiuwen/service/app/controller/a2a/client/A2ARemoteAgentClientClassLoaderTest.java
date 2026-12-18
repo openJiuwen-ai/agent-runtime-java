@@ -32,6 +32,7 @@ import org.a2aproject.sdk.client.transport.jsonrpc.JSONRPCTransport;
 import org.a2aproject.sdk.client.transport.jsonrpc.JSONRPCTransportConfig;
 import org.a2aproject.sdk.client.transport.spi.ClientTransportProvider;
 import org.a2aproject.sdk.spec.A2AClientException;
+import org.a2aproject.sdk.spec.A2AClientHTTPError;
 import org.a2aproject.sdk.spec.AgentCapabilities;
 import org.a2aproject.sdk.spec.AgentCard;
 import org.a2aproject.sdk.spec.AgentInterface;
@@ -408,20 +409,20 @@ class A2ARemoteAgentClientClassLoaderTest {
         assertThat(A2ARemoteAgentClient.isRetryableTransportFailure(new A2AClientException("send failed",
                 new java.net.ConnectException("connection refused")))).isTrue();
         assertThat(A2ARemoteAgentClient.isRetryableTransportFailure(
-                new org.a2aproject.sdk.spec.A2AClientHTTPError(503, "unavailable", "body"))).isTrue();
+                new A2AClientHTTPError(503, "unavailable", "body", Map.of()))).isTrue();
         assertThat(A2ARemoteAgentClient.isRetryableTransportFailure(new A2AClientException("send failed",
-                new org.a2aproject.sdk.spec.A2AClientHTTPError(503, "unavailable", "body")))).isTrue();
+                new A2AClientHTTPError(503, "unavailable", "body", Map.of())))).isTrue();
         assertThat(A2ARemoteAgentClient.isRetryableTransportFailure(
-                new org.a2aproject.sdk.spec.A2AClientHTTPError(500, "internal", "body"))).isTrue();
+                new A2AClientHTTPError(500, "internal", "body", Map.of()))).isTrue();
         // 不可重试：远端 4xx（含包装形态）、参数错误、JSON 协议错误、服务端业务失败、未分类异常
         assertThat(A2ARemoteAgentClient.isRetryableTransportFailure(new A2AClientException("send failed",
-                new org.a2aproject.sdk.spec.A2AClientHTTPError(400, "bad request", "body")))).isFalse();
+                new A2AClientHTTPError(400, "bad request", "body", Map.of())))).isFalse();
         assertThat(A2ARemoteAgentClient.isRetryableTransportFailure(new A2AClientException("send failed",
-                new org.a2aproject.sdk.spec.A2AClientHTTPError(404, "not found", "body")))).isFalse();
+                new A2AClientHTTPError(404, "not found", "body", Map.of())))).isFalse();
         assertThat(A2ARemoteAgentClient.isRetryableTransportFailure(
-                new org.a2aproject.sdk.spec.A2AClientHTTPError(404, "not found", "body"))).isFalse();
+                new A2AClientHTTPError(404, "not found", "body", Map.of()))).isFalse();
         assertThat(A2ARemoteAgentClient.isRetryableTransportFailure(
-                new org.a2aproject.sdk.spec.A2AClientHTTPError(400, "bad request", "body"))).isFalse();
+                new A2AClientHTTPError(400, "bad request", "body", Map.of()))).isFalse();
         assertThat(A2ARemoteAgentClient.isRetryableTransportFailure(new A2AClientException("connection refused")))
                 .isFalse();
         assertThat(A2ARemoteAgentClient.isRetryableTransportFailure(
@@ -442,7 +443,7 @@ class A2ARemoteAgentClientClassLoaderTest {
         registry.register("permanent-failing-agent", card, 30, false);
         ClientBuilder builder = mock(ClientBuilder.class);
         Client sdkClient = mock(Client.class);
-        doThrow(new org.a2aproject.sdk.spec.A2AClientHTTPError(400, "bad request", "body")).when(sdkClient)
+        doThrow(new A2AClientHTTPError(400, "bad request", "body", Map.of())).when(sdkClient)
                 .sendMessage(any(MessageSendParams.class), anyList(), any(), isNull());
 
         A2ARemoteAgentClient remoteClient = new A2ARemoteAgentClient(registry);

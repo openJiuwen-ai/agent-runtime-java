@@ -49,7 +49,7 @@ import org.a2aproject.sdk.spec.TaskState;
 import org.a2aproject.sdk.spec.TaskStatusUpdateEvent;
 import org.a2aproject.sdk.spec.TextPart;
 import org.a2aproject.sdk.spec.TransportProtocol;
-import org.a2aproject.sdk.util.Utils;
+import org.a2aproject.sdk.spec.util.Utils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -1178,6 +1178,9 @@ public class A2ARemoteAgentClient implements RemoteAgentCaller {
         }
         if (state == TaskState.TASK_STATE_FAILED) {
             return "REMOTE_BUSINESS_FAILURE";
+        }
+        if (state == TaskState.TASK_STATE_UNSPECIFIED) {
+            return "REMOTE_UNRECOGNIZED";
         }
         return "REMOTE_" + state.name().replaceFirst("^TASK_STATE_", "");
     }

@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
@@ -825,7 +826,7 @@ class A2AEnabledServeOrchestratorTest {
 
     @Test
     void interruptWithoutA2aInterruptChunkDoesNotCreateShadowTask() {
-        when(taskStore.list(any())).thenReturn(new ListTasksResult(List.of()));
+        when(taskStore.list(any(), isNull())).thenReturn(new ListTasksResult(List.of()));
         doAnswer(inv -> {
             QueryStreamObserver obs = inv.getArgument(1);
             obs.onNext(new QueryChunk("chunk", "normal data"));
@@ -839,7 +840,7 @@ class A2AEnabledServeOrchestratorTest {
     }
     @Test
     void noPendingTaskDelegatesToAgent() {
-        when(taskStore.list(any())).thenReturn(new ListTasksResult(List.of()));
+        when(taskStore.list(any(), isNull())).thenReturn(new ListTasksResult(List.of()));
 
         doAnswer(inv -> {
             QueryStreamObserver obs = inv.getArgument(1);
@@ -854,7 +855,7 @@ class A2AEnabledServeOrchestratorTest {
 
     @Test
     void resetConversationCleansTaskStore() {
-        when(taskStore.list(any())).thenReturn(new ListTasksResult(List.of(
+        when(taskStore.list(any(), isNull())).thenReturn(new ListTasksResult(List.of(
             Task.builder().id("t1").contextId("c-reset").status(new TaskStatus(TaskState.TASK_STATE_COMPLETED)).build(),
             Task.builder()
                 .id("t2")
@@ -871,7 +872,7 @@ class A2AEnabledServeOrchestratorTest {
 
     @Test
     void resetWithNoTasksCleansOnlySession() {
-        when(taskStore.list(any())).thenReturn(new ListTasksResult(List.of()));
+        when(taskStore.list(any(), isNull())).thenReturn(new ListTasksResult(List.of()));
 
         orchestrator.resetConversation("c-empty");
 
@@ -911,7 +912,7 @@ class A2AEnabledServeOrchestratorTest {
         Task shadow = Task.builder().id("shadow:parent").contextId("c-reset")
                 .status(new TaskStatus(TaskState.TASK_STATE_INPUT_REQUIRED))
                 .metadata(Map.of("_remote_batch", Map.of("parentTaskId", "parent"))).build();
-        when(taskStore.list(any())).thenReturn(
+        when(taskStore.list(any(), isNull())).thenReturn(
                 new ListTasksResult(List.of(parent), 2, 1, " opaque token "),
                 new ListTasksResult(List.of(), 2, 0, "next"),
                 new ListTasksResult(List.of(parent, shadow), 2, 2, null));
@@ -923,7 +924,7 @@ class A2AEnabledServeOrchestratorTest {
         order.verify(agentHandler).clearSession("c-reset");
         for (String token : Arrays.asList(null, " opaque token ", "next")) {
             order.verify(taskStore).list(ListTasksParams.builder().contextId("c-reset")
-                    .pageToken(token).historyLength(0).includeArtifacts(false).build());
+                    .pageToken(token).historyLength(0).includeArtifacts(false).build(), null);
         }
         order.verify(taskStore).delete("parent");
         order.verify(taskStore).delete("shadow:parent");
@@ -933,17 +934,17 @@ class A2AEnabledServeOrchestratorTest {
     @ParameterizedTest
     @ValueSource(strings = {"", " \t"})
     void resetStopsOnBlankNextPageToken(String token) {
-        when(taskStore.list(any())).thenReturn(new ListTasksResult(List.of(resetTask("t1")), 1, 1, token));
+        when(taskStore.list(any(), isNull())).thenReturn(new ListTasksResult(List.of(resetTask("t1")), 1, 1, token));
 
         orchestrator.resetConversation("c-reset");
 
-        verify(taskStore).list(any());
+        verify(taskStore).list(any(), isNull());
         verify(taskStore).delete("t1");
     }
 
     @Test
     void resetRejectsCyclicTokensBeforeDeletingTasks() {
-        when(taskStore.list(any())).thenReturn(
+        when(taskStore.list(any(), isNull())).thenReturn(
                 new ListTasksResult(List.of(resetTask("t1")), 3, 1, "a"),
                 new ListTasksResult(List.of(resetTask("t2")), 3, 1, "b"),
                 new ListTasksResult(List.of(resetTask("t3")), 3, 1, "a"));
@@ -951,14 +952,14 @@ class A2AEnabledServeOrchestratorTest {
         assertThatThrownBy(() -> orchestrator.resetConversation("c-reset"))
                 .isInstanceOf(TaskPersistenceException.class).hasMessageContaining("repeated a page token");
 
-        verify(taskStore, times(3)).list(any());
+        verify(taskStore, times(3)).list(any(), isNull());
         verify(taskStore, never()).delete(any());
     }
 
     @Test
     void resetPropagatesLaterPageFailureWithoutDeletingTasks() {
         TaskPersistenceException failure = new TaskPersistenceException("list failed");
-        when(taskStore.list(any())).thenReturn(new ListTasksResult(List.of(resetTask("t1")), 2, 1, "next"))
+        when(taskStore.list(any(), isNull())).thenReturn(new ListTasksResult(List.of(resetTask("t1")), 2, 1, "next"))
                 .thenThrow(failure);
 
         assertThatThrownBy(() -> orchestrator.resetConversation("c-reset")).isSameAs(failure);
@@ -972,7 +973,7 @@ class A2AEnabledServeOrchestratorTest {
     @ValueSource(strings = {"page", "tasks", "task", "null-id", "empty-id", "blank-id"})
     void resetRejectsInvalidPagesBeforeDeletingTasks(String invalidPart) {
         ListTasksResult invalidPage = invalidResetPage(invalidPart).orElse(null);
-        when(taskStore.list(any())).thenReturn(
+        when(taskStore.list(any(), isNull())).thenReturn(
                 new ListTasksResult(List.of(resetTask("valid")), 2, 1, "next"), invalidPage);
 
         assertThatThrownBy(() -> orchestrator.resetConversation("c-reset"))
@@ -983,7 +984,7 @@ class A2AEnabledServeOrchestratorTest {
 
     @Test
     void resetPropagatesDeleteFailureAndStopsDeleting() {
-        when(taskStore.list(any())).thenReturn(
+        when(taskStore.list(any(), isNull())).thenReturn(
                 new ListTasksResult(List.of(resetTask("t1"), resetTask("t2"), resetTask("t3"))));
         TaskPersistenceException failure = new TaskPersistenceException("delete failed");
         doThrow(failure).when(taskStore).delete("t2");
@@ -1015,8 +1016,8 @@ class A2AEnabledServeOrchestratorTest {
             assertThat(taskStore.get("cached-" + index)).isNull();
             assertThat(delegate.get("cached-" + index)).isNull();
         }
-        assertThat(taskStore.list(ListTasksParams.builder().contextId("c-reset").build()).tasks()).isEmpty();
-        assertThat(delegate.list(ListTasksParams.builder().contextId("c-reset").build()).tasks()).isEmpty();
+        assertThat(taskStore.list(ListTasksParams.builder().contextId("c-reset").build(), null).tasks()).isEmpty();
+        assertThat(delegate.list(ListTasksParams.builder().contextId("c-reset").build(), null).tasks()).isEmpty();
     }
 
     private static IntStream resetTaskCounts() {

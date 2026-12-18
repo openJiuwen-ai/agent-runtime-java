@@ -10,6 +10,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
 import org.a2aproject.sdk.jsonrpc.common.wrappers.ListTasksResult;
+import org.a2aproject.sdk.server.ServerCallContext;
 import org.a2aproject.sdk.server.tasks.TaskPersistenceException;
 import org.a2aproject.sdk.server.tasks.TaskStore;
 import org.a2aproject.sdk.spec.ListTasksParams;
@@ -43,6 +44,15 @@ class WriteThrottlingTaskStoreTest {
     private final CountingStore delegate = new CountingStore();
 
     private final WriteThrottlingTaskStore store = new WriteThrottlingTaskStore(delegate, INTERVAL_MS, clock);
+
+    @Test
+    void forwardsListCallContextToDelegate() {
+        TaskStore backingStore = mock(TaskStore.class);
+        var context = mock(ServerCallContext.class);
+        var params = new ListTasksParams();
+        new WriteThrottlingTaskStore(backingStore, INTERVAL_MS).list(params, context);
+        verify(backingStore).list(params, context);
+    }
 
     @Test
     void coalescesRapidWorkingSavesButKeepsCacheFresh() {
@@ -117,7 +127,7 @@ class WriteThrottlingTaskStoreTest {
         store.save(working("v1"), false); // coalesced (same window)
         assertThat(delegate.data.get(ID).contextId()).isEqualTo("v0");
 
-        store.list(new ListTasksParams());
+        store.list(new ListTasksParams(), null);
 
         // list() flushes the latest in-flight state so a scan reflects it.
         assertThat(delegate.data.get(ID).contextId()).isEqualTo("v1");
@@ -135,7 +145,7 @@ class WriteThrottlingTaskStoreTest {
         doAnswer(invocation -> {
             if (isFirstSave.getAndSet(false)) {
                 // Run the concurrent scan at the point where the write is still in flight.
-                throttledStore.list(new ListTasksParams());
+                throttledStore.list(new ListTasksParams(), null);
                 assertThat(throttledStore.get(shadow.id())).isNull();
             }
             return null;
@@ -229,7 +239,7 @@ class WriteThrottlingTaskStoreTest {
         }
 
         @Override
-        public ListTasksResult list(ListTasksParams params) {
+        public ListTasksResult list(ListTasksParams params, ServerCallContext context) {
             return new ListTasksResult(new ArrayList<>(data.values()), data.size(), data.size(), null);
         }
     }

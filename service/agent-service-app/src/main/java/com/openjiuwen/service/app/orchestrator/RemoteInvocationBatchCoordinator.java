@@ -313,7 +313,7 @@ final class RemoteInvocationBatchCoordinator {
     }
 
     private boolean recoverPersistedCallback(Task task) {
-        var shadows = taskStore.list(ListTasksParams.builder().build()).tasks();
+        var shadows = taskStore.list(ListTasksParams.builder().build(), null).tasks();
         for (Task shadow : shadows) {
             if (!isBatchShadow(shadow)) {
                 continue;

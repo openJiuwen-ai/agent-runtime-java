@@ -8,6 +8,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
+import com.google.gson.JsonParser;
+
 import com.openjiuwen.service.app.controller.a2a.client.RemoteAgentCaller;
 import com.openjiuwen.service.app.lifecycle.ActiveStreamRegistry;
 import com.openjiuwen.service.app.orchestrator.A2AEnabledServeOrchestrator;
@@ -136,7 +138,8 @@ class RedisTaskStoreTest {
         store.save(task("task-1", "ctx-1", TaskState.TASK_STATE_WORKING), false);
         store.save(task("task-2", "ctx-2", TaskState.TASK_STATE_COMPLETED), false);
 
-        ListTasksResult listed = store.list(new ListTasksParams("ctx-1", null, null, null, null, null, null, null));
+        ListTasksResult listed = store.list(
+                new ListTasksParams("ctx-1", null, null, null, null, null, null, null), null);
         store.delete("task-1");
 
         assertThat(listed.tasks()).extracting(Task::id).containsExactly("task-1");
@@ -151,7 +154,7 @@ class RedisTaskStoreTest {
         RedisTaskStore store = new RedisTaskStore(redisClient, 3600L);
         Task unrelated = task("unrelated", "ctx-other", TaskState.TASK_STATE_COMPLETED);
         store.save(unrelated, false);
-        store.list(ListTasksParams.builder().contextId("ctx-other").build());
+        store.list(ListTasksParams.builder().contextId("ctx-other").build(), null);
         var unrelatedKeys = new LinkedHashSet<>(redisClient.values.keySet());
         for (int index = 0; index < taskCount; index++) {
             store.save(task("reset-" + index, "ctx-reset", TaskState.TASK_STATE_COMPLETED), false);
@@ -165,7 +168,7 @@ class RedisTaskStoreTest {
         for (int index = 0; index < taskCount; index++) {
             assertThat(store.get("reset-" + index)).isNull();
         }
-        assertThat(store.list(ListTasksParams.builder().contextId("ctx-reset").build()).tasks()).isEmpty();
+        assertThat(store.list(ListTasksParams.builder().contextId("ctx-reset").build(), null).tasks()).isEmpty();
         assertThat(store.get("unrelated")).isEqualTo(unrelated);
     }
 
@@ -176,9 +179,34 @@ class RedisTaskStoreTest {
         store.save(task("task-1", "ctx-1", TaskState.TASK_STATE_WORKING), false);
         redisClient.values.put("a2a:task:broken", "not-json".getBytes(StandardCharsets.UTF_8));
 
-        ListTasksResult listed = store.list(ListTasksParams.builder().contextId("ctx-1").build());
+        ListTasksResult listed = store.list(ListTasksParams.builder().contextId("ctx-1").build(), null);
 
         assertThat(listed.tasks()).extracting(Task::id).containsExactly("task-1");
+    }
+
+    @Test
+    void readsAndPreservesSdk10TaskEnvelope() {
+        InMemoryRuntimeRedisClient redis = new InMemoryRuntimeRedisClient();
+        RedisTaskStore store = new RedisTaskStore(redis, 3600L);
+        String legacy = """
+                {"task":{"id":"t","contextId":"c","status":{"state":"TASK_STATE_INPUT_REQUIRED",
+                "timestamp":"2026-10-01T00:00:00Z"},"artifacts":[],"history":[],"metadata":{"step":"approval"}}}
+                """;
+        redis.values.put("a2a:task:t", legacy.getBytes(StandardCharsets.UTF_8));
+
+        Task loaded = store.get("t");
+        assertThat(loaded.status().state()).isEqualTo(TaskState.TASK_STATE_INPUT_REQUIRED);
+        assertThat(loaded.metadata()).containsEntry("step", "approval");
+        assertThat(store.list(ListTasksParams.builder().contextId("c").build(), null).tasks())
+                .extracting(Task::id).containsExactly("t");
+
+        store.save(loaded, true);
+        String saved = new String(redis.values.get("a2a:task:t"), StandardCharsets.UTF_8);
+        assertThat(JsonParser.parseString(saved)).isEqualTo(JsonParser.parseString(legacy));
+
+        String unknown = legacy.replace("TASK_STATE_INPUT_REQUIRED", "UNRECOGNIZED");
+        redis.values.put("a2a:task:t", unknown.getBytes(StandardCharsets.UTF_8));
+        assertThat(store.get("t").status().state()).isEqualTo(TaskState.TASK_STATE_UNSPECIFIED);
     }
 
     @Test
@@ -191,9 +219,9 @@ class RedisTaskStoreTest {
 
         store.save(task("new-task", "new-context", TaskState.TASK_STATE_WORKING), false);
         assertThat(redisClient.values).doesNotContainKey(READY_KEY);
-        ListTasksResult first = store.list(ListTasksParams.builder().contextId("legacy-context").build());
+        ListTasksResult first = store.list(ListTasksParams.builder().contextId("legacy-context").build(), null);
         redisClient.scanPatterns.clear();
-        ListTasksResult second = store.list(ListTasksParams.builder().contextId("legacy-context").build());
+        ListTasksResult second = store.list(ListTasksParams.builder().contextId("legacy-context").build(), null);
 
         assertThat(first.tasks()).extracting(Task::id).containsExactly("legacy-task");
         assertThat(second.tasks()).extracting(Task::id).containsExactly("legacy-task");
@@ -210,9 +238,9 @@ class RedisTaskStoreTest {
         ListTasksParams firstPageParams = ListTasksParams.builder().contextId("ctx-1").pageSize(2).historyLength(1)
                 .includeArtifacts(false).build();
 
-        ListTasksResult first = store.list(firstPageParams);
+        ListTasksResult first = store.list(firstPageParams, null);
         ListTasksResult second = store.list(ListTasksParams.builder().contextId("ctx-1").pageSize(2)
-                .pageToken(first.nextPageToken()).historyLength(1).includeArtifacts(false).build());
+                .pageToken(first.nextPageToken()).historyLength(1).includeArtifacts(false).build(), null);
 
         assertThat(first.totalSize()).isEqualTo(3);
         assertThat(first.tasks()).extracting(Task::id).containsExactly("task-3", "task-2");

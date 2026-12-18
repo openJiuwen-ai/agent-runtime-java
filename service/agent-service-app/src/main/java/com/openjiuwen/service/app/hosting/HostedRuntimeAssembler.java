@@ -155,16 +155,10 @@ public final class HostedRuntimeAssembler {
                 dependencies.properties().getCallbackAllowedHosts());
         var processor = A2AAutoConfiguration.createEventProcessor(bus, store, sender, queues,
                 dependencies.admissionCoordinator());
-        var sdkHandler = new DefaultRequestHandler(executor, store, queues, pushConfigs, processor,
-                dependencies.resources().agentExecutor(), dependencies.resources().eventConsumerExecutor());
-        // Only the new SDK object needs @Inject/@PostConstruct. User handlers and
-        // explicitly decorated stores never re-enter Spring bean post-processing.
-        dependencies.beanFactory().autowireBean(sdkHandler);
-        Object initialized = dependencies.beanFactory().initializeBean(sdkHandler,
-                "hostedSdkRequestHandler:" + assembly.agentId());
-        if (!(initialized instanceof RequestHandler requestHandler)) {
-            throw new IllegalStateException("Initialized SDK handler must implement RequestHandler");
-        }
+        RequestHandler requestHandler = dependencies.beanFactory().getBean(DefaultRequestHandler.Builder.class)
+                .agentExecutor(executor).taskStore(store).queueManager(queues).pushConfigStore(pushConfigs)
+                .mainEventBusProcessor(processor).executor(dependencies.resources().agentExecutor())
+                .eventConsumerExecutor(dependencies.resources().eventConsumerExecutor()).build();
         assembly.execution = new HostedAgentRuntime.Execution(orchestrator, requestHandler, store, streams,
                 continuation, processor, new InMemoryA2aPushNotificationCallbackStore());
     }

@@ -382,7 +382,7 @@ License: Apache License Version 2.0
 Copyright (c) 2002-2025 VMware, Inc. and contributors
 Please see above for the full Apache License Version 2.0 text.
 
-Software: A2A Java SDK 1.0.0.Final
+Software: A2A Java SDK 1.5.1.Final
 
 License: Apache License Version 2.0
 Copyright (c) A2A Project contributors

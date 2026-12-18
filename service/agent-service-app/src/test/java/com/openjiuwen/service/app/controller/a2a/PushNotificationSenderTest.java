@@ -253,8 +253,8 @@ class PushNotificationSenderTest {
         Task task = completedTask("task-1");
         TaskStatusUpdateEvent event = completedEvent("task-1");
 
-        sender.sendNotification(event, task);
-        sender.sendNotification(event, task);
+        assertThat(sender.sendNotification(event, task)).isFalse();
+        assertThat(sender.sendNotification(event, task)).isTrue();
 
         assertThat(received.await(2, TimeUnit.SECONDS)).isTrue();
         assertThat(secondNotificationId.get()).isEqualTo(firstNotificationId.get());
