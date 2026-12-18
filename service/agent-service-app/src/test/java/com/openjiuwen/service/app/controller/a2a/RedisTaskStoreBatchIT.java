@@ -60,7 +60,7 @@ class RedisTaskStoreBatchIT {
                         JsonUtil.OBJECT_MAPPER.toJson(legacy).getBytes(StandardCharsets.UTF_8));
                 store.save(task("new", "新会话"), false);
                 assertThat(scoped.exists(READY)).isFalse();
-                assertThat(store.list(ListTasksParams.builder().contextId("旧会话").build()).tasks())
+                assertThat(store.list(ListTasksParams.builder().contextId("旧会话").build(), null).tasks())
                         .extracting(Task::id).containsExactly("legacy");
                 assertThat(scoped.exists(READY)).isTrue();
                 scoped.expire(READY, 10L);
@@ -71,7 +71,7 @@ class RedisTaskStoreBatchIT {
                 assertThat(store.get("new")).isEqualTo(completed);
                 assertThat(jedis.ttl(prefix + READY)).isBetween(3590L, 3600L);
                 assertThat(jedis.ttl(prefix + "a2a:task:new")).isBetween(3590L, 3600L);
-                assertThat(store.list(ListTasksParams.builder().contextId("新会话").build()).tasks())
+                assertThat(store.list(ListTasksParams.builder().contextId("新会话").build(), null).tasks())
                         .extracting(Task::id).containsExactly("new");
                 scoped.del(READY);
                 store.save(task("another", "新会话"), false);
@@ -103,7 +103,7 @@ class RedisTaskStoreBatchIT {
                 for (Future<?> future : futures) {
                     future.get(30, TimeUnit.SECONDS);
                 }
-                assertThat(store.list(ListTasksParams.builder().contextId("shared-context").pageSize(100).build())
+                assertThat(store.list(ListTasksParams.builder().contextId("shared-context").pageSize(100).build(), null)
                         .tasks()).hasSize(40);
             } finally {
                 executor.shutdownNow();

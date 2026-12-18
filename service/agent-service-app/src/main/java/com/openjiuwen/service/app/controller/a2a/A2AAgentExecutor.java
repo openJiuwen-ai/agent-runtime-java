@@ -267,7 +267,8 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
         var seen = new java.util.HashSet<String>();
         do {
             var page = deferredTaskStore.list(org.a2aproject.sdk.spec.ListTasksParams.builder()
-                    .contextId(scope.conversation()).pageToken(token).historyLength(0).includeArtifacts(false).build());
+                    .contextId(scope.conversation()).pageToken(token).historyLength(0)
+                    .includeArtifacts(false).build(), null);
             if (page == null || page.tasks() == null) {
                 return Optional.empty();
             }

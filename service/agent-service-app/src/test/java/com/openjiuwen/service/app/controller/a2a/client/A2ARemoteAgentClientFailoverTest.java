@@ -187,11 +187,11 @@ class A2ARemoteAgentClientFailoverTest {
     @Test
     void onlyGuaranteedNotAcceptedTransportFailuresAreRetryable() {
         assertThat(A2ARemoteAgentClient.isRetryableTransportFailure(new A2AClientHTTPError(500, "boom",
-                (Object) null))).isTrue();
+                null, Map.of()))).isTrue();
         assertThat(A2ARemoteAgentClient.isRetryableTransportFailure(new A2AClientHTTPError(503, "boom",
-                (Object) null))).isTrue();
+                null, Map.of()))).isTrue();
         assertThat(A2ARemoteAgentClient.isRetryableTransportFailure(new A2AClientHTTPError(400, "bad",
-                (Object) null))).isFalse();
+                null, Map.of()))).isFalse();
         assertThat(A2ARemoteAgentClient.isRetryableTransportFailure(new A2AClientException("send failed",
                 new IOException("post", new ConnectException("refused"))))).isTrue();
         assertThat(A2ARemoteAgentClient.isRetryableTransportFailure(new A2AClientException("send failed",

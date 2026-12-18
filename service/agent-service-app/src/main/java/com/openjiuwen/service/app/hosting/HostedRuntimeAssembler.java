@@ -33,7 +33,6 @@ import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.RuntimeRedisClient;
 
 import org.a2aproject.sdk.server.events.MainEventBus;
-import org.a2aproject.sdk.server.requesthandlers.DefaultRequestHandler;
 import org.a2aproject.sdk.server.requesthandlers.RequestHandler;
 import org.a2aproject.sdk.server.tasks.InMemoryPushNotificationConfigStore;
 import org.a2aproject.sdk.server.tasks.TaskStateProvider;
@@ -155,16 +154,10 @@ public final class HostedRuntimeAssembler {
                 dependencies.properties().getCallbackAllowedHosts());
         var processor = A2AAutoConfiguration.createEventProcessor(bus, store, sender, queues,
                 dependencies.admissionCoordinator());
-        var sdkHandler = new DefaultRequestHandler(executor, store, queues, pushConfigs, processor,
-                dependencies.resources().agentExecutor(), dependencies.resources().eventConsumerExecutor());
-        // Only the new SDK object needs @Inject/@PostConstruct. User handlers and
-        // explicitly decorated stores never re-enter Spring bean post-processing.
-        dependencies.beanFactory().autowireBean(sdkHandler);
-        Object initialized = dependencies.beanFactory().initializeBean(sdkHandler,
-                "hostedSdkRequestHandler:" + assembly.agentId());
-        if (!(initialized instanceof RequestHandler requestHandler)) {
-            throw new IllegalStateException("Initialized SDK handler must implement RequestHandler");
-        }
+        RequestHandler requestHandler = A2AAutoConfiguration.requestHandlerBuilder(dependencies.beanFactory())
+                .agentExecutor(executor).taskStore(store).queueManager(queues).pushConfigStore(pushConfigs)
+                .mainEventBusProcessor(processor).executor(dependencies.resources().agentExecutor())
+                .eventConsumerExecutor(dependencies.resources().eventConsumerExecutor()).build();
         assembly.execution = new HostedAgentRuntime.Execution(orchestrator, requestHandler, store, streams,
                 continuation, processor, new InMemoryA2aPushNotificationCallbackStore());
     }

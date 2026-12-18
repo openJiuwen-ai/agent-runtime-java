@@ -8,7 +8,7 @@ import com.openjiuwen.service.adapters.common.security.ExternalTlsConfig;
 
 import org.a2aproject.sdk.spec.AgentCard;
 import org.a2aproject.sdk.spec.TransportProtocol;
-import org.a2aproject.sdk.util.Utils;
+import org.a2aproject.sdk.spec.util.Utils;
 
 import java.util.List;
 

@@ -291,7 +291,8 @@ class L2StubRemotePartsIntegrationTest {
         assertThat(String.valueOf(failureResult.get("message"))).contains("500");
 
         // after a normal (failure) resume the READY shadow is deleted
-        assertThat(taskStore.list(org.a2aproject.sdk.spec.ListTasksParams.builder().contextId("ctx-l2-exhaust").build())
+        assertThat(taskStore.list(org.a2aproject.sdk.spec.ListTasksParams.builder()
+                .contextId("ctx-l2-exhaust").build(), null)
                 .tasks()).noneMatch(task -> task.id() != null && task.id().startsWith("shadow:"));
 
         // caller resumed through the degradation path, not the stub result
@@ -483,7 +484,7 @@ class L2StubRemotePartsIntegrationTest {
             }
             try {
                 for (Task candidate : store.list(org.a2aproject.sdk.spec.ListTasksParams.builder()
-                        .contextId(request.getConversationId()).build()).tasks()) {
+                        .contextId(request.getConversationId()).build(), null).tasks()) {
                     if (candidate.id() != null && candidate.id().startsWith("shadow:") && candidate.metadata() != null
                             && candidate.metadata().get("_remote_batch") instanceof Map<?, ?> batch) {
                         Map<String, Object> copy = new LinkedHashMap<>();

@@ -12,6 +12,7 @@ import com.google.gson.JsonParser;
 import com.openjiuwen.service.app.config.A2AProperties;
 
 import org.a2aproject.sdk.server.tasks.InMemoryPushNotificationConfigStore;
+import org.a2aproject.sdk.spec.TaskState;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -38,6 +39,23 @@ class A2aPushNotificationCallbackControllerTest {
         JsonObject body = JsonParser.parseString(response.getBody()).getAsJsonObject();
         assertThat(body.get("status").getAsString()).isEqualTo("accepted");
         assertThat(body.get("notificationId").getAsString()).isEqualTo("notif-1");
+    }
+
+    @Test
+    void readsLegacyUnknownStateWithoutChangingCallbackIdentity() {
+        AtomicReference<TaskState> state = new AtomicReference<>();
+        A2aPushNotificationCallbackHandler handler = callback -> {
+            state.set(callback.task().status().state());
+            return true;
+        };
+        var controller = new A2aPushNotificationCallbackController(
+                new InMemoryA2aPushNotificationCallbackStore(), handler, enabledGate(handler));
+        String payload = callbackBody("n", "t");
+        String legacy = payload.replace("TASK_STATE_COMPLETED", "UNRECOGNIZED");
+        assertThat(controller.handleCallback(legacy, request("n")).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(state).hasValue(TaskState.TASK_STATE_UNSPECIFIED);
+        String updated = payload.replace("TASK_STATE_COMPLETED", "TASK_STATE_UNSPECIFIED");
+        assertThat(controller.handleCallback(updated, request("n")).getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
     }
 
     @Test

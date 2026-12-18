@@ -104,8 +104,9 @@ class A2ATaskLifecycleTest {
                 mock(PushNotificationSender.class),
                 queues, null);
         processors.submit(processor);
-        handler = DefaultRequestHandler.create(executor, store, queues, mock(PushNotificationConfigStore.class),
-                processor, workers, consumers);
+        handler = DefaultRequestHandler.builder().agentExecutor(executor).taskStore(store).queueManager(queues)
+                .pushConfigStore(mock(PushNotificationConfigStore.class)).mainEventBusProcessor(processor)
+                .executor(workers).eventConsumerExecutor(consumers).authorizationRequired(false).build();
         controller = new A2aJsonRpcController(handler);
     }
 

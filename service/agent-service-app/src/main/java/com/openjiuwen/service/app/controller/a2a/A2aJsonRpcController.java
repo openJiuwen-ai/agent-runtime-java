@@ -21,7 +21,9 @@ import com.openjiuwen.service.spec.security.AuthorizedResource;
 import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
 import org.a2aproject.sdk.jsonrpc.common.wrappers.SendMessageResponse;
 import org.a2aproject.sdk.server.ServerCallContext;
+import org.a2aproject.sdk.server.auth.AuthenticatedUser;
 import org.a2aproject.sdk.server.auth.UnauthenticatedUser;
+import org.a2aproject.sdk.server.auth.User;
 import org.a2aproject.sdk.server.requesthandlers.RequestHandler;
 import org.a2aproject.sdk.spec.A2AError;
 import org.a2aproject.sdk.spec.A2AErrorCodes;
@@ -471,8 +473,7 @@ public class A2aJsonRpcController {
     }
 
     /**
-     * Builds a JSON-RPC success response, unwrapping the streaming event discriminator that {@link JsonUtil#toJson}
-     * adds for {@link StreamingEventKind} / {@link EventKind} types.
+     * GetTask returns the task directly, without the streaming event discriminator.
      *
      * @param id the JSON-RPC request ID
      * @param result the result object to serialize
@@ -481,15 +482,6 @@ public class A2aJsonRpcController {
     private static ResponseEntity<String> jsonRpcResponse(Object id, Object result) {
         try {
             JsonElement resultElement = JsonParser.parseString(JsonUtil.toJson(result));
-            // StreamingEventKindTypeAdapter wraps as {"task":{...}} — unwrap it
-            JsonObject obj = resultElement.getAsJsonObject();
-            if (obj.size() == 1) {
-                String key = obj.keySet().iterator().next();
-                if ("task".equals(key) || "message".equals(key) || "statusUpdate".equals(key)
-                        || "artifactUpdate".equals(key)) {
-                    resultElement = obj.get(key);
-                }
-            }
             return ResponseEntity.ok(A2aJsonRpcProtocol.resultEnvelope(id, resultElement));
         } catch (RuntimeException | org.a2aproject.sdk.jsonrpc.common.json.JsonProcessingException e) {
             log.error("Failed to serialize JSON-RPC response", e);
@@ -498,11 +490,15 @@ public class A2aJsonRpcController {
     }
 
     static String serializeA2aJson(Object value) throws org.a2aproject.sdk.jsonrpc.common.json.JsonProcessingException {
-        return GSON.toJson(JsonParser.parseString(JsonUtil.toJson(value)));
+        String json = value instanceof StreamingEventKind event
+                ? JsonUtil.toJsonStreamingEvent(event) : JsonUtil.toJson(value);
+        return GSON.toJson(JsonParser.parseString(json));
     }
 
     private ServerCallContext buildCallContext(jakarta.servlet.http.HttpServletRequest req) {
-        var ctx = new ServerCallContext(UnauthenticatedUser.INSTANCE,
+        var principal = req.getUserPrincipal();
+        User user = principal == null ? UnauthenticatedUser.INSTANCE : new AuthenticatedUser(principal.getName());
+        var ctx = new ServerCallContext(user,
                 Map.of("remote-addr", req.getRemoteAddr(), "path", req.getRequestURI()), Set.of());
         ctx.getState().put(ServerCallContext.STRICT_CONTEXT_VALIDATION_KEY, false);
         Map<String, String> ingressHeaders = A2AMessageContext.tenantHeadersFrom(req);

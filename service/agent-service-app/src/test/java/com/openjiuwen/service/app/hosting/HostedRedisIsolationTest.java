@@ -187,7 +187,7 @@ class HostedRedisIsolationTest {
         assertThat(storeB.get("shadow:same-parent").metadata().toString()).contains("result-B");
         storeA.delete("same-task");
         storeA.delete("shadow:same-parent");
-        assertThat(storeA.list(ListTasksParams.builder().contextId("same-context").build()).tasks()).isEmpty();
+        assertThat(storeA.list(ListTasksParams.builder().contextId("same-context").build(), null).tasks()).isEmpty();
         assertContext(storeB, "B");
         assertThat(storeB.get("shadow:same-parent")).isNotNull();
         assertThat(jedis.keys(ScopedRuntimeRedisClient.namespace("hosted-test", "a") + "a2a:task:*"))
@@ -205,7 +205,7 @@ class HostedRedisIsolationTest {
         assertContext(storeA, "A");
         assertContext(storeB, "B");
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(storeA.get("same-task")).isNull());
-        assertThat(storeA.list(ListTasksParams.builder().contextId("same-context").build()).tasks()).isEmpty();
+        assertThat(storeA.list(ListTasksParams.builder().contextId("same-context").build(), null).tasks()).isEmpty();
         assertContext(storeB, "B");
     }
 
@@ -222,7 +222,7 @@ class HostedRedisIsolationTest {
     }
 
     private static void assertContext(TaskStore store, String owner) {
-        assertThat(store.list(ListTasksParams.builder().contextId("same-context").build()).tasks())
+        assertThat(store.list(ListTasksParams.builder().contextId("same-context").build(), null).tasks())
                 .singleElement().satisfies(task -> assertThat(task.metadata()).containsEntry("owner", owner));
     }
 

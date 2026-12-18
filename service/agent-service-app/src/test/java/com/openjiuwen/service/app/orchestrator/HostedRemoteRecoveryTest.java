@@ -148,7 +148,7 @@ class HostedRemoteRecoveryTest {
 
     private Target restore(Target original) throws Exception {
         var store = new InMemoryTaskStore();
-        for (Task task : original.store.list(ListTasksParams.builder().build()).tasks()) {
+        for (Task task : original.store.list(ListTasksParams.builder().build(), null).tasks()) {
             store.save(JsonUtil.fromJson(JsonUtil.toJson(task), Task.class), true);
         }
         return target(original.id, store);
