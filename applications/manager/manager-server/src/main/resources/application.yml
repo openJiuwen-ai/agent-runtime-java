@@ -1,0 +1,34 @@
+# Port of manager_server/infrastructure/config.py + app.py runtime wiring.
+# Bind host/port come from MANAGER_REST_HOST / MANAGER_REST_PORT (applied in App); server.port is the default.
+server:
+  port: 8765
+spring:
+  application:
+    name: manager-server
+  config:
+    # Management-plane .env (Python resolves applications/manager/.env); real environment variables win.
+    import: "optional:file:.env[.properties],optional:file:../.env[.properties]"
+  http:
+    converters:
+      # Spring MVC uses the Jackson 2 ObjectMapper customised in App (SNAKE_CASE wire names).
+      preferred-json-mapper: jackson2
+  autoconfigure:
+    exclude:
+      # The DbHandler bean (runtime-foundation) owns the database connection.
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      # Redis beans exist only when REDIS_URL is set (App); no default localhost client.
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisRepositoriesAutoConfiguration
+management:
+  # The Python service has no /actuator routes (an unknown path answers 404 {"detail": "Not Found"}). Actuator stays
+  # on the classpath for in-process health/metrics beans only; nothing is exposed over HTTP. Liveness/readiness
+  # probes use GET /api/health, as for the Python service.
+  server:
+    port: -1
+  endpoints:
+    web:
+      exposure:
+        exclude: "*"
+      discovery:
+        enabled: false
