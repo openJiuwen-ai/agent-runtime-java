@@ -189,8 +189,12 @@ public class AdmissionReleaseCoordinator implements TaskAdmissionService {
         if (!isFullMode || mainEventBus == null) {
             return Optional.empty();
         }
-        boolean isStalled = mainEventBus.size() > 0
-                && System.currentTimeMillis() - heartbeatAt > timing.stallDeadlineMs();
+        if (mainEventBus.size() == 0) {
+            // Empty queue = processor caught up; refresh so idle is not mistaken for a stall.
+            heartbeatAt = System.currentTimeMillis();
+            return Optional.empty();
+        }
+        boolean isStalled = System.currentTimeMillis() - heartbeatAt > timing.stallDeadlineMs();
         return isStalled ? Optional.of(BUSINESS_CODE_EVENT_QUEUE_STATE_UNAVAILABLE) : Optional.empty();
     }
 
