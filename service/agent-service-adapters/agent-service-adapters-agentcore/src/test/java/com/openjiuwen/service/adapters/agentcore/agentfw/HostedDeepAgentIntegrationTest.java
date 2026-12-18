@@ -229,23 +229,23 @@ class HostedDeepAgentIntegrationTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"memory", "redis"})
-    void nonTaskLoopDeepAgentInvokeRetainsItsExistingDescriptiveResponse(String storage) throws Exception {
+    void nonTaskLoopDeepAgentInvokeCompletesSingleModelRound(String storage) throws Exception {
         var firstProbe = new ProbeRail("first");
         var secondProbe = new ProbeRail("second");
         var handlers = startHosted(storage, agent("core-first", false, firstProbe),
                 agent("core-second", false, secondProbe), false);
         for (var handler : handlers) {
             var response = handler.query(request("plain-invoke-" + UUID.randomUUID()));
-            assertThat(response.getResult().toString()).contains("agent_name", "mode", "workspace");
+            assertThat(response.getResult().toString()).contains("CHECKPOINT_MODEL_OK");
             var observer = new Observer();
             handler.streamQuery(request("plain-stream-" + UUID.randomUUID()), observer);
             assertThat(observer.errors).isEmpty();
             assertThat(observer.isComplete).isTrue();
-            assertThat(observer.chunks.toString()).contains("agent_name", "mode", "workspace");
+            assertThat(observer.chunks.toString()).contains("CHECKPOINT_MODEL_OK");
         }
-        assertThat(modelCalls.get()).isZero();
-        assertThat(firstProbe.observed).isEmpty();
-        assertThat(secondProbe.observed).isEmpty();
+        assertThat(modelCalls.get()).isGreaterThanOrEqualTo(2);
+        assertThat(firstProbe.observed).isNotEmpty();
+        assertThat(secondProbe.observed).isNotEmpty();
     }
 
     private DeepAgent agent(String id, boolean isTaskLoop, ProbeRail rail) {
