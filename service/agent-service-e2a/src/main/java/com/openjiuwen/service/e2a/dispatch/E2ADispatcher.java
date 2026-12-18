@@ -1,0 +1,281 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ */
+
+package com.openjiuwen.service.e2a.dispatch;
+
+import com.openjiuwen.service.e2a.bridge.E2ARequestContext;
+import com.openjiuwen.service.e2a.bridge.E2ARequestHandler;
+import com.openjiuwen.service.e2a.bridge.HandlerResult;
+import com.openjiuwen.service.e2a.bridge.ResponseChannel;
+import com.openjiuwen.service.e2a.wire.E2AConstants;
+import com.openjiuwen.service.e2a.wire.E2AResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * Routes each request to its handler and owns the in-flight bookkeeping.
+ *
+ * <p>The dispatcher is the only place where the RPC name is interpreted. Both transports call
+ * {@link #dispatch}, so the routing, the fallback for unknown methods and the session rules are the same for
+ * WebSocket and HTTP (design D6, invariant I8).
+ *
+ * <p>Unary RPCs run on the calling thread. A chat request is registered first, then handed to the handler with a
+ * channel that keeps frame order; the handler ends the exchange by closing the channel.
+ *
+ * @since 2026-12-18
+ */
+public final class E2ADispatcher {
+
+    private static final Logger log = LoggerFactory.getLogger(E2ADispatcher.class);
+
+    private final E2ARequestHandler handler;
+    private final Executor senderExecutor;
+    private final InFlightRegistry registry = new InFlightRegistry();
+    private final AtomicBoolean closed = new AtomicBoolean();
+
+    /**
+     * Create a dispatcher.
+     *
+     * @param handler the handler of the eight RPCs
+     * @param senderExecutor executor used to write streamed frames, null to write on the calling thread
+     */
+    public E2ADispatcher(E2ARequestHandler handler, Executor senderExecutor) {
+        this.handler = handler;
+        this.senderExecutor = senderExecutor;
+    }
+
+    /**
+     * Route one request.
+     *
+     * @param request the request context
+     * @param channel the channel to answer on
+     * @param connectionId id of the connection the request arrived on
+     */
+    public void dispatch(E2ARequestContext request, ResponseChannel channel, String connectionId) {
+        String method = request.method() == null ? "" : request.method();
+        if (closed.get()) {
+            fail(channel, request, E2AConstants.CODE_AGENT_EXECUTION_ERROR, "server is shutting down");
+            return;
+        }
+        try {
+            switch (method) {
+                case "session.create" -> unary(channel, request, handler.createSession(request));
+                case "session.list" -> unary(channel, request, handler.listSessions(request));
+                case "session.get_metadata" -> unary(channel, request, handler.getSession(request));
+                case "session.rename" -> unary(channel, request, handler.renameSession(request));
+                case "session.delete" -> unary(channel, request, handler.deleteSession(request));
+                case "history.get" -> history(channel, request);
+                case "chat.interrupt" -> interrupt(request, channel);
+                case "chat.send" -> chat(request, channel, connectionId);
+                default -> fail(channel, request, E2AConstants.CODE_METHOD_NOT_FOUND,
+                        "Method is not implemented: " + method);
+            }
+        } catch (RuntimeException error) {
+            log.warn("request failed, method={} request_id={}", method, request.requestId(), error);
+            fail(channel, request, E2AConstants.CODE_AGENT_EXECUTION_ERROR, error.getMessage());
+        }
+    }
+
+    private void unary(ResponseChannel channel, E2ARequestContext request, HandlerResult result) {
+        if (result.isSuccess()) {
+            channel.send(E2AResponse.complete(request.requestId(), result.getResult(), request.channel()));
+        } else {
+            fail(channel, request, result.getCode(), result.getMessage());
+        }
+    }
+
+    private void fail(ResponseChannel channel, E2ARequestContext request, String code, String message) {
+        channel.send(E2AResponse.error(request.requestId(), code, message, request.channel()));
+        channel.close();
+    }
+
+    /**
+     * Run {@code history.get}. The handler streams the records and closes the channel itself; when it returns
+     * without closing, the answer is closed here so the transport never waits for a frame that will not come.
+     */
+    private void history(ResponseChannel channel, E2ARequestContext request) {
+        handler.history(request, channel);
+        channel.close();
+    }
+
+    private void interrupt(E2ARequestContext request, ResponseChannel channel) {
+        String sessionId = request.sessionId();
+        if (sessionId == null || sessionId.isBlank()) {
+            fail(channel, request, E2AConstants.CODE_BAD_REQUEST, "session_id is required");
+            return;
+        }
+        InFlightRegistry.Active active = registry.active(sessionId);
+        if (active != null) {
+            active.cancelled().set(true);
+        }
+        HandlerResult result = handler.interrupt(request);
+        if (!result.isSuccess()) {
+            if (active != null) {
+                // The handler refused the interrupt, so the request keeps running as if nothing was asked.
+                active.cancelled().set(false);
+            }
+            fail(channel, request, result.getCode(), result.getMessage());
+            return;
+        }
+        registry.takePending(sessionId);
+        Map<String, Object> payload = new LinkedHashMap<>(result.getResult());
+        payload.putIfAbsent("accepted", true);
+        payload.putIfAbsent("session_id", sessionId);
+        payload.putIfAbsent("cancelled", active != null);
+        channel.send(E2AResponse.complete(request.requestId(), payload, request.channel()));
+        channel.close();
+    }
+
+    private void chat(E2ARequestContext request, ResponseChannel transport, String connectionId) {
+        String sessionId = request.sessionId();
+        if (sessionId == null || sessionId.isBlank()) {
+            fail(transport, request, E2AConstants.CODE_BAD_REQUEST, "session_id is required");
+            return;
+        }
+        InFlightRegistry.PendingApproval approval = registry.pending(sessionId);
+        boolean resume = approval != null && isApprovalAnswer(request);
+        if (approval != null && !resume) {
+            fail(transport, request, E2AConstants.CODE_APPROVAL_PENDING,
+                    "Answer or cancel the pending tool approval before starting another request");
+            return;
+        }
+        OrderedStreamSender outbound = new OrderedStreamSender(senderExecutor);
+        InFlightRegistry.Active active = new InFlightRegistry.Active(sessionId, request.requestId(), connectionId,
+                new AtomicBoolean(), resume, new AtomicInteger(-1), outbound);
+        if (!registry.register(active)) {
+            fail(transport, request, E2AConstants.CODE_SESSION_BUSY, "Session already has an active chat stream");
+            return;
+        }
+        StreamChannel stream = new StreamChannel(active, transport);
+        try {
+            handler.chat(request, stream);
+        } catch (RuntimeException error) {
+            log.warn("chat failed, session_id={} request_id={}", sessionId, request.requestId(), error);
+            if (!stream.isClosed()) {
+                stream.send(E2AResponse.error(request.requestId(), E2AConstants.CODE_AGENT_EXECUTION_ERROR,
+                        error.getMessage(), request.channel(), 0, true));
+            } else {
+                log.warn("chat failed after the answer was closed, the failure is not reported to the gateway");
+            }
+            stream.close();
+        }
+    }
+
+    /**
+     * True when a chat request carries the answer to a pending approval.
+     *
+     * @param request the request
+     * @return whether the request is an approval answer
+     */
+    static boolean isApprovalAnswer(E2ARequestContext request) {
+        Object answers = request.params().get("answers");
+        if (!(answers instanceof List<?>)) {
+            return false;
+        }
+        Object source = request.params().get("source");
+        String sourceText = source == null ? "" : String.valueOf(source);
+        return sourceText.isBlank() || sourceText.endsWith("_interrupt");
+    }
+
+    /**
+     * True when a terminal frame is the approval request an execution paused on. The closing event of a stream
+     * travels inside {@code body.result}, so the event type is read from there.
+     *
+     * @param response the frame
+     * @return whether the frame asks the user a question
+     */
+    private static boolean isApprovalRequest(E2AResponse response) {
+        Object result = response.body().get(E2AResponse.BODY_RESULT);
+        return result instanceof Map<?, ?> event
+                && E2AResponse.EVENT_ASK_USER_QUESTION.equals(event.get(E2AResponse.BODY_EVENT_TYPE));
+    }
+
+    /**
+     * Channel of one chat request: numbers frames, keeps their order and releases the session when closed.
+     *
+     * <p>Frames are numbered in submission order and written through the request's own queue, so the closing
+     * frame is always the last frame the gateway receives. The channel is the handler's view of the request:
+     * it reports cancellation and refuses frames once closed.
+     */
+    private final class StreamChannel implements ResponseChannel {
+
+        private final InFlightRegistry.Active active;
+        private final ResponseChannel transport;
+        private boolean closed;
+
+        StreamChannel(InFlightRegistry.Active active, ResponseChannel transport) {
+            this.active = active;
+            this.transport = transport;
+        }
+
+        @Override
+        public synchronized void send(E2AResponse response) {
+            if (closed) {
+                return;
+            }
+            if (response.finalFrame() && isApprovalRequest(response)) {
+                registry.park(active.sessionId(), new InFlightRegistry.PendingApproval(active.requestId(),
+                        List.of(), E2AResponse.EVENT_ASK_USER_QUESTION, response.body()));
+            }
+            int sequence = active.sequence().incrementAndGet();
+            E2AResponse numbered = response.withSequence(sequence);
+            active.outbound().execute(() -> transport.send(numbered));
+        }
+
+        @Override
+        public synchronized void close() {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            if (active.resume()) {
+                registry.takePending(active.sessionId());
+            }
+            registry.release(active);
+            active.outbound().execute(transport::close);
+        }
+
+        @Override
+        public boolean isCancelled() {
+            return active.cancelled().get();
+        }
+
+        /** @return whether the answer has been closed and no further frame will leave this channel */
+        synchronized boolean isClosed() {
+            return closed;
+        }
+    }
+
+    /**
+     * Cancel everything a connection held. Called when the transport connection closes.
+     *
+     * @param connectionId id of the closed connection
+     */
+    public void disconnect(String connectionId) {
+        for (String sessionId : registry.sessionsOf(connectionId)) {
+            InFlightRegistry.Active active = registry.active(sessionId);
+            if (active != null) {
+                active.cancelled().set(true);
+            }
+        }
+    }
+
+    /** Cancel every in-flight request and clear the bookkeeping. Called on shutdown. */
+    public void shutdown() {
+        if (!closed.compareAndSet(false, true)) {
+            return;
+        }
+        for (InFlightRegistry.Active active : registry.all()) {
+            active.cancelled().set(true);
+        }
+        registry.clear();
+    }
+}

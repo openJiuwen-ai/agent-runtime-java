@@ -48,6 +48,11 @@
             </dependency>
             <dependency>
                 <groupId>com.openjiuwen</groupId>
+                <artifactId>agent-service-e2a</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.openjiuwen</groupId>
                 <artifactId>agent-service-demo-example-support</artifactId>
                 <version>${project.version}</version>
             </dependency>
@@ -58,6 +63,7 @@
         <module>agent-service-spec</module>
         <module>agent-service-adapters</module>
         <module>agent-service-app</module>
+        <module>agent-service-e2a</module>
         <module>agent-service-demo</module>
         <module>agent-service-demo/example/support</module>
         <module>agent-service-demo/example/redis</module>
