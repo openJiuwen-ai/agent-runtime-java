@@ -1,0 +1,30 @@
+# Default runtime SDK logging configuration (port of foundation/config/logging.yaml).
+version: 1
+disable_existing_loggers: false
+
+formatters:
+  standard:
+    format: "%(asctime)s - %(levelname)s - %(name)s - %(filename)s:%(lineno)d - %(funcName)s - %(message)s"
+    datefmt: "%Y-%m-%d %H:%M:%S"
+
+handlers:
+  console:
+    class: logging.StreamHandler
+    level: INFO
+    formatter: standard
+    stream: ext://sys.stdout
+
+  file:
+    class: openjiuwen_runtime.foundation.log.handler.CompressedRotatingFileHandler
+    level: INFO
+    formatter: standard
+    # A relative path is resolved against the process cwd; override with OPENJIUWEN_RUNTIME_LOG_FILE /
+    # OPENJIUWEN_RUNTIME_LOG_DIR.
+    filename: logs/deployment_service.log
+    maxBytes: 10485760
+    backupCount: 20
+    encoding: utf-8
+
+root:
+  level: INFO
+  handlers: [console, file]

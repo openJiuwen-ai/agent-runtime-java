@@ -1,0 +1,39 @@
+/* Login — openJiuwen brand soft gradient stage + frosted card */
+
+.login-page {
+  isolation: isolate;
+  background:
+    radial-gradient(900px 420px at 100% 0%, rgba(10, 89, 247, 0.18), transparent 60%),
+    radial-gradient(720px 360px at 12% 90%, rgba(115, 38, 255, 0.14), transparent 65%),
+    var(--bg);
+}
+
+.login-page__card {
+  position: relative;
+  z-index: 1;
+  border-radius: 20px !important;
+  border-color: color-mix(in srgb, var(--brand-blue) 16%, var(--border)) !important;
+  background:
+    linear-gradient(145deg, color-mix(in srgb, var(--card) 92%, #fff 8%), var(--card)),
+    var(--brand-soft) !important;
+  box-shadow: var(--brand-shadow), inset 0 1px 0 var(--card-highlight) !important;
+  padding: 28px 26px !important;
+  backdrop-filter: blur(10px);
+}
+
+.login-page__card .card-title {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.login-page__card .btn.primary {
+  border-radius: 10px;
+}
+
+.login-page__card .btn:not(.primary):not(.ghost) {
+  border-radius: 10px;
+  border-color: color-mix(in srgb, var(--brand-blue) 18%, var(--border));
+  background: linear-gradient(135deg, rgba(10, 89, 247, 0.05), rgba(115, 38, 255, 0.05));
+}
+

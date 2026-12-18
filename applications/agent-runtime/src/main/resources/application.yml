@@ -1,0 +1,83 @@
+# agent-runtime (Java port of applications/agent_runtime).
+#
+# Configuration is read from the SAME environment variables as the Python service, so the existing
+# agent_runtime.server.env / agent_runtime.local.env / deploy templates keep working unchanged.
+# Variables are resolved through the Spring Environment: OS environment variables, JVM system properties
+# (the CLI publishes --mode/--host/--port and --env-file values there), and the optional ./.env file below.
+#
+# ---- Framework (openjiuwen_runtime.service.config.ServiceConfig, OPENJIUWEN_SERVICE_*) ----
+# OPENJIUWEN_SERVICE_HOST=0.0.0.0                 listen address
+# OPENJIUWEN_SERVICE_PORT=8091                    listen port
+# OPENJIUWEN_SERVICE_REDIS_URL=redis://127.0.0.1:6379/0   redis:// | rediss:// | unix:// | redis+cluster://
+#     (Redis must have AOF/RDB persistence enabled - deployment hard requirement, HLD section 7.6)
+# OPENJIUWEN_SERVICE_REDIS_KEY_PREFIX=            user-level key namespace prefix (empty = historical key names)
+# OPENJIUWEN_SERVICE_REQUEST_TIMEOUT_SECONDS=70
+# OPENJIUWEN_SERVICE_REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS=3   0 = off
+# OPENJIUWEN_SERVICE_REDIS_SOCKET_TIMEOUT_SECONDS=5           0 = off
+# OPENJIUWEN_SERVICE_REDIS_HEALTH_CHECK_INTERVAL_SECONDS=30   0 = off
+# OPENJIUWEN_SERVICE_REDIS_RETRY_ATTEMPTS=3                   0 = off
+# OPENJIUWEN_SERVICE_DB_TYPE=mysql                mysql | postgresql (| sqlite | none); server mode requires a DB
+# OPENJIUWEN_SERVICE_DB_HOST=127.0.0.1
+# OPENJIUWEN_SERVICE_DB_PORT=3306                 PostgreSQL defaults to 5432
+# OPENJIUWEN_SERVICE_DB_NAME=agent_runtime
+# OPENJIUWEN_SERVICE_DB_USER=agent_runtime
+# OPENJIUWEN_SERVICE_DB_PASSWORD=changeme
+# RUNTIME_DB_CONNECT_TIMEOUT=5                    DB connect timeout fallback (seconds)
+# RUNTIME_DB_COMMAND_TIMEOUT=30                   DB command timeout fallback (seconds)
+#
+# ---- Service (agent_runtime.config.AgentRuntimeConfig, AGENT_RUNTIME_*) ----
+# AGENT_RUNTIME_MODE=server                       server | local (local: SQLite file + fake K8s + in-process Redis;
+#                                                 OPENJIUWEN_SERVICE_REDIS_URL is ignored, see LocalRedisServer)
+# AGENT_RUNTIME_SQLITE_PATH=./agent_runtime_local.db   local mode SQLite file
+# AGENT_RUNTIME_KUBECONFIG=                       empty = in-cluster ServiceAccount
+# POD_NAMESPACE=                                  default namespace override (else SA namespace file, else "default")
+# AGENT_RUNTIME_DEPLOY_MODE=full                  full | routing | subprocess (invalid value fails startup)
+# AGENT_RUNTIME_SWEEP_INTERVAL=1                  SM expiry / empty-pod pass (seconds)
+# AGENT_RUNTIME_AUTOSCALE_INTERVAL=1              RM min_idle top-up (seconds)
+# AGENT_RUNTIME_RECLAIM_INTERVAL=1                RM idle reclaim (seconds)
+# AGENT_RUNTIME_WATCH_INTERVAL=10                 RM dead-pod polling + health probe (seconds)
+# AGENT_RUNTIME_RECONCILE_INTERVAL=30             RM orphan reconciliation (seconds)
+# AGENT_RUNTIME_HEALTH_PROBE_TIMEOUT=3.0          health probe HTTP timeout (seconds)
+# AGENT_RUNTIME_DEFAULT_SESSION_TTL=60            default session TTL (seconds)
+# AGENT_RUNTIME_REDIS_LUA=on                      on | off (no-Lua WATCH/MULTI mode; invalid value fails startup)
+# AGENT_RUNTIME_RM_SCOPE_REINDEX=auto             auto | off | force (invalid value fails startup)
+# AGENT_RUNTIME_LOG_LEVEL=INFO                    DEBUG | INFO | WARNING | ERROR | CRITICAL
+# OPENJIUWEN_RUNTIME_LOG_FILE=disabled            stdout-only logging (container default)
+#
+# ---- System self-evaluation (default: rule-only, no LLM calls) ----
+# AGENT_RUNTIME_EVAL_SAMPLE_INTERVAL=30
+# AGENT_RUNTIME_EVAL_INTERVAL=300
+# AGENT_RUNTIME_EVAL_LLM_BASE_URL=                OpenAI-compatible endpoint; LLM enabled when base URL and model are set
+# AGENT_RUNTIME_EVAL_LLM_API_KEY=                 may be empty; never logged
+# AGENT_RUNTIME_EVAL_LLM_MODEL=
+# AGENT_RUNTIME_EVAL_LLM_PROVIDER=openai
+# AGENT_RUNTIME_EVAL_LLM_TIMEOUT=60.0
+# AGENT_RUNTIME_EVAL_LLM_MAX_TOKENS=16384
+# AGENT_RUNTIME_EVAL_LLM_DISABLE_THINKING=false   vLLM endpoints only
+# AGENT_RUNTIME_EVAL_POD_BUDGET=0                 0 = pod budget rule off
+#
+# ---- Internal HTTP/SSE link mTLS (default off) ----
+# JIUWENSWARM_LINK_MTLS_MODE=off                  off | observe | enforce (enforce: HTTPS listener requiring client
+#                                                 certificates, see LinkMtlsServerCustomizer)
+
+server:
+  address: ${OPENJIUWEN_SERVICE_HOST:0.0.0.0}
+  port: ${OPENJIUWEN_SERVICE_PORT:8091}
+
+spring:
+  application:
+    name: agent-runtime
+  config:
+    import: optional:file:.env[.properties]
+  http:
+    converters:
+      # The ported models are Jackson 2 (com.fasterxml.jackson) types.
+      preferred-json-mapper: jackson2
+  jackson2:
+    property-naming-strategy: SNAKE_CASE
+  autoconfigure:
+    exclude:
+      # The DbHandler owns its own connection pool (built from OPENJIUWEN_SERVICE_DB_*), see AgentRuntimeWiring.
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+  main:
+    banner-mode: off

@@ -22,6 +22,11 @@ apiconfig.json
 **/*.local.yml
 config/deploy.properties
 runtime/
+# Java package directories named "runtime" (com/openjiuwen/runtime/...) are sources, not local runtime data
+!**/src/main/java/**/runtime/
+!**/src/test/java/**/runtime/
+!**/src/main/resources/**/runtime/
+!**/src/test/resources/**/runtime/
 
 .idea/
 .vscode/

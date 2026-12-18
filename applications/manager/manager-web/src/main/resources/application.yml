@@ -1,0 +1,28 @@
+# Manager Web server (port of manager_server/manager_web.py).
+# Port, bind address and log level come from MANAGER_WEB_PORT / MANAGER_WEB_HOST /
+# MANAGER_WEB_LOG_LEVEL (or --port/--host/--log-level), applied by
+# ManagerWebEnvironmentPostProcessor; do not set server.port here.
+spring:
+  application:
+    name: manager-web
+  config:
+    # Same .env files as the Python services: applications/manager/.env when started from
+    # the manager-web module directory, or ./.env next to the working directory.
+    import: "optional:file:.env[.properties],optional:file:../.env[.properties]"
+  autoconfigure:
+    # The catch-all route serves /error like any other SPA path, as the Python server does.
+    exclude: org.springframework.boot.webmvc.autoconfigure.error.ErrorMvcAutoConfiguration
+  mvc:
+    # Keep PUT/PATCH/DELETE form bodies intact for the relay (do not parse them as parameters).
+    formcontent:
+      filter:
+        enabled: false
+  web:
+    resources:
+      # Static files are served by ManagerWebController (SPA fallback, index injection).
+      add-mappings: false
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
