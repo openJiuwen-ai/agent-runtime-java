@@ -14,6 +14,7 @@ import com.openjiuwen.service.app.controller.a2a.A2aPartContent;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import org.a2aproject.sdk.spec.A2AError;
 import org.a2aproject.sdk.spec.AgentCapabilities;
 import org.a2aproject.sdk.spec.AgentCard;
 import org.a2aproject.sdk.spec.AgentInterface;
@@ -24,6 +25,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -43,6 +45,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Tests of the streaming first-event failover semantics in
@@ -67,6 +70,17 @@ class A2ARemoteAgentClientStreamingFailoverTest {
             "{\"jsonrpc\":\"2.0\",\"id\":\"request\",\"result\":{\"statusUpdate\":{\"taskId\":\"remote-task\","
                     + "\"contextId\":\"same\",\"status\":{\"state\":\"TASK_STATE_WORKING\"}}}}");
 
+    // the server's pre-admission rejection: HTTP 503 carrying a JSON-RPC error
+    // envelope whose data.businessCode marks the request as never accepted
+    private static final byte[] ADMISSION_REJECTION_BODY = ("{\"jsonrpc\":\"2.0\",\"id\":\"request\","
+            + "\"error\":{\"code\":-32603,\"message\":\"Agent Runtime is temporarily unavailable\","
+            + "\"data\":{\"businessCode\":\"EVENT_QUEUE_STATE_UNAVAILABLE\"}}}").getBytes(StandardCharsets.UTF_8);
+
+    private static final byte[] SSE_ADMISSION_REJECTION = sseEvent(
+            "{\"jsonrpc\":\"2.0\",\"id\":\"request\",\"error\":{\"code\":-32603,"
+                    + "\"message\":\"Agent Runtime is temporarily unavailable\","
+                    + "\"data\":{\"businessCode\":\"EVENT_QUEUE_STATE_UNAVAILABLE\"}}}");
+
     private static final CandidateSelector FIXED_FIRST = candidates -> candidates.get(0);
 
     private final List<String> observed = new CopyOnWriteArrayList<>();
@@ -74,6 +88,8 @@ class A2ARemoteAgentClientStreamingFailoverTest {
     private final CountDownLatch holdOpen = new CountDownLatch(1);
 
     private final CountDownLatch lateEventDelivered = new CountDownLatch(1);
+
+    private final AtomicInteger admissionRejectionTwiceHits = new AtomicInteger();
 
     private HttpServer server;
 
@@ -221,6 +237,70 @@ class A2ARemoteAgentClientStreamingFailoverTest {
         }
     }
 
+    @Test
+    void admissionRejectionBeforeFirstEventRotatesToHealthyCandidate() throws Exception {
+        startServer();
+        // Given a first candidate that rejects the send before admitting a task
+        A2ARemoteAgentCardRegistry registry = registry("remote", 5, true, url("/admission-reject"), url("/sse-ok"));
+        A2ARemoteAgentClient client = new A2ARemoteAgentClient(registry, 4, null, FIXED_FIRST);
+        try {
+            // When the call runs
+            CompletableFuture<RemoteCallOutcome> result = client.callOutcome(streamingCall(), null);
+
+            // Then the rejection is transient: the healthy candidate completes the call
+            RemoteCallOutcome outcome = result.get(15, TimeUnit.SECONDS);
+            assertThat(outcome.result()).isEqualTo("done");
+            assertThat(outcome.remoteState()).isEqualTo(TaskState.TASK_STATE_COMPLETED);
+            assertThat(observed).containsExactly("/admission-reject", "/sse-ok");
+        } finally {
+            client.shutdown();
+        }
+    }
+
+    @Test
+    void admissionRejectionRetriesSameCandidateUntilAccepted() throws Exception {
+        startServer();
+        // Given the only candidate rejects twice before admitting (issue #169:
+        // a millisecond-scale rejection window must be survived by the retry rounds)
+        A2ARemoteAgentCardRegistry registry = registry("remote", 5, true, url("/admission-reject-twice"));
+        A2ARemoteAgentClient client = new A2ARemoteAgentClient(registry, 4, null, FIXED_FIRST);
+        ReflectionTestUtils.setField(client, "retryBackoffBaseMillis", 1L);
+        try {
+            // When the call runs
+            CompletableFuture<RemoteCallOutcome> result = client.callOutcome(streamingCall(), null);
+
+            // Then the backoff rounds re-send until the remote admits the request
+            RemoteCallOutcome outcome = result.get(15, TimeUnit.SECONDS);
+            assertThat(outcome.result()).isEqualTo("done");
+            assertThat(observed).containsExactly("/admission-reject-twice", "/admission-reject-twice",
+                    "/admission-reject-twice");
+        } finally {
+            client.shutdown();
+        }
+    }
+
+    @Test
+    void admissionRejectionAfterFirstEventDoesNotResend() throws Exception {
+        startServer();
+        // Given the remote engages the stream with a working event and only then
+        // reports an admission-shaped rejection
+        A2ARemoteAgentCardRegistry registry = registry("remote", 5, true, url("/engaged-admission-reject"),
+                url("/sse-ok"));
+        A2ARemoteAgentClient client = new A2ARemoteAgentClient(registry, 4, null, FIXED_FIRST);
+        try {
+            // When the call runs
+            CompletableFuture<RemoteCallOutcome> result = client.callOutcome(streamingCall(), null);
+
+            // Then the engaged-instance semantics hold: no re-send, no rotation
+            Throwable thrown = catchThrowable(() -> result.get(15, TimeUnit.SECONDS));
+            assertThat(thrown).isInstanceOf(ExecutionException.class);
+            assertThat(thrown.getCause()).isInstanceOf(A2AError.class);
+            assertThat(observed).containsExactly("/engaged-admission-reject");
+        } finally {
+            client.shutdown();
+        }
+    }
+
     private static RemoteCall streamingCall() {
         return new RemoteCall("remote", "hello", "same", null, Map.of(), null, true);
     }
@@ -242,7 +322,44 @@ class A2ARemoteAgentClientStreamingFailoverTest {
         server.createContext("/late", this::replyLateWorkingEvent);
         server.createContext("/engaged", this::replyWorkingThenHold);
         server.createContext("/abrupt", this::closeAbruptly);
+        server.createContext("/admission-reject", this::replyAdmissionRejection);
+        server.createContext("/admission-reject-twice", this::replyAdmissionRejectionTwiceThenOk);
+        server.createContext("/engaged-admission-reject", this::replyWorkingThenAdmissionRejection);
         server.start();
+    }
+
+    private void replyAdmissionRejection(HttpExchange exchange) throws IOException {
+        try (exchange) {
+            observed.add(exchange.getRequestURI().getPath());
+            exchange.getRequestBody().readAllBytes();
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(503, ADMISSION_REJECTION_BODY.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(ADMISSION_REJECTION_BODY);
+            }
+        }
+    }
+
+    private void replyAdmissionRejectionTwiceThenOk(HttpExchange exchange) throws IOException {
+        if (admissionRejectionTwiceHits.incrementAndGet() <= 2) {
+            replyAdmissionRejection(exchange);
+        } else {
+            replyCompletedTask(exchange);
+        }
+    }
+
+    private void replyWorkingThenAdmissionRejection(HttpExchange exchange) throws IOException {
+        try (exchange) {
+            observed.add(exchange.getRequestURI().getPath());
+            exchange.getRequestBody().readAllBytes();
+            exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+            exchange.sendResponseHeaders(200, 0);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(SSE_TASK_WORKING);
+                out.write(SSE_ADMISSION_REJECTION);
+                out.flush();
+            }
+        }
     }
 
     private void replyCompletedTask(HttpExchange exchange) throws IOException {
