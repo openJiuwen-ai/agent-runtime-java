@@ -6,6 +6,7 @@ package com.openjiuwen.service.app.controller.a2a;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.openjiuwen.service.app.hosting.HostedIngressResolver;
 import com.openjiuwen.service.spec.paths.A2AServicePaths;
@@ -76,7 +77,7 @@ public class A2aPushNotificationCallbackController {
         JsonObject body;
         try {
             body = JsonParser.parseString(rawBody == null ? "" : rawBody).getAsJsonObject();
-        } catch (IllegalStateException | com.google.gson.JsonParseException e) {
+        } catch (IllegalStateException | JsonParseException e) {
             return badRequest("callback body must be a JSON object");
         }
         Optional<String> headerNotificationId = trimToEmpty(request.getHeader(NOTIFICATION_ID_HEADER));
@@ -98,7 +99,7 @@ public class A2aPushNotificationCallbackController {
         Task task;
         try {
             task = callbackTask(body);
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException | JsonParseException e) {
             return badRequest("callback result.task is required");
         }
         return dispatchCallback(request, notificationId, body, task);
@@ -176,16 +177,7 @@ public class A2aPushNotificationCallbackController {
     }
 
     private static Task callbackTask(JsonObject body) {
-        JsonElement task = body.getAsJsonObject("result").get("task");
-        if (task == null || !task.isJsonObject()) {
-            throw new IllegalArgumentException("callback result.task is required");
-        }
-        Task parsed;
-        try {
-            parsed = A2aTaskJson.read(task);
-        } catch (com.google.gson.JsonParseException e) {
-            throw new IllegalArgumentException("callback result.task is invalid", e);
-        }
+        Task parsed = A2aTaskJson.read(body.getAsJsonObject("result").get("task"));
         if (parsed == null || parsed.id() == null || parsed.id().isBlank()) {
             throw new IllegalArgumentException("callback result.task.id is required");
         }

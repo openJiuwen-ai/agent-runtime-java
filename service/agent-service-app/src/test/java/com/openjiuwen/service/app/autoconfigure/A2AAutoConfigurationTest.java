@@ -100,13 +100,13 @@ class A2AAutoConfigurationTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void configuredProviderChecksTaskReadsAgainstServletIdentity(boolean required) {
+    void configuredProviderChecksTaskReadsAgainstServletIdentity(boolean isRequired) {
         TaskAuthorizationProvider provider = mock(TaskAuthorizationProvider.class);
         when(provider.checkRead(any(), eq("t"), eq(TaskOperation.GET_TASK))).thenAnswer(invocation -> {
             ServerCallContext call = invocation.getArgument(0);
             return call.getUser().isAuthenticated() && "owner".equals(call.getUser().getUsername());
         });
-        handlerRunner.withPropertyValues("a2a.authorization.required=" + required)
+        handlerRunner.withPropertyValues("a2a.authorization.required=" + isRequired)
                 .withBean(TaskAuthorizationProvider.class, () -> provider).run(context -> {
                     assertThat(context).hasNotFailed();
                     Task task = Task.builder().id("t").contextId("private-context")

@@ -79,13 +79,13 @@ import org.a2aproject.sdk.spec.Event;
 import org.a2aproject.sdk.spec.TaskStatusUpdateEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.BeanFactory;
 import org.springframework.beans.factory.FactoryBean;
 import org.springframework.beans.factory.NoUniqueBeanDefinitionException;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.config.AutowireCapableBeanFactory;
-import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -93,7 +93,6 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Lazy;
-import org.springframework.context.annotation.Scope;
 import org.springframework.core.env.Environment;
 import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
 
@@ -123,9 +122,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class A2AAutoConfiguration {
     private static final Logger log = LoggerFactory.getLogger(A2AAutoConfiguration.class);
 
+    private static final String AUTHORIZATION_REQUIRED = "a2a.authorization.required";
+
     private static final Map<String, String> A2A_RUNTIME_DEFAULTS = Map.of(
             "a2a.blocking.agent.timeout.seconds", "300",
-            "a2a.authorization.required", "false");
+            AUTHORIZATION_REQUIRED, "false");
 
     private final List<Runnable> taskStoreCleanup = new ArrayList<>();
 
@@ -748,30 +749,26 @@ public class A2AAutoConfiguration {
     }
 
     /**
-     * Each hosted target needs its own builder. Spring supplies the optional SDK authorization SPI.
+     * Creates a fresh SDK builder for a standard or hosted agent.
      *
-     * @param config effective A2A runtime settings
-     * @param providers task authorization providers registered with Spring
-     * @return a fresh SDK builder for this runtime
+     * @param beans source of configuration and the optional task authorization provider
+     * @return a builder scoped to this handler
      */
-    @Bean
-    @Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)
-    @ConditionalOnMissingBean
-    public DefaultRequestHandler.Builder a2aRequestHandlerBuilder(A2AConfigProvider config,
-            ObjectProvider<TaskAuthorizationProvider> providers) {
-        TaskAuthorizationProvider provider = providers.getIfAvailable();
-        String setting = config.getValue("a2a.authorization.required");
+    public static DefaultRequestHandler.Builder requestHandlerBuilder(BeanFactory beans) {
+        A2AConfigProvider config = beans.getBean(A2AConfigProvider.class);
+        var provider = beans.getBeanProvider(TaskAuthorizationProvider.class).getIfAvailable();
+        String setting = config.getValue(AUTHORIZATION_REQUIRED);
         if (!"true".equalsIgnoreCase(setting) && !"false".equalsIgnoreCase(setting)) {
             throw new IllegalArgumentException("a2a.authorization.required must be true or false");
         }
-        boolean required = Boolean.parseBoolean(setting);
-        if (required && provider == null) {
+        boolean isRequired = Boolean.parseBoolean(setting);
+        if (isRequired && provider == null) {
             throw new IllegalStateException(
                     "a2a.authorization.required=true requires a TaskAuthorizationProvider bean");
         }
         return DefaultRequestHandler.builder()
                 .authorizationProvider(provider)
-                .authorizationRequired(required)
+                .authorizationRequired(isRequired)
                 .agentCompletionTimeoutSeconds(Integer.parseInt(config.getValue("a2a.blocking.agent.timeout.seconds")))
                 .consumptionCompletionTimeoutSeconds(
                         Integer.parseInt(config.getValue("a2a.blocking.consumption.timeout.seconds")))
@@ -785,23 +782,22 @@ public class A2AAutoConfiguration {
     /**
      * Creates the A2A request handler bean with explicit thread pool executors.
      *
-     * @param builder configured SDK builder
+     * @param beans SDK configuration and push notification store
      * @param agentExecutor the agent executor
      * @param taskStore the task store
      * @param queueManager the queue manager
-     * @param pushConfigStore the push notification config store
      * @param executionResources the internal A2A execution resources
      * @return the request handler
      */
     @Bean
     @ConditionalOnMissingBean({RequestHandler.class, HostedAgentDefinitions.class})
-    public FactoryBean<RequestHandler> a2aRequestHandler(DefaultRequestHandler.Builder builder,
-            A2AAgentExecutor agentExecutor, TaskStore taskStore,
-            QueueManager queueManager, PushNotificationConfigStore pushConfigStore,
+    public FactoryBean<RequestHandler> a2aRequestHandler(BeanFactory beans, A2AAgentExecutor agentExecutor,
+            TaskStore taskStore, QueueManager queueManager,
             A2AExecutionResources executionResources) {
         validateAdmissionCapacity(admissionGateProvider.getIfAvailable(), executionResources);
-        RequestHandler handler = builder.agentExecutor(agentExecutor).taskStore(taskStore).queueManager(queueManager)
-                .pushConfigStore(pushConfigStore).mainEventBusProcessor(executionResources.eventBusProcessor())
+        RequestHandler handler = requestHandlerBuilder(beans).agentExecutor(agentExecutor).taskStore(taskStore)
+                .queueManager(queueManager).pushConfigStore(beans.getBean(PushNotificationConfigStore.class))
+                .mainEventBusProcessor(executionResources.eventBusProcessor())
                 .executor(executionResources.agentExecutor())
                 .eventConsumerExecutor(executionResources.eventConsumerExecutor()).build();
         return new SdkHandlerFactory(handler);

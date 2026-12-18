@@ -33,7 +33,6 @@ import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.RuntimeRedisClient;
 
 import org.a2aproject.sdk.server.events.MainEventBus;
-import org.a2aproject.sdk.server.requesthandlers.DefaultRequestHandler;
 import org.a2aproject.sdk.server.requesthandlers.RequestHandler;
 import org.a2aproject.sdk.server.tasks.InMemoryPushNotificationConfigStore;
 import org.a2aproject.sdk.server.tasks.TaskStateProvider;
@@ -155,7 +154,7 @@ public final class HostedRuntimeAssembler {
                 dependencies.properties().getCallbackAllowedHosts());
         var processor = A2AAutoConfiguration.createEventProcessor(bus, store, sender, queues,
                 dependencies.admissionCoordinator());
-        RequestHandler requestHandler = dependencies.beanFactory().getBean(DefaultRequestHandler.Builder.class)
+        RequestHandler requestHandler = A2AAutoConfiguration.requestHandlerBuilder(dependencies.beanFactory())
                 .agentExecutor(executor).taskStore(store).queueManager(queues).pushConfigStore(pushConfigs)
                 .mainEventBusProcessor(processor).executor(dependencies.resources().agentExecutor())
                 .eventConsumerExecutor(dependencies.resources().eventConsumerExecutor()).build();

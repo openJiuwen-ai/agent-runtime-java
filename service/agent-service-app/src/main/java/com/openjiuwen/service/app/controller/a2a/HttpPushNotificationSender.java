@@ -187,7 +187,6 @@ public class HttpPushNotificationSender implements PushNotificationSender {
         } catch (InterruptedException e) {
             record(notificationId, task.id(), config.id(), false, "interrupted");
             log.warn("A2A push notification delivery interrupted for task {}", task.id(), e);
-            Thread.currentThread().interrupt();
         }
         return false;
     }

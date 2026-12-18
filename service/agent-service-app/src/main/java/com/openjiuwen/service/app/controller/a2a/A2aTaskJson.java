@@ -7,6 +7,7 @@ package com.openjiuwen.service.app.controller.a2a;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
+import com.google.gson.JsonPrimitive;
 
 import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
 import org.a2aproject.sdk.spec.Task;
@@ -20,17 +21,9 @@ final class A2aTaskJson {
     }
 
     static Task read(JsonElement value) {
-        if (value == null || !value.isJsonObject()) {
-            throw new JsonParseException("Expected an A2A task");
-        }
-        JsonObject task = value.getAsJsonObject();
-        JsonElement status = task.get("status");
-        if (status == null || !status.isJsonObject()) {
-            throw new JsonParseException("Expected an A2A task status");
-        }
-        JsonElement state = status.getAsJsonObject().get("state");
-        if (state == null || !state.isJsonPrimitive()) {
-            throw new JsonParseException("Expected an A2A task state");
+        if (!(value instanceof JsonObject task) || !(task.get("status") instanceof JsonObject status)
+                || !(status.get("state") instanceof JsonPrimitive state) || !state.isString()) {
+            throw new JsonParseException("Expected an A2A task with a status.state string");
         }
         // Normalize before the SDK constructs TaskStatus, which rejects a null enum.
         String raw = state.getAsString();
