@@ -56,6 +56,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -1388,6 +1389,22 @@ class A2AEnabledServeOrchestratorTest {
             "toolCallId", toolCallId,
             "toolName", toolName,
             "context", Map.of("_interrupt_kind", "client_tool"));
+    }
+
+    @Test
+    void streamQuery_handlerThrowsCancellation_settlesInputOnce() {
+        var request = req("input-handler-cancel");
+        var boundary = mock(ServeInputBoundary.class);
+        when(boundary.context()).thenReturn(new Object());
+        request.setInputTurnContext((ServeInputBoundaryFactory) accepted -> boundary);
+        var failure = new CancellationException("handler cancelled");
+        doThrow(failure).when(agentHandler).streamQuery(any(), any());
+
+        assertThatThrownBy(() -> orchestrator.streamQuery(request, mock(QueryStreamObserver.class)))
+                .isSameAs(failure);
+
+        verify(boundary).finish(ServeRootState.CANCELLED);
+        verify(boundary, times(1)).finish(any());
     }
 
     @ParameterizedTest

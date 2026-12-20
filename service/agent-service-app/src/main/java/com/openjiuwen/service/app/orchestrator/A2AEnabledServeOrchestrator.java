@@ -272,7 +272,9 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
                 current = interruptResult.get();
             }
         } catch (RuntimeException | Error failure) {
-            if (!(failure instanceof CancellationException)) {
+            if (failure instanceof CancellationException) {
+                input.cancelled();
+            } else {
                 input.failed();
             }
             throw failure;
