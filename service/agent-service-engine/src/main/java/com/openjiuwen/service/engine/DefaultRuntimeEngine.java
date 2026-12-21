@@ -129,15 +129,11 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
     private final Map<String, AgentHandler> starters = new ConcurrentHashMap<>();
     private final Registry registry;
     private final ExecutorService executor;
-    private final Scheduler scheduler;
 
     /** Takes in inputs and controls. It is kept apart from the runs, so that runs that block never
      * stop an input from being accepted. */
-    private final ExecutorService admission;
-
     private final Scheduler admissionScheduler;
     private final RemoteCoordinator remote;
-    private final RemoteInvoker remoteInvoker;
     private final Map<String, Receipt> receipts = new LinkedHashMap<>();
 
     /** Whether the goal service itself tells every change of the state of a goal. */
@@ -210,15 +206,22 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         this.sessions = new SessionRecords(goalService, clock);
         this.registry = new Registry(clock);
         this.executor = new ThreadPoolExecutor(newMaxConcurrentRuns, newMaxConcurrentRuns, 0L, TimeUnit.MILLISECONDS,
-                new LinkedBlockingQueue<>(newMaxConcurrentRuns), namedThreads(), new ThreadPoolExecutor.AbortPolicy());
-        this.scheduler = Schedulers.fromExecutorService(executor, "engine");
+                new LinkedBlockingQueue<>(newMaxConcurrentRuns), namedThreads(), new ThreadPoolExecutor.AbortPolicy()) {
+            @Override
+            protected void terminated() {
+                // Stop shared agent resources only after the last active run has released its handler.
+                registry.releaseHandlers(DefaultRuntimeEngine.this::releaseInstance);
+                starters.values().forEach(AgentHandler::stop);
+                starters.clear();
+            }
+        };
         int admissionThreads = Math.max(2, Math.min(4, newMaxConcurrentRuns));
-        this.admission = new ThreadPoolExecutor(admissionThreads, admissionThreads, 0L, TimeUnit.MILLISECONDS,
+        ExecutorService admission = new ThreadPoolExecutor(admissionThreads, admissionThreads, 0L, TimeUnit.MILLISECONDS,
                 new LinkedBlockingQueue<>(ADMISSION_QUEUE), namedAdmissionThreads(), new ThreadPoolExecutor.AbortPolicy());
         this.admissionScheduler = Schedulers.fromExecutorService(admission, "engine-admission");
-        this.remoteInvoker = remoteInvoker == null ? new UnsupportedRemoteInvoker() : remoteInvoker;
-        this.remote = new RemoteCoordinator(this.remoteInvoker, new RemoteListener());
-        this.remoteInvoker.bind(remote::deliver);
+        RemoteInvoker invoker = remoteInvoker == null ? new UnsupportedRemoteInvoker() : remoteInvoker;
+        this.remote = new RemoteCoordinator(invoker, new RemoteListener());
+        invoker.bind(remote::deliver);
         // The default service tells every change of the state of a goal at once. Any other
         // service is asked for the state when the engine changed it and when a run ends.
         serviceTellsChanges = goalService instanceof com.openjiuwen.service.goal.DefaultGoalService;
@@ -398,31 +401,10 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
      * Stops the engine's threads. A run that is executing finishes its current call to the agent.
      */
     public void close() {
-        for (AgentHandler starter : starters.values()) {
-            starter.stop();
-        }
+        admissionScheduler.dispose();
         synchronized (ready) {
             executor.shutdown();
         }
-        scheduler.dispose();
-        admission.shutdown();
-        admissionScheduler.dispose();
-    }
-
-    /**
-     * Starts a handler before its first run and keeps the first one of an agent, which stops the
-     * agent when the engine closes. Starting may block, so it is called on a thread of the engine.
-     *
-     * @param agentId agent identifier
-     * @param instance the handler, obtained for one goal or for one run
-     * @return the handler that was started
-     */
-    private AgentHandler startInstance(String agentId, AgentHandler instance) {
-        instance.start();
-        if (starters.putIfAbsent(agentId, instance) == null) {
-            log.info("Agent started agentId={}", agentId);
-        }
-        return instance;
     }
 
     private Receipt acceptAndStart(InboundMessage message) {
@@ -770,7 +752,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
     private void run(Registry.Session session, GoalRecord record) {
         try {
             InboundMessage input = record.beginExecution();
-            if (record.isOpen() && prepareInstance(record)) {
+            if (record.isOpen()) {
                 process(record, session, input);
             }
         } catch (RuntimeException | Error failure) {
@@ -796,28 +778,6 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         }
     }
 
-    /**
-     * Obtains and starts the handler of a goal when the goal runs for the first time.
-     *
-     * @param record the goal
-     * @return {@code true} when the goal may run
-     */
-    private boolean prepareInstance(GoalRecord record) {
-        if (!record.hasGoal() || record.isInstancePrepared()) {
-            return true;
-        }
-        GoalAgentRegistration agent = agents.apply(record.agentId());
-        if (agent == null) {
-            log.warn("Agent is no longer hosted goalId={}", record.id());
-            return false;
-        }
-        // Every goal gets a handler of its own. What a goal has to remember lives in the context
-        // of the goal and in its session, so the handler is let go of when the goal closes.
-        record.setGoalToken(startInstance(record.agentId(), agent.handlers().get()));
-        record.setInstancePrepared(true);
-        return true;
-    }
-
     private void process(GoalRecord record, Registry.Session session, InboundMessage input) {
         if (record.remoteAwaitingAnswer() != null && input.trigger() != Trigger.EXTERNAL_RESULT) {
             boolean answer = input.trigger() == Trigger.USER_INPUT
@@ -840,20 +800,21 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
     }
 
     private void execute(GoalRecord record, Registry.Session session, InboundMessage input) {
-        GoalAgentRegistration agent = agents.apply(record.agentId());
-        if (agent == null) {
-            return;
-        }
-        AgentHandler handler;
-        if (record.hasGoal()) {
-            handler = record.goalToken() instanceof AgentHandler running ? running : null;
-        } else {
-            // A run without a goal has a handler of its own as well.
-            handler = startInstance(record.agentId(), agent.handlers().get());
-        }
+        AgentHandler handler = record.handler();
         if (handler == null) {
-            log.warn("The goal has no handler to run it goalId={}", record.id());
-            return;
+            GoalAgentRegistration agent = agents.apply(record.agentId());
+            if (agent == null) {
+                throw new IllegalStateException("Agent is no longer hosted: " + record.agentId());
+            }
+            handler = agent.handlers().get();
+            record.setHandler(handler);
+            try {
+                handler.start();
+            } catch (RuntimeException | Error failure) {
+                releaseInstance(record);
+                throw failure;
+            }
+            starters.putIfAbsent(record.agentId(), handler);
         }
         String runId = record.newRunId();
         // A run takes the goal up again, whichever way it was started.
@@ -961,6 +922,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
      */
     private void settle(GoalRecord record) {
         if (!record.hasGoal()) {
+            releaseInstance(record);
             if (!record.isOpen()) {
                 record.events().completeAll();
                 record.release();
@@ -995,8 +957,8 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
     }
 
     private void releaseInstance(GoalRecord record) {
-        Object instance = record.goalToken();
-        record.setGoalToken(null);
+        AgentHandler instance = record.handler();
+        record.setHandler(null);
         if (instance instanceof AutoCloseable closeable) {
             try {
                 closeable.close();

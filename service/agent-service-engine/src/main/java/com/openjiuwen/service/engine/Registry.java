@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
@@ -122,6 +123,11 @@ final class Registry {
                 clock.instant());
         runsWithoutGoal.put(record.id(), record);
         return record;
+    }
+
+    /** Called after the engine workers have stopped, including for goals waiting for input. */
+    void releaseHandlers(Consumer<GoalRecord> release) {
+        goals.values().forEach(release);
     }
 
     GoalRecord goal(String goalId) {

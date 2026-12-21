@@ -5,6 +5,7 @@
 package com.openjiuwen.service.engine;
 
 import com.openjiuwen.service.spec.goal.GoalStatus;
+import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.engine.Clarification;
 
 import com.openjiuwen.service.spec.engine.ContentPart;
@@ -19,7 +20,6 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 /**
  * What the runtime engine records about one goal, or about one run that has no goal.
@@ -50,8 +50,7 @@ final class GoalRecord {
     private volatile String clarifiedInput;
     private boolean creationPending;
     private volatile GoalStatus announcedStatus;
-    private volatile Object goalToken;
-    private volatile boolean instancePrepared;
+    private AgentHandler handler;
 
     /** Whether the shared part of the session was handed to the agent with the first run of the goal. */
     private volatile boolean sharedPartHanded;
@@ -150,7 +149,6 @@ final class GoalRecord {
     /** Lets go of what only a running goal needs. The history and the events of the record stay. */
     synchronized void release() {
         inputs.clear();
-        goalToken = null;
         lastUserInput = List.of();
         lastUserMetadata = Map.of();
         lastQuestion = null;
@@ -204,19 +202,15 @@ final class GoalRecord {
         this.remoteAwaitingAnswer = operationId;
     }
 
-    Object goalToken() {
-        return goalToken;
+    /** Accessed only by the worker holding this goal's execution slot. */
+    AgentHandler handler() {
+        return handler;
     }
 
-    void setGoalToken(Object goalToken) {
-        this.goalToken = goalToken;
+    void setHandler(AgentHandler handler) {
+        this.handler = handler;
     }
 
-    boolean isInstancePrepared() {
-        return instancePrepared;
-    }
-
-    /** Whether the agent put the goal aside and no run has started since. */
     boolean isSharedPartHanded() {
         return sharedPartHanded;
     }
@@ -231,10 +225,6 @@ final class GoalRecord {
 
     void setPutAside(boolean value) {
         putAside = value;
-    }
-
-    void setInstancePrepared(boolean instancePrepared) {
-        this.instancePrepared = instancePrepared;
     }
 
     boolean isCancelled() {
@@ -330,9 +320,5 @@ final class GoalRecord {
      */
     boolean isOpen() {
         return !closed;
-    }
-
-    Optional<Object> token() {
-        return Optional.ofNullable(goalToken);
     }
 }

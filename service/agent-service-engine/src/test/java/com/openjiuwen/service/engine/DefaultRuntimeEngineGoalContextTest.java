@@ -236,6 +236,7 @@ class DefaultRuntimeEngineGoalContextTest {
         assertThat(shared.inputs()).hasSize(1);
         assertThat(shared.inputs().get(0).goalId()).isNull();
         assertThat(shared.goals()).isEmpty();
+        assertThat(handlers).singleElement().satisfies(handler -> assertThat(handler.closed).isTrue());
     }
 
     @Test
