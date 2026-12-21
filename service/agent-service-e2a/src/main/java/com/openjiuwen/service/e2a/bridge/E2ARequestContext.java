@@ -16,6 +16,13 @@ import java.util.Map;
  * each build one context per request and the dispatcher routes on {@link #method()} alone. The dispatcher never
  * learns which transport carried the request.
  *
+ * <p>The context carries the identity triple the protocol layer never interprets: the HTTP ingress fills it
+ * with the raw {@code X-Group-Id}, {@code X-Bot-Id} and {@code X-User-Id} header values, all three null when
+ * every header is absent; the WebSocket ingress fills it with {@code null}, meaning the request carries no
+ * identity at all (protocol design v1.16, section 5.9). The instance decides from this field whether the
+ * request resolves to a tenant directory or the personal fixed paths; the protocol layer never normalizes the
+ * values nor computes the tenant key.
+ *
  * @param method RPC name as written on the wire
  * @param params business parameters, never null
  * @param sessionId session the request belongs to, null for session.create and session.list
@@ -24,10 +31,12 @@ import java.util.Map;
  * @param channel ingress name such as web, null when absent
  * @param stream whether the gateway asked for a streamed answer
  * @param metadata routing metadata copied from the envelope, never null
+ * @param tenantIdentity raw identity triple of an HTTP request, null for a WebSocket request
  * @since 2026-12-18
  */
 public record E2ARequestContext(String method, Map<String, Object> params, String sessionId, String requestId,
-        String userId, String channel, boolean stream, Map<String, Object> metadata) {
+        String userId, String channel, boolean stream, Map<String, Object> metadata,
+        TenantIdentity tenantIdentity) {
 
     /** User id used when the gateway omitted one. */
     public static final String ANONYMOUS_USER = "anonymous";
@@ -49,8 +58,27 @@ public record E2ARequestContext(String method, Map<String, Object> params, Strin
     }
 
     /**
+     * The construction form the personal edition uses: no identity, equivalent to the WebSocket ingress.
+     * Callers and tests written before the tenant resolution keep compiling unchanged (protocol design v1.16).
+     *
+     * @param method RPC name as written on the wire
+     * @param params business parameters, may be null
+     * @param sessionId session the request belongs to, may be null
+     * @param requestId correlation id, may be null
+     * @param userId owner of the session
+     * @param channel ingress name, may be null
+     * @param stream whether the gateway asked for a streamed answer
+     * @param metadata routing metadata, may be null
+     */
+    public E2ARequestContext(String method, Map<String, Object> params, String sessionId, String requestId,
+            String userId, String channel, boolean stream, Map<String, Object> metadata) {
+        this(method, params, sessionId, requestId, userId, channel, stream, metadata, null);
+    }
+
+    /**
      * Build the context of a request that arrived over the WebSocket. The session id is repeated inside
-     * {@code params}, so a handler reads it from one place whichever transport carried the request.
+     * {@code params}, so a handler reads it from one place whichever transport carried the request. The
+     * WebSocket carries no identity headers, so the context records none.
      *
      * @param envelope decoded envelope
      * @return the context
@@ -63,7 +91,7 @@ public record E2ARequestContext(String method, Map<String, Object> params, Strin
             params.putIfAbsent(SESSION_ID_KEY, envelope.sessionId());
         }
         return new E2ARequestContext(envelope.method(), params, envelope.sessionId(), envelope.requestId(),
-                userId, envelope.channel(), envelope.stream(), metadata);
+                userId, envelope.channel(), envelope.stream(), metadata, null);
     }
 
     private static Map<String, Object> buildMetadata(E2AEnvelope envelope) {
@@ -77,5 +105,19 @@ public record E2ARequestContext(String method, Map<String, Object> params, Strin
             }
         }
         return metadata;
+    }
+
+    /**
+     * The raw identity triple of an HTTP request: the three header values exactly as the gateway sent them,
+     * not stripped, not defaulted. A missing header is {@code null}; all three are null when the gateway sent
+     * none, and the instance then computes the key of {@code "default::default::default"}. The record is
+     * immutable and never re-enters an answer or a log line.
+     *
+     * @param groupId raw {@code X-Group-Id}, null when the header is absent
+     * @param botId raw {@code X-Bot-Id}, null when the header is absent
+     * @param userId raw {@code X-User-Id}, null when the header is absent
+     * @since 2026-12-21
+     */
+    public record TenantIdentity(String groupId, String botId, String userId) {
     }
 }

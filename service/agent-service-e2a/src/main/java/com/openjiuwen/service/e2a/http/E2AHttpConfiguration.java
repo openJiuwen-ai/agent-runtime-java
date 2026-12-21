@@ -63,4 +63,16 @@ public class E2AHttpConfiguration {
     public E2AHttpController e2aHttpController(E2ADispatcher dispatcher, ScheduledExecutorService keepaliveScheduler) {
         return new E2AHttpController(dispatcher, keepaliveScheduler);
     }
+
+    /**
+     * Create the advice that answers unmapped paths under the gateway prefix. It is a bean of this
+     * configuration, not a class picked up by component scanning, so an application without a dispatcher never
+     * gets it and its 404 answers stay what the framework makes of them.
+     *
+     * @return the advice
+     */
+    @Bean
+    public E2AHttpUnknownPathAdvice e2aHttpUnknownPathAdvice() {
+        return new E2AHttpUnknownPathAdvice();
+    }
 }

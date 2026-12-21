@@ -15,6 +15,7 @@
 | `LlmConfigResolver` | LLM 配置解析 | 合并 `apiconfig.json`、应用默认值并按场景解密 API Key。 |
 | `ResolvedLlmConfig` | LLM 运行配置 | 不可变的已解析配置，供 Agent 工厂消费。 |
 | `DefaultAgentServiceIdentity` | `AgentServiceIdentity` 默认实现 | 从环境读取应用名。 |
+| `RestIngressSwitch` | REST 入口开关 | 常量类，属性 `openjiuwen.service.rest.enabled`，默认 `true`。设为 `false` 时保留服务 bean，只关闭 REST 控制器；供自带协议的嵌入方（如 AgentServer 实例）使用。所有 REST 入口类的条件注解都引用这里的常量。 |
 
 ## ServiceProperties
 

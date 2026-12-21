@@ -44,7 +44,7 @@ public final class E2ADispatcher {
     /**
      * Create a dispatcher.
      *
-     * @param handler the handler of the eight RPCs
+     * @param handler the handler of the eight RPCs; its handling of the session permission RPCs is optional
      * @param senderExecutor executor used to write streamed frames, null to write on the calling thread
      */
     public E2ADispatcher(E2ARequestHandler handler, Executor senderExecutor) {
@@ -74,6 +74,22 @@ public final class E2ADispatcher {
                 case "session.delete" -> unary(channel, request, handler.deleteSession(request));
                 case "history.get" -> history(channel, request);
                 case "chat.interrupt" -> interrupt(request, channel);
+                case "session.permission.get" -> unary(channel, request, handler.getSessionPermission(request));
+                case "session.permission.set" -> unary(channel, request, handler.setSessionPermission(request));
+                case "config.get" -> unary(channel, request, handler.getConfig(request));
+                case "locale.get_conf" -> unary(channel, request, handler.getLocale(request));
+                case "models.list" -> unary(channel, request, handler.listModels(request));
+                case "config.validate_model" -> unary(channel, request, handler.validateModel(request));
+                case "models.replace_all" -> unary(channel, request, handler.replaceModels(request));
+                case "project.list" -> unary(channel, request, handler.listProjects(request));
+                case "project.info" -> unary(channel, request, handler.getProject(request));
+                case "project.get_sessions" -> unary(channel, request, handler.listProjectSessions(request));
+                case "project.pinned_sessions" -> unary(channel, request, handler.listPinnedSessions(request));
+                case "project.create" -> unary(channel, request, handler.createProject(request));
+                case "project.rename" -> unary(channel, request, handler.renameProject(request));
+                case "project.pin" -> unary(channel, request, handler.pinProject(request));
+                case "project.remove" -> unary(channel, request, handler.removeProject(request));
+                case "project.restore" -> unary(channel, request, handler.restoreProject(request));
                 case "chat.send" -> chat(request, channel, connectionId);
                 default -> fail(channel, request, E2AConstants.CODE_METHOD_NOT_FOUND,
                         "Method is not implemented: " + method);

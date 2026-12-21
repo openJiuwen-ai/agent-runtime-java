@@ -5,6 +5,7 @@
 package com.openjiuwen.service.app.controller.query;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.openjiuwen.service.app.config.RestIngressSwitch;
 import com.openjiuwen.service.app.hosting.HostedIngressResolver;
 import com.openjiuwen.service.spec.dto.QueryChunk;
 import com.openjiuwen.service.spec.dto.QueryRequest;
@@ -53,6 +54,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @RestController
 @ConditionalOnClass(name = "org.springframework.web.servlet.DispatcherServlet")
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+@ConditionalOnProperty(prefix = RestIngressSwitch.PREFIX, name = RestIngressSwitch.ENABLED, havingValue = "true",
+        matchIfMissing = true)
 public class QueryMvcController {
     private static final Logger log = LoggerFactory.getLogger(QueryMvcController.class);
 
@@ -300,6 +303,8 @@ public class QueryMvcController {
 @ConditionalOnClass(name = "org.springframework.web.servlet.DispatcherServlet")
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @ConditionalOnProperty(name = QueryIngressSupport.LEGACY_PATH_PROPERTY, havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(prefix = RestIngressSwitch.PREFIX, name = RestIngressSwitch.ENABLED, havingValue = "true",
+        matchIfMissing = true)
 class QueryLegacyMvcController {
     private final QueryMvcController delegate;
 
@@ -334,6 +339,8 @@ class QueryLegacyMvcController {
 @RestControllerAdvice(assignableTypes = {QueryMvcController.class, QueryLegacyMvcController.class})
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @Order(Ordered.LOWEST_PRECEDENCE)
+@ConditionalOnProperty(prefix = RestIngressSwitch.PREFIX, name = RestIngressSwitch.ENABLED, havingValue = "true",
+        matchIfMissing = true)
 class QueryMvcExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(QueryMvcExceptionHandler.class);
 

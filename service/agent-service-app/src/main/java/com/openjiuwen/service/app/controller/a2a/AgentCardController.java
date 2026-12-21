@@ -5,6 +5,7 @@
 package com.openjiuwen.service.app.controller.a2a;
 
 import com.openjiuwen.service.app.config.A2AProperties;
+import com.openjiuwen.service.app.config.RestIngressSwitch;
 import com.openjiuwen.service.app.config.ServiceProperties;
 import com.openjiuwen.service.app.hosting.HostedAgentCardFactory;
 import com.openjiuwen.service.app.hosting.HostedIngressResolver;
@@ -15,6 +16,7 @@ import com.openjiuwen.service.spec.security.AuthorizedResource;
 
 import jakarta.servlet.http.HttpServletRequest;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.a2aproject.sdk.spec.AgentCard;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -35,6 +37,8 @@ import java.util.Map;
  * @since 0.1.0
  */
 @RestController
+@ConditionalOnProperty(prefix = RestIngressSwitch.PREFIX, name = RestIngressSwitch.ENABLED, havingValue = "true",
+        matchIfMissing = true)
 public class AgentCardController {
     private final StandardAgentCardFactory standardCards;
 

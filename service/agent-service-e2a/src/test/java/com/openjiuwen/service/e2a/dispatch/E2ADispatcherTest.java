@@ -78,6 +78,86 @@ class E2ADispatcherTest {
         public HandlerResult interrupt(E2ARequestContext request) {
             return interruptResult;
         }
+
+        @Override
+        public HandlerResult getSessionPermission(E2ARequestContext request) {
+            return results.getOrDefault("session.permission.get", HandlerResult.ok(Map.of("ready", true)));
+        }
+
+        @Override
+        public HandlerResult setSessionPermission(E2ARequestContext request) {
+            return results.getOrDefault("session.permission.set", HandlerResult.ok(Map.of("ready", true)));
+        }
+
+        @Override
+        public HandlerResult getConfig(E2ARequestContext request) {
+            return results.getOrDefault("config.get", HandlerResult.ok(Map.of("model", "m")));
+        }
+
+        @Override
+        public HandlerResult getLocale(E2ARequestContext request) {
+            return results.getOrDefault("locale.get_conf", HandlerResult.ok(Map.of("preferred_language", "zh")));
+        }
+
+        @Override
+        public HandlerResult listModels(E2ARequestContext request) {
+            return results.getOrDefault("models.list", HandlerResult.ok(Map.of("models", List.of())));
+        }
+
+        @Override
+        public HandlerResult validateModel(E2ARequestContext request) {
+            return results.getOrDefault("config.validate_model", HandlerResult.ok(Map.of("ok", true)));
+        }
+
+        @Override
+        public HandlerResult replaceModels(E2ARequestContext request) {
+            return results.getOrDefault("models.replace_all", HandlerResult.ok(Map.of("count", 1)));
+        }
+
+        @Override
+        public HandlerResult listProjects(E2ARequestContext request) {
+            return results.getOrDefault("project.list", HandlerResult.ok(Map.of("projects", List.of())));
+        }
+
+        @Override
+        public HandlerResult getProject(E2ARequestContext request) {
+            return results.getOrDefault("project.info", HandlerResult.ok(Map.of()));
+        }
+
+        @Override
+        public HandlerResult listProjectSessions(E2ARequestContext request) {
+            return results.getOrDefault("project.get_sessions", HandlerResult.ok(Map.of("sessions", List.of())));
+        }
+
+        @Override
+        public HandlerResult listPinnedSessions(E2ARequestContext request) {
+            return results.getOrDefault("project.pinned_sessions", HandlerResult.ok(Map.of("sessions", List.of())));
+        }
+
+        @Override
+        public HandlerResult createProject(E2ARequestContext request) {
+            return results.getOrDefault("project.create", HandlerResult.ok(Map.of("project_id", "p")));
+        }
+
+        @Override
+        public HandlerResult renameProject(E2ARequestContext request) {
+            return results.getOrDefault("project.rename", HandlerResult.ok(Map.of()));
+        }
+
+        @Override
+        public HandlerResult pinProject(E2ARequestContext request) {
+            return results.getOrDefault("project.pin", HandlerResult.ok(Map.of()));
+        }
+
+        @Override
+        public HandlerResult removeProject(E2ARequestContext request) {
+            return results.getOrDefault("project.remove", HandlerResult.ok(Map.of("hidden", true)));
+        }
+
+        @Override
+        public HandlerResult restoreProject(E2ARequestContext request) {
+            return results.getOrDefault("project.restore", HandlerResult.ok(Map.of()));
+        }
     }
 
     /** Channel that records frames and whether it was closed. */
@@ -174,6 +254,192 @@ class E2ADispatcherTest {
             assertThat(channel.frames).hasSize(1);
             assertThat(channel.frames.get(0).body()).containsEntry("event_type", "history.message");
             assertThat(channel.closed).isTrue();
+        }
+
+        @Test
+        void dispatch_sessionPermission_reachesTheHandlerInsteadOfMethodNotFound() {
+            // Given: Map.of refuses the null revision of a session without a selection.
+            Map<String, Object> selection = new LinkedHashMap<>();
+            selection.put("profile", "default");
+            selection.put("revision", null);
+            Map<String, Object> answer = new LinkedHashMap<>();
+            answer.put("permission_selection", selection);
+            handler.results.put("session.permission.get", HandlerResult.ok(answer));
+            handler.results.put("session.permission.set", HandlerResult.fail("PERMISSION_CONFLICT", "stale"));
+            RecordingChannel getChannel = new RecordingChannel();
+            RecordingChannel setChannel = new RecordingChannel();
+
+            // When
+            dispatcher.dispatch(request("session.permission.get", "s1", Map.of()), getChannel, "c1");
+            dispatcher.dispatch(request("session.permission.set", "s1", Map.of()), setChannel, "c1");
+
+            // Then: both methods are routed to the handler, and the handler's business code travels back as is.
+            assertThat(getChannel.frames.get(0).responseKind()).isEqualTo(E2AConstants.KIND_COMPLETE);
+            assertThat(getChannel.frames.get(0).body()).containsEntry("result", answer);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> details = (Map<String, Object>) setChannel.frames.get(0).body().get("details");
+            assertThat(details).containsEntry("code", E2AConstants.CODE_PERMISSION_CONFLICT);
+        }
+
+        @Test
+        void dispatch_sessionPermission_handlerWithoutOverride_answersMethodNotFound() {
+            // Given: a handler that leaves the optional permission RPCs at their default.
+            E2ADispatcher plain = new E2ADispatcher(new E2ARequestHandler() {
+                @Override
+                public HandlerResult createSession(E2ARequestContext request) {
+                    return HandlerResult.ok(Map.of());
+                }
+
+                @Override
+                public HandlerResult listSessions(E2ARequestContext request) {
+                    return HandlerResult.ok(Map.of());
+                }
+
+                @Override
+                public HandlerResult getSession(E2ARequestContext request) {
+                    return HandlerResult.ok(Map.of());
+                }
+
+                @Override
+                public HandlerResult renameSession(E2ARequestContext request) {
+                    return HandlerResult.ok(Map.of());
+                }
+
+                @Override
+                public HandlerResult deleteSession(E2ARequestContext request) {
+                    return HandlerResult.ok(Map.of());
+                }
+
+                @Override
+                public void history(E2ARequestContext request, ResponseChannel channel) {
+                    channel.close();
+                }
+
+                @Override
+                public void chat(E2ARequestContext request, ResponseChannel channel) {
+                    channel.close();
+                }
+
+                @Override
+                public HandlerResult interrupt(E2ARequestContext request) {
+                    return HandlerResult.ok(Map.of());
+                }
+            }, null);
+            RecordingChannel channel = new RecordingChannel();
+
+            // When
+            plain.dispatch(request("session.permission.get", "s1", Map.of()), channel, "c1");
+
+            // Then: the answer is the one the dispatcher gave before the method existed.
+            @SuppressWarnings("unchecked")
+            Map<String, Object> details = (Map<String, Object>) channel.frames.get(0).body().get("details");
+            assertThat(details).containsEntry("code", E2AConstants.CODE_METHOD_NOT_FOUND);
+        }
+
+        /**
+         * Every configuration and project RPC the dispatcher routes in phase one, with the scripted result the
+         * stub answers.
+         */
+        private static final Map<String, HandlerResult> PHASE_ONE_UNARY_RPC = buildPhaseOneUnaryRpc();
+
+        private static Map<String, HandlerResult> buildPhaseOneUnaryRpc() {
+            Map<String, HandlerResult> rpcs = new LinkedHashMap<>();
+            rpcs.put("config.get", HandlerResult.ok(Map.of("model", "m")));
+            rpcs.put("locale.get_conf", HandlerResult.ok(Map.of("preferred_language", "zh")));
+            rpcs.put("models.list", HandlerResult.ok(Map.of("models", List.of())));
+            rpcs.put("config.validate_model", HandlerResult.ok(Map.of("ok", true)));
+            rpcs.put("models.replace_all", HandlerResult.ok(Map.of("count", 1)));
+            rpcs.put("project.list", HandlerResult.ok(Map.of("projects", List.of())));
+            rpcs.put("project.info", HandlerResult.ok(Map.of()));
+            rpcs.put("project.get_sessions", HandlerResult.ok(Map.of("sessions", List.of())));
+            rpcs.put("project.pinned_sessions", HandlerResult.ok(Map.of("sessions", List.of())));
+            rpcs.put("project.create", HandlerResult.ok(Map.of("project_id", "p")));
+            rpcs.put("project.rename", HandlerResult.ok(Map.of()));
+            rpcs.put("project.pin", HandlerResult.ok(Map.of()));
+            rpcs.put("project.remove", HandlerResult.ok(Map.of("hidden", true)));
+            rpcs.put("project.restore", HandlerResult.ok(Map.of()));
+            return rpcs;
+        }
+
+        @Test
+        void dispatch_configAndProjectRpc_reachesTheHandler() {
+            // Given: a handler that scripts every configuration and project RPC.
+            assertThat(PHASE_ONE_UNARY_RPC).hasSize(14);
+
+            // When & Then: each method is routed to its interface method and the scripted result travels back.
+            for (Map.Entry<String, HandlerResult> entry : PHASE_ONE_UNARY_RPC.entrySet()) {
+                ScriptedHandler scripted = new ScriptedHandler();
+                scripted.results.put(entry.getKey(), entry.getValue());
+                E2ADispatcher routed = new E2ADispatcher(scripted, null);
+                RecordingChannel channel = new RecordingChannel();
+
+                routed.dispatch(request(entry.getKey(), null, Map.of()), channel, "c1");
+
+                assertThat(channel.frames).as("%s answers", entry.getKey()).hasSize(1);
+                assertThat(channel.frames.get(0).responseKind()).as("%s answers", entry.getKey())
+                        .isEqualTo(E2AConstants.KIND_COMPLETE);
+                assertThat(channel.frames.get(0).body()).as("%s answers", entry.getKey())
+                        .containsEntry("result", entry.getValue().getResult());
+                // A successful unary answer does not close the channel: the transports are shared
+                // connections, and only a failure ends the exchange (design section 5.4).
+            }
+        }
+
+        @Test
+        void dispatch_configAndProjectRpc_handlerWithoutOverride_answersMethodNotFound() {
+            // Given: a handler that overrides only the eight session and chat RPCs, so the fourteen new
+            // interface methods stay at their default.
+            E2ADispatcher plain = new E2ADispatcher(new E2ARequestHandler() {
+                @Override
+                public HandlerResult createSession(E2ARequestContext request) {
+                    return HandlerResult.ok(Map.of());
+                }
+
+                @Override
+                public HandlerResult listSessions(E2ARequestContext request) {
+                    return HandlerResult.ok(Map.of());
+                }
+
+                @Override
+                public HandlerResult getSession(E2ARequestContext request) {
+                    return HandlerResult.ok(Map.of());
+                }
+
+                @Override
+                public HandlerResult renameSession(E2ARequestContext request) {
+                    return HandlerResult.ok(Map.of());
+                }
+
+                @Override
+                public HandlerResult deleteSession(E2ARequestContext request) {
+                    return HandlerResult.ok(Map.of());
+                }
+
+                @Override
+                public void history(E2ARequestContext request, ResponseChannel channel) {
+                    channel.close();
+                }
+
+                @Override
+                public void chat(E2ARequestContext request, ResponseChannel channel) {
+                    channel.close();
+                }
+
+                @Override
+                public HandlerResult interrupt(E2ARequestContext request) {
+                    return HandlerResult.ok(Map.of());
+                }
+            }, null);
+
+            // When & Then: every new method answers METHOD_NOT_FOUND, the answer before the methods existed.
+            for (String method : PHASE_ONE_UNARY_RPC.keySet()) {
+                RecordingChannel channel = new RecordingChannel();
+                plain.dispatch(request(method, null, Map.of()), channel, "c1");
+                @SuppressWarnings("unchecked")
+                Map<String, Object> details = (Map<String, Object>) channel.frames.get(0).body().get("details");
+                assertThat(details).as("%s answers", method).containsEntry("code",
+                        E2AConstants.CODE_METHOD_NOT_FOUND);
+            }
         }
     }
 

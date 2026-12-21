@@ -1,0 +1,25 @@
+# AgentServer instance (design D18: port 8766, WebSocket and HTTP ingress of the E2A protocol layer).
+#
+# 8766 is the port the gateway uses for the HTTP ingress of an AgentServer (rest_map.DEFAULT_HTTP_PORT) and the
+# port of the "sse" container port in the enterprise deployment template, so the same default serves the personal
+# edition (WebSocket) and the enterprise edition (HTTP and SSE) without changing the template.
+#
+# The REST ingress of the service SDK is switched off here: the instance speaks E2A to the gateway and must not
+# expose the SDK's /v1/query, session, reset, A2A and probe endpoints on the same port. The switch is a plain
+# property, so an operator can turn the REST ingress back on with a command line argument or an environment
+# variable (OPENJIUWEN_SERVICE_REST_ENABLED=true) without rebuilding the application.
+server:
+  port: 8766
+
+spring:
+  application:
+    name: agent-server
+
+openjiuwen:
+  service:
+    rest:
+      enabled: false
+    # The model configuration comes from the gateway's config.yaml (openjiuwen.agent-server.paths.config-file),
+    # not from the SDK's llm properties, so the SDK's model selection stays off.
+    llm:
+      model-selection-enabled: false

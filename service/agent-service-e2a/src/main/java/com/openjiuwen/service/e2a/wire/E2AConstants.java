@@ -64,6 +64,30 @@ public final class E2AConstants {
     /** Session named in the request does not exist. */
     public static final String CODE_SESSION_NOT_FOUND = "SESSION_NOT_FOUND";
 
+    /**
+     * Session named by {@code session.permission.get} or {@code session.permission.set} does not exist. The
+     * WebUI reads this code, not {@link #CODE_SESSION_NOT_FOUND}, to learn that a session was removed.
+     */
+    public static final String CODE_NOT_FOUND = "NOT_FOUND";
+
+    /** The revision sent by {@code session.permission.set} is not the revision the session currently has. */
+    public static final String CODE_PERMISSION_CONFLICT = "PERMISSION_CONFLICT";
+
+    /** A project operation conflicts with an existing project in the same work mode. */
+    public static final String CODE_CONFLICT = "CONFLICT";
+
+    /** The operation targets a virtual project that cannot be modified. */
+    public static final String CODE_FORBIDDEN = "FORBIDDEN";
+
+    /** A model probe against the configured endpoint failed. */
+    public static final String CODE_LLM_ERROR = "LLM_ERROR";
+
+    /** The handler failed for a reason its contract does not name, e.g. an unreadable configuration file. */
+    public static final String CODE_INTERNAL_ERROR = "INTERNAL_ERROR";
+
+    /** The directory a new project should own does not exist. */
+    public static final String CODE_PROJECT_DIR_MISSING = "PROJECT_DIR_MISSING";
+
     /** Session already has a chat request in flight. */
     public static final String CODE_SESSION_BUSY = "SESSION_BUSY";
 
@@ -86,8 +110,10 @@ public final class E2AConstants {
     public static final String CODE_AGENT_STREAM_ERROR = "AGENT_STREAM_ERROR";
 
     /**
-     * The RPCs implemented in phase one. The design counts the {@code METHOD_NOT_FOUND} fallback as the
-     * ninth contract row, so the routed set holds eight method names.
+     * The RPCs implemented in phase one. The design counts the {@code METHOD_NOT_FOUND} fallback as the last
+     * contract row, so the routed set holds the 24 method names below: eight session and chat RPCs, five
+     * configuration RPCs of the settings page, nine project RPCs of the workspace, and the two session
+     * permission RPCs.
      */
     public static final Set<String> PHASE_ONE_METHODS = Set.of(
             "session.create",
@@ -97,7 +123,23 @@ public final class E2AConstants {
             "session.delete",
             "history.get",
             "chat.send",
-            "chat.interrupt");
+            "chat.interrupt",
+            "session.permission.get",
+            "session.permission.set",
+            "config.get",
+            "locale.get_conf",
+            "models.list",
+            "config.validate_model",
+            "models.replace_all",
+            "project.list",
+            "project.info",
+            "project.get_sessions",
+            "project.pinned_sessions",
+            "project.create",
+            "project.rename",
+            "project.pin",
+            "project.remove",
+            "project.restore");
 
     private E2AConstants() {
     }

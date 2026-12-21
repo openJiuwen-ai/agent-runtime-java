@@ -12,8 +12,8 @@
 |---|---|---:|---|---|---|
 | R1 spec 评审 | pending | 0 | 待吉烈评审 | devflow-specify | no |
 | R2 design 评审 | pending | 0 | 待吉烈评审 | devflow-design | no |
-| R3 test+code 评审 | pending | 0 | 待吉烈评审 | devflow-tdd | no |
-| ship DoD | pending | 0 | 待提交后 | N/A | no |
+| R3 test+code 评审 | done | 1 | 吉烈 2026-12-18 代码检视通过（含 D-1 至 D-11 修复轮），通知提交 | devflow-tdd | yes |
+| ship DoD | pending | 0 | 已提交未推送；待推送后按 T7 晋升 | N/A | no |
 
 ## 恢复指引
 
@@ -21,9 +21,10 @@
 
 1. 组件根、工件根见上；所有相对路径以仓库根 `C:/Workspaces/openjiuwen/java/fujiliefork/agent-runtime-java` 解析。
 2. 读 spec.md 取契约，读 design.md 取测试设计与已知局限。
-3. 门禁全部 pending，代码与测试已完成、未提交：下一步是吉烈检视，不是继续写代码。
+3. 代码与测试已提交：`4ddc72f8`（分支 `feat-workswarm`，**未 push**，推送由吉烈自行完成）。R3 评审通过；R1、R2 仍待吉烈评审。下一步是 T7 晋升，不是继续写代码。
 4. 提交纪律：**不得自行 commit**。吉烈明确通知「提交」后才 commit，且不 push。
-5. 提交后执行 T6 的晋升步骤。
+5. 提交后执行 T7 的晋升步骤（T1-T6 已提交，commit hash 可用）。
+6. 提交时未纳入的文件：`service/agent-service-e2a/e2a-cp.txt` 是本机 classpath 导出，属临时产物，不应入库，可删除。
 
 ## 计划边界
 

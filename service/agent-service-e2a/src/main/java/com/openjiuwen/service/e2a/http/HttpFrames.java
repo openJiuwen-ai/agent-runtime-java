@@ -31,12 +31,14 @@ final class HttpFrames {
     }
 
     /**
-     * Encode the first frame of the push subscription.
+     * Encode the first frame of the push subscription: the JSON record alone. Spring's {@code SseEmitter}
+     * writes the {@code data:} prefix, so the record must not carry one, or the line would read
+     * {@code data:data: ...} and a standard SSE parser would hand the gateway the literal {@code data: ...}.
      *
-     * @return the handshake frame
+     * @return the handshake frame as JSON
      */
     static String pushReady() {
-        return dataLine(Map.of("event_type", "gateway.push_ready"));
+        return E2AJson.write(Map.of("event_type", "gateway.push_ready"));
     }
 
     /**
@@ -84,6 +86,12 @@ final class HttpFrames {
     /**
      * Body of a failed unary answer.
      *
+     * <p>The E2A frame carries the business code in {@code details.code} under a fixed outer {@code code}, but
+     * the gateway's HTTP client reads {@code error.code} first and only falls back to {@code details.code} when
+     * the former is empty. Left as it is, every business failure would reach the gateway as the outer code and
+     * a missing session could not be told from an internal error. So the HTTP body promotes the business code
+     * to {@code error.code} and keeps the frame's body as {@code details} for clients that read it.
+     *
      * @param response the terminal error frame
      * @return the body
      */
@@ -91,9 +99,26 @@ final class HttpFrames {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("request_id", response.requestId());
         body.put("ok", false);
-        body.put("error", response.body());
+        body.put("error", errorOf(response.body()));
         body.put("metadata", Map.of());
         return body;
+    }
+
+    /**
+     * Shape of the {@code error} object: the business code on top, the frame body kept as details.
+     *
+     * @param frameBody the error frame's body
+     * @return the error object
+     */
+    private static Map<String, Object> errorOf(Map<String, Object> frameBody) {
+        Object details = frameBody.get(E2AResponse.BODY_DETAILS);
+        String code = details instanceof Map<?, ?> map && map.get(E2AResponse.BODY_CODE) instanceof String business
+                ? business : String.valueOf(frameBody.get(E2AResponse.BODY_CODE));
+        Map<String, Object> error = new LinkedHashMap<>();
+        error.put("code", code);
+        error.put("message", frameBody.get(E2AResponse.BODY_MESSAGE));
+        error.put("details", details == null ? Map.of() : details);
+        return error;
     }
 
     /**
@@ -126,9 +151,5 @@ final class HttpFrames {
             return body.get(E2AResponse.BODY_DELTA);
         }
         return body.get(E2AResponse.BODY_DETAILS) == null ? body : body.get(E2AResponse.BODY_DETAILS);
-    }
-
-    private static String dataLine(Map<String, Object> record) {
-        return "data: " + E2AJson.write(record) + "\n\n";
     }
 }

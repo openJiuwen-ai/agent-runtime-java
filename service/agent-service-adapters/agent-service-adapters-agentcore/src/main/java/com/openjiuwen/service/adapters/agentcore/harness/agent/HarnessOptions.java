@@ -1,0 +1,305 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ */
+
+package com.openjiuwen.service.adapters.agentcore.harness.agent;
+
+import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
+import com.openjiuwen.service.adapters.agentcore.harness.tools.ManagedCommandRuntime;
+
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.function.Function;
+
+/**
+ * Options applied on top of the built-in defaults when {@link HarnessAgentFactory} builds an agent.
+ *
+ * <p>Every list is copied on construction, so an options instance stays immutable after it is
+ * handed to the factory.
+ *
+ * @since 0.1.0
+ */
+public final class HarnessOptions {
+
+    private static final int DEFAULT_MAX_ITERATIONS = 25;
+    private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(600);
+
+    private final List<Object> additionalRails;
+    private final List<McpServerConfig> mcps;
+    private final List<String> skillDirectories;
+    private final boolean isTaskLoopEnabled;
+    private final int maxIterations;
+    private final Duration timeout;
+    private final ManagedCommandRuntime commandRuntime;
+    private final Function<Path, ManagedCommandRuntime> commandRuntimeFactory;
+    private final boolean permissionPolicyEnabled;
+
+    private HarnessOptions(Builder builder) {
+        this.additionalRails = List.copyOf(builder.additionalRails);
+        this.mcps = List.copyOf(builder.mcps);
+        this.skillDirectories = List.copyOf(builder.skillDirectories);
+        this.isTaskLoopEnabled = builder.isTaskLoopEnabled;
+        this.maxIterations = builder.maxIterations;
+        this.timeout = builder.timeout;
+        this.commandRuntime = builder.commandRuntime;
+        this.commandRuntimeFactory = builder.commandRuntimeFactory;
+        this.permissionPolicyEnabled = builder.permissionPolicyEnabled;
+    }
+
+    /**
+     * Returns the options the single-agent runtime starts from.
+     *
+     * @return options with the task loop enabled, no extra rails, no MCP servers and no skills
+     */
+    public static HarnessOptions defaults() {
+        return builder().build();
+    }
+
+    /**
+     * Creates a builder seeded with the defaults.
+     *
+     * @return a new builder
+     */
+    public static Builder builder() {
+        return new Builder();
+    }
+
+    /**
+     * Returns the rails to add after the built-in ones, keeping order and skipping types already present.
+     *
+     * @return the additional rails
+     */
+    public List<Object> additionalRails() {
+        return additionalRails;
+    }
+
+    /**
+     * Returns the MCP servers to register.
+     *
+     * @return the MCP server configurations
+     */
+    public List<McpServerConfig> mcps() {
+        return mcps;
+    }
+
+    /**
+     * Returns the directories searched for skills.
+     *
+     * @return the skill directories
+     */
+    public List<String> skillDirectories() {
+        return skillDirectories;
+    }
+
+    /**
+     * Reports whether invoke and stream use the task-loop orchestration.
+     *
+     * @return whether the task loop is enabled
+     */
+    public boolean isTaskLoopEnabled() {
+        return isTaskLoopEnabled;
+    }
+
+    /**
+     * Returns the maximum number of reasoning iterations.
+     *
+     * @return the iteration limit
+     */
+    public int maxIterations() {
+        return maxIterations;
+    }
+
+    /**
+     * Returns the model request timeout.
+     *
+     * @return the timeout
+     */
+    public Duration timeout() {
+        return timeout;
+    }
+
+    /**
+     * Returns the runtime that executes shell commands for the agent, or {@code null} when the agent must not
+     * run commands. Without a runtime the command tools are not registered.
+     *
+     * @return the command runtime, or {@code null}
+     */
+    public ManagedCommandRuntime commandRuntime() {
+        return commandRuntime;
+    }
+
+    /**
+     * Returns the factory that creates the runtime executing shell commands for the agent, or {@code null} when
+     * the runtime is fixed by {@link #commandRuntime()} or the agent must not run commands. The factory is
+     * called once per built agent with the workspace the agent works in, so the runtime can be confined to
+     * that workspace. Without a runtime the command tools are not registered.
+     *
+     * @return the command runtime factory, or {@code null}
+     */
+    public Function<Path, ManagedCommandRuntime> commandRuntimeFactory() {
+        return commandRuntimeFactory;
+    }
+
+    /**
+     * Reports whether the permission engine of the built agent is enabled. When it is disabled, the permission
+     * rail lets every tool call through without asking the user. The default is {@code true}, which applies the
+     * built-in permission policy.
+     *
+     * @return whether the permission engine is enabled
+     * @since 2026-12-21
+     */
+    public boolean isPermissionPolicyEnabled() {
+        return permissionPolicyEnabled;
+    }
+
+    /**
+     * Builder for {@link HarnessOptions}.
+     *
+     * @since 0.1.0
+     */
+    public static final class Builder {
+        private final List<Object> additionalRails = new ArrayList<>();
+        private final List<McpServerConfig> mcps = new ArrayList<>();
+        private final List<String> skillDirectories = new ArrayList<>();
+        private boolean isTaskLoopEnabled = true;
+        private int maxIterations = DEFAULT_MAX_ITERATIONS;
+        private Duration timeout = DEFAULT_TIMEOUT;
+        private ManagedCommandRuntime commandRuntime;
+        private Function<Path, ManagedCommandRuntime> commandRuntimeFactory;
+        private boolean permissionPolicyEnabled = true;
+
+        private Builder() {
+        }
+
+        /**
+         * Adds a rail after the built-in ones.
+         *
+         * @param rail the rail to add
+         * @return this builder
+         */
+        public Builder addRail(Object rail) {
+            this.additionalRails.add(rail);
+            return this;
+        }
+
+        /**
+         * Adds an MCP server to register.
+         *
+         * @param mcp the server configuration
+         * @return this builder
+         */
+        public Builder addMcp(McpServerConfig mcp) {
+            this.mcps.add(mcp);
+            return this;
+        }
+
+        /**
+         * Adds a directory searched for skills.
+         *
+         * @param directory the directory to add
+         * @return this builder
+         */
+        public Builder addSkillDirectory(String directory) {
+            this.skillDirectories.add(directory);
+            return this;
+        }
+
+        /**
+         * Sets whether the task-loop orchestration is used.
+         *
+         * @param enabled whether the task loop is enabled
+         * @return this builder
+         */
+        public Builder taskLoop(boolean enabled) {
+            this.isTaskLoopEnabled = enabled;
+            return this;
+        }
+
+        /**
+         * Sets the maximum number of reasoning iterations.
+         *
+         * @param iterations the iteration limit, must be positive
+         * @return this builder
+         * @throws IllegalArgumentException when the limit is not positive
+         */
+        public Builder maxIterations(int iterations) {
+            if (iterations <= 0) {
+                throw new IllegalArgumentException("maxIterations must be positive");
+            }
+            this.maxIterations = iterations;
+            return this;
+        }
+
+        /**
+         * Sets the model request timeout.
+         *
+         * @param value the timeout, must be positive
+         * @return this builder
+         * @throws IllegalArgumentException when the timeout is missing or not positive
+         */
+        public Builder timeout(Duration value) {
+            if (value == null || value.isZero() || value.isNegative()) {
+                throw new IllegalArgumentException("timeout must be positive");
+            }
+            this.timeout = value;
+            return this;
+        }
+
+        /**
+         * Sets the runtime that executes shell commands for the agent. The runtime is owned by the caller: the
+         * factory registers it with the tools but never closes it.
+         *
+         * @param runtime the command runtime, or {@code null} to leave command tools unregistered
+         * @return this builder
+         */
+        public Builder commandRuntime(ManagedCommandRuntime runtime) {
+            this.commandRuntime = runtime;
+            return this;
+        }
+
+        /**
+         * Sets the factory that creates, for every built agent, the runtime executing its shell commands. The
+         * factory is called with the workspace the agent works in; it must return a runtime confined to that
+         * workspace, or {@code null} to leave command tools unregistered for that agent. The runtime is owned by
+         * the caller: the factory registers it with the tools but never closes it. Cannot be combined with
+         * {@link #commandRuntime(ManagedCommandRuntime)}.
+         *
+         * @param factory the command runtime factory
+         * @return this builder
+         * @throws NullPointerException when the factory is missing
+         */
+        public Builder commandRuntimeFactory(Function<Path, ManagedCommandRuntime> factory) {
+            this.commandRuntimeFactory = Objects.requireNonNull(factory, "commandRuntimeFactory");
+            return this;
+        }
+
+        /**
+         * Sets whether the permission engine of the built agent is enabled. When it is disabled, every tool call
+         * runs without asking the user. The default is {@code true}.
+         *
+         * @param enabled whether the permission engine is enabled
+         * @return this builder
+         * @since 2026-12-21
+         */
+        public Builder permissionPolicy(boolean enabled) {
+            this.permissionPolicyEnabled = enabled;
+            return this;
+        }
+
+        /**
+         * Builds the options.
+         *
+         * @return the immutable options
+         * @throws IllegalArgumentException when both a fixed runtime and a runtime factory are set
+         */
+        public HarnessOptions build() {
+            if (commandRuntime != null && commandRuntimeFactory != null) {
+                throw new IllegalArgumentException("commandRuntime and commandRuntimeFactory are exclusive");
+            }
+            return new HarnessOptions(this);
+        }
+    }
+}

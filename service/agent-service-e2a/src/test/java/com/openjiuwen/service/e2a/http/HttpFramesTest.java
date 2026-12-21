@@ -33,8 +33,9 @@ class HttpFramesTest {
             // Given / When
             String frame = HttpFrames.pushReady();
 
-            // Then
-            assertThat(frame).isEqualTo("data: {\"event_type\":\"gateway.push_ready\"}\n\n");
+            // Then: the bare JSON record. SseEmitter writes the "data:" prefix itself; a prefix here would
+            // reach the gateway as "data:data:" and a standard SSE parser would hand back a literal "data: ...".
+            assertThat(frame).isEqualTo("{\"event_type\":\"gateway.push_ready\"}");
         }
 
         @Test
@@ -169,6 +170,63 @@ class HttpFramesTest {
             Map<String, Object> result = (Map<String, Object>) channel.response().body().get("result");
             assertThat(result).isEqualTo(Map.of("event_type", "chat.final"));
         }
+
+        @Test
+        void send_chatErrorThenClosing_answersAFailureNotAnEmptySuccess() {
+            // Given: the handler ends a failed chat the same way on every ingress, with the error event then
+            // the closing frame
+            UnaryChannel channel = new UnaryChannel();
+
+            // When
+            channel.send(E2AResponse.chunk("r1", Map.of("event_type", "chat.delta", "content", "part"), "web", 0));
+            channel.send(E2AResponse.chunk("r1", Map.of("event_type", "chat.error", "code", "AGENT_STREAM_ERROR",
+                    "error", "model is down"), "web", 1));
+            channel.send(E2AResponse.complete("r1", Map.of("event_type", "chat.final", "is_complete", true), "web",
+                    true, 2));
+
+            // Then: the answer is the failure, with the event's code and text; the closing frame alone would
+            // have answered an empty success
+            E2AResponse answer = channel.response();
+            assertThat(answer.responseKind()).isEqualTo(E2AConstants.KIND_ERROR);
+            assertThat(answer.finalFrame()).isTrue();
+            assertThat(answer.requestId()).isEqualTo("r1");
+            assertThat(answer.channel()).isEqualTo("web");
+            assertThat(answer.body().get(E2AResponse.BODY_DETAILS)).isEqualTo(Map.of("code", "AGENT_STREAM_ERROR",
+                    "error", "model is down"));
+        }
+
+        @Test
+        void send_chatErrorWithHttpFrames_okIsFalseAndCodeIsTheEventCode() {
+            // Given
+            UnaryChannel channel = new UnaryChannel();
+            channel.send(E2AResponse.chunk("r1", Map.of("event_type", "chat.error", "code", "AGENT_STREAM_ERROR",
+                    "error", "model is down"), "web", 0));
+            channel.send(E2AResponse.complete("r1", Map.of("event_type", "chat.final"), "web", true, 1));
+
+            // When: the body the gateway's HTTP client reads
+            Map<String, Object> body = HttpFrames.failure(channel.response());
+
+            // Then
+            assertThat(body).containsEntry("ok", false);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> error = (Map<String, Object>) body.get("error");
+            assertThat(error).containsEntry("code", "AGENT_STREAM_ERROR").containsEntry("message", "model is down");
+        }
+
+        @Test
+        void send_chatErrorWithoutClosingFrame_stillAnswersTheFailure() {
+            // Given: the error event arrived, but the handler never wrote the closing frame
+            UnaryChannel channel = new UnaryChannel();
+            channel.send(E2AResponse.chunk("r1", Map.of("event_type", "chat.error", "error", "model is down"), "web",
+                    0));
+
+            // When / Then: the failure is answered, with the stream error code the event did not carry
+            E2AResponse answer = channel.response();
+            assertThat(answer.responseKind()).isEqualTo(E2AConstants.KIND_ERROR);
+            assertThat(answer.requestId()).isEqualTo("r1");
+            assertThat(answer.body().get(E2AResponse.BODY_DETAILS)).isEqualTo(Map.of(
+                    "code", E2AConstants.CODE_AGENT_STREAM_ERROR, "error", "model is down"));
+        }
     }
 
     @Nested
@@ -197,14 +255,15 @@ class HttpFramesTest {
             // When
             Map<String, Object> body = HttpFrames.failure(frame);
 
-            // Then
+            // Then: the gateway's HTTP client reads error.code first, so the business code must be there and
+            // not only inside details (where the E2A frame puts it).
             assertThat(body).containsEntry("request_id", "r1").containsEntry("ok", false);
             @SuppressWarnings("unchecked")
             Map<String, Object> error = (Map<String, Object>) body.get("error");
-            assertThat(error).containsEntry("code", E2AConstants.BODY_CODE_AGENT_ERROR);
+            assertThat(error).containsEntry("code", "SESSION_NOT_FOUND").containsEntry("message", "gone");
             @SuppressWarnings("unchecked")
             Map<String, Object> details = (Map<String, Object>) error.get("details");
-            assertThat(details).containsEntry("code", "SESSION_NOT_FOUND");
+            assertThat(details).containsEntry("code", "SESSION_NOT_FOUND").containsEntry("error", "gone");
         }
 
         @Test

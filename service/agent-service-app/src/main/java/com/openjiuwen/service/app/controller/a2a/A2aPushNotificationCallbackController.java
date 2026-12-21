@@ -7,10 +7,12 @@ package com.openjiuwen.service.app.controller.a2a;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.openjiuwen.service.app.config.RestIngressSwitch;
 import com.openjiuwen.service.app.hosting.HostedIngressResolver;
 import com.openjiuwen.service.spec.paths.A2AServicePaths;
 import com.openjiuwen.service.spec.security.AuthorizedResource;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
 import org.a2aproject.sdk.spec.Task;
 import org.a2aproject.sdk.spec.TaskState;
@@ -37,6 +39,8 @@ import java.util.Optional;
  * @since 0.1.0
  */
 @RestController
+@ConditionalOnProperty(prefix = RestIngressSwitch.PREFIX, name = RestIngressSwitch.ENABLED, havingValue = "true",
+        matchIfMissing = true)
 public class A2aPushNotificationCallbackController {
     private static final String NOTIFICATION_ID_HEADER = "X-A2A-Notification-Id";
 

@@ -1,0 +1,148 @@
+# Built-in permission policy of the harness, phase 1.
+#
+# The Java AgentServer reads permissions from this classpath resource only; the private repository's
+# permission persistence and RPC are not migrated. Entries for tools that are not part of phase 1 (cron, ACP,
+# external memory, coding memory, MCP search) are left out. The shell rules are kept unchanged because they
+# are the safety property of the bash tool.
+
+permissions:
+  enabled: true
+  schema: tiered_policy
+  permission_mode: normal
+
+  defaults:
+    "*": "allow"
+
+  tools:
+    bash: ask
+    send_file_to_user: allow
+    echo: allow
+    list_files: allow
+    read_file: allow
+    write_file: allow
+    edit_file: allow
+    write_memory: allow
+    edit_memory: allow
+    read_memory: allow
+    memory_search: allow
+    memory_get: allow
+    todo_create: allow
+    todo_list: allow
+    todo_get: allow
+    todo_modify: allow
+    web_fetch_webpage: allow
+    web_free_search: allow
+
+  rules:
+    - id: shell_allow_dir
+      tools: [bash]
+      pattern: "dir *"
+      severity: LOW
+    - id: shell_allow_ls
+      tools: [bash]
+      pattern: "ls *"
+      severity: LOW
+    - id: shell_allow_pwd
+      tools: [bash]
+      pattern: "pwd *"
+      severity: LOW
+    - id: shell_allow_cd
+      tools: [bash]
+      pattern: "cd *"
+      severity: LOW
+    - id: shell_allow_echo
+      tools: [bash]
+      pattern: "echo *"
+      severity: LOW
+    - id: shell_allow_cat
+      tools: [bash]
+      pattern: "cat *"
+      severity: LOW
+    - id: shell_allow_type
+      tools: [bash]
+      pattern: "type *"
+      severity: LOW
+    - id: shell_allow_head
+      tools: [bash]
+      pattern: "head *"
+      severity: LOW
+    - id: shell_allow_tail
+      tools: [bash]
+      pattern: "tail *"
+      severity: LOW
+    - id: shell_allow_git_status
+      tools: [bash]
+      pattern: "git status *"
+      severity: LOW
+    - id: shell_allow_git_log
+      tools: [bash]
+      pattern: "git log *"
+      severity: LOW
+    - id: shell_allow_git_diff
+      tools: [bash]
+      pattern: "git diff *"
+      severity: LOW
+    - id: shell_allow_git_branch
+      tools: [bash]
+      pattern: "git branch *"
+      severity: LOW
+    - id: shell_ask_rm
+      tools: [bash]
+      pattern: "rm *"
+      severity: HIGH
+    - id: shell_ask_del
+      tools: [bash]
+      pattern: "del *"
+      severity: HIGH
+    - id: shell_ask_rd
+      tools: [bash]
+      pattern: "rd *"
+      severity: HIGH
+    - id: shell_ask_mv
+      tools: [bash]
+      pattern: "mv *"
+      severity: HIGH
+    - id: shell_ask_cp
+      tools: [bash]
+      pattern: "cp *"
+      severity: HIGH
+    - id: shell_ask_chmod
+      tools: [bash]
+      pattern: "chmod *"
+      severity: HIGH
+    - id: shell_ask_chown
+      tools: [bash]
+      pattern: "chown *"
+      severity: HIGH
+    - id: shell_ask_sensitive_file_reads
+      tools: [bash]
+      pattern: 're:(?i)(^|[\s;&|()])((cat|type|less|more|head|tail|grep|find|Get-Content|Select-String)\b[^;&|]*(id_rsa|id_ed25519|\.pem\b|\.pfx\b|\.key\b|\.kube/config|\.aws/(credentials|config)|\.npmrc\b|\.env(\.[A-Za-z0-9_-]+)?\b|authorized_keys|\.ssh/))'
+      severity: HIGH
+
+  owner_scopes: {}
+  deny_guidance_message: ""
+
+  file_guard:
+    enabled: true
+    defaults:
+      read: ask
+      write: ask
+      exec: ask
+    workspace:
+      read: allow
+      write: allow
+      exec: ask
+    paths:
+      - path: "**/.ssh/**"
+        match: glob
+        read: ask
+        write: ask
+        exec: ask
+      - path: "**/.env*"
+        match: glob
+        read: ask
+        write: ask
+        exec: ask
+
+  external_directory:
+    "*": "ask"

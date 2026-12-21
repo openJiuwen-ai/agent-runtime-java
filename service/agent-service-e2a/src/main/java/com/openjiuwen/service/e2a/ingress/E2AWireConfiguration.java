@@ -16,7 +16,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplicat
 import org.springframework.context.annotation.Bean;
 import org.springframework.web.socket.config.annotation.EnableWebSocket;
 import org.springframework.web.socket.config.annotation.WebSocketConfigurer;
-import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry;
 
 /**
  * Registers the WebSocket endpoint of the personal edition.
@@ -24,6 +23,10 @@ import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
  * <p>Active when the servlet WebSocket stack is present and a dispatcher exists, which is the case when the
  * application supplies a request handler. The dispatcher and its frame writer come from
  * {@link E2ADispatchConfiguration}.
+ *
+ * <p>The registration is a separate bean rather than a task of this configuration: Spring creates the
+ * configuration class instance itself, so a configuration that both produces a bean and needs that bean in its
+ * constructor would ask for itself while it is still being created.
  *
  * @since 2026-12-18
  */
@@ -33,7 +36,7 @@ import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
 @ConditionalOnClass(name = "org.springframework.web.socket.WebSocketHandler")
 @ConditionalOnBean(E2ADispatcher.class)
 @EnableWebSocket
-public class E2AWireConfiguration implements WebSocketConfigurer {
+public class E2AWireConfiguration {
 
     private static final Logger log = LoggerFactory.getLogger(E2AWireConfiguration.class);
 
@@ -43,18 +46,6 @@ public class E2AWireConfiguration implements WebSocketConfigurer {
     /** Threads that run dispatch bodies. Follows the private repository's pool size. */
     public static final int DISPATCH_POOL_SIZE = 4;
 
-    private final E2AWireHandler handler;
-
-    /**
-     * Create the configuration.
-     *
-     * @param handler the WebSocket handler
-     */
-    public E2AWireConfiguration(E2AWireHandler handler) {
-        this.handler = handler;
-        log.info("E2A WebSocket endpoint registered at path={}", WS_PATH);
-    }
-
     /**
      * Create the WebSocket handler and its dispatch pool.
      *
@@ -63,11 +54,18 @@ public class E2AWireConfiguration implements WebSocketConfigurer {
      */
     @Bean
     public E2AWireHandler e2aWireHandler(E2ADispatcher dispatcher) {
+        log.info("E2A WebSocket endpoint registered at path={}", WS_PATH);
         return new E2AWireHandler(dispatcher, E2AExecutors.fixedPool("e2a-dispatch-", DISPATCH_POOL_SIZE));
     }
 
-    @Override
-    public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
-        registry.addHandler(handler, WS_PATH).setAllowedOrigins("*");
+    /**
+     * Registers the handler on the WebSocket path.
+     *
+     * @param handler the WebSocket handler
+     * @return the registrar collected by the WebSocket configuration
+     */
+    @Bean
+    public WebSocketConfigurer e2aWebSocketRegistrar(E2AWireHandler handler) {
+        return registry -> registry.addHandler(handler, WS_PATH).setAllowedOrigins("*");
     }
 }

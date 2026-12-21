@@ -23,8 +23,8 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
-import org.springframework.web.servlet.resource.NoResourceFoundException;
 
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -38,7 +38,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * request is rebuilt as an {@link E2ARequestContext} and handed to the same dispatcher the WebSocket ingress
  * uses. Frames are encoded by {@link HttpFrames}.
  *
- * <p>Paths outside phase one are not mapped, so the framework answers 404 and the gateway reports a failure.
+ * <p>Paths under this prefix outside phase one are not mapped and are answered by
+ * {@link E2AHttpUnknownPathAdvice} with the gateway's failure shape.
  *
  * @since 2026-12-18
  */
@@ -50,6 +51,8 @@ public class E2AHttpController {
     public static final String PREFIX = "/api/v1";
 
     private static final String SESSION_ID = "session_id";
+
+    private static final String PROJECT_ID = "project_id";
 
     /** Gap between two keepalive comments on a push connection, in milliseconds. */
     private static final long PUSH_KEEPALIVE_MILLIS = 15_000L;
@@ -88,19 +91,6 @@ public class E2AHttpController {
     }
 
     /**
-     * Answer a path outside phase one with the gateway's failure shape. Status 404. The gateway turns it into a
-     * failure, which has the same effect as {@code METHOD_NOT_FOUND} over WebSocket.
-     *
-     * @param missing the framework's error
-     * @return the failure body
-     */
-    @ExceptionHandler(NoResourceFoundException.class)
-    public ResponseEntity<Map<String, Object>> unknownPath(NoResourceFoundException missing) {
-        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(HttpFrames.failure(E2AConstants.CODE_METHOD_NOT_FOUND,
-                "path not found: " + missing.getResourcePath()));
-    }
-
-    /**
      * Push subscription. Sends the handshake frame, then keeps the connection open.
      *
      * @return an emitter that stays open until the gateway disconnects
@@ -128,71 +118,301 @@ public class E2AHttpController {
     }
 
     /** @param body session parameters
+     *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
      *  @return the new session */
     @PostMapping("/sessions")
-    public ResponseEntity<Map<String, Object>> createSession(@RequestBody(required = false) Map<String, Object> body) {
-        return unary("session.create", body, null, null);
+    public ResponseEntity<Map<String, Object>> createSession(@RequestBody(required = false) Map<String, Object> body,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        return unary("session.create", body, null, requestId, userId, channelId, identity(groupId, botId, userId), false);
     }
 
     /** @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
      *  @return the session page */
     @GetMapping("/sessions")
     public ResponseEntity<Map<String, Object>> listSessions(@RequestHeader(value = "X-Request-Id", required = false)
-        String requestId) {
-        return unary("session.list", Map.of(), null, requestId);
+        String requestId, @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        return unary("session.list", Map.of(), null, requestId, userId, channelId, identity(groupId, botId, userId), false);
     }
 
     /** @param sessionId session id
      *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
      *  @return the session metadata */
     @GetMapping("/sessions/{session_id}")
     public ResponseEntity<Map<String, Object>> getSession(@PathVariable(SESSION_ID) String sessionId,
-        @RequestHeader(value = "X-Request-Id", required = false) String requestId) {
-        return unary("session.get_metadata", Map.of(), sessionId, requestId);
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        return unary("session.get_metadata", Map.of(), sessionId, requestId, userId, channelId, identity(groupId, botId, userId), false);
     }
 
     /** @param sessionId session id
      *  @param body new metadata
      *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
      *  @return the renamed session */
     @PatchMapping("/sessions/{session_id}")
     public ResponseEntity<Map<String, Object>> renameSession(@PathVariable(SESSION_ID) String sessionId,
         @RequestBody(required = false) Map<String, Object> body,
-        @RequestHeader(value = "X-Request-Id", required = false) String requestId) {
-        return unary("session.rename", body, sessionId, requestId);
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        return unary("session.rename", body, sessionId, requestId, userId, channelId, identity(groupId, botId, userId), false);
     }
 
     /** @param sessionId session id
      *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
      *  @return the deleted session */
     @DeleteMapping("/sessions/{session_id}")
     public ResponseEntity<Map<String, Object>> deleteSession(@PathVariable(SESSION_ID) String sessionId,
-        @RequestHeader(value = "X-Request-Id", required = false) String requestId) {
-        return unary("session.delete", Map.of(), sessionId, requestId);
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        return unary("session.delete", Map.of(), sessionId, requestId, userId, channelId, identity(groupId, botId, userId), false);
     }
 
     /** @param sessionId session id
      *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
      *  @return the session history */
     @GetMapping("/sessions/{session_id}/history")
     public ResponseEntity<Map<String, Object>> history(@PathVariable(SESSION_ID) String sessionId,
-        @RequestHeader(value = "X-Request-Id", required = false) String requestId) {
-        return unary("history.get", Map.of(), sessionId, requestId, null, null, true);
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        return unary("history.get", Map.of(), sessionId, requestId, userId, channelId,
+                identity(groupId, botId, userId), true);
     }
 
     /** @param sessionId session id
      *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
      *  @return the interrupt result */
     @PostMapping("/sessions/{session_id}/actions/interrupt")
     public ResponseEntity<Map<String, Object>> interrupt(@PathVariable(SESSION_ID) String sessionId,
-        @RequestHeader(value = "X-Request-Id", required = false) String requestId) {
-        return unary("chat.interrupt", Map.of(), sessionId, requestId);
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        return unary("chat.interrupt", Map.of(), sessionId, requestId, userId, channelId, identity(groupId, botId, userId), false);
+    }
+
+    /** @param body project filters
+     *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
+     *  @return the projects of the work mode */
+    @GetMapping("/projects")
+    public ResponseEntity<Map<String, Object>> listProjects(@RequestBody(required = false) Map<String, Object> body,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        return unary("project.list", orEmpty(body), null, requestId, userId, channelId, identity(groupId, botId, userId), false);
+    }
+
+    /** @param body project parameters
+     *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
+     *  @return the created project */
+    @PostMapping("/projects")
+    public ResponseEntity<Map<String, Object>> createProject(@RequestBody(required = false) Map<String, Object> body,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        return unary("project.create", orEmpty(body), null, requestId, userId, channelId, identity(groupId, botId, userId), false);
+    }
+
+    /** @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
+     *  @return the pinned sessions, empty in phase one */
+    @GetMapping("/projects/pinned-sessions")
+    public ResponseEntity<Map<String, Object>> listPinnedSessions(
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        return unary("project.pinned_sessions", Map.of(), null, requestId, userId, channelId, identity(groupId, botId, userId), false);
+    }
+
+    /** @param body the removal to undo, carrying {@code project_id}
+     *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
+     *  @return the restored project */
+    @PostMapping("/projects/actions/restore")
+    public ResponseEntity<Map<String, Object>> restoreProject(
+        @RequestBody(required = false) Map<String, Object> body,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        return unary("project.restore", orEmpty(body), null, requestId, userId, channelId, identity(groupId, botId, userId), false);
+    }
+
+    /** @param projectId project id
+     *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
+     *  @return the project metadata */
+    @GetMapping("/projects/{project_id}")
+    public ResponseEntity<Map<String, Object>> getProject(@PathVariable(PROJECT_ID) String projectId,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        return unary("project.info", Map.of(PROJECT_ID, projectId), null, requestId, userId, channelId, identity(groupId, botId, userId), false);
+    }
+
+    /** @param projectId project id
+     *  @param body paging parameters
+     *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
+     *  @return the sessions of the project */
+    @GetMapping("/projects/{project_id}/sessions")
+    public ResponseEntity<Map<String, Object>> listProjectSessions(@PathVariable(PROJECT_ID) String projectId,
+        @RequestBody(required = false) Map<String, Object> body,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        Map<String, Object> params = new LinkedHashMap<>(orEmpty(body));
+        params.put(PROJECT_ID, projectId);
+        return unary("project.get_sessions", params, null, requestId, userId, channelId, identity(groupId, botId, userId), false);
+    }
+
+    /** @param projectId project id
+     *  @param body the pin flag, carrying {@code pinned}
+     *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
+     *  @return the pinned or unpinned project */
+    @PostMapping("/projects/{project_id}/actions/pin")
+    public ResponseEntity<Map<String, Object>> pinProject(@PathVariable(PROJECT_ID) String projectId,
+        @RequestBody(required = false) Map<String, Object> body,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        Map<String, Object> params = new LinkedHashMap<>(orEmpty(body));
+        params.put(PROJECT_ID, projectId);
+        return unary("project.pin", params, null, requestId, userId, channelId, identity(groupId, botId, userId), false);
+    }
+
+    /** @param projectId project id
+     *  @param body new metadata, carrying {@code name}
+     *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
+     *  @return the renamed project */
+    @PatchMapping("/projects/{project_id}")
+    public ResponseEntity<Map<String, Object>> renameProject(@PathVariable(PROJECT_ID) String projectId,
+        @RequestBody(required = false) Map<String, Object> body,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        Map<String, Object> params = new LinkedHashMap<>(orEmpty(body));
+        params.put(PROJECT_ID, projectId);
+        return unary("project.rename", params, null, requestId, userId, channelId, identity(groupId, botId, userId), false);
+    }
+
+    /** @param projectId project id
+     *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
+     *  @return the removed project */
+    @DeleteMapping("/projects/{project_id}")
+    public ResponseEntity<Map<String, Object>> removeProject(@PathVariable(PROJECT_ID) String projectId,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        return unary("project.remove", Map.of(PROJECT_ID, projectId), null, requestId, userId, channelId, identity(groupId, botId, userId), false);
+    }
+
+    /** @return an empty map for a missing request body, so a bodyless call reads as empty params */
+    private static Map<String, Object> orEmpty(Map<String, Object> body) {
+        return body == null ? Map.of() : body;
     }
 
     /** @param body chat parameters
      *  @param accept {@code Accept} header, selects the streamed variant
      *  @param requestId correlation id header
      *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
      *  @param channelId channel id header
      *  @return a stream of events, or the final answer */
     @PostMapping("/chat/completions")
@@ -200,13 +420,21 @@ public class E2AHttpController {
         @RequestHeader(value = "Accept", required = false) String accept,
         @RequestHeader(value = "X-Request-Id", required = false) String requestId,
         @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
         @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
         String sessionId = text(body == null ? null : body.get(SESSION_ID));
         boolean stream = accept != null && accept.contains(MediaType.TEXT_EVENT_STREAM_VALUE);
-        E2ARequestContext context = context("chat.send", body, sessionId, requestId, userId, channelId, stream);
+        E2ARequestContext context = context("chat.send", body, sessionId, requestId, userId, channelId,
+                identity(groupId, botId, userId), stream);
         if (!stream) {
+            // The dispatcher hands the answer to an ordered sender on another thread and queues close() behind
+            // the last frame, so the answer is read once the channel reports that close, not when dispatch
+            // returns: an immediate business failure (unknown session, missing text) would otherwise be
+            // answered as "no answer" before its error frame has arrived.
             UnaryChannel channel = new UnaryChannel();
             dispatcher.dispatch(context, channel, "http-" + UUID.randomUUID());
+            awaitClose(channel);
             return answer(channel.response());
         }
         SseEmitter emitter = new SseEmitter(0L);
@@ -217,16 +445,24 @@ public class E2AHttpController {
     }
 
     private ResponseEntity<Map<String, Object>> unary(String method, Map<String, Object> body, String sessionId,
-            String requestId) {
-        return unary(method, body, sessionId, requestId, null, null, false);
-    }
-
-    private ResponseEntity<Map<String, Object>> unary(String method, Map<String, Object> body, String sessionId,
-            String requestId, String userId, String channelId, boolean collectRecords) {
-        E2ARequestContext context = context(method, body, sessionId, requestId, userId, channelId, false);
+            String requestId, String userId, String channelId, E2ARequestContext.TenantIdentity identity,
+            boolean collectRecords) {
+        E2ARequestContext context = context(method, body, sessionId, requestId, userId, channelId, identity, false);
         UnaryChannel channel = new UnaryChannel(collectRecords);
         dispatcher.dispatch(context, channel, "http-" + UUID.randomUUID());
         return answer(channel.response());
+    }
+
+    /** Longest the aggregated variant of {@code chat.send} waits for the answer to be closed. */
+    private static final Duration AGGREGATED_ANSWER_TIMEOUT = Duration.ofMinutes(10);
+
+    /** Waits for the close of an aggregated chat answer; a timeout leaves the frames that did arrive. */
+    private static void awaitClose(UnaryChannel channel) {
+        try {
+            channel.awaitClose(AGGREGATED_ANSWER_TIMEOUT);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /** Wrap the frame a unary handler produced into the body the gateway reads. */
@@ -243,7 +479,39 @@ public class E2AHttpController {
 
     /**
      * Rebuild the request context of an HTTP request. The path session id overrides the body, a missing request
-     * id gets a generated one, and an absent user is anonymous, as for the WebSocket ingress.
+     * id gets a generated one, and an absent user is anonymous, as for the WebSocket ingress. The identity
+     * triple keeps the raw header values: the user id is normalized as before, the group and bot ids are
+     * carried untouched for the instance's tenant resolution (protocol design v1.16).
+     *
+     * @param method RPC name
+     * @param body request body, may be null
+     * @param sessionId session id from the path, may be null
+     * @param requestId {@code X-Request-Id}, may be null
+     * @param userId {@code X-User-Id}, may be null
+     * @param channelId {@code X-Channel-Id}, may be null
+     * @param identity raw identity headers of the request, never null
+     * @param stream whether the gateway asked for a streamed answer
+     * @return the context
+     */
+    static E2ARequestContext context(String method, Map<String, Object> body, String sessionId, String requestId,
+        String userId, String channelId, E2ARequestContext.TenantIdentity identity, boolean stream) {
+        Map<String, Object> params = new LinkedHashMap<>();
+        if (body != null) {
+            params.putAll(body);
+        }
+        if (sessionId != null) {
+            params.put(SESSION_ID, sessionId);
+        }
+        String id = requestId == null || requestId.isBlank() ? UUID.randomUUID().toString() : requestId;
+        String user = userId == null || userId.isBlank() ? E2ARequestContext.ANONYMOUS_USER : userId;
+        String channel = channelId == null || channelId.isBlank() ? "web" : channelId;
+        return new E2ARequestContext(method, params, sessionId, id, user, channel, stream, new LinkedHashMap<>(),
+                identity);
+    }
+
+    /**
+     * Rebuilds the context of a request without identity headers, the form the transport-equivalence tests
+     * use: it reads as a WebSocket request, so the instance resolves the personal fixed paths.
      *
      * @param method RPC name
      * @param body request body, may be null
@@ -256,17 +524,21 @@ public class E2AHttpController {
      */
     static E2ARequestContext context(String method, Map<String, Object> body, String sessionId, String requestId,
         String userId, String channelId, boolean stream) {
-        Map<String, Object> params = new LinkedHashMap<>();
-        if (body != null) {
-            params.putAll(body);
-        }
-        if (sessionId != null) {
-            params.put(SESSION_ID, sessionId);
-        }
-        String id = requestId == null || requestId.isBlank() ? UUID.randomUUID().toString() : requestId;
-        String user = userId == null || userId.isBlank() ? E2ARequestContext.ANONYMOUS_USER : userId;
-        String channel = channelId == null || channelId.isBlank() ? "web" : channelId;
-        return new E2ARequestContext(method, params, sessionId, id, user, channel, stream, new LinkedHashMap<>());
+        return context(method, body, sessionId, requestId, userId, channelId, null, stream);
+    }
+
+    /**
+     * Collects the identity headers of one request in their raw form. Every HTTP request carries the record,
+     * even when all three headers are absent: the instance then computes the key of
+     * {@code "default::default::default"}, which is not an error (section 5.15).
+     *
+     * @param groupId {@code X-Group-Id}, may be null
+     * @param botId {@code X-Bot-Id}, may be null
+     * @param userId {@code X-User-Id}, may be null
+     * @return the raw identity triple
+     */
+    private static E2ARequestContext.TenantIdentity identity(String groupId, String botId, String userId) {
+        return new E2ARequestContext.TenantIdentity(groupId, botId, userId);
     }
 
     private static String text(Object value) {

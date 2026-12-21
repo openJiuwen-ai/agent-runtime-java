@@ -5,6 +5,7 @@
 package com.openjiuwen.service.app.controller.query;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.openjiuwen.service.app.config.RestIngressSwitch;
 import com.openjiuwen.service.app.hosting.HostedIngressResolver;
 import com.openjiuwen.service.spec.dto.QueryChunk;
 import com.openjiuwen.service.spec.dto.QueryRequest;
@@ -41,6 +42,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @RestController
 @ConditionalOnClass(name = "reactor.core.publisher.Flux")
 @ConditionalOnProperty(name = QueryIngressSupport.WEBFLUX_ENABLED_PROPERTY, havingValue = "true")
+@ConditionalOnProperty(prefix = RestIngressSwitch.PREFIX, name = RestIngressSwitch.ENABLED, havingValue = "true",
+        matchIfMissing = true)
 public class QueryWebFluxController {
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(QueryWebFluxController.class);
 

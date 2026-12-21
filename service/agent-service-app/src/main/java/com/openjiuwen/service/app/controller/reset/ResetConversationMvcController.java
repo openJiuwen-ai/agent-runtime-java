@@ -5,6 +5,7 @@
 package com.openjiuwen.service.app.controller.reset;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.openjiuwen.service.app.config.RestIngressSwitch;
 import com.openjiuwen.service.app.hosting.HostedIngressResolver;
 import com.openjiuwen.service.app.controller.query.QueryIngressSupport;
 import com.openjiuwen.service.spec.dto.ResetConversationRequest;
@@ -37,6 +38,8 @@ import java.util.Map;
 @RestController
 @ConditionalOnClass(name = "org.springframework.web.servlet.DispatcherServlet")
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+@ConditionalOnProperty(prefix = RestIngressSwitch.PREFIX, name = RestIngressSwitch.ENABLED, havingValue = "true",
+        matchIfMissing = true)
 public class ResetConversationMvcController {
     private final ObjectProvider<ServeOrchestrator> orchestratorProvider;
 
@@ -122,6 +125,8 @@ public class ResetConversationMvcController {
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @ConditionalOnProperty(prefix = "openjiuwen.service.query", name = "legacy-path-enabled", havingValue = "true",
     matchIfMissing = true)
+@ConditionalOnProperty(prefix = RestIngressSwitch.PREFIX, name = RestIngressSwitch.ENABLED, havingValue = "true",
+        matchIfMissing = true)
 class ResetLegacyMvcController {
     private final ResetConversationMvcController delegate;
 

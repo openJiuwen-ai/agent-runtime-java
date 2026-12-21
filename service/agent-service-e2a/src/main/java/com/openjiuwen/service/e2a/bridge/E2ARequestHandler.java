@@ -4,8 +4,12 @@
 
 package com.openjiuwen.service.e2a.bridge;
 
+import com.openjiuwen.service.e2a.wire.E2AConstants;
+
 /**
- * Handles the eight RPCs of phase one.
+ * Handles the RPCs of phase one: the eight session and chat RPCs every handler implements, the session
+ * permission profile RPCs an implementation may add, and the five configuration and nine project RPCs whose
+ * default answers keep a minimal handler unchanged.
  *
  * <p>Every method receives the protocol-neutral {@link E2ARequestContext}, so an implementation works for the
  * WebSocket transport and the HTTP transport alike (design D6). The dispatcher owns routing, in-flight bookkeeping
@@ -14,6 +18,11 @@ package com.openjiuwen.service.e2a.bridge;
  * <p>Unary methods return a {@link HandlerResult}. Streaming methods ({@link #chat} and {@link #history}) write
  * their frames to the supplied {@link ResponseChannel} and also send the terminal frame themselves, because the
  * number and order of frames depend on the execution.
+ *
+ * <p>The configuration and project RPCs arrive only where a full instance runs: the configuration ones only on
+ * the WebSocket transport of the personal edition, the project ones on both transports. Their interface methods
+ * are defaults that answer {@code METHOD_NOT_FOUND}, so a handler that implements only the session and chat
+ * RPCs keeps its previous behaviour and stays compilable. The instance handler overrides all fourteen.
  *
  * <p>Method names follow section 5.6 of the protocol design and are provisional (open point O2).
  *
@@ -88,4 +97,244 @@ public interface E2ARequestHandler {
      * @return {@code accepted}, {@code session_id} and {@code cancelled}
      */
     HandlerResult interrupt(E2ARequestContext request);
+
+    /**
+     * Handle {@code session.permission.get}. Returns the permission profile of the session and the revision the
+     * next {@link #setSessionPermission} must send.
+     *
+     * <p>The method reaches the AgentServer only on the WebSocket transport of the personal edition. The default
+     * answer is {@code METHOD_NOT_FOUND}, the same answer the dispatcher gave before the method existed, so a
+     * handler that does not override it keeps its previous behaviour.
+     *
+     * @param request the request
+     * @return {@code permission_selection}, {@code ready} and {@code read_only}, or a failure
+     * @since 2026-12-21
+     */
+    default HandlerResult getSessionPermission(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code session.permission.set}. Replaces the permission profile of the session when the revision
+     * sent with the request is the revision the session currently has.
+     *
+     * <p>The method reaches the AgentServer only on the WebSocket transport of the personal edition. The default
+     * answer is {@code METHOD_NOT_FOUND}, the same answer the dispatcher gave before the method existed.
+     *
+     * @param request the request
+     * @return {@code permission_selection} with the new revision, {@code ready} and {@code read_only}, or a
+     *         failure such as {@code PERMISSION_CONFLICT}
+     * @since 2026-12-21
+     */
+    default HandlerResult setSessionPermission(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code config.get}. Returns the flat configuration table the settings page reads.
+     *
+     * <p>Reaches the AgentServer only on the WebSocket transport of the personal edition. The default answer is
+     * {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request
+     * @return the configuration keys, or a failure such as {@code INTERNAL_ERROR}
+     * @since 2026-12-21
+     */
+    default HandlerResult getConfig(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code locale.get_conf}. Returns the preferred language of the user.
+     *
+     * <p>Reaches the AgentServer only on the WebSocket transport of the personal edition. The default answer is
+     * {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request
+     * @return {@code preferred_language} as {@code zh} or {@code en}, or a failure
+     * @since 2026-12-21
+     */
+    default HandlerResult getLocale(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code models.list}. Returns every model entry of {@code config.yaml} with the resolved fields the
+     * settings page displays.
+     *
+     * <p>Reaches the AgentServer only on the WebSocket transport of the personal edition. The default answer is
+     * {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request
+     * @return {@code models}, {@code model_groups} and {@code active_model}, or a failure
+     * @since 2026-12-21
+     */
+    default HandlerResult listModels(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code config.validate_model}. Probes the model endpoint the settings page is about to save.
+     *
+     * <p>Reaches the AgentServer only on the WebSocket transport of the personal edition. The default answer is
+     * {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request
+     * @return {@code ok} and {@code model_provider}, or {@code BAD_REQUEST} / {@code LLM_ERROR}
+     * @since 2026-12-21
+     */
+    default HandlerResult validateModel(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code models.replace_all}. Rewrites {@code models.defaults} with the list the settings page
+     * submitted.
+     *
+     * <p>Reaches the AgentServer only on the WebSocket transport of the personal edition. The default answer is
+     * {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request
+     * @return {@code count} and {@code applied_without_restart}, or a failure
+     * @since 2026-12-21
+     */
+    default HandlerResult replaceModels(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code project.list}. Returns the projects of the work mode with the two default projects last.
+     *
+     * <p>Reaches the AgentServer on both transports. The default answer is {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request
+     * @return {@code projects}, or a failure
+     * @since 2026-12-21
+     */
+    default HandlerResult listProjects(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code project.info}. Returns one project, generating the answer for a default project id.
+     *
+     * <p>Reaches the AgentServer on both transports. The default answer is {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request
+     * @return the flat project fields and the {@code project} object, or {@code NOT_FOUND}
+     * @since 2026-12-21
+     */
+    default HandlerResult getProject(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code project.get_sessions}. Returns the sessions that belong to the project.
+     *
+     * <p>Reaches the AgentServer on both transports. The default answer is {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request
+     * @return {@code sessions} and {@code total}, or {@code NOT_FOUND}
+     * @since 2026-12-21
+     */
+    default HandlerResult listProjectSessions(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code project.pinned_sessions}. Phase one answers with an empty list: no session carries pin
+     * metadata yet.
+     *
+     * <p>Reaches the AgentServer on both transports. The default answer is {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request
+     * @return {@code sessions}, empty in phase one
+     * @since 2026-12-21
+     */
+    default HandlerResult listPinnedSessions(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code project.create}. Creates a project directory and registers the project.
+     *
+     * <p>Reaches the AgentServer on both transports. The default answer is {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request
+     * @return the new project identifiers and the {@code project} object, or a failure such as
+     *         {@code PROJECT_DIR_MISSING} / {@code CONFLICT}
+     * @since 2026-12-21
+     */
+    default HandlerResult createProject(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code project.rename}.
+     *
+     * <p>Reaches the AgentServer on both transports. The default answer is {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request
+     * @return the renamed project, or {@code FORBIDDEN} for a default project
+     * @since 2026-12-21
+     */
+    default HandlerResult renameProject(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code project.pin}.
+     *
+     * <p>Reaches the AgentServer on both transports. The default answer is {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request
+     * @return the pinned or unpinned project, or {@code FORBIDDEN} for a default project
+     * @since 2026-12-21
+     */
+    default HandlerResult pinProject(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code project.remove}. Hides the project and reports how many sessions it held.
+     *
+     * <p>Reaches the AgentServer on both transports. The default answer is {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request
+     * @return {@code project_id}, {@code hidden} and {@code affected_sessions}, or {@code FORBIDDEN} for a
+     *         default project
+     * @since 2026-12-21
+     */
+    default HandlerResult removeProject(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code project.restore}. Brings a removed project back.
+     *
+     * <p>Reaches the AgentServer on both transports. The default answer is {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request
+     * @return the restored project, or {@code CONFLICT} when it is not removed
+     * @since 2026-12-21
+     */
+    default HandlerResult restoreProject(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
 }
