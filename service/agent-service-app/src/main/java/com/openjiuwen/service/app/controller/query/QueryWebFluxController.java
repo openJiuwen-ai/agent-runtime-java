@@ -113,7 +113,21 @@ public class QueryWebFluxController {
                     .header(HttpHeaders.CONNECTION, "keep-alive").header("X-Accel-Buffering", "no").body(flux));
         }
         String conversationId = validation.serveRequest().getConversationId();
-        return reactor.core.publisher.Mono.fromSupplier(() -> orchestrator.query(validation.serveRequest()))
+        return executeSyncQuery(orchestrator, validation.serveRequest(), conversationId);
+    }
+
+    /**
+     * Runs the synchronous query and maps failures to the stable error contracts
+     * (conversation busy as HTTP 409, other failures as HTTP 500).
+     *
+     * @param orchestrator the resolved orchestrator to query
+     * @param serveRequest the validated serve request
+     * @param conversationId the conversation identifier for error contracts
+     * @return the response mono carrying the query result or the error body
+     */
+    private reactor.core.publisher.Mono<ResponseEntity<?>> executeSyncQuery(ServeOrchestrator orchestrator,
+            ServeRequest serveRequest, String conversationId) {
+        return reactor.core.publisher.Mono.fromSupplier(() -> orchestrator.query(serveRequest))
                 .<ResponseEntity<?>>map(
                         response -> ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(response))
                 .onErrorResume(RuntimeException.class, error -> {
