@@ -117,6 +117,12 @@ public class QueryWebFluxController {
                 .<ResponseEntity<?>>map(
                         response -> ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(response))
                 .onErrorResume(RuntimeException.class, error -> {
+                    if (QueryIngressSupport.isConversationBusy(error)) {
+                        log.warn("Synchronous query busy for conversation_id={}", conversationId);
+                        return reactor.core.publisher.Mono.just(ResponseEntity.status(HttpStatus.CONFLICT)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .body(QueryIngressSupport.conversationBusy(conversationId)));
+                    }
                     log.error("Synchronous query failed for conversation_id={}", conversationId, error);
                     return reactor.core.publisher.Mono.just(ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                             .contentType(MediaType.APPLICATION_JSON)

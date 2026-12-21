@@ -4,9 +4,11 @@
 
 package com.openjiuwen.service.app.it;
 
+import com.openjiuwen.service.spec.dto.AgentFailureDescriptor;
 import com.openjiuwen.service.spec.dto.QueryChunk;
 import com.openjiuwen.service.spec.dto.QueryResponse;
 import com.openjiuwen.service.spec.dto.ServeRequest;
+import com.openjiuwen.service.spec.exception.AgentExecutionException;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
 
@@ -21,6 +23,8 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 class MultiTurnEchoHandler implements AgentHandler {
     static final String SYNC_FAILURE_QUERY = "fail-sync-query";
+
+    static final String BUSY_QUERY = "busy-sync-query";
 
     private final Map<String, List<String>> history = new ConcurrentHashMap<>();
 
@@ -40,6 +44,10 @@ class MultiTurnEchoHandler implements AgentHandler {
     public QueryResponse query(ServeRequest request) {
         if (SYNC_FAILURE_QUERY.equals(request.lastUserQuery())) {
             throw new IllegalStateException("sensitive execution detail");
+        }
+        if (BUSY_QUERY.equals(request.lastUserQuery())) {
+            throw new AgentExecutionException("sensitive busy detail",
+                    new AgentFailureDescriptor("CONVERSATION_BUSY", null, true), null);
         }
         String reply = buildReply(request);
         return new QueryResponse(result(request, reply), request.getConversationId());
