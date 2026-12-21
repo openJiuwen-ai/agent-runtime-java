@@ -72,6 +72,22 @@ class QueryMvcControllerTest {
     }
 
     @Test
+    void nonObjectJsonBodyReturns400BeforeExecutionOrSse() throws Exception {
+        var beans = new DefaultListableBeanFactory();
+        var orchestrator = org.mockito.Mockito.mock(ServeOrchestrator.class);
+        beans.registerSingleton("serveOrchestrator", orchestrator);
+        var controller = new QueryMvcController(beans.getBeanProvider(ServeOrchestrator.class),
+                beans.getBeanProvider(AgentReadiness.class), objectMapper);
+        var mvc = MockMvcBuilders.standaloneSetup(controller).build();
+        for (String body : java.util.List.of("null", "[]", "1", "\"\"")) {
+            mvc.perform(post("/v1/query").contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(request().asyncNotStarted());
+        }
+        org.mockito.Mockito.verifyNoInteractions(orchestrator);
+    }
+
+    @Test
     void malformedModelSelectionReturns400BeforeExecutionOrSse() throws Exception {
         var beans = new DefaultListableBeanFactory();
         var orchestrator = org.mockito.Mockito.mock(ServeOrchestrator.class);
