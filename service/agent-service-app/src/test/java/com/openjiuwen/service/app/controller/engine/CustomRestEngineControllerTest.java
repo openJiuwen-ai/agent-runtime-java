@@ -100,6 +100,20 @@ class CustomRestEngineControllerTest {
     }
 
     @Test
+    void syncAnswer_keepsFinalChunkAndGoalAcrossTrailingEvents() {
+        ScriptedEngine engine = new ScriptedEngine();
+        engine.events = List.of(
+                new OutputEvent("goal-1", "run-1", null, 1, EventType.RESULT, "draft"),
+                new OutputEvent("goal-1", "run-1", null, 2, EventType.MESSAGE,
+                        Map.of("payload", Map.of("event", "final_answer_chunk", "content", "confirmed"))),
+                new OutputEvent(null, "run-1", null, 3, EventType.RUN_STATE, "ENDED"));
+        CustomRestEngineController controller = new CustomRestEngineController(engine,
+                new com.openjiuwen.service.protocol.customrest.CustomRestProtocolAdapter());
+
+        assertThat(answer(controller, "book", Map.of())).contains("confirmed", "goal-1").doesNotContain("draft");
+    }
+
+    @Test
     void syncAnswer_ofAQuestion_isTheQuestionOfTheAgent() {
         ScriptedEngine engine = new ScriptedEngine();
         engine.events = List.of(new OutputEvent("goal-1", "run-1", null, 1, EventType.INTERACTION_REQUIRED,

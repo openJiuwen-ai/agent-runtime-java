@@ -7,11 +7,8 @@ package com.openjiuwen.service.app.controller.engine;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.service.protocol.customrest.CustomRestProtocolAdapter;
-import com.openjiuwen.service.spec.engine.Clarification;
+import com.openjiuwen.service.protocol.customrest.RestResponses;
 import com.openjiuwen.service.spec.engine.ProtocolAdapter;
-import com.openjiuwen.service.spec.engine.RunResult;
-import com.openjiuwen.service.spec.engine.RunState;
-import com.openjiuwen.service.spec.engine.OutboundResponse;
 import com.openjiuwen.service.spec.security.AuthorizedResource;
 import com.openjiuwen.service.spec.engine.InboundMessage;
 import com.openjiuwen.service.spec.engine.InboundRequest;
@@ -21,7 +18,6 @@ import com.openjiuwen.service.spec.engine.OutputEvent;
 import com.openjiuwen.service.spec.engine.ProtocolDecodeException;
 import com.openjiuwen.service.spec.engine.RuntimeEngine;
 import com.openjiuwen.service.spec.engine.SubscriptionRequest;
-import com.openjiuwen.service.spec.engine.RuntimeError;
 import com.openjiuwen.service.spec.engine.TrustedSubject;
 
 import org.slf4j.Logger;
@@ -94,13 +90,12 @@ public class CustomRestEngineController {
     /** The protocol adapter of the application; the default one is for Custom REST. */
     private final ProtocolAdapter protocol;
 
-    /** The default adapter, when the application did not register another one. */
-    private final CustomRestProtocolAdapter custom;
+    private final RestResponses responses;
 
     public CustomRestEngineController(RuntimeEngine engine, ProtocolAdapter protocolAdapter) {
         this.engine = engine;
         this.protocol = protocolAdapter;
-        this.custom = protocolAdapter instanceof CustomRestProtocolAdapter rest ? rest : null;
+        this.responses = new RestResponses(protocolAdapter);
     }
 
     /**
@@ -156,14 +151,11 @@ public class CustomRestEngineController {
     Flux<OutboundFrame> goalEvents(String agentId, String goalId, Long after, Map<String, String> headers) {
         Flux<OutputEvent> events = safe(engine.subscribe(new SubscriptionRequest(goalId, null, after,
                 subjectOf(headers))));
-        return custom == null ? protocol.encodeStream(events) : custom.frames(agentId, null, events);
+        return responses.frames(agentId, null, null, events);
     }
 
     private SseEmitter stream(InboundMessage message, String agentId, String conversationId) {
-        Flux<OutboundFrame> frames = custom == null ? protocol.encodeStream(safe(engine.stream(message)))
-                : custom.frames(agentId, conversationId, CustomRestProtocolAdapter.controlReceiptOf(message),
-                        safe(engine.stream(message)));
-        return streamFrames(frames);
+        return streamFrames(responses.frames(agentId, conversationId, message, safe(engine.stream(message))));
     }
 
     private static SseEmitter streamFrames(Flux<OutboundFrame> frames) {
@@ -186,65 +178,9 @@ public class CustomRestEngineController {
     }
 
     private ResponseEntity<String> answerOf(InboundMessage message, String agentId, String conversationId) {
-        List<OutputEvent> events = safe(engine.stream(message)).collectList().block(SYNC_TIMEOUT);
-        if (custom == null) {
-            return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON)
-                    .body(String.valueOf(answerByProtocol(message, events).body()));
-        }
-        RuntimeError failure = events == null ? null : events.stream()
-                .filter(event -> event.type() == EventType.ERROR && event.payload() instanceof RuntimeError)
-                .map(event -> (RuntimeError) event.payload()).findFirst().orElse(null);
-        if (failure != null && events.stream().noneMatch(event -> event.type() == EventType.RESULT
-                || event.type() == EventType.MESSAGE)) {
-            // The input was rejected before any goal received it.
-            return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON)
-                    .body(String.valueOf(custom.encodeError(failure).body()));
-        }
-        String goalId = events == null ? null : events.stream().map(OutputEvent::goalId)
-                .filter(java.util.Objects::nonNull).reduce((first, second) -> second).orElse(null);
-        // The answer of a synchronous request is one frame. It is the most important thing the
-        // run ended with: a question of the agent, a question of a remote capability, or else the
-        // final answer.
-        OutputEvent question = lastOf(events, EventType.INTERACTION_REQUIRED);
-        if (lastOf(events, EventType.CLARIFICATION_REQUIRED) != null) {
-            return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(String.valueOf(custom
-                    .encodeClarification(agentId, conversationId,
-                            (Clarification) lastOf(events, EventType.CLARIFICATION_REQUIRED).payload()).body()));
-        }
-        if (question != null && !(question.payload() instanceof Map<?, ?> ask && ask.containsKey("operationId"))) {
-            return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(String.valueOf(custom
-                    .encodeQuestion(agentId, conversationId, goalId, question.payload()).body()));
-        }
-        String text = events == null ? "" : finalText(events);
-        boolean remoteQuestion = question != null;
-        return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON)
-                .body(String.valueOf(custom.encodeText(agentId, conversationId, goalId, text,
-                        remoteQuestion ? Map.of("event", CustomRestProtocolAdapter.EVENT_TASK_INPUT_REQUIRED)
-                                : CustomRestProtocolAdapter.controlReceiptOf(message)).body()));
-    }
-
-    /** The answer for a protocol adapter other than the default one, through the public contract. */
-    private OutboundResponse answerByProtocol(InboundMessage message, List<OutputEvent> events) {
-        List<OutputEvent> list = events == null ? List.of() : events;
-        OutputEvent failure = lastOf(list, EventType.ERROR);
-        if (failure != null && failure.payload() instanceof RuntimeError error) {
-            return protocol.encodeError(error);
-        }
-        OutputEvent result = lastOf(list, EventType.RESULT);
-        RunState state = RunState.ENDED;
-        return protocol.encodeResult(new RunResult(list.isEmpty() ? message.messageId()
-                : list.get(list.size() - 1).runId(), list.isEmpty() ? null : list.get(list.size() - 1).goalId(), state,
-                result == null ? finalText(list) : result.payload(), null));
-    }
-
-    private static OutputEvent lastOf(List<OutputEvent> events, EventType type) {
-        OutputEvent found = null;
-        for (OutputEvent event : events == null ? List.<OutputEvent>of() : events) {
-            if (event.type() == type) {
-                found = event;
-            }
-        }
-        return found;
+        var answer = responses.answer(agentId, conversationId, message, safe(engine.stream(message)))
+                .block(SYNC_TIMEOUT);
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(String.valueOf(answer.body()));
     }
 
     /**
@@ -276,25 +212,6 @@ public class CustomRestEngineController {
             // Terminate this subscription only. The goal may continue after disconnection.
             throw Exceptions.propagate(failure);
         }
-    }
-
-    /** The final answer: the content of the last final-answer frame, or else the result of the run. */
-    private static String finalText(List<OutputEvent> events) {
-        String answer = "";
-        for (OutputEvent event : events) {
-            if (event.type() == EventType.RESULT) {
-                answer = CustomRestProtocolAdapter.answerOf(event.payload());
-            } else if (event.type() == EventType.MESSAGE && event.payload() instanceof Map<?, ?> raw
-                    && raw.get("payload") instanceof Map<?, ?> frame
-                    && "final_answer_chunk".equals(frame.get("event")) && frame.get("content") != null) {
-                answer = CustomRestProtocolAdapter.answerOf(String.valueOf(frame.get("content")));
-            } else if (event.type() == EventType.INTERACTION_REQUIRED && event.payload() instanceof Map<?, ?> ask) {
-                // No answer yet: the agent needs the user. Say what it asks.
-                Object question = ask.containsKey("question") ? ask.get("question") : ask.get("message");
-                answer = question == null ? "需要您的确认" : question.toString();
-            }
-        }
-        return answer;
     }
 
     private static boolean isStreaming(Map<String, Object> body) {
