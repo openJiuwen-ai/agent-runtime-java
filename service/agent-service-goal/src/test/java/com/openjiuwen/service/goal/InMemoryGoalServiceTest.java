@@ -37,6 +37,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
 
 /**
  * Unit tests for {@link InMemoryGoalService}.
@@ -448,5 +449,21 @@ class InMemoryGoalServiceTest {
             // Then
             assertThat(told).containsExactly("null>ACTIVE", "ACTIVE>WAITING");
         }
+    }
+
+    @Test
+    void concurrentSessionPatches_preserveOtherFieldsAndReadModifyWriteAcrossServices() {
+        InMemoryGoalStore store = new InMemoryGoalStore();
+        DefaultGoalService first = new DefaultGoalService(store);
+        DefaultGoalService second = new DefaultGoalService(store);
+        SessionKey key = new SessionKey("agent", "session", "user");
+        IntStream.range(0, 200).parallel().forEach(i -> {
+            DefaultGoalService writer = i % 2 == 0 ? first : second;
+            writer.updateSessionRecord(key, current -> Map.of("count", (int) current.getOrDefault("count", 0) + 1));
+            writer.writeSessionRecord(key, Map.of("field-" + i, i));
+        });
+        assertThat(first.readSessionRecord(key)).hasSize(201).containsEntry("count", 200);
+        first.writeSessionRecord(key, java.util.Collections.singletonMap("count", null));
+        assertThat(second.readSessionRecord(key)).hasSize(200).doesNotContainKey("count");
     }
 }

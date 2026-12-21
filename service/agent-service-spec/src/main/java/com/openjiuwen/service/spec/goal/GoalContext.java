@@ -28,6 +28,7 @@ public final class GoalContext {
     private String sessionId;
     private String agentId;
     private String tenantId;
+    private String spaceId;
     private String userId;
     private String description;
     private List<GoalConstraint> constraints = new ArrayList<>();
@@ -120,6 +121,19 @@ public final class GoalContext {
      */
     public void setTenantId(String newTenantId) {
         this.tenantId = newTenantId;
+    }
+
+    public String getSpaceId() {
+        return spaceId;
+    }
+
+    public void setSpaceId(String newSpaceId) {
+        spaceId = newSpaceId;
+    }
+
+    /** The session boundary is fixed at goal creation. */
+    public SessionKey sessionKey() {
+        return new SessionKey(agentId, sessionId, userId, tenantId, spaceId);
     }
 
     /**

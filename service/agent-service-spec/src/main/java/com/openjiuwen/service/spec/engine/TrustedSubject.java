@@ -4,6 +4,8 @@
 
 package com.openjiuwen.service.spec.engine;
 
+import com.openjiuwen.service.spec.goal.SessionKey;
+
 /**
  * Identity of the caller on whose behalf an input is submitted.
  *
@@ -21,5 +23,10 @@ public record TrustedSubject(String tenantId, String userId, String spaceId) {
         if (userId == null || userId.isBlank()) {
             throw new IllegalArgumentException("userId is required");
         }
+    }
+
+    /** Scope the client-supplied session to its authenticated owner. */
+    public SessionKey sessionKey(String agentId, String sessionId) {
+        return new SessionKey(agentId, sessionId, userId, tenantId, spaceId);
     }
 }

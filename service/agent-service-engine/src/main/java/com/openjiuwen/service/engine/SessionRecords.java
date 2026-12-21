@@ -31,8 +31,7 @@ import java.util.Map;
  * of the user, the goals of the session with how each of them ended, and the conversation. An
  * agent writes under names of its own and is never overwritten here.
  *
- * <p>Every method reads the record, changes the entry of the engine, and writes that entry back.
- * The caller keeps concurrent inputs of one session from interleaving, so nothing is lost.
+ * <p>The goal service serializes field updates with all other writers of this session.
  *
  * @since 0.1.6
  */
@@ -70,12 +69,9 @@ final class SessionRecords {
         Map<String, Object> entry = conversationEntry(goalId, true, text);
         SessionKey key = key(record);
         try {
-            locked(key, () -> {
-                Map<String, Object> stored = goals.readSessionRecord(key);
-                write(key, SessionContext.INPUTS, appended(stored, SessionContext.INPUTS, input));
-                write(key, SessionContext.HISTORY, appended(stored, SessionContext.HISTORY, entry));
-                return null;
-            });
+            goals.updateSessionRecord(key, stored -> Map.of(
+                    SessionContext.INPUTS, appended(stored, SessionContext.INPUTS, input),
+                    SessionContext.HISTORY, appended(stored, SessionContext.HISTORY, entry)));
         } catch (GoalValidationException rejected) {
             log.debug("Input was not recorded in the session sessionId={} reason={}", record.sessionId(),
                     rejected.getMessage());
@@ -98,11 +94,7 @@ final class SessionRecords {
                 return;
             }
             SessionKey key = key(record);
-            Long last = locked(key, () -> lastSequence(goals.readSessionRecord(key)));
-            if (last == null) {
-                return;
-            }
-            context.setSharedBaseline(last);
+            context.setSharedBaseline(lastSequence(goals.readSessionRecord(key)));
             goals.commit(context);
         } catch (GoalValidationException | GoalNotFoundException rejected) {
             log.debug("Baseline of the goal was not recorded goalId={} reason={}", record.goalId(),
@@ -140,11 +132,8 @@ final class SessionRecords {
         Map<String, Object> entry = conversationEntry(goalId, fromUser, text);
         SessionKey key = key(record);
         try {
-            locked(key, () -> {
-                write(key, SessionContext.HISTORY,
-                        appended(goals.readSessionRecord(key), SessionContext.HISTORY, entry));
-                return null;
-            });
+            goals.updateSessionRecord(key, stored -> Map.of(SessionContext.HISTORY,
+                    appended(stored, SessionContext.HISTORY, entry)));
         } catch (GoalValidationException rejected) {
             log.debug("Entry was not recorded in the session sessionId={} reason={}", record.sessionId(),
                     rejected.getMessage());
@@ -218,17 +207,6 @@ final class SessionRecords {
         return last instanceof Map<?, ?> map && map.get("seq") instanceof Number seq ? seq.longValue() : 0L;
     }
 
-    /** Runs a change of the record of one session alone: two changes at once would lose one of them. */
-    private <T> T locked(SessionKey key, java.util.function.Supplier<T> change) throws GoalValidationException {
-        Object lock = locks.computeIfAbsent(key.agentId() + "\n" + key.sessionId() + "\n" + key.userId(),
-                ignored -> new Object());
-        synchronized (lock) {
-            return change.get();
-        }
-    }
-
-    private final java.util.concurrent.ConcurrentHashMap<String, Object> locks = new java.util.concurrent.ConcurrentHashMap<>();
-
     /**
      * Writes how a goal of the session stands: what it is about, its state, its steps, and how it
      * ended. The goal is added when it is not told yet, and its entry is replaced otherwise.
@@ -251,10 +229,10 @@ final class SessionRecords {
             goal.put("conclusion", context.getConclusionDescription());
             goal.put("steps", stepsOf(context));
             SessionKey key = key(record);
-            locked(key, () -> {
+            goals.updateSessionRecord(key, stored -> {
                 List<Object> told = new ArrayList<>();
                 boolean replaced = false;
-                for (Object entry : list(goals.readSessionRecord(key).get(SessionContext.GOALS))) {
+                for (Object entry : list(stored.get(SessionContext.GOALS))) {
                     if (entry instanceof Map<?, ?> map && context.getGoalId().equals(map.get("goalId"))) {
                         // What started the goal stays as it was told when the goal was created.
                         goal.put("inputText", map.get("inputText"));
@@ -268,8 +246,7 @@ final class SessionRecords {
                     goal.put("inputText", inputText);
                     told.add(goal);
                 }
-                write(key, SessionContext.GOALS, told);
-                return null;
+                return Map.of(SessionContext.GOALS, told);
             });
         } catch (GoalValidationException | GoalNotFoundException rejected) {
             log.debug("Goal was not recorded in the session goalId={} reason={}", record.goalId(),
@@ -296,7 +273,8 @@ final class SessionRecords {
         List<Object> entries = new ArrayList<>(list(record.get(name)));
         if (SessionContext.HISTORY.equals(name)) {
             // Every entry of the conversation has a number: a goal refers to the conversation by it.
-            entry.put("seq", lastSequence(record));
+            entry = new LinkedHashMap<>(entry);
+            entry.put("seq", lastSequence(record) + 1);
         }
         entries.add(entry);
         while (entries.size() > LIMIT) {
@@ -316,8 +294,8 @@ final class SessionRecords {
             return Map.of();
         }
         try {
-            return goals.readSharedContext(new SessionKey(message.agentId(), message.sessionId(),
-                    message.subject().userId())).agentData();
+            return goals.readSharedContext(message.subject().sessionKey(message.agentId(),
+                    message.sessionId())).agentData();
         } catch (GoalValidationException rejected) {
             log.debug("Shared context of the session was not read sessionId={} reason={}", message.sessionId(),
                     rejected.getMessage());
@@ -330,10 +308,6 @@ final class SessionRecords {
     }
 
     private static SessionKey key(GoalRecord record) {
-        return new SessionKey(record.agentId(), record.sessionId(), record.subject().userId());
-    }
-
-    private void write(SessionKey key, String name, Object value) {
-        goals.writeSessionRecord(key, Map.of(name, value));
+        return record.subject().sessionKey(record.agentId(), record.sessionId());
     }
 }

@@ -9,6 +9,7 @@ import com.openjiuwen.service.spec.goal.SessionKey;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 
 /**
  * Where the goal contexts and the session records are kept.
@@ -56,4 +57,12 @@ public interface GoalStore {
      * @return the record, or {@code null} when none is stored
      */
     Map<String, Object> findSession(SessionKey key);
+
+    /** Atomically replace a session from its current snapshot. Shared backends must use a transaction or CAS. */
+    default void updateSession(SessionKey key, UnaryOperator<Map<String, Object>> update) {
+        synchronized (this) {
+            Map<String, Object> current = findSession(key);
+            saveSession(key, update.apply(current == null ? Map.of() : Map.copyOf(current)));
+        }
+    }
 }

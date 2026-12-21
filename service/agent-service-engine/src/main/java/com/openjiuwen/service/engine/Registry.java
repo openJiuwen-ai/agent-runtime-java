@@ -47,10 +47,10 @@ final class Registry {
         private final ArrayDeque<GoalRecord> pending = new ArrayDeque<>();
         /** The last clarification put to a subject of the session: the goals offered and the input
          * that could not be placed. */
-        private final Map<String, Clarified> clarifications = new HashMap<>();
+        private final Map<TrustedSubject, Clarified> clarifications = new HashMap<>();
 
         /** The recent inputs and answers, kept apart for each tenant, user and space of the session. */
-        private final Map<String, Deque<SessionEntry>> histories = new HashMap<>();
+        private final Map<TrustedSubject, Deque<SessionEntry>> histories = new HashMap<>();
         private int running;
 
         int running() {
@@ -63,7 +63,7 @@ final class Registry {
         }
 
         /** The recent history of one subject of the session, oldest first. Only to be used while holding the monitor. */
-        Deque<SessionEntry> history(String subject) {
+        Deque<SessionEntry> history(TrustedSubject subject) {
             return histories.computeIfAbsent(subject, key -> new ArrayDeque<>());
         }
 
@@ -75,7 +75,7 @@ final class Registry {
             running--;
         }
 
-        void remember(String subject, SessionEntry entry) {
+        void remember(TrustedSubject subject, SessionEntry entry) {
             Deque<SessionEntry> history = history(subject);
             history.addLast(entry);
             while (history.size() > HISTORY_LIMIT) {
@@ -89,7 +89,10 @@ final class Registry {
 
     private final ConcurrentMap<String, GoalRecord> goals = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, GoalRecord> runsWithoutGoal = new ConcurrentHashMap<>();
-    private final ConcurrentMap<String, Session> sessions = new ConcurrentHashMap<>();
+    private record SessionId(String agentId, String sessionId) {
+    }
+
+    private final ConcurrentMap<SessionId, Session> sessions = new ConcurrentHashMap<>();
     private final Clock clock;
 
     Registry(Clock clock) {
@@ -147,7 +150,7 @@ final class Registry {
      * @return the session
      */
     Session session(String agentId, String sessionId) {
-        return sessions.computeIfAbsent(agentId + '\n' + sessionId, key -> new Session());
+        return sessions.computeIfAbsent(new SessionId(agentId, sessionId), key -> new Session());
     }
 
     /**
@@ -163,7 +166,7 @@ final class Registry {
         for (GoalRecord record : goals.values()) {
             boolean sameAgent = agentId.equals(record.agentId());
             boolean sameSession = sessionId.equals(record.sessionId());
-            if (sameAgent && sameSession && DefaultRuntimeEngine.sameSubject(record, subject) && record.isOpen()) {
+            if (sameAgent && sameSession && record.subject().equals(subject) && record.isOpen()) {
                 open.add(record);
             }
         }
@@ -199,7 +202,7 @@ final class Registry {
      * @param subject the tenant, user and space the history belongs to
      * @return the history
      */
-    static List<SessionEntry> history(Session session, String subject) {
+    static List<SessionEntry> history(Session session, TrustedSubject subject) {
         synchronized (session) {
             return List.copyOf(session.history(subject));
         }
@@ -214,7 +217,7 @@ final class Registry {
      * @param fromUser whether the entry is a user input
      * @param text content of the entry; blank text is not recorded
      */
-    void remember(Session session, String subject, String goalId, boolean fromUser, String text) {
+    void remember(Session session, TrustedSubject subject, String goalId, boolean fromUser, String text) {
         if (text == null || text.isBlank()) {
             return;
         }
@@ -232,7 +235,7 @@ final class Registry {
      * @param text original input
      * @param control action to apply after selection, or null for a business input
      */
-    static void clarify(Session session, String subject, List<GoalRecord> goals, String text, ControlAction control) {
+    static void clarify(Session session, TrustedSubject subject, List<GoalRecord> goals, String text, ControlAction control) {
         synchronized (session) {
             session.clarifications.put(subject, new Clarified(List.copyOf(goals), text, control));
         }
@@ -249,7 +252,7 @@ final class Registry {
      *     {@code null} when no goal was chosen, and {@link #NO_CLARIFICATION} when the user was not
      *     asked or the reply is not a number
      */
-    static Choice choice(Session session, String subject, String text) {
+    static Choice choice(Session session, TrustedSubject subject, String text) {
         Clarified clarified;
         synchronized (session) {
             clarified = session.clarifications.remove(subject);

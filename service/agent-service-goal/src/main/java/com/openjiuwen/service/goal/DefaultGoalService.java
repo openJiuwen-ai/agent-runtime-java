@@ -26,6 +26,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -121,6 +122,7 @@ public class DefaultGoalService implements GoalService {
         context.setAgentId(command.agentId());
         context.setSessionId(command.sessionId());
         context.setTenantId(command.tenantId());
+        context.setSpaceId(command.spaceId());
         context.setUserId(command.userId());
         context.setDescription(command.description());
         context.setStatus(GoalStatus.ACTIVE);
@@ -197,7 +199,16 @@ public class DefaultGoalService implements GoalService {
 
     @Override
     public void writeSessionRecord(SessionKey key, Map<String, Object> values) {
-        Map<String, Object> merged = new LinkedHashMap<>(readSessionRecord(key));
+        updateSessionRecord(key, ignored -> values);
+    }
+
+    @Override
+    public void updateSessionRecord(SessionKey key, UnaryOperator<Map<String, Object>> patch) {
+        store.updateSession(key, current -> merge(current, patch.apply(current)));
+    }
+
+    private static Map<String, Object> merge(Map<String, Object> current, Map<String, Object> values) {
+        Map<String, Object> merged = new LinkedHashMap<>(current);
         if (values != null) {
             values.forEach((name, value) -> {
                 if (value == null) {
@@ -207,7 +218,7 @@ public class DefaultGoalService implements GoalService {
                 }
             });
         }
-        store.saveSession(key, Map.copyOf(merged));
+        return Map.copyOf(merged);
     }
 
     @Override
@@ -301,6 +312,7 @@ public class DefaultGoalService implements GoalService {
         submitted.setAgentId(current.getAgentId());
         submitted.setSessionId(current.getSessionId());
         submitted.setTenantId(current.getTenantId());
+        submitted.setSpaceId(current.getSpaceId());
         submitted.setUserId(current.getUserId());
         submitted.setCreatedAt(current.getCreatedAt());
     }
@@ -322,6 +334,7 @@ public class DefaultGoalService implements GoalService {
         copy.setAgentId(source.getAgentId());
         copy.setSessionId(source.getSessionId());
         copy.setTenantId(source.getTenantId());
+        copy.setSpaceId(source.getSpaceId());
         copy.setUserId(source.getUserId());
         copy.setDescription(source.getDescription());
         copy.setConstraints(source.getConstraints());

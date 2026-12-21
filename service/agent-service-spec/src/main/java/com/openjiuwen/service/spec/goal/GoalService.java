@@ -6,6 +6,7 @@ package com.openjiuwen.service.spec.goal;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 
 /**
  * Manages the contexts of goals.
@@ -123,8 +124,26 @@ public interface GoalService {
      * @throws GoalNotFoundException when the goal does not exist
      */
     default SessionContext readSharedContext(String goalId) {
-        GoalContext goal = read(goalId);
-        return readSharedContext(new SessionKey(goal.getAgentId(), goal.getSessionId(), goal.getUserId()));
+        return readSharedContext(read(goalId).sessionKey());
+    }
+
+    /** Apply agent fields to the owning session without reconstructing its identity. */
+    default void writeSharedContext(String goalId, Map<String, Object> fields) {
+        if (fields.keySet().stream().anyMatch(name -> name.startsWith("runtime."))) {
+            throw new IllegalArgumentException("runtime fields are reserved");
+        }
+        writeSessionRecord(read(goalId).sessionKey(), fields);
+    }
+
+    /**
+     * Derive a field patch from an immutable snapshot, atomically with all session writes.
+     * The function must not perform I/O or call back into the service. Null values remove fields.
+     * Shared stores must override this process-local fallback and serialize updates in the store.
+     */
+    default void updateSessionRecord(SessionKey key, UnaryOperator<Map<String, Object>> patch) {
+        synchronized (this) {
+            writeSessionRecord(key, patch.apply(readSessionRecord(key)));
+        }
     }
 
     /**

@@ -325,13 +325,13 @@ final class GoalRecord {
      *
      * @return the view
      */
-    GoalExecutionView view() {
-        boolean running;
-        synchronized (this) {
-            running = executing;
-        }
-        return new GoalExecutionView(id(), sessionId, agentId, running, running ? null : waitingFor,
-                hasPendingInput(), firstRunAt);
+    synchronized GoalExecutionView view() {
+        return new GoalExecutionView(id(), sessionId, agentId, executing, executing ? null : waitingFor,
+                !inputs.isEmpty(), firstRunAt);
+    }
+
+    synchronized boolean isIdle() {
+        return !executing && inputs.isEmpty();
     }
 
     /**

@@ -232,7 +232,7 @@ class DefaultRuntimeEngineGoalContextTest {
         // Then
         assertThat(events).isNotNull();
         SessionContext shared = goals.readSharedContext(
-                new com.openjiuwen.service.spec.goal.SessionKey("agent-1", "session-1", "user-1"));
+                USER.sessionKey("agent-1", "session-1"));
         assertThat(shared.inputs()).hasSize(1);
         assertThat(shared.inputs().get(0).goalId()).isNull();
         assertThat(shared.goals()).isEmpty();
@@ -267,7 +267,27 @@ class DefaultRuntimeEngineGoalContextTest {
 
         // Then
         List<SessionContext.Input> inputs = goals.readSharedContext(
-                new com.openjiuwen.service.spec.goal.SessionKey("agent-1", "session-1", "user-1")).inputs();
+                USER.sessionKey("agent-1", "session-1")).inputs();
         assertThat(inputs).as("inputs kept for the session").hasSize(10);
+    }
+
+    @Test
+    void sharedContext_followsTheGoalOwnerAcrossReadsAndWrites() {
+        start();
+        String first = runTurn("first", "first goal");
+        goals.writeSharedContext(first, Map.of("city", "Shanghai"));
+        String second = runTurn("second", "second goal");
+        SessionContext shared = goals.readSharedContext(second);
+
+        assertThat(shared.agentData()).containsEntry("city", "Shanghai");
+        assertThat(shared.history()).extracting(SessionContext.Message::seq).isSorted().doesNotHaveDuplicates();
+        assertThat(shared.history().get(0).seq()).isPositive();
+        for (TrustedSubject other : List.of(new TrustedSubject("tenant-2", USER.userId(), USER.spaceId()),
+                new TrustedSubject(USER.tenantId(), USER.userId(), "space-2"))) {
+            SessionContext isolated = goals.readSharedContext(other.sessionKey("agent-1", "session-1"));
+            assertThat(isolated.agentData()).isEmpty();
+            assertThat(isolated.history()).isEmpty();
+            assertThat(isolated.goals()).isEmpty();
+        }
     }
 }

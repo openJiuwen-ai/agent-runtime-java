@@ -37,6 +37,7 @@ import com.openjiuwen.service.spec.goal.GoalNotFoundException;
 import com.openjiuwen.service.spec.goal.GoalResumeInfo;
 import com.openjiuwen.service.spec.goal.GoalService;
 import com.openjiuwen.service.spec.goal.GoalStatus;
+import com.openjiuwen.service.spec.goal.SessionKey;
 import com.openjiuwen.service.spec.goal.GoalSummary;
 import com.openjiuwen.service.spec.goal.GoalSuspendReason;
 import com.openjiuwen.service.spec.goal.GoalValidationException;
@@ -130,7 +131,10 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
      * stop an input from being accepted. */
     private final Scheduler admissionScheduler;
     private final RemoteCoordinator remote;
-    private final Map<String, Receipt> receipts = new LinkedHashMap<>();
+    private record MessageKey(SessionKey session, String messageId) {
+    }
+
+    private final Map<MessageKey, Receipt> receipts = new LinkedHashMap<>();
 
     /** Whether the goal service itself tells every change of the state of a goal. */
     private final boolean serviceTellsChanges;
@@ -355,7 +359,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             return Flux.error(new EngineRequestException(
                     RuntimeError.of(RuntimeErrorCode.GOAL_NOT_FOUND, "nothing to subscribe to")));
         }
-        if (request.subject() != null && !sameSubject(record, request.subject())) {
+        if (request.subject() != null && !record.subject().equals(request.subject())) {
             return Flux.error(new EngineRequestException(RuntimeError.of(RuntimeErrorCode.TARGET_FORBIDDEN,
                     "the subscribed goal belongs to another session or user")));
         }
@@ -432,7 +436,8 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
      *     record is {@code null} when the input was rejected
      */
     private Accepted accept(InboundMessage message) {
-        String key = subjectKey(message.subject()) + '\n' + message.agentId() + '\n' + message.sessionId() + '\n' + message.messageId();
+        MessageKey key = new MessageKey(message.subject().sessionKey(message.agentId(), message.sessionId()),
+                message.messageId());
         Receipt seen = receiptOf(key);
         if (seen != null) {
             return new Accepted(null, seen, null, false);
@@ -444,7 +449,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             boolean idle = record.offer(routed.message());
             Registry.Session session = registry.session(record.agentId(), record.sessionId());
             synchronized (record) {
-                registry.remember(session, subjectKey(message.subject()), record.goalId(), true, message.text());
+                registry.remember(session, message.subject(), record.goalId(), true, message.text());
                 if (message.trigger() == Trigger.USER_INPUT) {
                     sessions.input(record, message.text());
                 }
@@ -499,7 +504,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                     "the agent works with goals but this runtime has no goal service"));
         }
         Registry.Session session = registry.session(message.agentId(), message.sessionId());
-        Registry.Choice chosen = Registry.choice(session, subjectKey(message.subject()), message.text());
+        Registry.Choice chosen = Registry.choice(session, message.subject(), message.text());
         if (chosen != null && chosen != Registry.NO_CLARIFICATION) {
             // The user answered the question of the engine with a number: the input that could not
             // be placed before now belongs to the goal of that number.
@@ -516,7 +521,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         try {
             decision = agent.classifier().classify(
                     new InputContext(Requests.forClassification(message),
-                            Registry.history(session, subjectKey(message.subject())), openGoals,
+                            Registry.history(session, message.subject()), openGoals,
                             sessions.agentData(message)));
         } catch (InputDecisionException failure) {
             // The agent could not place the input: it is rejected and reaches no goal.
@@ -532,7 +537,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                 throw new EngineRequestException(RuntimeError.of(RuntimeErrorCode.GOAL_NOT_FOUND,
                         "clarification target is unavailable"));
             }
-            Registry.clarify(session, subjectKey(message.subject()), offered, message.text(), decision.control());
+            Registry.clarify(session, message.subject(), offered, message.text(), decision.control());
             GoalRecord ask = registry.addRunWithoutGoal(message.sessionId(), message.agentId(), message.subject());
             ask.setClarification(decision.clarification());
             return new Routed(ask, message);
@@ -566,7 +571,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
 
     private static boolean available(GoalRecord goal, InboundMessage message) {
         return goal != null && goal.isOpen() && goal.agentId().equals(message.agentId())
-                && goal.sessionId().equals(message.sessionId()) && sameSubject(goal, message.subject());
+                && goal.sessionId().equals(message.sessionId()) && goal.subject().equals(message.subject());
     }
 
     private static Routed routeControl(InboundMessage message, GoalRecord goal, ControlAction action,
@@ -639,19 +644,6 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                 message.content(), message.target(), message.trigger(), metadata);
     }
 
-    /** The key under which the conversation of one subject of a session is kept. */
-    static String subjectKey(TrustedSubject subject) {
-        return subject.tenantId() + "\n" + subject.userId() + "\n" + subject.spaceId();
-    }
-
-    /** Whether a goal or a run was made on behalf of the same tenant, user and space. */
-    static boolean sameSubject(GoalRecord record, TrustedSubject subject) {
-        TrustedSubject owner = record.subject();
-        return java.util.Objects.equals(owner.tenantId(), subject.tenantId())
-                && java.util.Objects.equals(owner.userId(), subject.userId())
-                && java.util.Objects.equals(owner.spaceId(), subject.spaceId());
-    }
-
     private GoalRecord createGoal(InboundMessage message, String description) {
         if (goals == null) {
             throw new EngineRequestException(RuntimeError.of(RuntimeErrorCode.UNSUPPORTED,
@@ -659,7 +651,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         }
         GoalSummary summary = GoalSummary.of(goals.create(new CreateGoal(message.agentId(), message.sessionId(),
                 message.subject().tenantId(), message.subject().userId(),
-                description == null ? message.text() : description)));
+                description == null ? message.text() : description, message.subject().spaceId())));
         GoalRecord record = registry.addGoal(summary.goalId(), message.sessionId(), message.agentId(), message.subject());
         // Which input started the goal is told to every goal of the session.
         sessions.goal(record, message.text());
@@ -682,7 +674,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                     RuntimeError.of(RuntimeErrorCode.GOAL_NOT_FOUND, "the addressed goal does not exist"));
         }
         if (!record.agentId().equals(message.agentId()) || !record.sessionId().equals(message.sessionId())
-                || !sameSubject(record, message.subject())) {
+                || !record.subject().equals(message.subject())) {
             throw new EngineRequestException(RuntimeError.of(RuntimeErrorCode.TARGET_FORBIDDEN,
                     "the addressed goal belongs to another session or user"));
         }
@@ -705,7 +697,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                 : registry.runWithoutGoal(command.target().runId());
         boolean missing = record == null || !record.agentId().equals(command.agentId())
                 || !record.sessionId().equals(command.sessionId())
-                || !sameSubject(record, command.subject()) || !record.isOpen();
+                || !record.subject().equals(command.subject()) || !record.isOpen();
         if (missing) {
             return Receipt.rejected(name, "the addressed goal does not exist or is closed");
         }
@@ -960,7 +952,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             case WAITING_FOR_USER:
                 for (Map<String, Object> interrupt : round.interrupts()) {
                     String question = String.valueOf(interrupt.get("message"));
-                    registry.remember(session, subjectKey(record.subject()), record.goalId(), false, question);
+                    registry.remember(session, record.subject(), record.goalId(), false, question);
                     record.setLastQuestion(question);
                     askUser(record, input.messageId(), question, interrupt);
                     synchronized (record) {
@@ -979,7 +971,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             case ENDED:
                 record.events().emit(record.currentRunId(), input.messageId(), EventType.RESULT, round.result());
                 synchronized (record) {
-                    registry.remember(session, subjectKey(record.subject()), record.goalId(), false,
+                    registry.remember(session, record.subject(), record.goalId(), false,
                             textOf(round.result()));
                     sessions.answer(record, textOf(round.result()));
                 }
@@ -1079,7 +1071,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         if (record.waitingFor() == WaitReason.USER_INPUT) {
             // The goal waits for the user, unless an input of the user is already on its way to
             // the agent: the turn of that input has only just begun.
-            return !record.isExecuting() && !record.hasPendingInput();
+            return record.isIdle();
         }
         if (record.waitingFor() == WaitReason.EXTERNAL_RESULT) {
             if (remoteWaitingSince[0] < 0L) {
@@ -1088,7 +1080,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             }
             return System.nanoTime() - remoteWaitingSince[0] > Duration.ofSeconds(REMOTE_WAIT_LIMIT_SECONDS).toNanos();
         }
-        return !record.isExecuting() && !record.hasPendingInput();
+        return record.isIdle();
     }
 
     private static String textOf(Object result) {
@@ -1104,11 +1096,11 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         return results;
     }
 
-    private synchronized Receipt receiptOf(String key) {
+    private synchronized Receipt receiptOf(MessageKey key) {
         return receipts.get(key);
     }
 
-    private synchronized void remember(String key, Receipt receipt) {
+    private synchronized void remember(MessageKey key, Receipt receipt) {
         if (receipts.size() >= RECEIPT_LIMIT) {
             receipts.remove(receipts.keySet().iterator().next());
         }

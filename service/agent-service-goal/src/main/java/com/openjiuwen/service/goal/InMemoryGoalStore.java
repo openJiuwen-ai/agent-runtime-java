@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
@@ -48,5 +49,10 @@ public final class InMemoryGoalStore implements GoalStore {
     @Override
     public Map<String, Object> findSession(SessionKey key) {
         return sessions.get(key);
+    }
+
+    @Override
+    public void updateSession(SessionKey key, UnaryOperator<Map<String, Object>> update) {
+        sessions.compute(key, (ignored, current) -> update.apply(current == null ? Map.of() : current));
     }
 }

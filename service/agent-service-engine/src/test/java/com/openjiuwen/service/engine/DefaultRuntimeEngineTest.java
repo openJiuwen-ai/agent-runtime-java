@@ -582,8 +582,10 @@ class DefaultRuntimeEngineTest {
                     "late ticket", null));
             // A paused goal still owns the operation. Receipt never implies automatic execution.
             assertThat(waited).isTrue();
-            waitUntil(() -> !engine.goal(goalId).block(TIMEOUT).isRunning()
-                    && !engine.goal(goalId).block(TIMEOUT).hasPendingInput());
+            waitUntil(() -> {
+                var view = engine.goal(goalId).block(TIMEOUT);
+                return !view.isRunning() && !view.hasPendingInput();
+            });
             assertThat(handler.requests).hasSize(1);
             assertThat(goals.read(goalId).getStatus()).isEqualTo(GoalStatus.SUSPENDED);
             runTurn(answerTo(goalId, "resume", "continue"));
