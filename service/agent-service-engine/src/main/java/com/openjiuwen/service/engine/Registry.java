@@ -41,8 +41,7 @@ final class Registry {
 
     /** What the engine keeps for one session. */
     static final class Session {
-        private final String agentId;
-        private final String sessionId;
+        // Pending goals and running count are guarded by the engine scheduling lock.
         private final ArrayDeque<GoalRecord> pending = new ArrayDeque<>();
         /** The last clarification put to a subject of the session: the goals offered and the input
          * that could not be placed. */
@@ -52,24 +51,11 @@ final class Registry {
         private final Map<String, Deque<SessionEntry>> histories = new HashMap<>();
         private int running;
 
-        Session(String agentId, String sessionId) {
-            this.agentId = agentId;
-            this.sessionId = sessionId;
-        }
-
-        String agentId() {
-            return agentId;
-        }
-
-        String sessionId() {
-            return sessionId;
-        }
-
         int running() {
             return running;
         }
 
-        /** The goals that wait for their turn. Only to be used while holding the session's monitor. */
+        /** The goals that wait for their turn. Guarded by the engine scheduling lock. */
         ArrayDeque<GoalRecord> pending() {
             return pending;
         }
@@ -154,19 +140,7 @@ final class Registry {
      * @return the session
      */
     Session session(String agentId, String sessionId) {
-        return sessions.computeIfAbsent(agentId + '\n' + sessionId, key -> new Session(agentId, sessionId));
-    }
-
-    /**
-     * Queues a goal for its turn in the session.
-     *
-     * @param session the session
-     * @param record the goal
-     */
-    static void queue(Session session, GoalRecord record) {
-        synchronized (session) {
-            session.pending().addLast(record);
-        }
+        return sessions.computeIfAbsent(agentId + '\n' + sessionId, key -> new Session());
     }
 
     /**

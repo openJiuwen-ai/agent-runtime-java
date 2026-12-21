@@ -53,7 +53,7 @@ import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
 import java.time.Clock;
-import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import com.openjiuwen.service.spec.engine.Clarification;
 import com.openjiuwen.service.spec.engine.ContentPart;
@@ -143,8 +143,9 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
     /** Whether the goal service itself tells every change of the state of a goal. */
     private final boolean serviceTellsChanges;
 
-    /** Sessions whose work waits for capacity of the engine, oldest first. */
-    private final java.util.concurrent.ConcurrentLinkedQueue<String> postponed = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    /** One entry per eligible session. Never take a goal or history lock while holding this lock. */
+    private final Set<Registry.Session> ready = new LinkedHashSet<>();
+    private int running;
 
     /**
      * Creates an engine.
@@ -387,7 +388,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                     .filter(tick -> DefaultRuntimeEngine.turnEnded(record, remoteWaitingSince)).take(1);
             // The subscriber is attached before the goal starts, so that it also receives the
             // transient events of the first run.
-            return record.events().streamLive().takeUntilOther(turnEnd).doOnSubscribe(ignored -> start(record));
+            return record.events().streamLive().takeUntilOther(turnEnd).doOnSubscribe(ignored -> start(accepted));
         });
     }
 
@@ -398,7 +399,9 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         for (AgentHandler starter : starters.values()) {
             starter.stop();
         }
-        executor.shutdown();
+        synchronized (ready) {
+            executor.shutdown();
+        }
         scheduler.dispose();
         admission.shutdown();
         admissionScheduler.dispose();
@@ -423,7 +426,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
     private Receipt acceptAndStart(InboundMessage message) {
         Accepted accepted = accept(message);
         if (accepted.record() != null) {
-            start(accepted.record());
+            start(accepted);
         }
         return accepted.receipt();
     }
@@ -439,7 +442,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         String key = message.agentId() + '\n' + message.sessionId() + '\n' + message.messageId();
         Receipt seen = receiptOf(key);
         if (seen != null) {
-            return new Accepted(null, seen, null);
+            return new Accepted(null, seen, null, false);
         }
         Accepted accepted;
         try {
@@ -458,15 +461,12 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                     sessions.markBaseline(record);
                 }
             }
-            if (idle) {
-                Registry.queue(session, record);
-            }
             Receipt receipt = record.hasGoal() ? Receipt.forGoal(message.messageId(), record.goalId())
                     : Receipt.forRun(message.messageId(), record.id());
-            accepted = new Accepted(record, receipt, null);
+            accepted = new Accepted(record, receipt, null, idle);
         } catch (EngineRequestException rejection) {
             accepted = new Accepted(null, Receipt.rejected(message.messageId(), rejection.getError().message()),
-                    rejection.getError());
+                    rejection.getError(), false);
         }
         remember(key, accepted.receipt());
         return accepted;
@@ -711,11 +711,8 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         InboundMessage input = new InboundMessage(record.agentId(), record.sessionId(),
                 "control-" + action + "-" + record.id(), subject, List.of(), Target.goal(record.id()), Trigger.CONTROL,
                 Map.of(Requests.KEY_CONTROL, action.name()));
-        boolean idle = record.offer(input);
-        Registry.Session session = registry.session(record.agentId(), record.sessionId());
-        if (idle) {
-            Registry.queue(session, record);
-            schedule(session);
+        if (record.offer(input)) {
+            schedule(record);
         }
         return receiptFor(input.messageId(), record);
     }
@@ -725,7 +722,8 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                 : Receipt.forRun(messageId, record.id());
     }
 
-    private void start(GoalRecord record) {
+    private void start(Accepted accepted) {
+        GoalRecord record = accepted.record();
         if (record.clarification() != null) {
             // The agent asked which goal the input belongs to: nothing is run.
             askWhichGoal(record);
@@ -735,90 +733,65 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             onGoalChange(new com.openjiuwen.service.goal.DefaultGoalService.GoalChange(record.goalId(), null,
                     goals.read(record.goalId())));
         }
-        schedule(registry.session(record.agentId(), record.sessionId()));
+        if (accepted.idle()) {
+            schedule(record);
+        }
     }
 
     /** Starts the goals of a session that have their turn. */
-    private void schedule(Registry.Session session) {
-        int limit = Math.max(1, Math.min(maxConcurrentGoalsPerSession, maxConcurrentRuns));
-        synchronized (session) {
-            Iterator<GoalRecord> waiting = session.pending().iterator();
-            while (waiting.hasNext()) {
-                GoalRecord record = waiting.next();
-                if (!record.isOpen() || !record.hasPendingInput()) {
-                    waiting.remove();
-                    continue;
-                }
-                if (session.running() >= limit) {
-                    return;
-                }
-                session.enter();
-                try {
-                    executor.execute(() -> run(session, record));
-                } catch (RejectedExecutionException rejection) {
-                    session.leave();
-                    // The work stays with the session and is started when a run of any session
-                    // ends; it does not depend on another input of this session.
-                    postponed.add(sessionKey(session));
-                    log.warn("Run postponed, the engine is at capacity goalId={}", record.id());
-                    return;
-                }
-                waiting.remove();
+    private void schedule(GoalRecord record) {
+        Registry.Session session = registry.session(record.agentId(), record.sessionId());
+        synchronized (ready) {
+            session.pending().addLast(record);
+            dispatch(session);
+        }
+    }
+
+    /** Called under the scheduling lock. Rotate eligible sessions after each grant. */
+    private void dispatch(Registry.Session changed) {
+        if (!changed.pending().isEmpty() && changed.running() < maxConcurrentGoalsPerSession) {
+            ready.add(changed);
+        }
+        while (running < maxConcurrentRuns && !ready.isEmpty() && !executor.isShutdown()) {
+            Registry.Session session = ready.iterator().next();
+            ready.remove(session);
+            GoalRecord record = session.pending().removeFirst();
+            session.enter();
+            running++;
+            executor.execute(() -> run(session, record));
+            if (!session.pending().isEmpty() && session.running() < maxConcurrentGoalsPerSession) {
+                ready.add(session);
             }
         }
     }
 
     private void run(Registry.Session session, GoalRecord record) {
-        if (!record.beginExecution()) {
-            session.leave();
-            schedule(session);
-            return;
-        }
         try {
-            if (prepareInstance(record)) {
-                process(record, session);
+            InboundMessage input = record.beginExecution();
+            if (record.isOpen() && prepareInstance(record)) {
+                process(record, session, input);
             }
         } catch (RuntimeException | Error failure) {
-            // A failure of the engine itself must not leave the goal hanging without a word.
             log.error("Run failed in the engine goalId={}", record.id(), failure);
             record.events().emit(record.currentRunId(), null, EventType.ERROR,
                     RuntimeError.of(RuntimeErrorCode.EXECUTION_FAILED, "the runtime failed while running the goal"));
             record.events().emit(record.currentRunId(), null, EventType.RUN_STATE, RunState.FAILED);
             record.setWaitingFor(null);
         } finally {
-            // An input may have arrived while the goal ran, for example a remote result. The goal
-            // is then put back in line for its next turn.
-            boolean more = record.isOpen() && record.hasPendingInput();
-            record.endExecution();
-            session.leave();
-            if (more) {
-                Registry.queue(session, record);
+            try {
+                settle(record);
+            } finally {
+                boolean more = record.endExecution();
+                synchronized (ready) {
+                    running--;
+                    session.leave();
+                    if (more) {
+                        session.pending().addLast(record);
+                    }
+                    dispatch(session);
+                }
             }
-            settle(record);
-            schedule(session);
-            schedulePostponed();
         }
-    }
-
-    /**
-     * Starts the work of the sessions that were postponed while the engine was at capacity. Only
-     * the sessions postponed so far are tried: a session that is postponed again waits for the
-     * end of the next run, so that this never turns into a busy wait.
-     */
-    private void schedulePostponed() {
-        int count = postponed.size();
-        for (int index = 0; index < count; index++) {
-            String key = postponed.poll();
-            if (key == null) {
-                return;
-            }
-            int split = key.indexOf('\n');
-            schedule(registry.session(key.substring(0, split), key.substring(split + 1)));
-        }
-    }
-
-    private static String sessionKey(Registry.Session session) {
-        return session.agentId() + '\n' + session.sessionId();
     }
 
     /**
@@ -843,34 +816,25 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         return true;
     }
 
-    private void process(GoalRecord record, Registry.Session session) {
-        InboundMessage input;
-        while ((input = record.poll()) != null) {
-            if (!record.isOpen()) {
+    private void process(GoalRecord record, Registry.Session session, InboundMessage input) {
+        if (record.remoteAwaitingAnswer() != null && input.trigger() != Trigger.EXTERNAL_RESULT) {
+            boolean answer = input.trigger() == Trigger.USER_INPUT
+                    && !INPUT_KIND_MODIFICATION.equals(input.metadata().get(KEY_INPUT_KIND));
+            if (answer) {
+                // The user answers the remote capability that asked. The goal waits for it
+                // from now on, so that the caller sees what comes of the answer.
+                record.setWaitingFor(WaitReason.EXTERNAL_RESULT);
+                remote.reply(record, input.text());
                 return;
             }
-            if (record.remoteAwaitingAnswer() != null && input.trigger() != Trigger.EXTERNAL_RESULT) {
-                boolean answer = input.trigger() == Trigger.USER_INPUT
-                        && !INPUT_KIND_MODIFICATION.equals(input.metadata().get(KEY_INPUT_KIND));
-                if (answer) {
-                    // The user answers the remote capability that asked. The goal waits for it
-                    // from now on, so that the caller sees what comes of the answer.
-                    record.setWaitingFor(WaitReason.EXTERNAL_RESULT);
-                    remote.reply(record, input.text());
-                    return;
-                }
-                // The user pauses, cancels or changes the goal instead, or a program controls it:
-                // the question is dropped. Words such as "暂停" are not an answer to a booking
-                // question; the agent decides what happens to the goal, and the step that asked
-                // is run again when the goal is resumed.
-                remote.cancel(record.remoteAwaitingAnswer());
-                record.setRemoteAwaitingAnswer(null);
-            }
-            execute(record, session, input);
-            if (!record.isOpen() || record.waitingFor() != null) {
-                return;
-            }
+            // The user pauses, cancels or changes the goal instead, or a program controls it:
+            // the question is dropped. Words such as "暂停" are not an answer to a booking
+            // question; the agent decides what happens to the goal, and the step that asked
+            // is run again when the goal is resumed.
+            remote.cancel(record.remoteAwaitingAnswer());
+            record.setRemoteAwaitingAnswer(null);
         }
+        execute(record, session, input);
     }
 
     private void execute(GoalRecord record, Registry.Session session, InboundMessage input) {
@@ -1129,7 +1093,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
     }
 
     /** An input together with the record that received it. */
-    private record Accepted(GoalRecord record, Receipt receipt, RuntimeError error) {
+    private record Accepted(GoalRecord record, Receipt receipt, RuntimeError error, boolean idle) {
     }
 
     /** Receives what the remote coordinator cannot handle by itself. */
@@ -1153,11 +1117,8 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             InboundMessage input = new InboundMessage(record.agentId(), record.sessionId(),
                     "remote-" + record.id() + '-' + results.size(), record.subject(), record.lastUserInput(), Target.none(),
                     Trigger.EXTERNAL_RESULT, metadata);
-            boolean idle = record.offer(input);
-            Registry.Session session = registry.session(record.agentId(), record.sessionId());
-            if (idle) {
-                Registry.queue(session, record);
-                schedule(session);
+            if (record.offer(input)) {
+                schedule(record);
             }
         }
 

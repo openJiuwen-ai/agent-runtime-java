@@ -188,6 +188,37 @@ class DefaultRuntimeEngineContractTest {
     @DisplayName("scheduling")
     class Scheduling {
         @Test
+        void queuedGoalRunsBeforeTheNextInputOfTheActiveGoal() throws Exception {
+            agent.withGoals = true;
+            DefaultRuntimeEngine engine = engine(1);
+            CountDownLatch started = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            CountDownLatch calls = new CountDownLatch(3);
+            agent.blocked = () -> {
+                started.countDown();
+                try {
+                    release.await(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                calls.countDown();
+            };
+            try {
+                Receipt first = engine.submit(user("s", "m1", "hotel", USER)).block(TIMEOUT);
+                assertThat(started.await(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)).isTrue();
+                engine.submit(user("s", "m2", "flight", USER)).block(TIMEOUT);
+                engine.submit(new InboundMessage("agent-1", "s", "m3", USER,
+                        user("s", "m3", "add breakfast", USER).content(), Target.goal(first.goalId()),
+                        Trigger.USER_INPUT, Map.of())).block(TIMEOUT);
+            } finally {
+                release.countDown();
+            }
+            assertThat(calls.await(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)).isTrue();
+            assertThat(agent.requests).extracting(request -> request.getMessages().get(0).get("content"))
+                    .containsExactly("hotel", "flight", "add breakfast");
+        }
+
+        @Test
         void threeSessions_atCapacityOne_allRun() throws Exception {
             // Given: one run at a time; the first run blocks until the others are submitted
             DefaultRuntimeEngine engine = engine(1);

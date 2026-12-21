@@ -148,7 +148,7 @@ final class GoalRecord {
     }
 
     /** Lets go of what only a running goal needs. The history and the events of the record stay. */
-    void release() {
+    synchronized void release() {
         inputs.clear();
         goalToken = null;
         lastUserInput = List.of();
@@ -272,7 +272,7 @@ final class GoalRecord {
      * Adds an input to the queue.
      *
      * @param message the input
-     * @return {@code true} when no run is in progress and a run should therefore be started
+     * @return {@code true} if this input makes an idle goal ready for scheduling
      */
     synchronized boolean offer(InboundMessage message) {
         inputs.addLast(message);
@@ -280,34 +280,19 @@ final class GoalRecord {
             lastUserInput = message.content();
             lastUserMetadata = Map.copyOf(message.metadata());
         }
-        return !executing;
+        return !executing && inputs.size() == 1;
     }
 
-    /**
-     * Takes the oldest input that was not processed yet.
-     *
-     * @return the input, or {@code null} when there is none
-     */
-    synchronized InboundMessage poll() {
-        return inputs.pollFirst();
-    }
-
-    /**
-     * Marks the record as executing.
-     *
-     * @return {@code false} when another thread did it first, in which case the caller must not
-     *     run
-     */
-    synchronized boolean beginExecution() {
-        if (executing) {
-            return false;
-        }
+    /** Claim one input per turn. Only the first input of an idle goal schedules it. */
+    synchronized InboundMessage beginExecution() {
         executing = true;
-        return true;
+        return inputs.removeFirst();
     }
 
-    synchronized void endExecution() {
+    /** Hand off to the next turn atomically with respect to incoming messages. */
+    synchronized boolean endExecution() {
         executing = false;
+        return isOpen() && !inputs.isEmpty();
     }
 
     /**
