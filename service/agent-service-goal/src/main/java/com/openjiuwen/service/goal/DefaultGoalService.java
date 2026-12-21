@@ -73,6 +73,13 @@ public class DefaultGoalService implements GoalService {
         listeners.add(listener);
     }
 
+    @Override
+    public Runnable observeState(Consumer<GoalContext> observer) {
+        Consumer<GoalChange> listener = change -> observer.accept(change.context());
+        listeners.add(listener);
+        return () -> listeners.remove(listener);
+    }
+
     /**
      * Tells the listeners about a change.
      *
@@ -81,9 +88,12 @@ public class DefaultGoalService implements GoalService {
      * @param context the goal after the change
      */
     private void announce(String goalId, GoalStatus previous, GoalContext context) {
-        GoalChange change = new GoalChange(goalId, previous, context);
         for (Consumer<GoalChange> listener : listeners) {
-            listener.accept(change);
+            try {
+                listener.accept(new GoalChange(goalId, previous, copyOf(context)));
+            } catch (RuntimeException failure) {
+                log.warn("Goal observer failed goalId={}", goalId, failure);
+            }
         }
     }
 
@@ -158,7 +168,8 @@ public class DefaultGoalService implements GoalService {
             GoalContext next = apply(current, context);
             // A copy is stored: the agent may go on changing the context it handed back.
             store.save(copyOf(next));
-            if (current.getStatus() != next.getStatus()) {
+            if (current.getStatus() != next.getStatus() || current.getWaitReason() != next.getWaitReason()
+                    || current.getSuspendReason() != next.getSuspendReason()) {
                 announce(next.getGoalId(), current.getStatus(), next);
             }
             if (next.getStatus() == GoalStatus.CLOSED) {
@@ -244,7 +255,7 @@ public class DefaultGoalService implements GoalService {
             requireDataName(key);
         }
         synchronized (commitLock) {
-            GoalContext current = require(goalId);
+            GoalContext current = copyOf(require(goalId));
             Map<String, Object> data = new LinkedHashMap<>(current.getAgentData());
             values.forEach((key, value) -> {
                 if (value == null) {
@@ -300,7 +311,7 @@ public class DefaultGoalService implements GoalService {
         } else {
             submitted.setClosedAt(current.getClosedAt());
         }
-        if (submitted.getSharedBaseline() == null) {
+        if (current.getSharedBaseline() != null) {
             // Set once by the runtime when the goal was created; a commit does not drop it.
             submitted.setSharedBaseline(current.getSharedBaseline());
         }

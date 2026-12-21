@@ -6,6 +6,7 @@ package com.openjiuwen.service.spec.goal;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 
 /**
@@ -62,6 +63,15 @@ public interface GoalService {
      *     allowed. The stored context is left unchanged
      */
     GoalContext commit(GoalContext context);
+
+    /**
+     * Subscribe to committed state or reason changes in goal order. Return the unsubscribe action.
+     * The observer must not block or modify the snapshot. Services without notifications
+     * are reconciled at run boundaries and may omit intermediate transitions.
+     */
+    default Runnable observeState(Consumer<GoalContext> observer) {
+        return () -> { };
+    }
 
     /**
      * Returns the goals that match a filter.

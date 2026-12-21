@@ -15,6 +15,7 @@ import com.openjiuwen.service.spec.engine.GoalAgentRegistration;
 import com.openjiuwen.service.spec.engine.GoalInputClassifier;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.engine.GoalRunObserver;
+import com.openjiuwen.service.spec.engine.GoalStateChange;
 import com.openjiuwen.service.spec.engine.InboundMessage;
 import com.openjiuwen.service.spec.engine.InputContext;
 import com.openjiuwen.service.spec.engine.InputDecision;
@@ -165,6 +166,32 @@ class DefaultRuntimeEngineContractTest {
             assertThat(stopped.getCount()).isZero();
             assertThat(agent.requests).hasSize(2);
             assertThat(agent.requests.get(1).getMetadata()).containsEntry("runtime.control", "CANCEL_GOAL");
+        }
+
+        @Test
+        void closingWhileAControlIsQueuedReportsThatTheControlDidNotRun() throws Exception {
+            DefaultRuntimeEngine engine = engine(1);
+            agent.withGoals = true;
+            agent.goalService = goals;
+            agent.closesOnFirstRun = true;
+            CountDownLatch entered = new CountDownLatch(1);
+            agent.onRun = observer -> {
+                entered.countDown();
+                long deadline = System.nanoTime() + TIMEOUT.toNanos();
+                while (!observer.isCancelled() && System.nanoTime() < deadline) {
+                    Thread.onSpinWait();
+                }
+            };
+            String id = engine.submit(user("s", "m1", "book", USER)).block(TIMEOUT).goalId();
+            assertThat(entered.await(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)).isTrue();
+            Receipt receipt = engine.submit(new InboundMessage("agent-1", "s", "stop", USER,
+                    List.of(), Target.goal(id), Trigger.CONTROL, Map.of("runtime.control", "CANCEL_GOAL")))
+                    .block(TIMEOUT);
+            assertThat(receipt.status()).isEqualTo(ReceiptStatus.ACCEPTED);
+            var events = engine.subscribe(SubscriptionRequest.goal(id)).collectList().block(TIMEOUT);
+            assertThat(events).anyMatch(event -> "stop".equals(event.messageId()) && event.type() == EventType.ERROR);
+            assertThat(agent.requests).hasSize(1);
+            assertThat(agent.released).containsExactly(id);
         }
 
         @Test
@@ -558,7 +585,9 @@ class DefaultRuntimeEngineContractTest {
 
             // When: the agent closes the goal while the capability has not answered
             goals.commit(closed(goals.read(goalId)));
-            turn(engine, user("s", "m2", "finish", USER));
+            // Closing an idle goal must not depend on the next user message.
+            engine.subscribe(SubscriptionRequest.goal(goalId)).then().block(TIMEOUT);
+            assertThat(agent.requests).hasSize(1);
 
             // Then: nothing of the goal waits for the remote capability any more
             assertThat(remote.cancelled).containsExactly(remote.open.get(0));
@@ -590,6 +619,38 @@ class DefaultRuntimeEngineContractTest {
     @Nested
     @DisplayName("the goal service")
     class GoalServices {
+        @Test
+        void proxyPreservesIntermediateWaitChangesAndSuspension() {
+            GoalService real = new InMemoryGoalService();
+            GoalService proxy = (GoalService) Proxy.newProxyInstance(GoalService.class.getClassLoader(),
+                    new Class<?>[] {GoalService.class}, (self, method, args) -> method.invoke(real, args));
+            DefaultRuntimeEngine engine = new DefaultRuntimeEngine(id -> registration(agent), remote, proxy);
+            engines.add(engine);
+            agent.withGoals = true;
+            agent.answer = request -> {
+                var goal = proxy.read((String) request.getMetadata().get("runtime.goalId"));
+                goal.setStatus(GoalStatus.WAITING);
+                goal.setWaitReason(GoalWaitReason.USER_INPUT);
+                proxy.commit(goal);
+                goal.setWaitReason(GoalWaitReason.EXTERNAL_RESULT);
+                proxy.commit(goal);
+                goal.setStatus(GoalStatus.ACTIVE);
+                goal.setWaitReason(null);
+                proxy.commit(goal);
+                goal.setStatus(GoalStatus.SUSPENDED);
+                goal.setSuspendReason(com.openjiuwen.service.spec.goal.GoalSuspendReason.USER_PAUSED);
+                proxy.commit(goal);
+                return "paused";
+            };
+            List<GoalStateChange> changes = turn(engine, user("s", "m", "book", USER)).stream()
+                    .filter(event -> event.type() == EventType.GOAL_STATE)
+                    .map(event -> (GoalStateChange) event.payload()).toList();
+            assertThat(changes).extracting(GoalStateChange::kind).containsExactly(GoalStateChange.Kind.CREATED,
+                    GoalStateChange.Kind.WAITING, GoalStateChange.Kind.WAITING, GoalStateChange.Kind.RESUMED,
+                    GoalStateChange.Kind.SUSPENDED);
+            assertThat(changes.get(2).waitReason()).isEqualTo(GoalWaitReason.EXTERNAL_RESULT);
+        }
+
         @Test
         void proxyOfTheGoalService_stillTellsThatTheGoalClosed() {
             // Given: the service behind an interface proxy, as an audit or transaction would add

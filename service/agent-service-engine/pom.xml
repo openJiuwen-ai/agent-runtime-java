@@ -36,6 +36,7 @@
             <groupId>com.openjiuwen</groupId>
             <artifactId>agent-service-goal</artifactId>
             <version>${revision}</version>
+            <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>org.junit.jupiter</groupId>

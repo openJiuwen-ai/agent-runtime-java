@@ -212,15 +212,15 @@ final class SessionRecords {
      * ended. The goal is added when it is not told yet, and its entry is replaced otherwise.
      *
      * @param record the goal
+     * @param context committed goal snapshot
      * @param inputText the input that started the goal; used only when the goal is told for the
      *     first time
      */
-    void goal(GoalRecord record, String inputText) {
+    void goal(GoalRecord record, GoalContext context, String inputText) {
         if (goals == null || !record.hasGoal()) {
             return;
         }
         try {
-            GoalContext context = goals.read(record.goalId());
             Map<String, Object> goal = new LinkedHashMap<>();
             goal.put("goalId", context.getGoalId());
             goal.put("description", context.getDescription());

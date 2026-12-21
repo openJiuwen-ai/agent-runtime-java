@@ -4,12 +4,17 @@
 
 package com.openjiuwen.service.engine;
 
+import com.openjiuwen.service.spec.goal.GoalContext;
 import com.openjiuwen.service.spec.goal.GoalStatus;
+import com.openjiuwen.service.spec.goal.GoalWaitReason;
+import com.openjiuwen.service.spec.goal.GoalSuspendReason;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.engine.Clarification;
 
 import com.openjiuwen.service.spec.engine.GoalExecutionView;
 import com.openjiuwen.service.spec.engine.InboundMessage;
+import com.openjiuwen.service.spec.engine.RuntimeError;
+import com.openjiuwen.service.spec.engine.RuntimeErrorCode;
 import com.openjiuwen.service.spec.engine.Trigger;
 import com.openjiuwen.service.spec.engine.TrustedSubject;
 import com.openjiuwen.service.spec.engine.WaitReason;
@@ -17,6 +22,7 @@ import com.openjiuwen.service.spec.engine.WaitReason;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.List;
 
 /**
  * What the runtime engine records about one goal, or about one run that has no goal.
@@ -49,15 +55,19 @@ final class GoalRecord {
     private volatile String lastQuestion;
     private volatile Clarification clarification;
     private boolean creationPending;
-    private volatile GoalStatus announcedStatus;
+
+    private record State(GoalStatus status, GoalWaitReason waiting, GoalSuspendReason suspended) {
+    }
+
+    private volatile State state;
     private AgentHandler handler;
 
     /** Whether the shared part of the session was handed to the agent with the first run of the goal. */
     private volatile boolean sharedPartHanded;
 
-    /** Whether the agent put the goal aside with the run that ended last; cleared when a run starts. */
-    private volatile boolean putAside;
     private volatile boolean cancelled;
+    // A final commit stops admission. The scheduler owns the last turn and releases resources.
+    private volatile boolean closing;
     private volatile boolean closed;
     private String lastRunId;
     private int runCounter;
@@ -164,13 +174,14 @@ final class GoalRecord {
     }
 
     /** The question to the user that this record carries instead of a run; {@code null} for a normal record. */
-    /** The state of the goal that was last told to the protocols; {@code null} when none was. */
-    GoalStatus announcedStatus() {
-        return announcedStatus;
-    }
-
-    void setAnnouncedStatus(GoalStatus status) {
-        announcedStatus = status;
+    /** Both commit notifications and run-boundary snapshots pass through the same transition. */
+    synchronized boolean observe(GoalContext context) {
+        State next = new State(context.getStatus(), context.getWaitReason(), context.getSuspendReason());
+        if (next.equals(state)) {
+            return false;
+        }
+        state = next;
+        return true;
     }
 
     /** Lets go of what only a running goal needs. The history and the events of the record stay. */
@@ -237,11 +248,8 @@ final class GoalRecord {
     }
 
     boolean isPutAside() {
-        return putAside;
-    }
-
-    void setPutAside(boolean value) {
-        putAside = value;
+        State current = state;
+        return current != null && current.status() == GoalStatus.SUSPENDED;
     }
 
     boolean isCancelled() {
@@ -254,8 +262,23 @@ final class GoalRecord {
         }
     }
 
-    void setClosed(boolean closed) {
-        this.closed = closed;
+    /** Only an idle goal needs a new scheduling grant to finish closing. */
+    synchronized boolean requestClose() {
+        if (closing || closed) {
+            return false;
+        }
+        closing = true;
+        return isIdle();
+    }
+
+    synchronized void closeAdmission() {
+        closed = true;
+    }
+
+    synchronized List<InboundMessage> drainPending() {
+        var pending = List.copyOf(inputs);
+        inputs.clear();
+        return pending;
     }
 
     /** The identifier of the run that is in progress, or of the most recent one. */
@@ -280,6 +303,13 @@ final class GoalRecord {
      * @return {@code true} if this input makes an idle goal ready for scheduling
      */
     synchronized boolean offer(InboundMessage message) {
+        if (!isOpen()) {
+            if (message.trigger() == Trigger.EXTERNAL_RESULT) {
+                return false;
+            }
+            throw new EngineRequestException(RuntimeError.of(
+                    RuntimeErrorCode.GOAL_CLOSED, "the goal has closed"));
+        }
         if (message.trigger() == Trigger.CONTROL && executing) {
             // Cooperatively end the current call. The handler processes the command at the
             // next safe boundary, never on the admission thread.
@@ -289,17 +319,17 @@ final class GoalRecord {
         return !executing && inputs.size() == 1;
     }
 
-    /** Claim one input per turn. Only the first input of an idle goal schedules it. */
+    /** A closing goal receives a cleanup turn without consuming any remaining input. */
     synchronized InboundMessage beginExecution() {
         cancelled = false;
         executing = true;
-        return inputs.removeFirst();
+        return closing ? null : inputs.removeFirst();
     }
 
     /** Hand off to the next turn atomically with respect to incoming messages. */
     synchronized boolean endExecution() {
         executing = false;
-        return isOpen() && !inputs.isEmpty();
+        return !closed && (closing || !inputs.isEmpty());
     }
 
     /**
@@ -340,6 +370,6 @@ final class GoalRecord {
      * @return {@code false} when the goal is closed
      */
     boolean isOpen() {
-        return !closed;
+        return !closing && !closed;
     }
 }

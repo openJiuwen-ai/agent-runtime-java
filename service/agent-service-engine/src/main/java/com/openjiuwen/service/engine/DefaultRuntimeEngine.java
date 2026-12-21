@@ -4,7 +4,6 @@
 
 package com.openjiuwen.service.engine;
 
-import com.openjiuwen.service.goal.DefaultGoalService;
 import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.engine.ContentPart;
 import com.openjiuwen.service.spec.engine.ControlAction;
@@ -13,7 +12,6 @@ import com.openjiuwen.service.spec.engine.EventType;
 import com.openjiuwen.service.spec.engine.GoalAgentRegistration;
 import com.openjiuwen.service.spec.engine.GoalExecutionQuery;
 import com.openjiuwen.service.spec.engine.GoalExecutionView;
-import com.openjiuwen.service.spec.engine.GoalStateChange;
 import com.openjiuwen.service.spec.engine.GoalView;
 import com.openjiuwen.service.spec.engine.InboundMessage;
 import com.openjiuwen.service.spec.engine.InputContext;
@@ -33,14 +31,10 @@ import com.openjiuwen.service.spec.engine.TrustedSubject;
 import com.openjiuwen.service.spec.engine.WaitReason;
 import com.openjiuwen.service.spec.goal.CreateGoal;
 import com.openjiuwen.service.spec.goal.GoalContext;
-import com.openjiuwen.service.spec.goal.GoalNotFoundException;
-import com.openjiuwen.service.spec.goal.GoalResumeInfo;
 import com.openjiuwen.service.spec.goal.GoalService;
 import com.openjiuwen.service.spec.goal.GoalStatus;
 import com.openjiuwen.service.spec.goal.SessionKey;
 import com.openjiuwen.service.spec.goal.GoalSummary;
-import com.openjiuwen.service.spec.goal.GoalSuspendReason;
-import com.openjiuwen.service.spec.goal.GoalValidationException;
 import com.openjiuwen.service.spec.goal.GoalWaitReason;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 
@@ -136,8 +130,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
 
     private final Map<MessageKey, Receipt> receipts = new LinkedHashMap<>();
 
-    /** Whether the goal service itself tells every change of the state of a goal. */
-    private final boolean serviceTellsChanges;
+    private final GoalTransitions transitions;
 
     /** One entry per eligible session. Never take a goal or history lock while holding this lock. */
     private final Set<Registry.Session> ready = new LinkedHashSet<>();
@@ -210,6 +203,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             @Override
             protected void terminated() {
                 // Stop shared agent resources only after the last active run has released its handler.
+                transitions.close();
                 registry.releaseHandlers(DefaultRuntimeEngine.this::releaseInstance);
                 starters.values().forEach(AgentHandler::stop);
                 starters.clear();
@@ -221,74 +215,8 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         this.admissionScheduler = Schedulers.fromExecutorService(admission, "engine-admission");
         RemoteInvoker invoker = remoteInvoker == null ? new UnsupportedRemoteInvoker() : remoteInvoker;
         this.remote = new RemoteCoordinator(invoker, new RemoteListener());
+        this.transitions = new GoalTransitions(goals, sessions, registry, this::schedule);
         invoker.bind(remote::deliver);
-        // The default service tells every change of the state of a goal at once. Any other
-        // service is asked for the state when the engine changed it and when a run ends.
-        serviceTellsChanges = goalService instanceof com.openjiuwen.service.goal.DefaultGoalService;
-        if (goalService instanceof com.openjiuwen.service.goal.DefaultGoalService service) {
-            service.addListener(this::onGoalChange);
-        }
-    }
-
-    /**
-     * Tells the protocols that the state of a goal changed.
-     *
-     * @param change the change made by the goal service
-     */
-    private void onGoalChange(com.openjiuwen.service.goal.DefaultGoalService.GoalChange change) {
-        GoalRecord record = registry.goal(change.goalId());
-        if (record == null) {
-            return;
-        }
-        announce(record, change.previous(), change.context());
-    }
-
-    /**
-     * Tells the protocols that the state of a goal changed, when the service did not tell it itself.
-     *
-     * @param record the goal
-     * @param force whether to tell the state even when it seems unchanged; the reason may have
-     *     changed, which the engine does not keep
-     */
-    private void announceIfChanged(GoalRecord record, boolean force) {
-        if (goals == null) {
-            return;
-        }
-        try {
-            GoalContext context = goals.read(record.goalId());
-            if (force || context.getStatus() != record.announcedStatus()) {
-                announce(record, record.announcedStatus(), context);
-            }
-        } catch (GoalNotFoundException missing) {
-            // The goal is gone; nothing is told about it.
-        }
-    }
-
-    /**
-     * Emits the event of a change of the state of a goal.
-     *
-     * @param record the goal
-     * @param previous the state before the change; {@code null} when the goal was just created
-     * @param context the goal after the change
-     */
-    private void announce(GoalRecord record, GoalStatus previous, GoalContext context) {
-        GoalStateChange.Kind kind;
-        if (previous == null) {
-            kind = GoalStateChange.Kind.CREATED;
-        } else {
-            kind = switch (context.getStatus()) {
-                case WAITING -> GoalStateChange.Kind.WAITING;
-                case SUSPENDED -> GoalStateChange.Kind.SUSPENDED;
-                case CLOSED -> GoalStateChange.Kind.CLOSED;
-                default -> GoalStateChange.Kind.RESUMED;
-            };
-        }
-        record.setAnnouncedStatus(context.getStatus());
-        // How the goal stands is part of what all goals of the session share.
-        sessions.goal(record, null);
-        record.events().emit(record.currentRunId(), null, EventType.GOAL_STATE, new GoalStateChange(context.getGoalId(),
-                kind, context.getDescription(), context.getWaitReason(), context.getSuspendReason(), context.getOutcome(),
-                context.getCloseReason(), context.getConclusionDescription()));
     }
 
     /**
@@ -301,45 +229,6 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
      */
     private void askUser(GoalRecord record, String messageId, String question, Map<String, Object> request) {
         record.events().emit(record.currentRunId(), messageId, EventType.INTERACTION_REQUIRED, request);
-    }
-
-    /**
-     * Makes the goal service know that the goal waits, or waits no longer. The runtime engine decides
-     * this when a run of the agent ends, so it is the engine that records it.
-     *
-     * @param record the goal
-     * @param status the state of the goal
-     * @param reason why the goal waits; {@code null} when it does not
-     */
-    private void syncStatus(GoalRecord record, GoalStatus status, GoalWaitReason reason) {
-        if (goals == null) {
-            return;
-        }
-        try {
-            GoalContext context = goals.read(record.goalId());
-            GoalResumeInfo info = context.getResumeInfo();
-            String operation = record.remoteOrigin() == null ? null : record.operationId();
-            boolean operationChanged = !java.util.Objects.equals(operation, info.operationId());
-            if (operationChanged) {
-                context.setResumeInfo(new GoalResumeInfo(info.pendingTodoId(), info.pendingInteractionId(),
-                        operation, info.continuation(), info.answers()));
-            }
-            if (!operationChanged && context.getStatus() == status
-                    && java.util.Objects.equals(context.getWaitReason(), reason)) {
-                return;
-            }
-            context.setStatus(status);
-            context.setWaitReason(reason);
-            goals.commit(context);
-            // The default service told the change itself; any other service is told here.
-            if (!serviceTellsChanges) {
-                announceIfChanged(record, true);
-            }
-        } catch (GoalValidationException | GoalNotFoundException rejected) {
-            // The agent put the goal aside or closed it meanwhile; its state stands.
-            log.debug("State of the goal was not changed to {} goalId={} reason={}", status, record.goalId(),
-                    rejected.getMessage());
-        }
     }
 
     @Override
@@ -452,11 +341,6 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                 registry.remember(session, message.subject(), record.goalId(), true, message.text());
                 if (message.trigger() == Trigger.USER_INPUT) {
                     sessions.input(record, message.text());
-                }
-                if (record.hasGoal()) {
-                    // A goal refers to the shared part of the session as it is now, and keeps
-                    // referring to it.
-                    sessions.markBaseline(record);
                 }
             }
             Receipt receipt = record.hasGoal() ? Receipt.forGoal(message.messageId(), record.goalId())
@@ -590,7 +474,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
      */
     private void askWhichGoal(GoalRecord record) {
         record.events().emit(record.currentRunId(), null, EventType.CLARIFICATION_REQUIRED, record.clarification());
-        record.setClosed(true);
+        record.closeAdmission();
         record.events().completeAll();
         registry.retainClosed();
     }
@@ -649,12 +533,13 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             throw new EngineRequestException(RuntimeError.of(RuntimeErrorCode.UNSUPPORTED,
                     "the agent works with goals but this runtime has no goal service"));
         }
-        GoalSummary summary = GoalSummary.of(goals.create(new CreateGoal(message.agentId(), message.sessionId(),
+        GoalContext created = goals.create(new CreateGoal(message.agentId(), message.sessionId(),
                 message.subject().tenantId(), message.subject().userId(),
-                description == null ? message.text() : description, message.subject().spaceId())));
-        GoalRecord record = registry.addGoal(summary.goalId(), message.sessionId(), message.agentId(), message.subject());
+                description == null ? message.text() : description, message.subject().spaceId()));
+        GoalRecord record = registry.addGoal(created.getGoalId(), message.sessionId(), message.agentId(), message.subject());
         // Which input started the goal is told to every goal of the session.
-        sessions.goal(record, message.text());
+        sessions.markBaseline(record);
+        sessions.goal(record, created, message.text());
         // The creation is told when the goal starts, so that a caller who streams sees it.
         record.markCreated();
         return record;
@@ -708,7 +593,11 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         if (!record.hasGoal()) {
             return Receipt.rejected(name, "goal control requires a goal target");
         }
-        return askAgentToControl(record, command.subject(), command.action());
+        try {
+            return askAgentToControl(record, command.subject(), command.action());
+        } catch (EngineRequestException closed) {
+            return Receipt.rejected(name, closed.getError().message());
+        }
     }
 
     private Receipt askAgentToControl(GoalRecord record, TrustedSubject subject, ControlAction action) {
@@ -734,8 +623,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             return;
         }
         if (record.hasGoal() && record.takeCreationPending()) {
-            onGoalChange(new com.openjiuwen.service.goal.DefaultGoalService.GoalChange(record.goalId(), null,
-                    goals.read(record.goalId())));
+            transitions.created(record);
         }
         if (accepted.idle()) {
             schedule(record);
@@ -772,7 +660,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
     private void run(Registry.Session session, GoalRecord record) {
         try {
             InboundMessage input = record.beginExecution();
-            if (record.isOpen()) {
+            if (input != null) {
                 process(record, session, input);
             }
         } catch (RuntimeException | Error failure) {
@@ -834,7 +722,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                 record.setRemoteQuestion(null);
                 record.setLastQuestion(null);
                 record.setWaitingFor(WaitReason.EXTERNAL_RESULT);
-                syncStatus(record, GoalStatus.WAITING, GoalWaitReason.EXTERNAL_RESULT);
+                transitions.sync(record, GoalStatus.WAITING, GoalWaitReason.EXTERNAL_RESULT);
                 remote.reply(record, input.text());
                 return;
             } else {
@@ -848,14 +736,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
 
     private void pauseRemote(GoalRecord record, InboundMessage input) {
         if (!record.isPutAside()) {
-            syncStatus(record, GoalStatus.ACTIVE, null);
-            GoalContext goal = goals.read(record.goalId());
-            goal.setStatus(GoalStatus.SUSPENDED);
-            goal.setSuspendReason(GoalSuspendReason.USER_PAUSED);
-            goals.commit(goal);
-            if (!serviceTellsChanges) {
-                announceIfChanged(record, false);
-            }
+            transitions.pauseRemote(record);
             record.setWaitingFor(null);
             record.setLastQuestion(null);
         }
@@ -865,8 +746,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
 
     /** Only a user continuation can release a parked result or reopen the original question. */
     private void resumeRemote(GoalRecord record, Registry.Session session) {
-        record.setPutAside(false);
-        syncStatus(record, GoalStatus.ACTIVE, null);
+        transitions.sync(record, GoalStatus.ACTIVE, null);
         InboundMessage result = record.takeParkedResult();
         if (result != null) {
             consumeRemote(record, session, result);
@@ -874,7 +754,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             presentQuestion(record, record.remoteAwaitingAnswer(), record.remoteQuestion());
         } else {
             record.setWaitingFor(WaitReason.EXTERNAL_RESULT);
-            syncStatus(record, GoalStatus.WAITING, GoalWaitReason.EXTERNAL_RESULT);
+            transitions.sync(record, GoalStatus.WAITING, GoalWaitReason.EXTERNAL_RESULT);
         }
     }
 
@@ -893,7 +773,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         record.setRemoteQuestion(question);
         record.setWaitingFor(WaitReason.USER_INPUT);
         record.setLastQuestion(String.valueOf(question));
-        syncStatus(record, GoalStatus.WAITING, GoalWaitReason.USER_INPUT);
+        transitions.sync(record, GoalStatus.WAITING, GoalWaitReason.USER_INPUT);
         askUser(record, null, String.valueOf(question), Map.of("operationId", operationId,
                 "message", question, "question", question));
         synchronized (record) {
@@ -920,12 +800,11 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         }
         String runId = record.newRunId();
         // A run takes the goal up again, whichever way it was started.
-        record.setPutAside(false);
         boolean resumed = record.waitingFor() != null || input.trigger() == Trigger.EXTERNAL_RESULT;
         record.setWaitingFor(null);
         record.setLastQuestion(null);
         if (resumed) {
-            syncStatus(record, GoalStatus.ACTIVE, null);
+            transitions.sync(record, GoalStatus.ACTIVE, null);
         }
         record.events().emit(runId, input.messageId(), EventType.RUN_STATE, RunState.RUNNING);
         String control = input.trigger() == Trigger.CONTROL
@@ -960,13 +839,13 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                     }
                 }
                 record.setWaitingFor(WaitReason.USER_INPUT);
-                syncStatus(record, GoalStatus.WAITING, GoalWaitReason.USER_INPUT);
+                transitions.sync(record, GoalStatus.WAITING, GoalWaitReason.USER_INPUT);
                 break;
             case WAITING_FOR_REMOTE:
                 record.setWaitingFor(WaitReason.EXTERNAL_RESULT);
                 record.setRemoteOrigin(input);
                 remote.start(record, round.remoteCalls(), record.subject());
-                syncStatus(record, GoalStatus.WAITING, GoalWaitReason.EXTERNAL_RESULT);
+                transitions.sync(record, GoalStatus.WAITING, GoalWaitReason.EXTERNAL_RESULT);
                 break;
             case ENDED:
                 record.events().emit(record.currentRunId(), input.messageId(), EventType.RESULT, round.result());
@@ -976,19 +855,19 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                     sessions.answer(record, textOf(round.result()));
                 }
                 if (!record.hasGoal()) {
-                    record.setClosed(true);
+                    record.closeAdmission();
                 }
                 break;
             case FAILED:
                 record.events().emit(record.currentRunId(), input.messageId(), EventType.ERROR, round.error());
                 if (!record.hasGoal()) {
-                    record.setClosed(true);
+                    record.closeAdmission();
                 }
                 break;
             case CANCELLED:
             default:
                 if (!record.hasGoal()) {
-                    record.setClosed(true);
+                    record.closeAdmission();
                 }
                 break;
         }
@@ -1007,27 +886,18 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             }
             return;
         }
-        if (goals == null) {
-            return;
-        }
-        boolean closed;
-        try {
-            GoalStatus status = goals.read(record.goalId()).getStatus();
-            record.setPutAside(status == GoalStatus.SUSPENDED);
-            closed = status == GoalStatus.CLOSED;
-        } catch (GoalNotFoundException missing) {
-            closed = true;
-        }
-        if (closed && record.isOpen()) {
-            record.setClosed(true);
+        if (!record.isOpen() || transitions.reconcile(record)) {
+            record.closeAdmission();
+            for (InboundMessage pending : record.drainPending()) {
+                if (pending.trigger() != Trigger.EXTERNAL_RESULT) {
+                    record.events().emit(record.currentRunId(), pending.messageId(), EventType.ERROR,
+                            RuntimeError.of(RuntimeErrorCode.GOAL_CLOSED, "目标已关闭，排队中的请求未执行。"));
+                }
+            }
             releaseInstance(record);
             // Nothing waits for the goal any more: remote operations are dropped, and what only
             // a run needs is released. The history of the goal stays readable.
             remote.cancelGoal(record.goalId());
-            // The change is told before the subscribers are completed, so that they receive it.
-            if (!serviceTellsChanges) {
-                announceIfChanged(record, false);
-            }
             record.events().completeAll();
             record.release();
             registry.retainClosed();
@@ -1066,12 +936,8 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
      */
     static boolean turnEnded(GoalRecord record, long[] remoteWaitingSince) {
         if (!record.isOpen()) {
-            return true;
-        }
-        if (record.waitingFor() == WaitReason.USER_INPUT) {
-            // The goal waits for the user, unless an input of the user is already on its way to
-            // the agent: the turn of that input has only just begun.
-            return record.isIdle();
+            // Completion of the event stream follows the final result and queued rejections.
+            return false;
         }
         if (record.waitingFor() == WaitReason.EXTERNAL_RESULT) {
             if (remoteWaitingSince[0] < 0L) {
