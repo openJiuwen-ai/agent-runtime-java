@@ -28,6 +28,7 @@ import com.openjiuwen.service.spec.engine.RemoteOutcome;
 import com.openjiuwen.service.spec.engine.RemoteResult;
 import com.openjiuwen.service.spec.engine.RemoteResultSink;
 import com.openjiuwen.service.spec.engine.RuntimeErrorCode;
+import com.openjiuwen.service.spec.engine.EngineRequestException;
 import com.openjiuwen.service.spec.engine.SubscriptionRequest;
 import com.openjiuwen.service.spec.engine.Target;
 import com.openjiuwen.service.spec.engine.Trigger;
@@ -233,7 +234,7 @@ class DefaultRuntimeEngineContractTest {
 
             // When
             Receipt receipt = engine.submit(user("s", "m1", "that one", USER)).block(TIMEOUT);
-            List<OutputEvent> events = engine.subscribe(SubscriptionRequest.run(receipt.runId())).collectList()
+            List<OutputEvent> events = engine.subscribe(SubscriptionRequest.run("agent-1", receipt.runId(), USER)).collectList()
                     .block(TIMEOUT);
 
             // Then: the question is the whole outcome; the agent is not asked to run
@@ -249,7 +250,7 @@ class DefaultRuntimeEngineContractTest {
 
             // When
             Receipt receipt = engine.submit(user("s", "m1", "hi", USER)).block(TIMEOUT);
-            List<OutputEvent> events = engine.subscribe(SubscriptionRequest.run(receipt.runId())).collectList()
+            List<OutputEvent> events = engine.subscribe(SubscriptionRequest.run("agent-1", receipt.runId(), USER)).collectList()
                     .block(TIMEOUT);
 
             // Then
@@ -383,7 +384,7 @@ class DefaultRuntimeEngineContractTest {
             String goalId = turn(engine, user("s", "m1", "book", USER)).get(0).goalId();
 
             // When + Then
-            StepVerifier.create(engine.subscribe(new SubscriptionRequest(goalId, null, null, OTHER)))
+            StepVerifier.create(engine.subscribe(new SubscriptionRequest("agent-1", goalId, null, null, OTHER)))
                     .expectErrorSatisfies(error -> assertThat(((EngineRequestException) error).getError().code())
                             .isEqualTo(RuntimeErrorCode.TARGET_FORBIDDEN)).verify(TIMEOUT);
         }
@@ -445,7 +446,7 @@ class DefaultRuntimeEngineContractTest {
             remote.sink.accept(new RemoteResult(operations.get(1), RemoteOutcome.INPUT_REQUIRED, null, "second?"));
 
             // Then: the second question is not left open behind the first
-            List<OutputEvent> events = engine.subscribe(SubscriptionRequest.goal(goalIdOf(agent)))
+            List<OutputEvent> events = engine.subscribe(SubscriptionRequest.goal("agent-1", goalIdOf(agent), USER))
                     .take(Duration.ofMillis(600)).collectList().block(TIMEOUT);
             assertThat(events.stream().filter(event -> event.type() == EventType.INTERACTION_REQUIRED).count())
                     .isEqualTo(1);

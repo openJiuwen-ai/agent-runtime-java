@@ -4,8 +4,6 @@
 
 package com.openjiuwen.service.engine;
 
-import com.openjiuwen.service.spec.engine.GoalExecutionQuery;
-import com.openjiuwen.service.spec.engine.GoalExecutionView;
 import com.openjiuwen.service.spec.engine.SessionEntry;
 import com.openjiuwen.service.spec.engine.TrustedSubject;
 
@@ -188,26 +186,6 @@ final class Registry {
         }
         open.sort((first, second) -> first.firstRunAt().compareTo(second.firstRunAt()));
         return open;
-    }
-
-    /**
-     * Returns what the engine knows about the goals that match a filter.
-     *
-     * @param query the filter
-     * @return matching goals
-     */
-    List<GoalExecutionView> query(GoalExecutionQuery query) {
-        List<GoalExecutionView> views = new ArrayList<>();
-        for (GoalRecord record : goals.values()) {
-            boolean byAgent = query.agentId() == null || query.agentId().equals(record.agentId());
-            boolean bySession = query.sessionId() == null || query.sessionId().equals(record.sessionId());
-            boolean byUser = query.userId() == null || query.userId().equals(record.subject().userId());
-            if (byAgent && bySession && byUser) {
-                views.add(record.view());
-            }
-        }
-        views.sort((first, second) -> first.firstRunAt().compareTo(second.firstRunAt()));
-        return views;
     }
 
     /**

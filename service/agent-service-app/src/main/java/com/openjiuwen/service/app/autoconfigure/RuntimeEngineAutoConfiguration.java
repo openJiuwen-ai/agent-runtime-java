@@ -9,12 +9,11 @@ import com.openjiuwen.service.app.engine.A2aRemoteInvoker;
 import com.openjiuwen.service.app.engine.EngineProperties;
 import com.openjiuwen.service.app.engine.GoalAgentRegistry;
 import com.openjiuwen.service.engine.DefaultRuntimeEngine;
-import com.openjiuwen.service.protocol.customrest.CustomRestProtocolAdapter;
 import com.openjiuwen.service.goal.InMemoryGoalService;
-import com.openjiuwen.service.spec.engine.ProtocolAdapter;
 import com.openjiuwen.service.spec.engine.RemoteInvoker;
 import com.openjiuwen.service.spec.engine.RuntimeEngine;
 import com.openjiuwen.service.spec.goal.GoalService;
+import com.openjiuwen.service.spec.security.FineGrainedAuthorizer;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -59,18 +58,6 @@ public class RuntimeEngineAutoConfiguration {
     }
 
     /**
-     * Creates the protocol adapter of Custom REST. An application that registers a
-     * {@link ProtocolAdapter} of its own replaces it, and the entry point uses that one.
-     *
-     * @return the adapter
-     */
-    @Bean
-    @ConditionalOnMissingBean(ProtocolAdapter.class)
-    CustomRestProtocolAdapter engineCustomRestProtocolAdapter() {
-        return new CustomRestProtocolAdapter();
-    }
-
-    /**
      * Calls remote capabilities that are A2A agents, through the A2A client of the runtime.
      *
      * <p>An application that calls remote capabilities through another protocol provides its own
@@ -99,14 +86,17 @@ public class RuntimeEngineAutoConfiguration {
      * @param goalService manages the contexts of goals
      * @param remoteInvoker calls remote capabilities, when the application provides one
      * @param properties settings of the engine
+     * @param policy optional access policy
      * @return the engine
      */
     @Bean(destroyMethod = "close")
     @ConditionalOnMissingBean(RuntimeEngine.class)
     RuntimeEngine runtimeEngine(GoalAgentRegistry agents, GoalService goalService,
-            ObjectProvider<RemoteInvoker> remoteInvoker, EngineProperties properties) {
+            ObjectProvider<RemoteInvoker> remoteInvoker, EngineProperties properties,
+            ObjectProvider<FineGrainedAuthorizer> policy) {
         RemoteInvoker invoker = remoteInvoker.getIfAvailable();
         return new DefaultRuntimeEngine(agents::resolve, invoker, goalService, DEFAULT_MAX_CONCURRENT_RUNS,
-                java.time.Clock.systemUTC(), Math.max(1, properties.getMaxConcurrentGoalsPerSession()));
+                java.time.Clock.systemUTC(), Math.max(1, properties.getMaxConcurrentGoalsPerSession()),
+                policy.getIfAvailable());
     }
 }

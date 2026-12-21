@@ -232,7 +232,8 @@ class DefaultRuntimeEngineGoalContextTest {
         // Then
         assertThat(events).isNotNull();
         SessionContext shared = goals.readSharedContext(
-                new com.openjiuwen.service.spec.goal.SessionKey("agent-1", "session-1", "user-1"));
+                new com.openjiuwen.service.spec.goal.SessionKey("agent-1", "session-1", "user-1",
+                        USER.tenantId(), USER.spaceId(), USER.projectId()));
         assertThat(shared.inputs()).hasSize(1);
         assertThat(shared.inputs().get(0).goalId()).isNull();
         assertThat(shared.goals()).isEmpty();
@@ -266,7 +267,8 @@ class DefaultRuntimeEngineGoalContextTest {
 
         // Then
         List<SessionContext.Input> inputs = goals.readSharedContext(
-                new com.openjiuwen.service.spec.goal.SessionKey("agent-1", "session-1", "user-1")).inputs();
+                new com.openjiuwen.service.spec.goal.SessionKey("agent-1", "session-1", "user-1",
+                        USER.tenantId(), USER.spaceId(), USER.projectId())).inputs();
         assertThat(inputs).as("inputs kept for the session").hasSize(10);
     }
 }

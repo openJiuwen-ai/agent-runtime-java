@@ -5,6 +5,7 @@
 package com.openjiuwen.service.spec.goal;
 
 import java.util.List;
+import java.util.function.Predicate;
 import java.util.Map;
 
 /**
@@ -78,6 +79,16 @@ public interface GoalService {
      */
     GoalStatistics statistics(GoalQuery query);
 
+    /** Apply visibility before projection and pagination. Stores without scoped reads fail closed. */
+    default List<GoalSummary> query(GoalQuery query, Predicate<GoalContext> visible) {
+        throw new UnsupportedOperationException("scoped goal queries are unavailable");
+    }
+
+    /** Apply the same visibility rule before every count and aggregate. */
+    default GoalStatistics statistics(GoalQuery query, Predicate<GoalContext> visible) {
+        throw new UnsupportedOperationException("scoped goal statistics are unavailable");
+    }
+
     /**
      * Returns the record of a session.
      *
@@ -124,7 +135,7 @@ public interface GoalService {
      */
     default SessionContext readSharedContext(String goalId) {
         GoalContext goal = read(goalId);
-        return readSharedContext(new SessionKey(goal.getAgentId(), goal.getSessionId(), goal.getUserId()));
+        return readSharedContext(SessionKey.of(goal));
     }
 
     /**

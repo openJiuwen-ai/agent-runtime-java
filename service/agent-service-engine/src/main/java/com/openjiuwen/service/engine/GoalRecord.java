@@ -46,6 +46,8 @@ final class GoalRecord {
     private volatile List<ContentPart> lastUserInput = List.of();
     private volatile Map<String, Object> lastUserMetadata = Map.of();
     private volatile String lastQuestion;
+    private volatile String currentMessageId;
+    private boolean streaming;
     private volatile Clarification clarification;
     private volatile String clarifiedInput;
     private boolean creationPending;
@@ -256,6 +258,9 @@ final class GoalRecord {
     /** The identifier of the run that is in progress, or of the most recent one. */
     String currentRunId() {
         synchronized (this) {
+            if (!hasGoal()) {
+                return id();
+            }
             return lastRunId == null ? id() + "-run-0" : lastRunId;
         }
     }
@@ -263,9 +268,27 @@ final class GoalRecord {
     /** Allocates the identifier of the next run. */
     String newRunId() {
         synchronized (this) {
-            lastRunId = id() + "-run-" + ++runCounter;
+            lastRunId = hasGoal() ? id() + "-run-" + ++runCounter : id();
             return lastRunId;
         }
+    }
+
+    String currentMessageId() {
+        return currentMessageId;
+    }
+
+    synchronized boolean claimStream() {
+        // A non-streaming submission can already have published its question while
+        // the worker is still unwinding. Its answer can be queued immediately.
+        if (streaming || !inputs.isEmpty() || (executing && waitingFor != WaitReason.USER_INPUT)) {
+            return false;
+        }
+        streaming = true;
+        return true;
+    }
+
+    synchronized void releaseStream() {
+        streaming = false;
     }
 
     /**
@@ -275,11 +298,10 @@ final class GoalRecord {
      * @return {@code true} when no run is in progress and a run should therefore be started
      */
     synchronized boolean offer(InboundMessage message) {
-        inputs.addLast(message);
-        if (message.trigger() == Trigger.USER_INPUT) {
-            lastUserInput = message.content();
-            lastUserMetadata = Map.copyOf(message.metadata());
+        if (currentMessageId == null) {
+            currentMessageId = message.messageId();
         }
+        inputs.addLast(message);
         return !executing;
     }
 
@@ -289,7 +311,16 @@ final class GoalRecord {
      * @return the input, or {@code null} when there is none
      */
     synchronized InboundMessage poll() {
-        return inputs.pollFirst();
+        InboundMessage next = inputs.pollFirst();
+        if (next != null) {
+            currentMessageId = next.messageId();
+            // A queued follow-up must not replace the input used by an in-flight remote call.
+            if (next.trigger() == Trigger.USER_INPUT) {
+                lastUserInput = next.content();
+                lastUserMetadata = next.metadata();
+            }
+        }
+        return next;
     }
 
     /**

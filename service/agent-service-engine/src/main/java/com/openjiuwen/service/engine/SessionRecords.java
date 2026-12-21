@@ -317,7 +317,8 @@ final class SessionRecords {
         }
         try {
             return goals.readSharedContext(new SessionKey(message.agentId(), message.sessionId(),
-                    message.subject().userId())).agentData();
+                    message.subject().userId(), message.subject().tenantId(), message.subject().spaceId(),
+                    message.subject().projectId())).agentData();
         } catch (GoalValidationException rejected) {
             log.debug("Shared context of the session was not read sessionId={} reason={}", message.sessionId(),
                     rejected.getMessage());
@@ -330,7 +331,8 @@ final class SessionRecords {
     }
 
     private static SessionKey key(GoalRecord record) {
-        return new SessionKey(record.agentId(), record.sessionId(), record.subject().userId());
+        return new SessionKey(record.agentId(), record.sessionId(), record.subject().userId(),
+                record.subject().tenantId(), record.subject().spaceId(), record.subject().projectId());
     }
 
     private void write(SessionKey key, String name, Object value) {

@@ -10,8 +10,7 @@ import reactor.core.publisher.Mono;
 /**
  * Main entry of the runtime.
  *
- * <p>All methods are non-blocking and return Reactor types. HTTP entry points call it through a
- * protocol adapter; a Java host calls it directly, which is the function call of the runtime.
+ * <p>All methods are non-blocking and return Reactor types. HTTP entry points call it directly; a Java host calls it directly, which is the function call of the runtime.
  *
  * <p>The engine owns goals and runs: it records them, routes inputs to them, runs the agent for
  * them and wakes them when what they wait for arrives. It makes no business decision.
@@ -44,22 +43,6 @@ public interface RuntimeEngine {
      * @return acknowledgement of the command
      */
     Mono<Receipt> control(ControlCommand command);
-
-    /**
-     * Returns what the engine knows about the execution of a goal.
-     *
-     * @param goalId goal identifier
-     * @return the execution of the goal, or an empty publisher when the goal is unknown
-     */
-    Mono<GoalExecutionView> goal(String goalId);
-
-    /**
-     * Returns what the engine knows about the execution of the goals that match a filter.
-     *
-     * @param query the filter
-     * @return matching goals
-     */
-    Flux<GoalExecutionView> goals(GoalExecutionQuery query);
 
     /**
      * Takes an input in and returns the output events produced while the input is processed. The

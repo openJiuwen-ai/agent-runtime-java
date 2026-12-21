@@ -35,6 +35,12 @@ public final class RuntimeErrorCode {
     /** The operation is not supported. */
     public static final String UNSUPPORTED = "UNSUPPORTED";
 
+    /** The input has been admitted already, but this turn cannot be replayed. */
+    public static final String DUPLICATE_INPUT = "DUPLICATE_INPUT";
+
+    /** The requested cursor is outside the retained event window. */
+    public static final String EVENT_GAP = "EVENT_GAP";
+
     /** The execution of the task failed. */
     public static final String EXECUTION_FAILED = "EXECUTION_FAILED";
 

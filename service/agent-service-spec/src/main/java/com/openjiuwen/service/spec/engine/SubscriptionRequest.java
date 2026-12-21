@@ -5,38 +5,36 @@
 package com.openjiuwen.service.spec.engine;
 
 /**
- * A request to receive the output events of a goal, or of a run that has no goal.
+ * Selects retained and live events for an authenticated caller.
  *
- * @param goalId goal to subscribe to; {@code null} when subscribing to a run
- * @param runId run to subscribe to when it has no goal; {@code null} otherwise
- * @param afterSequence position to resume after. Retained events with a greater sequence are
- *     delivered first; {@code null} starts with every retained event
- * @param subject identity of the caller. When it is given, the goal or the run must belong to the
- *     same session and subject; {@code null} leaves the ownership unchecked
+ * @param agentId the selected agent
+ * @param goalId goal to observe, mutually exclusive with runId
+ * @param runId run without a goal
+ * @param afterSequence last fully processed event, or null for the retained window
+ * @param subject identity verified by the host
  * @since 0.1.6
  */
-public record SubscriptionRequest(String goalId, String runId, Long afterSequence, TrustedSubject subject) {
-
+public record SubscriptionRequest(String agentId, String goalId, String runId, Long afterSequence,
+        TrustedSubject subject) {
     public SubscriptionRequest {
-        boolean noGoal = goalId == null || goalId.isBlank();
-        boolean noRun = runId == null || runId.isBlank();
-        if (noGoal == noRun) {
+        if (agentId == null || agentId.isBlank() || subject == null) {
+            throw new IllegalArgumentException("agentId and subject are required");
+        }
+        if ((goalId == null) == (runId == null) || (goalId != null ? goalId : runId).isBlank()) {
             throw new IllegalArgumentException("exactly one of goalId and runId is required");
+        }
+        if (afterSequence != null && afterSequence < 0) {
+            throw new IllegalArgumentException("afterSequence cannot be negative");
         }
     }
 
-    /** A subscription without an identity of the caller: the ownership is not checked. */
-    public SubscriptionRequest(String goalId, String runId, Long afterSequence) {
-        this(goalId, runId, afterSequence, null);
+    /** Observes a goal from the retained window. */
+    public static SubscriptionRequest goal(String agentId, String goalId, TrustedSubject subject) {
+        return new SubscriptionRequest(agentId, goalId, null, null, subject);
     }
 
-    /** A subscription that receives every retained event of a goal and then the live ones. */
-    public static SubscriptionRequest goal(String goalId) {
-        return new SubscriptionRequest(goalId, null, null);
-    }
-
-    /** A subscription that receives every retained event of a run and then the live ones. */
-    public static SubscriptionRequest run(String runId) {
-        return new SubscriptionRequest(null, runId, null);
+    /** Observes a run without a goal from the retained window. */
+    public static SubscriptionRequest run(String agentId, String runId, TrustedSubject subject) {
+        return new SubscriptionRequest(agentId, null, runId, null, subject);
     }
 }

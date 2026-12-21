@@ -14,7 +14,6 @@ import com.openjiuwen.service.spec.engine.ControlAction;
 import com.openjiuwen.service.spec.engine.ControlCommand;
 import com.openjiuwen.service.spec.engine.ContentPart;
 import com.openjiuwen.service.spec.engine.EventType;
-import com.openjiuwen.service.spec.engine.GoalExecutionQuery;
 import com.openjiuwen.service.spec.engine.InboundMessage;
 import com.openjiuwen.service.spec.engine.InputContext;
 import com.openjiuwen.service.spec.engine.InputDecision;
@@ -33,11 +32,12 @@ import com.openjiuwen.service.spec.engine.RemoteInvoker;
 import com.openjiuwen.service.spec.engine.RemoteOutcome;
 import com.openjiuwen.service.spec.engine.RemoteResult;
 import com.openjiuwen.service.spec.engine.RunState;
+import com.openjiuwen.service.spec.engine.EngineRequestException;
 import com.openjiuwen.service.spec.engine.SubscriptionRequest;
 import com.openjiuwen.service.spec.engine.Target;
 import com.openjiuwen.service.spec.engine.Trigger;
 import com.openjiuwen.service.spec.engine.TrustedSubject;
-import com.openjiuwen.service.spec.engine.WaitReason;
+import com.openjiuwen.service.spec.goal.GoalWaitReason;
 import com.openjiuwen.service.spec.goal.GoalCloseReason;
 import com.openjiuwen.service.spec.goal.GoalContext;
 import com.openjiuwen.service.spec.goal.GoalOutcome;
@@ -120,14 +120,14 @@ class DefaultRuntimeEngineTest {
         }
         assertThat(handler.requests).hasSize(agentCalls);
         String goalId = String.valueOf(handler.requests.get(0).getMetadata().get(Requests.KEY_GOAL_ID));
-        List<OutputEvent> events = engine.subscribe(SubscriptionRequest.goal(goalId))
+        List<OutputEvent> events = engine.subscribe(SubscriptionRequest.goal("agent-1", goalId, USER))
                 .takeUntil(DefaultRuntimeEngineTest::isRunEnd).collectList().block(TIMEOUT);
         assertThat(events).as("retained events").isNotNull();
         return events;
     }
 
     private List<OutputEvent> lifeOf(String goalId) {
-        List<OutputEvent> events = engine.subscribe(SubscriptionRequest.goal(goalId)).collectList().block(TIMEOUT);
+        List<OutputEvent> events = engine.subscribe(SubscriptionRequest.goal("agent-1", goalId, USER)).collectList().block(TIMEOUT);
         assertThat(events).as("retained events of the goal").isNotNull();
         return events;
     }
@@ -251,7 +251,7 @@ class DefaultRuntimeEngineTest {
 
             // When
             Receipt receipt = engine.submit(userInput("m1", "hi")).block(TIMEOUT);
-            List<OutputEvent> events = engine.subscribe(SubscriptionRequest.run(receipt.runId())).collectList()
+            List<OutputEvent> events = engine.subscribe(SubscriptionRequest.run("agent-1", receipt.runId(), USER)).collectList()
                     .block(TIMEOUT);
 
             // Then
@@ -280,7 +280,7 @@ class DefaultRuntimeEngineTest {
         void submit_sameMessageTwice_agentRunsOnce() {
             // Given
             Receipt first = engine.submit(userInput("m1", "hello")).block(TIMEOUT);
-            engine.subscribe(SubscriptionRequest.run(first.runId())).collectList().block(TIMEOUT);
+            engine.subscribe(SubscriptionRequest.run("agent-1", first.runId(), USER)).collectList().block(TIMEOUT);
 
             // When
             Receipt second = engine.submit(userInput("m1", "hello")).block(TIMEOUT);
@@ -345,7 +345,7 @@ class DefaultRuntimeEngineTest {
             runTurn(userInput("m2", "also find a meeting room"));
 
             // Then
-            assertThat(engine.goals(GoalExecutionQuery.ofSession("session-1")).collectList().block(TIMEOUT))
+            assertThat(goals.query(GoalQuery.openGoalsOf("session-1")))
                     .hasSize(2);
         }
 
@@ -403,7 +403,7 @@ class DefaultRuntimeEngineTest {
             // Then
             assertThat(first).extracting(OutputEvent::type).contains(EventType.INTERACTION_REQUIRED);
             assertThat(lastRunState(first)).isEqualTo(RunState.ENDED);
-            assertThat(engine.goal(goalId).block(TIMEOUT).waitingFor()).isNull();
+            assertThat(goals.read(goalId).getWaitReason()).isNull();
         }
 
         @Test
@@ -414,11 +414,11 @@ class DefaultRuntimeEngineTest {
             String goalId = runTurn(userInput("m1", "book a hotel")).get(0).goalId();
 
             // When
-            var view = engine.goal(goalId).block(TIMEOUT);
+            var view = goals.read(goalId);
 
             // Then
-            assertThat(view.waitingFor()).isEqualTo(WaitReason.USER_INPUT);
-            assertThat(view.isRunning()).isFalse();
+            assertThat(view.getWaitReason()).isEqualTo(GoalWaitReason.USER_INPUT);
+            assertThat(view.getStatus()).isEqualTo(GoalStatus.WAITING);
         }
 
         @Test
@@ -451,7 +451,7 @@ class DefaultRuntimeEngineTest {
             handler.interrupt = request -> confirmInterrupt();
             String goalId = runTurn(userInput("m1", "book a hotel")).get(0).goalId();
             handler.interrupt = request -> null;
-            ControlCommand command = new ControlCommand("agent-1", "session-1", Target.goal(goalId),
+            ControlCommand command = new ControlCommand("agent-1", "session-1", "control-1", Target.goal(goalId),
                     ControlAction.CANCEL_GOAL, USER);
 
             // When
@@ -473,12 +473,12 @@ class DefaultRuntimeEngineTest {
             String goalId = runTurn(userInput("m1", "book a hotel")).get(0).goalId();
 
             // When
-            Receipt receipt = engine.control(new ControlCommand("agent-1", "session-1", Target.goal(goalId),
+            Receipt receipt = engine.control(new ControlCommand("agent-1", "session-1", "control-1", Target.goal(goalId),
                     ControlAction.CANCEL_RUN, USER)).block(TIMEOUT);
 
             // Then
             assertThat(receipt.status()).isEqualTo(ReceiptStatus.ACCEPTED);
-            assertThat(engine.goal(goalId).block(TIMEOUT).waitingFor()).isEqualTo(WaitReason.USER_INPUT);
+            assertThat(goals.read(goalId).getWaitReason()).isEqualTo(GoalWaitReason.USER_INPUT);
         }
     }
 
@@ -588,10 +588,13 @@ class DefaultRuntimeEngineTest {
             waitUntil(() -> handler.requests.size() == 1 && remote.calls.size() == 1);
 
             // When: the user pauses the goal, and the result of the call arrives late.
-            engine.control(new ControlCommand("agent-1", "session-1", Target.goal(goalId), ControlAction.PAUSE_GOAL,
+            engine.control(new ControlCommand("agent-1", "session-1", "control-1", Target.goal(goalId), ControlAction.PAUSE_GOAL,
                     USER)).block(TIMEOUT);
             // ... and the run that paused the goal has ended.
-            waitUntil(() -> handler.requests.size() == 2 && !engine.goal(goalId).block(TIMEOUT).isRunning());
+            engine.subscribe(SubscriptionRequest.goal("agent-1", goalId, USER))
+                    .filter(DefaultRuntimeEngineTest::isRunEnd)
+                    .filter(event -> "control-1".equals(event.messageId())).blockFirst(TIMEOUT);
+            assertThat(handler.requests).hasSize(2);
             boolean waited = remote.deliver(new RemoteResult(remote.calls.get(0).operationId(), RemoteOutcome.COMPLETED,
                     "late ticket", null));
             try {
@@ -760,7 +763,7 @@ class DefaultRuntimeEngineTest {
             assertThat(events).hasSize(1);
             assertThat(events.get(0).type()).isEqualTo(EventType.CLARIFICATION_REQUIRED);
             assertThat(events.get(0).goalId()).isNull();
-            assertThat(engine.goals(GoalExecutionQuery.ofSession("session-1")).collectList().block(TIMEOUT))
+            assertThat(goals.query(GoalQuery.openGoalsOf("session-1")))
                     .hasSize(1);
             assertThat(handler.requests).hasSize(1);
         }

@@ -13,9 +13,15 @@ package com.openjiuwen.service.spec.engine;
  * @param tenantId tenant identifier, may be {@code null} when tenancy is not used
  * @param userId user identifier, required
  * @param spaceId space identifier, may be {@code null}
+ * @param projectId optional project supplied by the trusted host
  * @since 0.1.6
  */
-public record TrustedSubject(String tenantId, String userId, String spaceId) {
+public record TrustedSubject(String tenantId, String userId, String spaceId, String projectId) {
+
+    /** For hosts without project isolation. */
+    public TrustedSubject(String tenantId, String userId, String spaceId) {
+        this(tenantId, userId, spaceId, null);
+    }
 
     public TrustedSubject {
         if (userId == null || userId.isBlank()) {

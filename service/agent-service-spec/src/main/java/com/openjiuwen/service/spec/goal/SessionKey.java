@@ -10,9 +10,24 @@ package com.openjiuwen.service.spec.goal;
  * @param agentId agent identifier
  * @param sessionId session identifier
  * @param userId user identifier
+ * @param tenantId verified tenant scope
+ * @param spaceId verified space scope
+ * @param projectId verified project scope
  * @since 0.1.6
  */
-public record SessionKey(String agentId, String sessionId, String userId) {
+public record SessionKey(String agentId, String sessionId, String userId, String tenantId, String spaceId,
+        String projectId) {
+
+    /** For unscoped session records only. */
+    public SessionKey(String agentId, String sessionId, String userId) {
+        this(agentId, sessionId, userId, null, null, null);
+    }
+
+    /** Uses the original, immutable ownership fields carried by the goal. */
+    public static SessionKey of(GoalContext goal) {
+        return new SessionKey(goal.getAgentId(), goal.getSessionId(), goal.getUserId(), goal.getTenantId(),
+                goal.getSpaceId(), goal.getProjectId());
+    }
 
     public SessionKey {
         if (agentId == null || agentId.isBlank() || sessionId == null || sessionId.isBlank() || userId == null
