@@ -187,11 +187,10 @@ public final class CustomRestProtocolAdapter implements ProtocolAdapter {
      * Reads a request that controls the goals of a conversation instead of saying something:
      * {@code {"edp.control":{"action":"pause"}}} or {@code {"edp.control":{"action":"cancel"}}}.
      *
-     * <p>The request names no goal; the runtime engine takes the goal of the conversation that the
-     * control applies to.
+     * <p>A goal_id names the target. Omit it only when the engine can select one goal.
      *
      * @param request the inbound request
-     * @param body the parsed body
+     * @param body decoded body
      * @param control the control of the body
      * @return the message for the runtime engine
      */
@@ -207,7 +206,7 @@ public final class CustomRestProtocolAdapter implements ProtocolAdapter {
         metadata.put(KEY_QUERY, flatten(request.queryParams()));
         metadata.put(KEY_PATH_VARIABLES, request.pathParams());
         return new InboundMessage(request.agentId(), pathValue(request, "conversation_id"), messageId(body, request),
-                request.subject(), List.of(ContentPart.text(action)), Target.none(), Trigger.CONTROL, metadata);
+                request.subject(), List.of(ContentPart.text(action)), targetOf(body), Trigger.CONTROL, metadata);
     }
 
     /**
@@ -662,7 +661,13 @@ public final class CustomRestProtocolAdapter implements ProtocolAdapter {
 
     private static com.openjiuwen.service.spec.engine.Target targetOf(Map<String, Object> body) {
         Object goalId = body.get(KEY_GOAL_ID);
-        return goalId instanceof String text && !text.isBlank() ? Target.goal(text) : Target.none();
+        if (!body.containsKey(KEY_GOAL_ID)) {
+            return Target.none();
+        }
+        if (!(goalId instanceof String text) || text.isBlank()) {
+            throw new ProtocolDecodeException("goal_id must be a non-empty string");
+        }
+        return Target.goal(text);
     }
 
     private static String pathValue(InboundRequest request, String name) {

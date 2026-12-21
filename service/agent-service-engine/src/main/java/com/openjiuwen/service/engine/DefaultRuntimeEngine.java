@@ -423,7 +423,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
      *     record is {@code null} when the input was rejected
      */
     private Accepted accept(InboundMessage message) {
-        String key = message.agentId() + '\n' + message.sessionId() + '\n' + message.messageId();
+        String key = subjectKey(message.subject()) + '\n' + message.agentId() + '\n' + message.sessionId() + '\n' + message.messageId();
         Receipt seen = receiptOf(key);
         if (seen != null) {
             return new Accepted(null, seen, null, false);
@@ -463,6 +463,10 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                     RuntimeError.of(RuntimeErrorCode.UNKNOWN_AGENT, "agent not hosted " + message.agentId()));
         }
         if (message.trigger() == Trigger.CONTROL) {
+            if (!message.target().isEmpty() && message.target().goalId() == null) {
+                throw new EngineRequestException(RuntimeError.of(RuntimeErrorCode.INVALID_INPUT,
+                        "goal control requires a goal target"));
+            }
             // A control names a goal or applies to the goal of the conversation; it never goes
             // through the placement of an input.
             InboundMessage control = forControl(message);
@@ -516,8 +520,19 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             return new Routed(ask, message);
         }
         GoalRecord existing = registry.goal(decision.goalId());
-        boolean foreign = existing == null || !existing.sessionId().equals(message.sessionId())
+        boolean foreign = existing == null || !existing.agentId().equals(message.agentId())
+                || !existing.sessionId().equals(message.sessionId())
                 || !sameSubject(existing, message.subject()) || !existing.isOpen();
+        if (decision.control() != null) {
+            if (foreign) {
+                throw new EngineRequestException(RuntimeError.of(RuntimeErrorCode.GOAL_NOT_FOUND,
+                        "control target is unavailable"));
+            }
+            Map<String, Object> control = new LinkedHashMap<>(message.metadata());
+            control.put(Requests.KEY_CONTROL, decision.control().name());
+            return new Routed(existing, new InboundMessage(message.agentId(), message.sessionId(), message.messageId(),
+                    message.subject(), message.content(), Target.goal(existing.goalId()), Trigger.CONTROL, control));
+        }
         if (foreign) {
             log.warn("Input was decided for a goal that is not open; a new goal is started goalId={}",
                     decision.goalId());
@@ -560,14 +575,6 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
     }
 
     /**
-     * Creates a goal for an input.
-     *
-     * @param message the input
-     * @param description what the goal is about, as the agent described it; {@code null} uses the text
-     *     of the input
-     * @return the record of the goal
-     */
-    /**
      * Finds the goal a control applies to when the control names none: the goal of the conversation
      * that waits for the user or is running, or the only goal that is open.
      *
@@ -576,10 +583,10 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
      */
     private GoalRecord goalOfControl(InboundMessage message) {
         List<GoalRecord> open = registry.openGoals(message.agentId(), message.sessionId(), message.subject());
-        for (GoalRecord record : open) {
-            if (record.waitingFor() == WaitReason.USER_INPUT || record.isExecuting()) {
-                return record;
-            }
+        List<GoalRecord> candidates = open.stream()
+                .filter(record -> record.waitingFor() == WaitReason.USER_INPUT || record.isExecuting()).toList();
+        if (candidates.size() == 1) {
+            return candidates.get(0);
         }
         if (open.size() == 1) {
             return open.get(0);
@@ -658,7 +665,8 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             throw new EngineRequestException(
                     RuntimeError.of(RuntimeErrorCode.GOAL_NOT_FOUND, "the addressed goal does not exist"));
         }
-        if (!record.sessionId().equals(message.sessionId()) || !sameSubject(record, message.subject())) {
+        if (!record.agentId().equals(message.agentId()) || !record.sessionId().equals(message.sessionId())
+                || !sameSubject(record, message.subject())) {
             throw new EngineRequestException(RuntimeError.of(RuntimeErrorCode.TARGET_FORBIDDEN,
                     "the addressed goal belongs to another session or user"));
         }
@@ -679,14 +687,18 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         String goalId = command.target().goalId();
         GoalRecord record = goalId != null ? registry.goal(goalId)
                 : registry.runWithoutGoal(command.target().runId());
-        boolean missing = record == null || !record.sessionId().equals(command.sessionId())
+        boolean missing = record == null || !record.agentId().equals(command.agentId())
+                || !record.sessionId().equals(command.sessionId())
                 || !sameSubject(record, command.subject()) || !record.isOpen();
         if (missing) {
             return Receipt.rejected(name, "the addressed goal does not exist or is closed");
         }
         if (command.action() == ControlAction.CANCEL_RUN) {
-            record.setCancelled(true);
+            record.cancelCurrentRun();
             return receiptFor(name, record);
+        }
+        if (!record.hasGoal()) {
+            return Receipt.rejected(name, "goal control requires a goal target");
         }
         return askAgentToControl(record, command.subject(), command.action());
     }
@@ -822,7 +834,6 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         boolean resumed = record.waitingFor() != null;
         record.setWaitingFor(null);
         record.setLastQuestion(null);
-        record.setCancelled(false);
         if (resumed) {
             syncStatus(record, GoalStatus.ACTIVE, null);
         }

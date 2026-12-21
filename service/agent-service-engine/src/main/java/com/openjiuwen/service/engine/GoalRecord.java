@@ -231,8 +231,10 @@ final class GoalRecord {
         return cancelled;
     }
 
-    void setCancelled(boolean cancelled) {
-        this.cancelled = cancelled;
+    synchronized void cancelCurrentRun() {
+        if (executing) {
+            cancelled = true;
+        }
     }
 
     void setClosed(boolean closed) {
@@ -261,6 +263,11 @@ final class GoalRecord {
      * @return {@code true} if this input makes an idle goal ready for scheduling
      */
     synchronized boolean offer(InboundMessage message) {
+        if (message.trigger() == Trigger.CONTROL && executing) {
+            // Cooperatively end the current call. The handler processes the command at the
+            // next safe boundary, never on the admission thread.
+            cancelled = true;
+        }
         inputs.addLast(message);
         if (message.trigger() == Trigger.USER_INPUT) {
             lastUserInput = message.content();
@@ -271,6 +278,7 @@ final class GoalRecord {
 
     /** Claim one input per turn. Only the first input of an idle goal schedules it. */
     synchronized InboundMessage beginExecution() {
+        cancelled = false;
         executing = true;
         return inputs.removeFirst();
     }

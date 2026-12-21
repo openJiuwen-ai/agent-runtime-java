@@ -75,6 +75,17 @@ class CustomRestProtocolAdapterTest {
     }
 
     @Test
+    void controlAddressesExactlyTheNamedGoal() {
+        InboundMessage message = adapter.decode(request("""
+                {"edp.control":{"action":"cancel"},"goal_id":"goal-2"}
+                """));
+        assertThat(message.target().goalId()).isEqualTo("goal-2");
+        assertThatThrownBy(() -> adapter.decode(request("""
+                {"edp.control":{"action":"pause"},"goal_id":""}
+                """))).isInstanceOf(ProtocolDecodeException.class);
+    }
+
+    @Test
     void decode_goalIdInBody_addressesThatGoal() {
         // Given
         InboundRequest request = request("{\"input\":{\"query\":\"yes\"},\"goal_id\":\"goal-9\"}");

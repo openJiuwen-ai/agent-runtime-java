@@ -107,6 +107,47 @@ class DefaultRuntimeEngineContractTest {
     @DisplayName("controls")
     class Controls {
         @Test
+        void ambiguousControlCannotSelectTheFirstWaitingGoal() {
+            DefaultRuntimeEngine engine = engine(4);
+            agent.withGoals = true;
+            agent.interrupt = request -> Map.of("message", "Confirm?");
+            turn(engine, user("s", "m1", "hotel", USER));
+            turn(engine, user("s", "m2", "flight", USER));
+            Receipt receipt = engine.submit(new InboundMessage("agent-1", "s", "stop", USER,
+                    List.of(), Target.none(), Trigger.CONTROL, Map.of("runtime.control", "CANCEL_GOAL")))
+                    .block(TIMEOUT);
+            assertThat(receipt.status()).isEqualTo(ReceiptStatus.REJECTED);
+            assertThat(agent.requests).hasSize(2);
+        }
+
+        @Test
+        void runningGoalReceivesClassifiedControlAtTheNextBoundary() throws Exception {
+            DefaultRuntimeEngine engine = engine(1);
+            agent.withGoals = true;
+            CountDownLatch started = new CountDownLatch(1);
+            CountDownLatch stopped = new CountDownLatch(1);
+            agent.onRun = observer -> {
+                if (agent.requests.size() == 1) {
+                    started.countDown();
+                    long deadline = System.nanoTime() + TIMEOUT.toNanos();
+                    while (!observer.isCancelled() && System.nanoTime() < deadline) {
+                        Thread.onSpinWait();
+                    }
+                    if (observer.isCancelled()) {
+                        stopped.countDown();
+                    }
+                }
+            };
+            String id = engine.submit(user("s", "m1", "book", USER)).block(TIMEOUT).goalId();
+            assertThat(started.await(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)).isTrue();
+            agent.decision = context -> InputDecision.controlGoal(id, ControlAction.CANCEL_GOAL);
+            turn(engine, user("s", "m2", "cancel the booking task", USER));
+            assertThat(stopped.getCount()).isZero();
+            assertThat(agent.requests).hasSize(2);
+            assertThat(agent.requests.get(1).getMetadata()).containsEntry("runtime.control", "CANCEL_GOAL");
+        }
+
+        @Test
         void control_namedGoalWithoutAction_pausesAndDoesNotCancel() {
             // Given
             DefaultRuntimeEngine engine = engine(4);
@@ -596,6 +637,7 @@ class DefaultRuntimeEngineContractTest {
         private volatile Function<ServeRequest, Object> interrupt = request -> null;
         private volatile Function<ServeRequest, String> answer = request -> "done";
         private volatile Function<InputContext, InputDecision> decision = context -> InputDecision.newGoal();
+        private java.util.function.Consumer<QueryStreamObserver> onRun = observer -> { };
         private volatile Runnable blocked = () -> {
         };
         private volatile GoalService goalService;
@@ -603,6 +645,7 @@ class DefaultRuntimeEngineContractTest {
         @Override
         public void streamQuery(ServeRequest request, QueryStreamObserver observer) {
             requests.add(request);
+            onRun.accept(observer);
             blocked.run();
             Object pending = interrupt.apply(request);
             if (pending != null) {

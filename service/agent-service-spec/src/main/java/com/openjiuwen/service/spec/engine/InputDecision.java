@@ -16,9 +16,28 @@ package com.openjiuwen.service.spec.engine;
  * @param description what a new goal is about; {@code null} lets the runtime engine use the text of
  *     the input
  * @param clarification the question to ask the user; {@code null} unless the input is clarified
+ * @param control explicit goal control, never a transaction answer or plan modification
  * @since 0.1.6
  */
-public record InputDecision(String goalId, boolean modification, String description, Clarification clarification) {
+public record InputDecision(String goalId, boolean modification, String description, Clarification clarification,
+        ControlAction control) {
+
+    public InputDecision {
+        if (control != null && (control == ControlAction.CANCEL_RUN || goalId == null || goalId.isBlank()
+                || modification || clarification != null || description != null)) {
+            throw new IllegalArgumentException("a goal control requires exactly one existing goal");
+        }
+    }
+
+    public InputDecision(String goalId, boolean modification, String description, Clarification clarification) {
+        this(goalId, modification, description, clarification, null);
+    }
+
+    /** Route an explicit instruction to pause or cancel an existing goal. */
+    public static InputDecision controlGoal(String goalId, ControlAction action) {
+        return new InputDecision(goalId, false, null, null, java.util.Objects.requireNonNull(action));
+    }
+
     private static final InputDecision NEW_GOAL = new InputDecision(null, false, null, null);
 
     /**

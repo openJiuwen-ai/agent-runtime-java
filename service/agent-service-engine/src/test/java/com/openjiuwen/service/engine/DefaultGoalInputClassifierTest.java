@@ -39,6 +39,17 @@ class DefaultGoalInputClassifierTest {
     private static final GoalView FLIGHT = view("goal-2", "查询北京到上海的航班", GoalStatus.ACTIVE, null, null);
 
     @Test
+    void controlsRequireAnExactGoalEvenWhenOnlyOneIsOpen() {
+        InputDecision decision = DefaultGoalInputClassifier.parse("""
+                {"action":"PAUSE","goalId":"goal-2"}
+                """, List.of(HOTEL, FLIGHT));
+        assertThat(decision.control()).isEqualTo(com.openjiuwen.service.spec.engine.ControlAction.PAUSE_GOAL);
+        assertThatThrownBy(() -> DefaultGoalInputClassifier.parse("""
+                {"action":"CANCEL","goalId":"wrong"}
+                """, List.of(HOTEL))).isInstanceOf(InputDecisionException.class);
+    }
+
+    @Test
     void parse_newGoal_usesTheDescriptionOfTheModel() {
         // When
         InputDecision decision = DefaultGoalInputClassifier.parse(

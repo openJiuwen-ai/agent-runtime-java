@@ -10,6 +10,7 @@ import com.openjiuwen.service.spec.engine.Clarification;
 import com.openjiuwen.service.spec.engine.GoalInputClassifier;
 import com.openjiuwen.service.spec.engine.GoalView;
 import com.openjiuwen.service.spec.engine.InputContext;
+import com.openjiuwen.service.spec.engine.ControlAction;
 import com.openjiuwen.service.spec.engine.InputDecision;
 import com.openjiuwen.service.spec.engine.InputDecisionException;
 import com.openjiuwen.service.spec.engine.RuntimeError;
@@ -62,9 +63,12 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
               用一句话客观概括用户要办成什么，不照抄原话，不添加用户没有说的条件。
             - CONTINUE：最新输入是对某个目标的答复、确认、补充材料或让它继续，不改变该目标要办成什么。
               此时 goalId 必填，填写该目标的标识。
-            - MODIFY：最新输入改变了某个目标要办成的内容或范围，例如变更诉求、取消该目标、暂停或恢复该目标。
+            - MODIFY：最新输入改变了某个目标要办成的内容或范围，例如变更目的地或只删除其中一个步骤。
               此时 goalId 必填，填写被改变的目标的标识；description 必填，用一句话写出该目标变更后要办成什么：
               把用户这次的话与该目标原来的描述合在一起，不照抄原话，不添加用户没有说的条件。
+            - PAUSE 或 CANCEL：用户明确要求暂停或取消整个在办目标。必须给出准确的 goalId。
+              拒绝报价、取消某个订单、否定取消、询问进度、仅变更部分步骤都不属于整项目标控制。
+              继续原目标用 CONTINUE，不确定控制哪个目标用 CLARIFY。
             - CLARIFY：无法判断最新输入属于哪个目标，或需要用户在几个目标之间做出选择。
               此时 description 必填，写一句向用户提出的问题，并在问题中列出可选的目标及其编号。
 
@@ -227,6 +231,13 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
                     throw rejected("the input starts a goal, but the model did not describe the goal");
                 }
                 return InputDecision.newGoal(description);
+            }
+            case "PAUSE", "CANCEL" -> {
+                if (openGoals.stream().noneMatch(goal -> goal.goal().goalId().equals(goalId))) {
+                    throw rejected("a control must name an open goal");
+                }
+                return InputDecision.controlGoal(goalId, "PAUSE".equals(action)
+                        ? ControlAction.PAUSE_GOAL : ControlAction.CANCEL_GOAL);
             }
             case "CONTINUE", "MODIFY" -> {
                 String named = goalId;
