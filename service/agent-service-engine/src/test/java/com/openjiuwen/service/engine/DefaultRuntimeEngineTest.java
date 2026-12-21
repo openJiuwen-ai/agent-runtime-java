@@ -170,7 +170,6 @@ class DefaultRuntimeEngineTest {
         private Function<InputContext, InputDecision> decision = context -> InputDecision.newGoal();
         private GoalService goals;
         private boolean withGoals;
-        private java.util.function.Consumer<String> onPause;
 
         @Override
         public void start() {
@@ -191,10 +190,6 @@ class DefaultRuntimeEngineTest {
         public void streamQuery(ServeRequest request, QueryStreamObserver observer) {
             requests.add(request);
             calls.incrementAndGet();
-            if ("PAUSE_GOAL".equals(String.valueOf(request.getMetadata().get(Requests.KEY_CONTROL))) && onPause != null) {
-                // What the agent does when the user pauses the goal: it puts the goal aside.
-                onPause.accept(String.valueOf(request.getMetadata().get(Requests.KEY_GOAL_ID)));
-            }
             if (asksRemoteOnFirstCall && calls.get() == 1) {
                 // The agent hands the call to the engine as an interrupt, as Core reports it.
                 RemoteCallRequest call = ticketCall();
@@ -570,18 +565,6 @@ class DefaultRuntimeEngineTest {
             handler.withGoals = true;
             handler.asksRemoteOnFirstCall = true;
             handler.goals = goals;
-            handler.answer = request -> {
-                if ("CANCEL_RUN".equals(String.valueOf(request.getMetadata().get(Requests.KEY_CONTROL)))) {
-                    return "not used";
-                }
-                return "paused";
-            };
-            handler.onPause = goalId -> {
-                GoalContext goal = goals.read(goalId);
-                goal.setStatus(GoalStatus.SUSPENDED);
-                goal.setSuspendReason(GoalSuspendReason.USER_PAUSED);
-                goals.commit(goal);
-            };
             engine.submit(userInput("m1", "book a flight")).block(TIMEOUT);
             String goalId = goals.query(new GoalQuery("agent-1", "session-1", null, List.of(), null, null)).get(0)
                     .goalId();
@@ -591,22 +574,47 @@ class DefaultRuntimeEngineTest {
             engine.control(new ControlCommand("agent-1", "session-1", Target.goal(goalId), ControlAction.PAUSE_GOAL,
                     USER)).block(TIMEOUT);
             // ... and the run that paused the goal has ended.
-            waitUntil(() -> handler.requests.size() == 2 && !engine.goal(goalId).block(TIMEOUT).isRunning());
+            waitUntil(() -> goals.read(goalId).getStatus() == GoalStatus.SUSPENDED
+                    && !engine.goal(goalId).block(TIMEOUT).isRunning());
+            assertThat(goals.read(goalId).getSuspendReason()).isEqualTo(GoalSuspendReason.USER_PAUSED);
+            assertThat(goals.read(goalId).getResumeInfo().operationId()).isEqualTo(remote.calls.get(0).operationId());
             boolean waited = remote.deliver(new RemoteResult(remote.calls.get(0).operationId(), RemoteOutcome.COMPLETED,
                     "late ticket", null));
-            try {
-                Thread.sleep(800);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-            }
-
-            // Then: the late result does not run the goal again.
-            assertThat(waited).as("a goal still waits for the call").isFalse();
-            assertThat(handler.requests).as("runs of the goal: %s", handler.requests.stream()
-                    .map(request -> String.valueOf(request.getMetadata().get(Requests.KEY_TRIGGER)) + "/"
-                            + request.getMetadata().get(Requests.KEY_REMOTE_RESULTS))
-                    .toList()).hasSize(2);
+            // A paused goal still owns the operation. Receipt never implies automatic execution.
+            assertThat(waited).isTrue();
+            waitUntil(() -> !engine.goal(goalId).block(TIMEOUT).isRunning()
+                    && !engine.goal(goalId).block(TIMEOUT).hasPendingInput());
+            assertThat(handler.requests).hasSize(1);
             assertThat(goals.read(goalId).getStatus()).isEqualTo(GoalStatus.SUSPENDED);
+            runTurn(answerTo(goalId, "resume", "continue"));
+            assertThat(remote.calls).hasSize(1);
+            assertThat(handler.requests).hasSize(2);
+            assertThat(handler.requests.get(1).getMetadata().get(Requests.KEY_REMOTE_RESULTS).toString())
+                    .contains("late ticket");
+            assertThat(handler.requests.get(1).lastUserQuery()).isEqualTo("book a flight");
+        }
+
+        @Test
+        void resumeBeforeReceiptWaitsForTheOriginalOperation() {
+            LateRemote remote = new LateRemote();
+            engine.close();
+            engine = new DefaultRuntimeEngine(agentId -> registration(), remote, goals);
+            handler.withGoals = true;
+            handler.asksRemoteOnFirstCall = true;
+            String id = engine.submit(userInput("ticket", "flight")).block(TIMEOUT).goalId();
+            waitUntil(() -> remote.calls.size() == 1 && !engine.goal(id).block(TIMEOUT).isRunning());
+            engine.control(new ControlCommand("agent-1", "session-1", Target.goal(id), ControlAction.PAUSE_GOAL,
+                    USER)).block(TIMEOUT);
+            waitUntil(() -> goals.read(id).getStatus() == GoalStatus.SUSPENDED);
+            engine.submit(answerTo(id, "resume", "continue")).block(TIMEOUT);
+            waitUntil(() -> goals.read(id).getStatus() == GoalStatus.WAITING);
+            assertThat(handler.requests).hasSize(1);
+            assertThat(remote.calls).hasSize(1);
+            assertThat(remote.deliver(new RemoteResult(remote.calls.get(0).operationId(),
+                    RemoteOutcome.COMPLETED, "F1", null))).isTrue();
+            waitUntil(() -> handler.requests.size() == 2);
+            assertThat(handler.requests.get(1).getMetadata().get(Requests.KEY_REMOTE_RESULTS).toString())
+                    .contains("F1");
         }
 
         private void waitUntil(java.util.function.BooleanSupplier condition) {

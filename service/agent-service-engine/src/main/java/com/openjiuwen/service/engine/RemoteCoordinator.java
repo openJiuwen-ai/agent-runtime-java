@@ -133,6 +133,9 @@ final class RemoteCoordinator {
             calls.put(operationId, new RemoteCall(goal.goalId(), goal.currentRunId(), operationId,
                     request.capability(), request.request(), subject));
         }
+        if (calls.size() == 1) {
+            goal.setOperationId(calls.keySet().iterator().next());
+        }
         batchByGoal.put(goal.goalId(), batch);
         calls.forEach((operationId, call) -> remote.invoke(call).subscribe(result -> settle(operationId, result),
                 error -> settle(operationId, failed(operationId, error))));
@@ -170,20 +173,9 @@ final class RemoteCoordinator {
                 error -> settle(operationId, failed(operationId, error)));
     }
 
-    /**
-     * Drops an operation whose result nobody waits for any more. The remote capability is asked
-     * to stop when its protocol allows that; what it already did is not undone.
-     *
-     * @param operationId identifier of the operation
-     */
-    void cancel(String operationId) {
-        Operation operation = operationById.remove(operationId);
-        if (operation == null) {
-            return;
-        }
-        operation.batch().operationByToolCall.remove(operation.toolCallId());
-        forgetIfEmpty(operation.batch());
-        remote.cancel(operationId).subscribe();
+    boolean onlyQuestion(GoalRecord goal) {
+        Batch batch = batchByGoal.get(goal.goalId());
+        return batch != null && batch.operationByToolCall.size() == 1 && goal.remoteAwaitingAnswer() != null;
     }
 
     /**
@@ -201,7 +193,7 @@ final class RemoteCoordinator {
             operationById.remove(operationId);
             remote.cancel(operationId).subscribe();
         }
-        batch.operationByToolCall.clear();
+        // The operation index is immutable once published to callback threads.
         batch.goal.setRemoteAwaitingAnswer(null);
     }
 
@@ -212,6 +204,17 @@ final class RemoteCoordinator {
             return;
         }
         Batch batch = operation.batch();
+        synchronized (batch) {
+            if (batchByGoal.get(batch.goal.goalId()) != batch
+                    || batch.resultsByToolCall.containsKey(operation.toolCallId())) {
+                return;
+            }
+            settleOperation(operationId, result, operation, batch);
+        }
+        finishIfSettled(batch);
+    }
+
+    private void settleOperation(String operationId, RemoteResult result, Operation operation, Batch batch) {
         switch (result.outcome()) {
             case COMPLETED -> batch.settle(operation.toolCallId(), textOf(result.result()), false);
             case FAILED -> batch.settle(operation.toolCallId(),
@@ -229,7 +232,6 @@ final class RemoteCoordinator {
             }
             default -> log.warn("Remote outcome not known outcome={} operationId={}", result.outcome(), operationId);
         }
-        finishIfSettled(batch);
     }
 
     /** Tells the question of a remote capability to the listener; {@code false} when another one is open. */
@@ -257,16 +259,12 @@ final class RemoteCoordinator {
             failed = batch.failed;
         }
         batch.operationByToolCall.values().forEach(operationById::remove);
-        batchByGoal.remove(goal.goalId(), batch);
+        if (!batchByGoal.remove(goal.goalId(), batch)) {
+            return;
+        }
         // Every call is settled, so no capability of this run waits for an answer any more.
         goal.setRemoteAwaitingAnswer(null);
         listener.onResults(goal, results, failed);
-    }
-
-    private void forgetIfEmpty(Batch batch) {
-        if (batch.operationByToolCall.isEmpty()) {
-            batchByGoal.remove(batch.goal.goalId(), batch);
-        }
     }
 
     private RemoteResult failed(String operationId, Throwable error) {

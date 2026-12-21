@@ -8,7 +8,6 @@ import com.openjiuwen.service.spec.goal.GoalStatus;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.engine.Clarification;
 
-import com.openjiuwen.service.spec.engine.ContentPart;
 import com.openjiuwen.service.spec.engine.GoalExecutionView;
 import com.openjiuwen.service.spec.engine.InboundMessage;
 import com.openjiuwen.service.spec.engine.Trigger;
@@ -18,8 +17,6 @@ import com.openjiuwen.service.spec.engine.WaitReason;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Deque;
-import java.util.List;
-import java.util.Map;
 
 /**
  * What the runtime engine records about one goal, or about one run that has no goal.
@@ -43,8 +40,12 @@ final class GoalRecord {
 
     private volatile WaitReason waitingFor;
     private volatile String remoteAwaitingAnswer;
-    private volatile List<ContentPart> lastUserInput = List.of();
-    private volatile Map<String, Object> lastUserMetadata = Map.of();
+    private String operationId;
+
+    // The request that actually dispatched the operation, never a later pause or resume.
+    private volatile InboundMessage remoteOrigin;
+    private InboundMessage parkedResult;
+    private Object remoteQuestion;
     private volatile String lastQuestion;
     private volatile Clarification clarification;
     private volatile String clarifiedInput;
@@ -113,14 +114,41 @@ final class GoalRecord {
         return firstRunAt;
     }
 
-    /** The content of the last input the user made for this goal. */
-    List<ContentPart> lastUserInput() {
-        return lastUserInput;
+    String operationId() {
+        return operationId;
     }
 
-    /** The metadata of the last input the user made, such as the body and headers of the request. */
-    Map<String, Object> lastUserMetadata() {
-        return lastUserMetadata;
+    void setOperationId(String operationId) {
+        this.operationId = operationId;
+    }
+
+    InboundMessage remoteOrigin() {
+        return remoteOrigin;
+    }
+
+    void setRemoteOrigin(InboundMessage origin) {
+        remoteOrigin = origin;
+        operationId = null;
+        remoteQuestion = null;
+        parkedResult = null;
+    }
+
+    Object remoteQuestion() {
+        return remoteQuestion;
+    }
+
+    void setRemoteQuestion(Object question) {
+        remoteQuestion = question;
+    }
+
+    InboundMessage takeParkedResult() {
+        InboundMessage result = parkedResult;
+        parkedResult = null;
+        return result;
+    }
+
+    void parkResult(InboundMessage input) {
+        parkedResult = input;
     }
 
     EventLog events() {
@@ -149,8 +177,7 @@ final class GoalRecord {
     /** Lets go of what only a running goal needs. The history and the events of the record stay. */
     synchronized void release() {
         inputs.clear();
-        lastUserInput = List.of();
-        lastUserMetadata = Map.of();
+        setRemoteOrigin(null);
         lastQuestion = null;
         waitingFor = null;
         remoteAwaitingAnswer = null;
@@ -269,10 +296,6 @@ final class GoalRecord {
             cancelled = true;
         }
         inputs.addLast(message);
-        if (message.trigger() == Trigger.USER_INPUT) {
-            lastUserInput = message.content();
-            lastUserMetadata = Map.copyOf(message.metadata());
-        }
         return !executing && inputs.size() == 1;
     }
 

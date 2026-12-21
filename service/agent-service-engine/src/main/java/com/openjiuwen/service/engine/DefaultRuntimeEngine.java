@@ -8,6 +8,8 @@ import com.openjiuwen.service.spec.engine.GoalStateChange;
 import com.openjiuwen.service.spec.engine.InputDecisionException;
 import com.openjiuwen.service.spec.goal.GoalContext;
 import com.openjiuwen.service.spec.goal.GoalNotFoundException;
+import com.openjiuwen.service.spec.goal.GoalSuspendReason;
+import com.openjiuwen.service.spec.goal.GoalResumeInfo;
 import com.openjiuwen.service.spec.goal.GoalStatus;
 import com.openjiuwen.service.spec.goal.GoalWaitReason;
 import com.openjiuwen.service.spec.goal.GoalValidationException;
@@ -317,7 +319,14 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         }
         try {
             GoalContext context = goals.read(record.goalId());
-            if (context.getStatus() == status
+            GoalResumeInfo info = context.getResumeInfo();
+            String operation = record.remoteOrigin() == null ? null : record.operationId();
+            boolean operationChanged = !java.util.Objects.equals(operation, info.operationId());
+            if (operationChanged) {
+                context.setResumeInfo(new GoalResumeInfo(info.pendingTodoId(), info.pendingInteractionId(),
+                        operation, info.continuation(), info.answers()));
+            }
+            if (!operationChanged && context.getStatus() == status
                     && java.util.Objects.equals(context.getWaitReason(), reason)) {
                 return;
             }
@@ -392,7 +401,9 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             // The subscriber is attached before the goal starts, so that it also receives the
             // transient events of the first run.
             // End the turn upstream of the asynchronous boundary so queued frames are drained.
-            return record.events().streamLive().takeUntilOther(turnEnd)
+            return record.events().streamLive()
+                    .takeUntil(event -> message.messageId().equals(event.messageId()) && event.type() == EventType.ERROR)
+                    .takeUntilOther(turnEnd)
                     .publishOn(Schedulers.boundedElastic()).doOnSubscribe(ignored -> start(accepted));
         });
     }
@@ -791,24 +802,106 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
     }
 
     private void process(GoalRecord record, Registry.Session session, InboundMessage input) {
-        if (record.remoteAwaitingAnswer() != null && input.trigger() != Trigger.EXTERNAL_RESULT) {
-            boolean answer = input.trigger() == Trigger.USER_INPUT
-                    && !INPUT_KIND_MODIFICATION.equals(input.metadata().get(KEY_INPUT_KIND));
-            if (answer) {
-                // The user answers the remote capability that asked. The goal waits for it
-                // from now on, so that the caller sees what comes of the answer.
-                record.setWaitingFor(WaitReason.EXTERNAL_RESULT);
-                remote.reply(record, input.text());
+        if (input.trigger() == Trigger.EXTERNAL_RESULT) {
+            if (record.remoteOrigin() == null) {
                 return;
             }
-            // The user pauses, cancels or changes the goal instead, or a program controls it:
-            // the question is dropped. Words such as "暂停" are not an answer to a booking
-            // question; the agent decides what happens to the goal, and the step that asked
-            // is run again when the goal is resumed.
-            remote.cancel(record.remoteAwaitingAnswer());
-            record.setRemoteAwaitingAnswer(null);
+            if (record.isPutAside()) {
+                record.parkResult(input);
+                return;
+            }
+            consumeRemote(record, session, input);
+            return;
+        }
+        if (record.hasGoal() && record.remoteOrigin() != null && input.trigger() == Trigger.CONTROL
+                && ControlAction.PAUSE_GOAL.name().equals(input.metadata().get(Requests.KEY_CONTROL))) {
+            // The handler is interrupted inside a tool. Passing the control as its next input
+            // would consume the continuation as if "pause" were the tool's result.
+            pauseRemote(record, input);
+            return;
+        }
+        if (record.remoteOrigin() != null && input.trigger() == Trigger.USER_INPUT) {
+            boolean change = INPUT_KIND_MODIFICATION.equals(input.metadata().get(KEY_INPUT_KIND));
+            if (change && record.remoteAwaitingAnswer() != null && remote.onlyQuestion(record)) {
+                // A proposed change supersedes an unanswered question, never an in-flight transaction.
+                remote.cancelGoal(record.goalId());
+                record.setRemoteOrigin(null);
+            } else if (change) {
+                record.events().emit(record.currentRunId(), input.messageId(), EventType.ERROR,
+                        RuntimeError.of(RuntimeErrorCode.INVALID_INPUT, "请先核实在途操作的结果，再变更目标。"));
+                return;
+            } else if (record.isPutAside()) {
+                resumeRemote(record, session);
+                return;
+            } else if (record.remoteAwaitingAnswer() != null && record.remoteQuestion() != null) {
+                record.setRemoteQuestion(null);
+                record.setLastQuestion(null);
+                record.setWaitingFor(WaitReason.EXTERNAL_RESULT);
+                syncStatus(record, GoalStatus.WAITING, GoalWaitReason.EXTERNAL_RESULT);
+                remote.reply(record, input.text());
+                return;
+            } else {
+                record.events().emit(record.currentRunId(), input.messageId(), EventType.ERROR,
+                        RuntimeError.of(RuntimeErrorCode.INVALID_INPUT, "正在等待原操作的结果，请等待回执。"));
+                return;
+            }
         }
         execute(record, session, input);
+    }
+
+    private void pauseRemote(GoalRecord record, InboundMessage input) {
+        if (!record.isPutAside()) {
+            syncStatus(record, GoalStatus.ACTIVE, null);
+            GoalContext goal = goals.read(record.goalId());
+            goal.setStatus(GoalStatus.SUSPENDED);
+            goal.setSuspendReason(GoalSuspendReason.USER_PAUSED);
+            goals.commit(goal);
+            if (!serviceTellsChanges) {
+                announceIfChanged(record, false);
+            }
+            record.setWaitingFor(null);
+            record.setLastQuestion(null);
+        }
+        record.events().emit(record.currentRunId(), input.messageId(), EventType.RESULT,
+                "目标已暂停。已发出的操作可能继续执行，恢复后将接续原操作。");
+    }
+
+    /** Only a user continuation can release a parked result or reopen the original question. */
+    private void resumeRemote(GoalRecord record, Registry.Session session) {
+        record.setPutAside(false);
+        syncStatus(record, GoalStatus.ACTIVE, null);
+        InboundMessage result = record.takeParkedResult();
+        if (result != null) {
+            consumeRemote(record, session, result);
+        } else if (record.remoteQuestion() != null && record.remoteAwaitingAnswer() != null) {
+            presentQuestion(record, record.remoteAwaitingAnswer(), record.remoteQuestion());
+        } else {
+            record.setWaitingFor(WaitReason.EXTERNAL_RESULT);
+            syncStatus(record, GoalStatus.WAITING, GoalWaitReason.EXTERNAL_RESULT);
+        }
+    }
+
+    private void consumeRemote(GoalRecord record, Registry.Session session, InboundMessage input) {
+        if (input.target().operationId() != null) {
+            if (input.target().operationId().equals(record.remoteAwaitingAnswer())) {
+                presentQuestion(record, input.target().operationId(), input.metadata().get("question"));
+            }
+            return;
+        }
+        record.setRemoteOrigin(null);
+        execute(record, session, input);
+    }
+
+    private void presentQuestion(GoalRecord record, String operationId, Object question) {
+        record.setRemoteQuestion(question);
+        record.setWaitingFor(WaitReason.USER_INPUT);
+        record.setLastQuestion(String.valueOf(question));
+        syncStatus(record, GoalStatus.WAITING, GoalWaitReason.USER_INPUT);
+        askUser(record, null, String.valueOf(question), Map.of("operationId", operationId,
+                "message", question, "question", question));
+        synchronized (record) {
+            sessions.answer(record, String.valueOf(question));
+        }
     }
 
     private void execute(GoalRecord record, Registry.Session session, InboundMessage input) {
@@ -831,7 +924,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         String runId = record.newRunId();
         // A run takes the goal up again, whichever way it was started.
         record.setPutAside(false);
-        boolean resumed = record.waitingFor() != null;
+        boolean resumed = record.waitingFor() != null || input.trigger() == Trigger.EXTERNAL_RESULT;
         record.setWaitingFor(null);
         record.setLastQuestion(null);
         if (resumed) {
@@ -874,8 +967,9 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                 break;
             case WAITING_FOR_REMOTE:
                 record.setWaitingFor(WaitReason.EXTERNAL_RESULT);
-                syncStatus(record, GoalStatus.WAITING, GoalWaitReason.EXTERNAL_RESULT);
+                record.setRemoteOrigin(input);
                 remote.start(record, round.remoteCalls(), record.subject());
+                syncStatus(record, GoalStatus.WAITING, GoalWaitReason.EXTERNAL_RESULT);
                 break;
             case ENDED:
                 record.events().emit(record.currentRunId(), input.messageId(), EventType.RESULT, round.result());
@@ -901,31 +995,6 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                 }
                 break;
         }
-        if (record.hasGoal() && goals != null && round.outcome() != AgentRunner.Outcome.WAITING_FOR_REMOTE) {
-            dropRemoteCallsOfSuspendedGoal(record);
-        }
-    }
-
-    /**
-     * Notes whether the agent put the goal aside with the run that just ended, and then drops its
-     * remote calls. The user paused the goal while it waited for a remote result: nothing waits
-     * for that result any more, and one that arrives late must not take the goal up again. When
-     * the goal is resumed, the agent makes the call again.
-     *
-     * @param record the goal
-     */
-    private void dropRemoteCallsOfSuspendedGoal(GoalRecord record) {
-        boolean putAside;
-        try {
-            putAside = goals.read(record.goalId()).getStatus() == GoalStatus.SUSPENDED;
-        } catch (GoalNotFoundException missing) {
-            // The goal is gone: its calls were dropped when it closed.
-            return;
-        }
-        record.setPutAside(putAside);
-        if (putAside) {
-            remote.cancelGoal(record.goalId());
-        }
     }
 
     /**
@@ -946,7 +1015,9 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         }
         boolean closed;
         try {
-            closed = goals.read(record.goalId()).getStatus() == GoalStatus.CLOSED;
+            GoalStatus status = goals.read(record.goalId()).getStatus();
+            record.setPutAside(status == GoalStatus.SUSPENDED);
+            closed = status == GoalStatus.CLOSED;
         } catch (GoalNotFoundException missing) {
             closed = true;
         }
@@ -1076,21 +1147,18 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
 
         @Override
         public void onResults(GoalRecord record, Map<String, String> results, boolean failed) {
-            if (!record.isOpen() || record.isPutAside()) {
-                // A goal the agent put aside is not taken up again by a result that arrives late;
-                // the agent makes the call again when the user resumes the goal.
+            InboundMessage origin = record.remoteOrigin();
+            if (origin == null || !record.isOpen()) {
                 return;
             }
-            // The result is delivered with what the user's request carried, so that the agent
-            // continues with the same request context as before the call.
-            Map<String, Object> metadata = new LinkedHashMap<>(record.lastUserMetadata());
+            Map<String, Object> metadata = new LinkedHashMap<>(origin.metadata());
             // How the user's input was placed applies to that input only, not to the result.
             metadata.remove(KEY_INPUT_KIND);
             metadata.remove(KEY_MODIFIED_DESCRIPTION);
             metadata.remove(Requests.KEY_CONTROL);
             metadata.put(Requests.KEY_REMOTE_RESULTS, results);
             InboundMessage input = new InboundMessage(record.agentId(), record.sessionId(),
-                    "remote-" + record.id() + '-' + results.size(), record.subject(), record.lastUserInput(), Target.none(),
+                    "remote-" + origin.messageId(), record.subject(), origin.content(), Target.none(),
                     Trigger.EXTERNAL_RESULT, metadata);
             if (record.offer(input)) {
                 schedule(record);
@@ -1099,17 +1167,11 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
 
         @Override
         public void onQuestion(GoalRecord record, String operationId, Object question) {
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("operationId", operationId);
-            payload.put("message", question);
-            payload.put("question", question);
-            // From now on the goal waits for the user, not for the remote capability.
-            record.setWaitingFor(WaitReason.USER_INPUT);
-            record.setLastQuestion(String.valueOf(question));
-            syncStatus(record, GoalStatus.WAITING, GoalWaitReason.USER_INPUT);
-            askUser(record, null, String.valueOf(question), payload);
-            synchronized (record) {
-                sessions.answer(record, String.valueOf(question));
+            InboundMessage input = new InboundMessage(record.agentId(), record.sessionId(), operationId,
+                    record.subject(), List.of(), new Target(record.goalId(), null, null, operationId),
+                    Trigger.EXTERNAL_RESULT, Map.of("question", question));
+            if (record.isOpen() && record.offer(input)) {
+                schedule(record);
             }
         }
     }

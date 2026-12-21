@@ -252,7 +252,12 @@ public final class CustomRestProtocolAdapter implements ProtocolAdapter {
             Flux<OutputEvent> events) {
         Flux<GoalFrame> stream = events.map(event -> new GoalFrame(event.goalId(), payloadOf(event)));
         if (first != null) {
-            stream = stream.startWith(new GoalFrame(null, first));
+            // The first event establishes admission. A rejected control has no receipt.
+            stream = stream.switchOnFirst((signal, frames) -> {
+                GoalFrame frame = signal.get();
+                return frame == null || EVENT_ERROR.equals(frame.custom().get(FIELD_EVENT))
+                        ? frames : frames.startWith(new GoalFrame(frame.goalId(), first));
+            });
         }
         // A question of a remote capability reaches the front end as the event it knows, followed
         // by the interrupt that carries the answer back.

@@ -558,6 +558,9 @@ class DefaultRuntimeEngineContractTest {
             // When: the remote capability asks the user
             remote.sink.accept(new RemoteResult(remote.open.get(0), RemoteOutcome.INPUT_REQUIRED, null, "price?"));
 
+            // Questions and results are serialized with controls on the goal queue.
+            engine.subscribe(SubscriptionRequest.goal(goalId))
+                    .filter(event -> event.type() == EventType.INTERACTION_REQUIRED).next().block(TIMEOUT);
             // Then: the stored reason is the one the engine knows, without another change of state
             assertThat(goals.read(goalId).getStatus()).isEqualTo(GoalStatus.WAITING);
             assertThat(goals.read(goalId).getWaitReason()).isEqualTo(GoalWaitReason.USER_INPUT);
