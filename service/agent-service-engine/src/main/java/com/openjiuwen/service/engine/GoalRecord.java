@@ -72,7 +72,7 @@ final class GoalRecord {
         this.agentId = agentId;
         this.subject = subject;
         this.firstRunAt = firstRunAt;
-        this.events = new EventLog(goalId, this::isClosed);
+        this.events = new EventLog(goalId);
     }
 
     /** Creates the record of a goal. */
@@ -243,10 +243,6 @@ final class GoalRecord {
 
     void setCancelled(boolean cancelled) {
         this.cancelled = cancelled;
-    }
-
-    boolean isClosed() {
-        return closed;
     }
 
     void setClosed(boolean closed) {

@@ -33,6 +33,9 @@ import org.springframework.context.annotation.ConditionContext;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.core.type.AnnotatedTypeMetadata;
 import org.springframework.http.MediaType;
+import reactor.core.Disposable;
+import reactor.core.Disposables;
+import reactor.core.Exceptions;
 import reactor.core.publisher.Flux;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -137,14 +140,7 @@ public class CustomRestEngineController {
     @AuthorizedResource(resource = "goal", action = "read", resourceIdProperty = "goalId")
     public SseEmitter events(@PathVariable("agentId") String agentId, @PathVariable("goalId") String goalId,
             @RequestParam(name = "after", required = false) Long after, @RequestHeader Map<String, String> headers) {
-        SseEmitter emitter = new SseEmitter(Duration.ofMinutes(STREAM_TIMEOUT_MINUTES).toMillis());
-        Flux<OutboundFrame> frames = goalEvents(agentId, goalId, after, headers);
-        frames.subscribe(frame -> send(emitter, frame), failure -> {
-            log.warn("Event stream of a goal failed agentId={} goalId={} errorType={}", agentId, goalId,
-                    failure.getClass().getSimpleName(), failure);
-            emitter.completeWithError(failure);
-        }, emitter::complete);
-        return emitter;
+        return streamFrames(goalEvents(agentId, goalId, after, headers));
     }
 
     /**
@@ -164,16 +160,22 @@ public class CustomRestEngineController {
     }
 
     private SseEmitter stream(InboundMessage message, String agentId, String conversationId) {
-        SseEmitter emitter = new SseEmitter(Duration.ofMinutes(STREAM_TIMEOUT_MINUTES).toMillis());
         Flux<OutboundFrame> frames = custom == null ? protocol.encodeStream(safe(engine.stream(message)))
                 : custom.frames(agentId, conversationId, CustomRestProtocolAdapter.controlReceiptOf(message),
                         safe(engine.stream(message)));
-        frames.subscribe(frame -> send(emitter, frame),
-                failure -> {
-                    log.warn("Custom REST stream failed agentId={} conversationId={} errorType={}", agentId,
-                            conversationId, failure.getClass().getSimpleName(), failure);
-                    emitter.completeWithError(failure);
-                }, emitter::complete);
+        return streamFrames(frames);
+    }
+
+    private static SseEmitter streamFrames(Flux<OutboundFrame> frames) {
+        SseEmitter emitter = new SseEmitter(Duration.ofMinutes(STREAM_TIMEOUT_MINUTES).toMillis());
+        Disposable.Swap subscription = Disposables.swap();
+        emitter.onCompletion(subscription::dispose);
+        emitter.onTimeout(subscription::dispose);
+        emitter.onError(error -> subscription.dispose());
+        subscription.update(frames.subscribe(frame -> send(emitter, frame), failure -> {
+            log.debug("Custom REST stream ended errorType={}", failure.getClass().getSimpleName());
+            emitter.completeWithError(Exceptions.unwrap(failure));
+        }, emitter::complete));
         return emitter;
     }
 
@@ -270,8 +272,9 @@ public class CustomRestEngineController {
     private static void send(SseEmitter emitter, OutboundFrame frame) {
         try {
             emitter.send(SseEmitter.event().data(String.valueOf(frame.data())));
-        } catch (IOException | IllegalStateException failure) {
-            log.debug("Custom REST stream closed by the client errorType={}", failure.getClass().getSimpleName());
+        } catch (IOException failure) {
+            // Terminate this subscription only. The goal may continue after disconnection.
+            throw Exceptions.propagate(failure);
         }
     }
 

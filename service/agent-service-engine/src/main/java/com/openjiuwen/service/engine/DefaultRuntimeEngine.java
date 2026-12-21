@@ -349,7 +349,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             return Flux.error(new EngineRequestException(RuntimeError.of(RuntimeErrorCode.TARGET_FORBIDDEN,
                     "the subscribed goal belongs to another session or user")));
         }
-        return record.events().stream(request.afterSequence());
+        return record.events().stream(request.afterSequence()).publishOn(Schedulers.boundedElastic());
     }
 
     @Override
@@ -388,7 +388,9 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                     .filter(tick -> DefaultRuntimeEngine.turnEnded(record, remoteWaitingSince)).take(1);
             // The subscriber is attached before the goal starts, so that it also receives the
             // transient events of the first run.
-            return record.events().streamLive().takeUntilOther(turnEnd).doOnSubscribe(ignored -> start(accepted));
+            // End the turn upstream of the asynchronous boundary so queued frames are drained.
+            return record.events().streamLive().takeUntilOther(turnEnd)
+                    .publishOn(Schedulers.boundedElastic()).doOnSubscribe(ignored -> start(accepted));
         });
     }
 

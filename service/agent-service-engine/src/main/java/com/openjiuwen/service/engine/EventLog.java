@@ -16,7 +16,6 @@ import reactor.core.publisher.Sinks;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.function.BooleanSupplier;
 
 /**
  * The output events of one goal, or of one run that has no goal.
@@ -34,15 +33,14 @@ final class EventLog {
     private static final Logger log = LoggerFactory.getLogger(EventLog.class);
 
     private final String goalId;
-    private final BooleanSupplier closed;
+    private boolean closed;
 
     private final List<OutputEvent> retained = new ArrayList<>();
     private final List<Sinks.Many<OutputEvent>> subscribers = new CopyOnWriteArrayList<>();
     private long sequence;
 
-    EventLog(String goalId, BooleanSupplier closed) {
+    EventLog(String goalId) {
         this.goalId = goalId;
-        this.closed = closed;
     }
 
     /**
@@ -84,39 +82,37 @@ final class EventLog {
      *     owner is closed and everything was delivered
      */
     Flux<OutputEvent> stream(Long afterSequence) {
+        return Flux.defer(() -> attach(afterSequence, true));
+    }
+
+    /** Attach only on subscription. Each observer owns its own replay position and live sink. */
+    private synchronized Flux<OutputEvent> attach(Long afterSequence, boolean replay) {
         Sinks.Many<OutputEvent> target = Sinks.many().unicast().onBackpressureBuffer();
-        boolean complete;
-        synchronized (this) {
+        if (replay) {
             for (OutputEvent event : retained) {
                 if (afterSequence == null || event.sequence() > afterSequence) {
                     target.tryEmitNext(event);
                 }
             }
-            complete = closed.getAsBoolean();
-            if (!complete) {
-                subscribers.add(target);
-            }
         }
-        if (complete) {
+        if (closed) {
             target.tryEmitComplete();
+        } else {
+            subscribers.add(target);
         }
         return target.asFlux().doOnCancel(() -> subscribers.remove(target));
     }
 
-    /**
-     * Returns a stream of the events that are emitted from now on.
-     *
-     * @return the live events; completes when the owner is closed
-     */
     Flux<OutputEvent> streamLive() {
-        return stream(sequence);
+        return Flux.defer(() -> attach(null, false));
     }
 
-    /** Completes every subscriber. Called when the owner is closed. */
-    void completeAll() {
+    /** Serialize the terminal signal with emission and registration, including late subscribers. */
+    synchronized void completeAll() {
+        closed = true;
         for (Sinks.Many<OutputEvent> target : subscribers) {
-            subscribers.remove(target);
             target.tryEmitComplete();
         }
+        subscribers.clear();
     }
 }
