@@ -6,6 +6,7 @@ package com.openjiuwen.service.app.controller.engine;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.openjiuwen.service.app.engine.RestSubjectResolver;
 import com.openjiuwen.service.protocol.customrest.CustomRestProtocolAdapter;
 import com.openjiuwen.service.protocol.customrest.RestResponses;
 import com.openjiuwen.service.spec.engine.ProtocolAdapter;
@@ -65,6 +66,7 @@ import java.util.Map;
 @RestController
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @ConditionalOnProperty(name = "openjiuwen.service.engine.enabled", havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(name = "openjiuwen.service.ingress", havingValue = "custom-rest", matchIfMissing = true)
 @Conditional(CustomRestEngineController.LegacyHandlerNotConfigured.class)
 public class CustomRestEngineController {
     /** True when the application does not configure the existing Custom REST handler. */
@@ -92,7 +94,16 @@ public class CustomRestEngineController {
 
     private final RestResponses responses;
 
+    private final RestSubjectResolver subjects;
+
     public CustomRestEngineController(RuntimeEngine engine, ProtocolAdapter protocolAdapter) {
+        this(engine, protocolAdapter, RestSubjectResolver::fromGatewayHeaders);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public CustomRestEngineController(RuntimeEngine engine, ProtocolAdapter protocolAdapter,
+            RestSubjectResolver subjectResolver) {
+        this.subjects = subjectResolver;
         this.engine = engine;
         this.protocol = protocolAdapter;
         this.responses = new RestResponses(protocolAdapter);
@@ -150,7 +161,7 @@ public class CustomRestEngineController {
      */
     Flux<OutboundFrame> goalEvents(String agentId, String goalId, Long after, Map<String, String> headers) {
         Flux<OutputEvent> events = safe(engine.subscribe(new SubscriptionRequest(goalId, null, after,
-                subjectOf(headers))));
+                subjectOf(headers), agentId)));
         return responses.frames(agentId, null, null, events);
     }
 
@@ -227,10 +238,7 @@ public class CustomRestEngineController {
         }
     }
 
-    private static TrustedSubject subjectOf(Map<String, String> headers) {
-        Map<String, String> flat = new LinkedHashMap<>();
-        headers.forEach((key, value) -> flat.put(key.toLowerCase(), value));
-        return new TrustedSubject(flat.get("x-tenant-id"), flat.getOrDefault("x-user-id", "anonymous"),
-                flat.getOrDefault("x-space-id", "default"));
+    private TrustedSubject subjectOf(Map<String, String> headers) {
+        return java.util.Objects.requireNonNull(subjects.resolve(headers), "a verified subject is required");
     }
 }

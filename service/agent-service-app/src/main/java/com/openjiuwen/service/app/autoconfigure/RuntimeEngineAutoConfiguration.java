@@ -8,6 +8,7 @@ import com.openjiuwen.service.app.controller.a2a.client.RemoteAgentCaller;
 import com.openjiuwen.service.app.engine.A2aRemoteInvoker;
 import com.openjiuwen.service.app.engine.EngineProperties;
 import com.openjiuwen.service.app.engine.GoalAgentRegistry;
+import com.openjiuwen.service.app.engine.RestSubjectResolver;
 import com.openjiuwen.service.engine.DefaultRuntimeEngine;
 import com.openjiuwen.service.protocol.customrest.CustomRestProtocolAdapter;
 import com.openjiuwen.service.goal.InMemoryGoalService;
@@ -40,6 +41,12 @@ import org.springframework.context.annotation.Bean;
 public class RuntimeEngineAutoConfiguration {
 
     private static final int DEFAULT_MAX_CONCURRENT_RUNS = 64;
+
+    @Bean
+    @ConditionalOnMissingBean
+    RestSubjectResolver restSubjectResolver() {
+        return RestSubjectResolver::fromGatewayHeaders;
+    }
 
     @Bean
     @ConditionalOnMissingBean

@@ -15,6 +15,7 @@ import com.openjiuwen.service.spec.security.AuthorizedResource;
 import org.springframework.http.HttpStatus;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.server.ResponseStatusException;
+import com.openjiuwen.service.spec.goal.GoalNotFoundException;
 import com.openjiuwen.service.spec.goal.GoalQuery;
 import com.openjiuwen.service.spec.goal.GoalService;
 import com.openjiuwen.service.spec.goal.GoalStatus;
@@ -68,6 +69,7 @@ public class GoalQueryController {
      * @return goal summaries
      */
     @GetMapping(BASE)
+    @AuthorizedResource(resource = "goal", action = "read")
     public List<GoalSummary> list(@PathVariable String agentId,
             @RequestParam(name = "session_id", required = false) String sessionId,
             @RequestParam(name = "user_id", required = false) String userId,
@@ -76,9 +78,21 @@ public class GoalQueryController {
             Instant closedFrom,
             @RequestParam(name = "closed_to", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
             Instant closedTo) {
-        List<GoalStatus> statuses = status == null || status.isBlank() ? List.of()
-                : Arrays.stream(status.split(",")).map(String::trim).map(GoalStatus::valueOf).toList();
-        return goals.query(new GoalQuery(agentId, sessionId, userId, statuses, closedFrom, closedTo));
+        return goals.query(query(agentId, sessionId, userId, status, closedFrom, closedTo));
+    }
+
+    private static GoalQuery query(String agentId, String sessionId, String userId, String status,
+            Instant closedFrom, Instant closedTo) {
+        if (closedFrom != null && closedTo != null && closedFrom.isAfter(closedTo)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "closed_from must not exceed closed_to");
+        }
+        try {
+            List<GoalStatus> statuses = status == null || status.isBlank() ? List.of()
+                    : Arrays.stream(status.split(",", -1)).map(String::trim).map(GoalStatus::valueOf).toList();
+            return new GoalQuery(agentId, sessionId, userId, statuses, closedFrom, closedTo);
+        } catch (IllegalArgumentException invalid) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "invalid goal status");
+        }
     }
 
     /**
@@ -112,6 +126,9 @@ public class GoalQueryController {
     /**
      * Returns statistics over the goals of an agent.
      *
+     * @param sessionId session identifier filter
+     * @param status state filter
+     *
      * @param agentId agent identifier
      * @param userId user identifier filter
      * @param closedFrom earliest closing time
@@ -121,16 +138,28 @@ public class GoalQueryController {
     @GetMapping(BASE + "/statistics")
     @AuthorizedResource(resource = "goal", action = "read")
     public GoalStatistics statistics(@PathVariable String agentId,
+            @RequestParam(name = "session_id", required = false) String sessionId,
+            @RequestParam(name = "status", required = false) String status,
             @RequestParam(name = "user_id", required = false) String userId,
             @RequestParam(name = "closed_from", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
             Instant closedFrom,
             @RequestParam(name = "closed_to", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
             Instant closedTo) {
-        return goals.statistics(new GoalQuery(agentId, null, userId, List.of(), closedFrom, closedTo));
+        return goals.statistics(query(agentId, sessionId, userId, status, closedFrom, closedTo));
+    }
+
+    /** Java callers of the original unscoped statistics method. */
+    public GoalStatistics statistics(String agentId, String userId, Instant closedFrom, Instant closedTo) {
+        return statistics(agentId, null, null, userId, closedFrom, closedTo);
     }
 
     private GoalContext require(String agentId, String goalId) {
-        GoalContext context = goals.read(goalId);
+        GoalContext context;
+        try {
+            context = goals.read(goalId);
+        } catch (GoalNotFoundException missing) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "goal not found");
+        }
         if (!agentId.equals(context.getAgentId())) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "goal not found");
         }

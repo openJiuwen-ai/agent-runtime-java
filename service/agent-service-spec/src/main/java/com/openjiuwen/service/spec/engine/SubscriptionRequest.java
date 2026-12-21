@@ -13,9 +13,15 @@ package com.openjiuwen.service.spec.engine;
  *     delivered first; {@code null} starts with every retained event
  * @param subject identity of the caller. When it is given, the goal or the run must belong to the
  *     same session and subject; {@code null} leaves the ownership unchecked
+ * @param agentId optional agent boundary, supplied by endpoints with an agent in the path
  * @since 0.1.6
  */
-public record SubscriptionRequest(String goalId, String runId, Long afterSequence, TrustedSubject subject) {
+public record SubscriptionRequest(String goalId, String runId, Long afterSequence, TrustedSubject subject,
+        String agentId) {
+
+    public SubscriptionRequest(String goalId, String runId, Long afterSequence, TrustedSubject subject) {
+        this(goalId, runId, afterSequence, subject, null);
+    }
 
     public SubscriptionRequest {
         boolean noGoal = goalId == null || goalId.isBlank();

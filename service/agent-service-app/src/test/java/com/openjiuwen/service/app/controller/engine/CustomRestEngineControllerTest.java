@@ -5,6 +5,9 @@
 package com.openjiuwen.service.app.controller.engine;
 
 import com.openjiuwen.service.app.autoconfigure.RuntimeEngineAutoConfiguration;
+import com.openjiuwen.service.app.controller.a2a.A2aJsonRpcController;
+import com.openjiuwen.service.app.controller.a2a.AgentCardController;
+import com.openjiuwen.service.app.engine.RestSubjectResolver;
 import com.openjiuwen.service.spec.engine.Clarification;
 import com.openjiuwen.service.goal.InMemoryGoalService;
 import com.openjiuwen.service.engine.DefaultRuntimeEngine;
@@ -57,6 +60,20 @@ class CustomRestEngineControllerTest {
     private final WebApplicationContextRunner runner = new WebApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(RuntimeEngineAutoConfiguration.class))
             .withUserConfiguration(CustomRestEngineController.class, GoalQueryController.class);
+
+    @Test
+    void ingressSelectionLeavesOperationsAndOutboundSupportAvailable() {
+        runner.withPropertyValues("openjiuwen.service.ingress=legacy-a2a").run(context -> {
+            assertThat(context).doesNotHaveBean(CustomRestEngineController.class)
+                    .hasSingleBean(GoalQueryController.class);
+        });
+        runner.withPropertyValues("openjiuwen.service.ingress=custom-rest")
+                .withUserConfiguration(A2aJsonRpcController.class, AgentCardController.class)
+                .withBean(RestSubjectResolver.class, () -> headers -> SUBJECT)
+                .run(context -> assertThat(context).hasSingleBean(CustomRestEngineController.class)
+                        .hasSingleBean(RestSubjectResolver.class)
+                        .doesNotHaveBean(A2aJsonRpcController.class).doesNotHaveBean(AgentCardController.class));
+    }
 
     @Test
     void contextWithDefaults_registersEntryAndOperations() {
@@ -222,6 +239,8 @@ class CustomRestEngineControllerTest {
         // Then: the key events of the goal come back in order, each naming the goal.
         assertThat(frames).as(() -> String.join("\n", frames)).extracting(CustomRestEngineControllerTest::eventOf)
                 .containsExactly("goal_created", "goal_closed", "end");
+        assertThat(controller.goalEvents("other-agent", goalId, null, HEADERS)
+                .map(frame -> eventOf(String.valueOf(frame.data()))).collectList().block()).containsExactly("error");
         assertThat(frames).allMatch(frame -> frame.contains("\"goal_id\":\"" + goalId + "\""));
         engine.close();
     }

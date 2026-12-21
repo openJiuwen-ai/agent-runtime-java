@@ -357,6 +357,10 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             return Flux.error(new EngineRequestException(
                     RuntimeError.of(RuntimeErrorCode.GOAL_NOT_FOUND, "nothing to subscribe to")));
         }
+        if (request.agentId() != null && !record.agentId().equals(request.agentId())) {
+            return Flux.error(new EngineRequestException(
+                    RuntimeError.of(RuntimeErrorCode.GOAL_NOT_FOUND, "nothing to subscribe to")));
+        }
         if (request.subject() != null && !sameSubject(record, request.subject())) {
             return Flux.error(new EngineRequestException(RuntimeError.of(RuntimeErrorCode.TARGET_FORBIDDEN,
                     "the subscribed goal belongs to another session or user")));

@@ -38,6 +38,7 @@ import org.a2aproject.sdk.spec.TaskQueryParams;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -64,6 +65,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * @since 0.1.0
  */
 @RestController
+@ConditionalOnProperty(name = "openjiuwen.service.ingress", havingValue = "legacy-a2a", matchIfMissing = true)
 public class A2aJsonRpcController {
     private static final Logger log = LoggerFactory.getLogger(A2aJsonRpcController.class);
 
