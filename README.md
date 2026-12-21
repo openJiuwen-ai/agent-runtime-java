@@ -279,7 +279,7 @@ We welcome issues, documentation improvements, code, and usage feedback. See [CO
 ## Community Contacts
 
 - GitCode account: fujilie
-- Email: fujilie@huawei.com
+- Email: fujilie163@163.com
 
 ## License
 
