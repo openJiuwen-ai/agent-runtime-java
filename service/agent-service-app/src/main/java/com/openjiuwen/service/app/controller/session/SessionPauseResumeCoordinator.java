@@ -21,6 +21,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Orchestrates user-requested pause and resume transitions of managed sessions
@@ -38,7 +39,12 @@ import java.util.concurrent.Executor;
  * coordinator publishes the transition decision synchronously and performs the
  * interrupt/admission work on the supplied executor. Repeated pause requests
  * within the debounce window are merged idempotently; resume on a
- * running/terminated session is rejected with 409.</p>
+ * running/terminated session is rejected with 409. Resume is single-flight
+ * per session: a live resume claim rejects concurrent resumes of the same
+ * session until the continuation settles or a pause or terminate supersedes
+ * the claim, so one paused boundary can never start two continuations - a
+ * continuation superseded while still queued is skipped before it
+ * starts.</p>
  *
  * @since 0.1.5
  */
@@ -62,6 +68,21 @@ public class SessionPauseResumeCoordinator {
     private final Executor pauseExecutor;
     private final Map<String, Long> lastPauseRequestMillis = new ConcurrentHashMap<>();
     private final Set<String> pausedSessions = ConcurrentHashMap.newKeySet();
+
+    /**
+     * Live single-flight resume claims keyed by session id: each accepted
+     * resume registers a fresh claim token, and the claim is removed once
+     * the continuation settles (success or failure) or a pause or terminate
+     * supersedes it. A concurrent resume of the same session finds the
+     * live claim and is rejected instead of starting a second continuation
+     * from the same paused boundary. The map is bounded by the claim
+     * lifecycle itself: an entry exists exactly while its continuation
+     * work is accepted, queued, or running on the executor.
+     */
+    private final ConcurrentHashMap<String, Long> resumeClaims = new ConcurrentHashMap<>();
+
+    /** Monotonic source of claim tokens; uniqueness within the process only. */
+    private final AtomicLong claimSequence = new AtomicLong();
 
     /** Insertion-ordered ids mirroring the entries of {@link #terminatedSessions} for LRU eviction. */
     private final ConcurrentLinkedDeque<String> terminatedOrder = new ConcurrentLinkedDeque<>();
@@ -149,6 +170,11 @@ public class SessionPauseResumeCoordinator {
         lastPauseRequestMillis.put(sessionId, now);
         boundClear(lastPauseRequestMillis, DEBOUNCE_MAP_LIMIT);
         pausedSessions.add(sessionId);
+        // A pause supersedes a live resume claim: the continuation the claim
+        // guards is either skipped (still queued) or racing the pause intent
+        // (already running); either way the next resume starts from the new
+        // paused boundary and must not be rejected against the stale claim.
+        resumeClaims.remove(sessionId);
         SessionOperationResult accepted = SessionOperationResult.accepted(SessionState.PAUSED,
                 "pause accepted; execution will be interrupted at the next step boundary");
         try {
@@ -173,10 +199,20 @@ public class SessionPauseResumeCoordinator {
      * through the internal execution chain the gate does not track, so the
      * slot must not be held beyond the resume work itself.</p>
      *
+     * <p>Resume is single-flight per session: the accepted claim rejects
+     * concurrent resumes of the same session until the continuation settles
+     * (the claim is released on both success and failure, because the
+     * continuation runs synchronously inside {@link #doResume} - the step
+     * cursor it consumed is gone, so a later resume finds no paused
+     * boundary to restart and fails harmlessly), or a pause or terminate
+     * supersedes it (the queued continuation checks its claim before
+     * starting and skips itself when the claim is gone).</p>
+     *
      * @param sessionId target session id, never null or blank
      * @param operator operator identity for audit, may be null
      * @return orchestration result; {@code rejected} for blank ids, unsupported
-     *         orchestrators, admission rejection, or state conflicts
+     *         orchestrators, admission rejection, a live concurrent resume
+     *         claim, or state conflicts
      */
     public SessionOperationResult resume(String sessionId, String operator) {
         if (isBlank(sessionId)) {
@@ -187,18 +223,36 @@ public class SessionPauseResumeCoordinator {
             return SessionOperationResult.rejected(SessionState.PAUSED,
                     "resume is not supported by the configured orchestrator");
         }
+        // Single-flight claim: the first concurrent resume wins the claim and
+        // later ones are rejected until the continuation settles. The claim
+        // token lets the queued continuation distinguish a live claim from a
+        // superseded one: pause/terminate remove the entry, so a queued
+        // continuation whose token no longer matches skips itself instead of
+        // restarting a session its claim no longer guards.
+        long claimToken = claimSequence.incrementAndGet();
+        if (resumeClaims.putIfAbsent(sessionId, claimToken) != null) {
+            log.info("Resume rejected for session_id={}: a resume continuation is already in flight",
+                    sessionId);
+            // RUNNING rather than PAUSED: the session itself is on its way to
+            // running, and the service layer maps a RUNNING-state rejection
+            // to the 409 conflict channel, not the retryable 429.
+            return SessionOperationResult.rejected(SessionState.RUNNING,
+                    "a resume continuation is already in flight; retry after it settles");
+        }
         TaskAdmissionGate gate = admissionGateProvider.getIfAvailable();
         if (gate != null && !gate.tryAcquire()) {
             log.info("Resume admission rejected for session_id={} (gate full), session stays paused", sessionId);
+            resumeClaims.remove(sessionId, claimToken);
             return SessionOperationResult.rejected(SessionState.PAUSED,
                     "admission gate is full; session remains paused and resume can be retried");
         }
         SessionOperationResult accepted = SessionOperationResult.accepted(SessionState.RUNNING,
                 "resume accepted; continuation starts from the persisted paused boundary");
         try {
-            pauseExecutor.execute(() -> doResume(sessionId, operator));
+            pauseExecutor.execute(() -> doResume(sessionId, operator, claimToken));
         } catch (RuntimeException exception) {
             log.warn("Resume scheduling failed for session_id={}: {}", sessionId, exception.getMessage());
+            resumeClaims.remove(sessionId, claimToken);
             rollbackPausedState(sessionId, true);
             releaseAdmission(sessionId);
             return SessionOperationResult.rejected(SessionState.PAUSED,
@@ -208,10 +262,13 @@ public class SessionPauseResumeCoordinator {
     }
 
     /**
-     * Returns the process-local management state of a session: PAUSED or
-     * TERMINATED when this coordinator recorded the corresponding transition,
-     * null otherwise (the caller falls back to the active-task registry for
-     * RUNNING and the idle default).
+     * Returns the process-local management state of a session: TERMINATED,
+     * PAUSED, or RUNNING when this coordinator recorded the corresponding
+     * transition, null otherwise (the caller falls back to the active-task
+     * registry for RUNNING and the idle default). A live resume claim reads
+     * as RUNNING: the continuation is either in flight or already running on
+     * the internal execution chain, so state queries must not report the
+     * pre-resume PAUSED record.
      *
      * @param sessionId target session id
      * @return the recorded management state, or null when unrecorded
@@ -222,6 +279,9 @@ public class SessionPauseResumeCoordinator {
         }
         if (pausedSessions.contains(sessionId)) {
             return SessionState.PAUSED;
+        }
+        if (resumeClaims.containsKey(sessionId)) {
+            return SessionState.RUNNING;
         }
         return null;
     }
@@ -244,6 +304,10 @@ public class SessionPauseResumeCoordinator {
         recordTerminated(sessionId);
         pausedSessions.remove(sessionId);
         lastPauseRequestMillis.remove(sessionId);
+        // A terminate supersedes any live resume claim: the session is final,
+        // a queued continuation of the claim skips itself, and a stale claim
+        // must not reject anything anymore.
+        resumeClaims.remove(sessionId);
         SessionOperationResult accepted = SessionOperationResult.accepted(SessionState.TERMINATED,
                 "terminate accepted; active execution will be interrupted");
         try {
@@ -383,10 +447,19 @@ public class SessionPauseResumeCoordinator {
     /**
      * Performs the asynchronous continuation work behind {@link #resume}: the
      * orchestrator restarts the session from the persisted paused boundary.
-     * The admission slot is always released once the continuation work
-     * finishes: the resumed task itself runs through the internal execution
-     * chain that the gate's release tracking does not observe, so holding the
-     * slot would leak quota one resume at a time.
+     * The claim is released on every termination path of this method, and so
+     * is the admission slot: the claim map must not outlive the continuation
+     * it guards (a stale claim would report the session as RUNNING forever
+     * and block the next legitimate resume), and the resumed task runs
+     * through the internal execution chain the gate's release tracking does
+     * not observe, so holding the slot would leak quota one resume at a time.
+     *
+     * <p>The continuation only starts when its claim is still the live one:
+     * a pause or terminate accepted while this work was queued removed the
+     * claim, and starting anyway would pull the session back out of a state
+     * the user just transitioned it into. A skipped continuation restores
+     * the paused record its resume had consumed, so the session stays
+     * resumable from the paused boundary.</p>
      *
      * <p>The paused-state rollback only fires when this coordinator
      * previously recorded the pause: a session that was never paused here
@@ -395,27 +468,64 @@ public class SessionPauseResumeCoordinator {
      *
      * @param sessionId target session id
      * @param operator operator identity for audit
+     * @param claimToken token of the resume claim that scheduled this work
      */
-    private void doResume(String sessionId, String operator) {
+    private void doResume(String sessionId, String operator, long claimToken) {
         log.info("Resume requested: session_id={}, operator={}", sessionId, operator);
         boolean hasPausedRecord = pausedSessions.remove(sessionId);
-        // A pause accepted after this resume must not merge against the stale
-        // debounce timestamp of the pre-resume pause request.
-        lastPauseRequestMillis.remove(sessionId);
-        ServeOrchestrator orchestrator = orchestratorProvider.getIfAvailable();
-        if (orchestrator == null) {
-            log.warn("No ServeOrchestrator available, resume continuation skipped for session_id={}", sessionId);
-            rollbackPausedState(sessionId, hasPausedRecord);
-            releaseAdmission(sessionId);
-            return;
-        }
         try {
-            orchestrator.resumeSession(sessionId);
-        } catch (RuntimeException exception) {
-            log.warn("Resume continuation failed for session_id={}: {}", sessionId, exception.getMessage());
-            rollbackPausedState(sessionId, hasPausedRecord);
+            Long liveClaim = resumeClaims.get(sessionId);
+            if (liveClaim == null || liveClaim.longValue() != claimToken) {
+                // Superseded while queued: a later pause or terminate removed
+                // or replaced the claim, so this continuation no longer
+                // guards anything and must not restart the session.
+                log.info("Resume continuation skipped for session_id={}: claim superseded before start",
+                        sessionId);
+                rollbackPausedState(sessionId, hasPausedRecord);
+                return;
+            }
+            // A pause accepted after this resume must not merge against the
+            // stale debounce timestamp of the pre-resume pause request. On
+            // the skipped path the timestamp may belong to the superseding
+            // pause itself, so the removal only happens once this work is
+            // confirmed to be the live continuation.
+            lastPauseRequestMillis.remove(sessionId);
+            ServeOrchestrator orchestrator = orchestratorProvider.getIfAvailable();
+            if (orchestrator == null) {
+                log.warn("No ServeOrchestrator available, resume continuation skipped for session_id={}",
+                        sessionId);
+                rollbackPausedState(sessionId, hasPausedRecord);
+                return;
+            }
+            try {
+                orchestrator.resumeSession(sessionId);
+            } catch (RuntimeException exception) {
+                log.warn("Resume continuation failed for session_id={}: {}", sessionId, exception.getMessage());
+                rollbackPausedState(sessionId, hasPausedRecord);
+            }
         } finally {
+            // Single release point for every termination path: the claim only
+            // exists while its continuation work is accepted, queued, or
+            // running, so both success and failure hand the session back.
+            releaseClaim(sessionId, claimToken);
             releaseAdmission(sessionId);
+        }
+    }
+
+    /**
+     * Releases the resume claim of one continuation, but only when the claim
+     * still carries this continuation's token: a pause or terminate that
+     * superseded the claim (or a later resume that re-claimed the session
+     * after a superseded continuation released it) owns the entry now, and
+     * an unconditional removal would drop a live claim it never held.
+     *
+     * @param sessionId target session id
+     * @param claimToken token of the claim to release
+     */
+    private void releaseClaim(String sessionId, long claimToken) {
+        boolean isReleased = resumeClaims.remove(sessionId, claimToken);
+        if (isReleased) {
+            log.debug("Resume claim released for session_id={}", sessionId);
         }
     }
 

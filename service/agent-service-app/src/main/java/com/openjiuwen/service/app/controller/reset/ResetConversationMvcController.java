@@ -63,7 +63,7 @@ public class ResetConversationMvcController {
      * @throws IOException IOException
      */
     @PostMapping(value = AgentServicePaths.RESET_CONVERSATION_V1, produces = MediaType.APPLICATION_JSON_VALUE)
-    @AuthorizedResource(resource = "session", action = "reset")
+    @AuthorizedResource(resource = "session", action = "reset", resourceIdProperty = "conversationId")
     public ResetConversationResponse resetV1(@RequestBody ResetConversationRequest request,
         HttpServletResponse response) throws IOException {
         return handleReset(request, response);
@@ -138,7 +138,7 @@ class ResetLegacyMvcController {
      * @throws IOException IOException
      */
     @PostMapping(value = AgentServicePaths.RESET_CONVERSATION_LEGACY, produces = MediaType.APPLICATION_JSON_VALUE)
-    @AuthorizedResource(resource = "session", action = "reset")
+    @AuthorizedResource(resource = "session", action = "reset", resourceIdProperty = "conversationId")
     public ResetConversationResponse resetLegacy(@RequestBody ResetConversationRequest request,
         HttpServletResponse response) throws IOException {
         return delegate.handleReset(request, response);

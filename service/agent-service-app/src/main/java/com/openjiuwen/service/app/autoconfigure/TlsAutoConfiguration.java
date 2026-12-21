@@ -21,6 +21,8 @@ import org.springframework.boot.web.server.servlet.ConfigurableServletWebServerF
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.io.ResourceLoader;
 
+import java.util.Locale;
+
 /**
  * Maps {@code openjiuwen.service.security.tls.*} to embedded servlet container SSL settings.
  *
@@ -75,7 +77,8 @@ public class TlsAutoConfiguration {
         if (clientAuth == null) {
             return Ssl.ClientAuth.NONE;
         }
-        return switch (clientAuth.trim().toLowerCase()) {
+        // Locale.ROOT: want/need/none are protocol keywords, not locale text.
+        return switch (clientAuth.trim().toLowerCase(Locale.ROOT)) {
             case "want" -> Ssl.ClientAuth.WANT;
             case "need" -> Ssl.ClientAuth.NEED;
             default -> Ssl.ClientAuth.NONE;

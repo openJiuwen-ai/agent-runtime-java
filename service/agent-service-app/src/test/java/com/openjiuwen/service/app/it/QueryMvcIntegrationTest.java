@@ -199,13 +199,15 @@ class QueryMvcIntegrationTest {
     }
 
     @Test
-    void emptyMessageListProducesEmptyQuery() throws Exception {
+    void emptyMessageListReturnsBadRequest() throws Exception {
         Map<String, Object> body = Map.of("conversation_id", "c-empty", "stream", false);
 
-        Map<String, Object> result = result(postQuery("/v1/query", body));
+        ResponseEntity<String> resp = postQuery("/v1/query", body);
+        Map<String, Object> json = responseJson(resp);
 
-        assertThat(result).containsEntry("content", "turn1:");
-        assertThat(result).containsEntry("messages_size", 0);
+        assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(json).containsEntry("type", "error");
+        assertThat(json).containsEntry("error", "message or messages is required");
     }
 
     @Test
@@ -346,5 +348,39 @@ class QueryMvcIntegrationTest {
         assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(json).containsEntry("type", "error");
         assertThat(json).containsEntry("error", "conversation_id is required");
+    }
+
+    @Test
+    void missingMessagesReturnsBadRequest() throws Exception {
+        Map<String, Object> body = Map.of("conversation_id", "c-no-messages", "stream", false);
+
+        ResponseEntity<String> resp = postQuery("/v1/query", body);
+        Map<String, Object> json = responseJson(resp);
+
+        assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(json).containsEntry("type", "error");
+        assertThat(json).containsEntry("error", "message or messages is required");
+    }
+
+    @Test
+    void emptyMessagesReturnsBadRequest() throws Exception {
+        Map<String, Object> body = Map.of("conversation_id", "c-empty-messages", "messages", List.of(), "stream",
+                false);
+
+        ResponseEntity<String> resp = postQuery("/v1/query", body);
+        Map<String, Object> json = responseJson(resp);
+
+        assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(json).containsEntry("type", "error");
+        assertThat(json).containsEntry("error", "message or messages is required");
+    }
+
+    @Test
+    void messageShorthandAloneStillServes() throws Exception {
+        Map<String, Object> body = Map.of("conversation_id", "c-shorthand-ok", "message", "hi", "stream", false);
+
+        ResponseEntity<String> resp = postQuery("/v1/query", body);
+
+        assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 }

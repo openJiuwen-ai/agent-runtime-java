@@ -18,8 +18,8 @@
 | --- | --- |
 | `TlsMaterial` | TLS keystore/truststore 材料（入站 #24 与出站 #25 `ref: global` 共用） |
 | `FineGrainedAuthorizer` | 入站细粒度鉴权 SPI；`authorize(AuthorizationRequest)` → `AuthorizationResult` |
-| `@AuthorizedResource` | Controller 方法标注 `resource` / `action` |
-| `AuthorizationRequest` / `AuthorizationResult` | 鉴权请求与允许/拒绝结果 |
+| `@AuthorizedResource` | Controller 方法标注 `resource` / `action` / `resourceIdProperty`（body 携带资源 ID 的属性名，声明后注入 `extensions["resource.id"]`，Issue #151） |
+| `AuthorizationRequest` / `AuthorizationResult` | 鉴权请求与允许/拒绝结果；extensions 携带 `resource.id`（路径/body 提取）与 `http.args`（join point 全参数快照，Issue #151） |
 | `ExternalAuthenticator` | 出站鉴权 SPI；`authenticate(ExternalTargetRef, ExternalAuthConfig)` → `AuthMaterial` |
 | `AuthMaterial` | 出站 HTTP headers / query 叠加物 |
 | `ExternalTargetRef` / `ExternalAuthConfig` | 出站目标与 auth 配置快照 |

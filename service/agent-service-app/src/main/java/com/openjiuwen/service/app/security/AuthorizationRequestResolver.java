@@ -22,6 +22,7 @@ import org.springframework.web.util.UriComponentsBuilder;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 
@@ -35,9 +36,7 @@ public final class AuthorizationRequestResolver {
     }
 
     /**
-     * Resolves an authorization request from the current join point, extracting
-     * the target session id from the request path when the matched endpoint is
-     * session-scoped.
+     * Resolves an authorization request from the current join point.
      *
      * <p>On the servlet stack the lookup path is the request URI stripped of
      * the servlet context path, matching the context-less session templates.
@@ -46,20 +45,29 @@ public final class AuthorizationRequestResolver {
      * values, so session-scoped reactive endpoints carry the same
      * {@code resource.id} extension as their servlet counterparts.</p>
      *
+     * <p>The handler's join point arguments are snapshotted into the
+     * {@code http.args} extension for authorizer-side parsing (issue #151);
+     * when the annotation declares {@link AuthorizedResource#resourceIdProperty()},
+     * the body argument among them is additionally extracted into
+     * {@code resource.id}, on both stacks.</p>
+     *
      * @param joinPoint AOP join point
      * @param authorizedResource resource annotation
      * @return authorization request
      */
     public static AuthorizationRequest resolve(ProceedingJoinPoint joinPoint, AuthorizedResource authorizedResource) {
+        // Arrays.asList over the framework-owned Object[]: a null-tolerant,
+        // zero-copy view kept local to the AspectJ boundary (G.COL.02).
+        List<Object> arguments = Arrays.asList(joinPoint.getArgs());
         RequestAttributes attributes = RequestContextHolder.getRequestAttributes();
         if (attributes instanceof ServletRequestAttributes servletAttributes) {
             HttpServletRequest request = servletAttributes.getRequest();
             String lookupPath = servletContextLessPath(request);
-            return AuthorizationRequestBuilder.build(authorizedResource, request, lookupPath);
+            return AuthorizationRequestBuilder.build(authorizedResource, request, lookupPath, arguments);
         }
         return findJoinPointHeader(joinPoint)
             .map(headers -> AuthorizationRequestBuilder.build(authorizedResource, headers,
-                    reactiveLookupPath(joinPoint)))
+                    reactiveLookupPath(joinPoint), arguments))
             .orElseThrow(() -> new IllegalStateException("No ingress request context available for authorization"));
     }
 

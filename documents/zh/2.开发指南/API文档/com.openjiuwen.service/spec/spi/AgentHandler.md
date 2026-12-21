@@ -30,5 +30,3 @@ public interface AgentHandler
 ## 相关实现
 
 - `JiuwenCoreAgentHandler`
-- `DemoAgentHandler`
-- `EchoProxyAgentHandler`

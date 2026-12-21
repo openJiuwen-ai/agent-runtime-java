@@ -65,8 +65,11 @@ class SendMessageCallbackIntegrationTest {
         assertThat(sendBody).containsEntry("jsonrpc", "2.0").containsEntry("id", "send-callback-journey");
         assertThat(taskId).isNotBlank();
         assertThat(task.get("contextId")).isEqualTo("ctx-send-callback-journey");
+        // Inline push config forces returnImmediately=true (A2aJsonRpcParamsParser), so the
+        // response can still carry the pre-start SUBMITTED snapshot; awaitTaskCompleted below
+        // verifies the task actually progresses to COMPLETED.
         assertThat(((Map<String, Object>) task.get("status")).get("state"))
-            .isIn("TASK_STATE_WORKING", "TASK_STATE_COMPLETED");
+            .isIn("TASK_STATE_SUBMITTED", "TASK_STATE_WORKING", "TASK_STATE_COMPLETED");
         assertBoundConfig(taskId, callbackUrl);
 
         Map<String, Object> getBody = awaitTaskCompleted(taskId);

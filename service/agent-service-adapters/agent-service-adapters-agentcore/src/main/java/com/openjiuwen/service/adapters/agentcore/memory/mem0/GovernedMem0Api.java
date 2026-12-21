@@ -19,6 +19,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -140,7 +141,8 @@ public class GovernedMem0Api {
         if (mode == null || mode.isBlank()) {
             return AUTH_MODE_TOKEN;
         }
-        String normalized = mode.trim().toLowerCase().replace("-", "_");
+        // Locale.ROOT: token/x-api-key/bearer and v3/open are protocol keywords.
+        String normalized = mode.trim().toLowerCase(Locale.ROOT).replace("-", "_");
         if (AUTH_MODE_TOKEN.equals(normalized) || AUTH_MODE_X_API_KEY.equals(normalized)
             || AUTH_MODE_BEARER.equals(normalized)) {
             return normalized;
@@ -154,7 +156,7 @@ public class GovernedMem0Api {
         if (style == null || style.isBlank()) {
             return PATH_STYLE_V3;
         }
-        String normalized = style.trim().toLowerCase();
+        String normalized = style.trim().toLowerCase(Locale.ROOT);
         if (PATH_STYLE_OPEN.equals(normalized)) {
             return PATH_STYLE_OPEN;
         }

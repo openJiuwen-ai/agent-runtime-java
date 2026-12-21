@@ -4,9 +4,9 @@
 
 ## 简介
 
-**openJiuwen Agent Runtime Java**（`agent-runtime-java`）是 **Agent Distributed Runtime 的 Java 实现仓库**（对应架构图中间 Runtime 大框）。当前 **已交付最多的是 `service/` 模块**，即图中的 **Agent Server**：Spring Boot HTTP 服务、进程内 A2A、Adapters 胶水，以及通过 Maven 依赖接入的 **Agent Core** 执行能力。
+**openJiuwen Agent Runtime Java**（`agent-runtime-java`）是 **Agent Distributed Runtime 的 Java 实现仓库**（对应架构图中间 Runtime 大框）。当前 **已交付最多的是 `service/` 模块**，即图中的 **Agent Server**：Spring Boot HTTP 服务、进程内 A2A、Adapters 胶水，以及通过 Maven 依赖接入的 **Agent Core** 执行能力。**Agent Core**（图执行、Agent、工作流）在独立仓库 [agent-core-java](https://gitcode.com/openJiuwen/agent-core-java)。
 
-**Agent Core**（图执行、Agent、工作流）在独立仓库 [agent-core-java](https://gitcode.com/openJiuwen/agent-core-java)；**Agent Runtime Manager** 等将规划在 **本仓** `manager/*`。与 Python 为 **同级 Runtime 实现**（Python 侧 Agent Server 常用 FastAPI / Yuanrong FaaS）。
+**Agent Runtime Manager** 等将规划在 **本仓** `manager/*`。与 Python 为 **同级 Runtime 实现**（Python 侧 Agent Server 常用 FastAPI / Yuanrong FaaS）。
 
 详见 [范围与路线图](#范围与路线图) 与 [逻辑架构](documents/zh/2.开发指南/逻辑架构.md)。
 
@@ -21,6 +21,8 @@
 - **清晰模块边界**：`spec`（契约与 SPI）→ `adapters`（执行引擎、中间件、外部服务 egress）→ `app`（Ingress + Orchestrator），依赖单向，便于定制镜像。
 
 ## 快速开始
+
+![集群模式演示](images/cluster-mode.gif)
 
 ### 环境要求
 
@@ -48,12 +50,32 @@ mvn clean test
 
 ### 运行 Demo
 
-默认 **mock** handler，端口 **8090**：
+Demo 走**真实 Core 链路**（`ReActAgent` + `JiuwenCoreAgentHandler`），需要先配置 OpenAI 兼容的 LLM，未配置时启动失败。端口 **8090**。
 
-```bash
-cd service
-mvn -pl agent-service-demo -am spring-boot:run
-```
+1. 配置 LLM（二选一）：
+
+   **方式 A — 本地 yml（推荐）**
+
+   ```bash
+   cp service/agent-service-demo/example/config/application-base_local.example.yml \
+      service/agent-service-demo/example/config/application-base_local.yml
+   # 编辑 application-base_local.yml，填写 openjiuwen.service.llm 下的 api-key / api-base / model-name
+   ```
+
+   **方式 B — apiconfig.json**
+
+   ```bash
+   export OPENJIUWEN_API_CONFIG=/path/to/apiconfig.json
+   ```
+
+2. 启动：
+
+   ```bash
+   cd service
+   mvn -pl agent-service-demo -am spring-boot:run
+   ```
+
+两种配置方式的详细说明见 [LLM 配置](service/agent-service-demo/example/query/README.md)。
 
 非流式请求：
 
@@ -63,7 +85,7 @@ curl -s http://localhost:8090/v1/query \
   -d '{"conversation_id":"demo-c1","message":"hello","stream":false}'
 ```
 
-mock 模式下预期：`{"result":{"content":"demo:hello",...}}`。
+返回的 `result.content` 为模型真实回复，具体内容由所配置的 LLM 决定。
 
 流式请求（SSE）：
 
@@ -79,28 +101,49 @@ Agent Card（A2A）：
 curl -s http://localhost:8090/.well-known/agent-card.json
 ```
 
-更多示例（LLM 模式、自定义 Handler、MCP/A2A 样例）见 [service/agent-service-demo/README.md](service/agent-service-demo/README.md)。
+更多示例（自定义 Handler、MCP/A2A 样例）见 [service/agent-service-demo/README.md](service/agent-service-demo/README.md)。
 
 ### 作为依赖使用
 
 ```xml
-<dependency>
-    <groupId>com.openjiuwen</groupId>
-    <artifactId>agent-service-app</artifactId>
-    <version>0.1.5</version>
-</dependency>
-<dependency>
-    <groupId>com.openjiuwen</groupId>
-    <artifactId>agent-service-adapters-agentcore</artifactId>
-    <version>0.1.5</version>
-</dependency>
+<properties>
+    <agent-runtime.version>0.1.6</agent-runtime.version>
+</properties>
+<dependencyManagement>
+    <dependencies>
+        <dependency>
+            <groupId>com.openjiuwen</groupId>
+            <artifactId>agent-runtime-java</artifactId>
+            <version>${agent-runtime.version}</version>
+            <type>pom</type>
+            <scope>import</scope>
+        </dependency>
+    </dependencies>
+</dependencyManagement>
+<dependencies>
+    <dependency>
+        <groupId>com.openjiuwen</groupId>
+        <artifactId>agent-service-app</artifactId>
+    </dependency>
+    <dependency>
+        <groupId>com.openjiuwen</groupId>
+        <artifactId>agent-service-adapters-agentcore</artifactId>
+    </dependency>
+</dependencies>
 ```
+
+Runtime POM 导入同版本线的 Core POM，并包含 Spring Boot 4.0.7 的依赖管理。
+如果应用也导入 Spring Boot BOM，请将其放在 Runtime 之后，使共同管理的坐标优先
+使用 Runtime 的版本。如果应用继承 Boot parent，请用 `mvn help:effective-pom`
+核对实际版本，并按需显式声明应用级覆盖。
 
 并提供 `@Bean AgentHandler` 或配置 `openjiuwen.service.agent-id` 使用默认 Core Handler。
 
 ## 架构设计
 
 **Agent Runtime Java** 对应架构图中的 **Agent Distributed Runtime（Java）**；**`service/`** 对应其中的 **Agent Server**。
+
+![Agent Distributed Runtime 逻辑架构](images/agent-distributed-runtime.png)
 
 ```text
 中间件 (Redis…)  →  Runtime（本仓）· Agent Server（service/）  →  外部服务 (LLM, MCP, A2A…)
@@ -145,7 +188,7 @@ Controller **禁止**绕过 Orchestrator 直连 `Runner`。
 - **Agent Card**：`GET /.well-known/agent-card.json`（及 `/a2a` 下兼容路径）。
 - **JSON-RPC**：`POST /a2a/` — `SendMessage`、`SendStreamingMessage`。
 - **TaskStore**：内存或 Redis；增强 Orchestrator 支持远端 Agent 发现与委派。
-- 详见 [A2A 开发指导](documents/zh/2.开发指南/A2A开发指导.md)。
+- 详见 [A2A 开发指导](documents/zh/2.开发指南/A2A/开发指导.md)。
 
 ### Adapters（执行后端与 egress）
 
@@ -205,7 +248,7 @@ agent-runtime-java/                 # Agent Distributed Runtime（Java）
 |------|------|
 | 本地跑 Demo | [快速开始](documents/zh/2.开发指南/快速开始.md) · [demo README](service/agent-service-demo/README.md) |
 | HTTP API 与 SSE | [HTTP 对话面](documents/zh/2.开发指南/HTTP对话面.md) |
-| A2A Server / Client | [A2A 开发指导](documents/zh/2.开发指南/A2A开发指导.md) · [A2A 与平台边界](documents/zh/2.开发指南/A2A与平台边界.md) |
+| A2A Server / Client | [A2A 开发指导](documents/zh/2.开发指南/A2A/开发指导.md) · [A2A 与平台边界](documents/zh/2.开发指南/A2A/平台边界.md) |
 | 自定义 Handler | [Adapters 与 Handler](documents/zh/2.开发指南/Adapters与Handler.md) |
 | 生命周期与探针 | [生命周期与探针](documents/zh/2.开发指南/生命周期与探针.md) |
 | 全局理解 | [开发指南总入口](documents/zh/2.开发指南/README.md) · [逻辑架构](documents/zh/2.开发指南/逻辑架构.md) |
@@ -215,9 +258,26 @@ agent-runtime-java/                 # Agent Distributed Runtime（Java）
 
 详细开发指南目前为中文；README 提供中英双语，英文详细文档规划中。
 
+## 特性开发示例
+
+以下为适合外部开发者参与的建议特性。每个特性配套一篇开发文档，说明基于 Runtime 的构建过程，可作为特性开发的起点。
+
+| 特性 | 说明 | 开发文档 |
+|------|------|---------|
+| 九问 agent-core-java / 第三方 Agent 接入 Runtime | 用 agent-core-java 构建的 Agent 经默认 Handler 托管，第三方 Agent 经自定义 `AgentHandler` 接入 | [documents/zh/2.开发指南/AaaS.md](documents/zh/2.开发指南/AaaS.md) |
+| A2A | Agent 通过 A2A 协议委派远端 Agent，中断后等待用户确认再恢复 | [documents/zh/2.开发指南/A2A/开发指导.md](documents/zh/2.开发指南/A2A/开发指导.md) |
+| AaaS 服务 | 经 `/v1/query`、SSE、`/health` 等 HTTP 接口调用 Agent Service | [documents/zh/2.开发指南/HTTP对话面.md](documents/zh/2.开发指南/HTTP对话面.md) |
+| 外部服务对接 | 配置 MCP、A2A Remote、Sandbox、Memory 等外部服务，接入 Agent 的出站调用 | [documents/zh/2.开发指南/开发与扩展/外部服务.md](documents/zh/2.开发指南/开发与扩展/外部服务.md) |
+| 中间件对接 | 配置 Redis，装配 Checkpointer 与 A2A TaskStore 共用的 Redis 客户端 | [documents/zh/2.开发指南/开发与扩展/中间件对接（Redis）.md](documents/zh/2.开发指南/开发与扩展/中间件对接（Redis）.md) |
+
 ## 参与贡献
 
 欢迎提交 Issue、改进文档、贡献代码与分享使用经验。详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## Community 联系人
+
+- GitCode 账号：fujilie
+- 邮箱：fujilie@huawei.com
 
 ## 开源许可证
 

@@ -120,6 +120,12 @@ public class WriteThrottlingTaskStore implements TaskStore, TaskStateProvider {
 
     @Override
     public void save(Task task, boolean isOverwrite) {
+        if (task.status() != null && task.status().state() == TaskState.TASK_STATE_INPUT_REQUIRED
+                && task.metadata() != null && task.metadata().get("_remote_batch") instanceof Map<?, ?>) {
+            // Batch shadows are already synchronous. A scan must never replay a shadow from the coalescing cache.
+            delegate.save(task, isOverwrite);
+            return;
+        }
         String id = task.id();
         // Always refresh the in-memory copy first: get() serves this, so no artifact is
         // ever lost even when the

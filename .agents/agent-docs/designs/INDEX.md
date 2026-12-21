@@ -1,0 +1,13 @@
+# Service design register
+
+> Source · openJiuwen contributors, [agent-runtime-java @ dd1d4de9](https://gitcode.com/openJiuwen/agent-runtime-java/tree/dd1d4de96cbae4221bc772d572985b304cf85622), GitCode, 2026 (code repository). Layout adapted from [agent-core-java @ 05258711e55872ab90a31bece3f782298c81c8f3](https://gitcode.com/openJiuwen/agent-core-java/tree/05258711e55872ab90a31bece3f782298c81c8f3/.agents), GitCode, 2026 (code repository).
+
+This register is reserved for service decisions and proposals with a traceable source. The initial inventory records implemented behavior in [specifications](../specs/INDEX.md), selected changes in the [history index](../DOCUMENT_HISTORY_INDEX.md) and defect corrections in the [fix records](../bugfix/README.md). No proposal or approval status has been inferred from source code.
+
+| Directory | What belongs here |
+| --- | --- |
+| `proposals/` | An option with an open design question and links to affected contracts. |
+| `active/` | A selected design with evidence of the decision and work in progress. |
+| `archive/` | A completed, withdrawn or superseded design with its outcome. |
+
+Use the [authoring guide](README.md) and [template](../../skills/jw-design/assets/templates/design.md). Link a real issue or pull request when one exists.

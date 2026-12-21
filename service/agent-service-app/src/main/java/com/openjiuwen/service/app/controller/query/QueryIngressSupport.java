@@ -10,6 +10,7 @@ import com.openjiuwen.service.spec.dto.ServeRequest;
 import org.springframework.http.HttpHeaders;
 
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -48,9 +49,16 @@ public final class QueryIngressSupport {
      * @return the validation result
      */
     public static ValidationResult validateAndBuild(QueryRequest request, HttpHeaders headers) {
+        if (request == null) {
+            return ValidationResult.error(400, Map.of("type", "error", "error",
+                    "request body must be a JSON object"));
+        }
         request.normalizeMessages();
         if (request.getConversationId() == null || request.getConversationId().isBlank()) {
             return ValidationResult.error(400, Map.of("type", "error", "error", "conversation_id is required"));
+        }
+        if (request.getMessages() == null || request.getMessages().isEmpty()) {
+            return ValidationResult.error(400, Map.of("type", "error", "error", "message or messages is required"));
         }
         applyTenantHeaders(request, headers);
         return ValidationResult.ok(ServeRequest.fromQueryRequest(request));
@@ -103,8 +111,11 @@ public final class QueryIngressSupport {
 
         Map<String, String> headerMap = new LinkedHashMap<>();
         headers.forEach((k, v) -> {
-            if (!EXCLUDED_HEADERS.contains(k.toLowerCase())) {
-                headerMap.put(k.toLowerCase(), v.get(0));
+            // Locale.ROOT: header names are ASCII protocol identifiers; the default
+            // locale (e.g. tr_TR mapping I to dotless ı) must not affect filtering.
+            String normalized = k.toLowerCase(Locale.ROOT);
+            if (!EXCLUDED_HEADERS.contains(normalized)) {
+                headerMap.put(normalized, v.get(0));
             }
         });
         metadata.put("headers", headerMap);

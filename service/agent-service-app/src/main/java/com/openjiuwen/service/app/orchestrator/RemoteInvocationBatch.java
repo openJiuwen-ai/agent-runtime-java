@@ -36,6 +36,8 @@ final class RemoteInvocationBatch {
 
     final CompletableFuture<RemoteInvocationBatchCoordinator.BatchResolution> completion = new CompletableFuture<>();
 
+    Map<String, Member> resumedMembers = Map.of();
+
     volatile boolean isResolved;
 
     RemoteInvocationBatch(String batchId, String parentTaskId, ServeRequest request, SerialQueryStreamObserver observer,

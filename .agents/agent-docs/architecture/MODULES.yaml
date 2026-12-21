@@ -1,0 +1,18 @@
+# Source · openJiuwen contributors, GitCode, 2026 (code repositories)
+# https://gitcode.com/openJiuwen/agent-runtime-java/tree/dd1d4de96cbae4221bc772d572985b304cf85622
+# https://gitcode.com/openJiuwen/agent-core-java/tree/05258711e55872ab90a31bece3f782298c81c8f3/.agents
+version: 1
+repository: agent-runtime-java
+modules:
+  query-ingress:
+    name: Query ingress
+    description: Request validation, metadata construction and the query and reset endpoints.
+    parent: null
+  security:
+    name: Security
+    description: Authorization material, fine-grained authorizers, external authentication and TLS.
+    parent: null
+  lifecycle:
+    name: Lifecycle
+    description: Handler readiness, startup validation, shutdown and stream interruption.
+    parent: null

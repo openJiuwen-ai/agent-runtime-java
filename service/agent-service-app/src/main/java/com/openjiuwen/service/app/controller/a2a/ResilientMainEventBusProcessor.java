@@ -62,9 +62,9 @@ public class ResilientMainEventBusProcessor extends MainEventBusProcessor {
     }
 
     /**
-     * Returns the number of times the processing loop died and was restarted.
+     * Returns the number of restart attempts, counted before the backoff.
      *
-     * @return the restart count since bean creation
+     * @return the restart attempt count since bean creation
      */
     public int getRestartCount() {
         return restarts.get();
@@ -80,8 +80,13 @@ public class ResilientMainEventBusProcessor extends MainEventBusProcessor {
                 super.run();
                 return;
             } catch (Error error) {
-                log.error("A2A main event bus processing loop died; restarting after {}ms (restart #{})",
-                        restartBackoffMs, restarts.incrementAndGet(), error);
+                int attempt = restarts.incrementAndGet();
+                try {
+                    log.error("A2A main event bus processing loop died; restarting after {}ms (restart #{})",
+                            restartBackoffMs, attempt, error);
+                } catch (OutOfMemoryError ignored) {
+                    // Even allocating the log arguments can fail. Continue to backoff without logging again.
+                }
             }
             try {
                 Thread.sleep(restartBackoffMs);
