@@ -107,6 +107,26 @@ class DefaultRuntimeEngineContractTest {
     @DisplayName("controls")
     class Controls {
         @Test
+        void selectingAControlTargetPreservesTheActionAndRejectsForeignChoices() {
+            DefaultRuntimeEngine engine = engine(4);
+            agent.withGoals = true;
+            String first = turn(engine, user("s", "m1", "hotel", USER)).get(0).goalId();
+            String second = turn(engine, user("s", "m2", "flight", USER)).get(0).goalId();
+            agent.decision = context -> DefaultGoalInputClassifier.parse("""
+                    {"action":"CANCEL","goalId":""}
+                    """, context.openGoals());
+            List<OutputEvent> question = turn(engine, user("s", "m3", "cancel it", USER));
+            assertThat(question).extracting(OutputEvent::type).contains(EventType.CLARIFICATION_REQUIRED);
+            turn(engine, user("s", "m4", "2", USER));
+            assertThat(agent.requests.get(2).getMetadata()).containsEntry("runtime.goalId", second)
+                    .containsEntry("runtime.control", "CANCEL_GOAL");
+            agent.decision = context -> InputDecision.clarify(new Clarification("choose",
+                    List.of(new Clarification.Choice(first, "hotel"))));
+            assertThat(engine.submit(user("different", "m5", "choose", USER)).block(TIMEOUT).status())
+                    .isEqualTo(ReceiptStatus.REJECTED);
+        }
+
+        @Test
         void ambiguousControlCannotSelectTheFirstWaitingGoal() {
             DefaultRuntimeEngine engine = engine(4);
             agent.withGoals = true;

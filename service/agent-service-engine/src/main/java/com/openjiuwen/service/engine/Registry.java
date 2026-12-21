@@ -4,6 +4,7 @@
 
 package com.openjiuwen.service.engine;
 
+import com.openjiuwen.service.spec.engine.ControlAction;
 import com.openjiuwen.service.spec.engine.GoalExecutionQuery;
 import com.openjiuwen.service.spec.engine.GoalExecutionView;
 import com.openjiuwen.service.spec.engine.SessionEntry;
@@ -223,19 +224,17 @@ final class Registry {
     }
 
     /**
-     * Keeps only the most recent records of closed goals and of ended runs. Their history and
-     * events stay readable until then, so that a caller can subscribe to a run that has ended.
-     */
-    /**
      * Remembers the goals a clarification offered to a subject, in the order they were numbered.
      *
      * @param session the session
      * @param subject the tenant, user and space the question was put to
      * @param goals the goals offered, first number first
+     * @param text original input
+     * @param control action to apply after selection, or null for a business input
      */
-    static void clarify(Session session, String subject, List<GoalRecord> goals, String text) {
+    static void clarify(Session session, String subject, List<GoalRecord> goals, String text, ControlAction control) {
         synchronized (session) {
-            session.clarifications.put(subject, new Clarified(new ArrayList<>(goals), text));
+            session.clarifications.put(subject, new Clarified(List.copyOf(goals), text, control));
         }
     }
 
@@ -260,18 +259,18 @@ final class Registry {
         }
         int index = Integer.parseInt(text.strip()) - 1;
         return index < clarified.goals().size() && clarified.goals().get(index).isOpen()
-                ? new Choice(clarified.goals().get(index), clarified.text()) : null;
+                ? new Choice(clarified.goals().get(index), clarified.text(), clarified.control()) : null;
     }
 
     /** Says that a reply is not an answer to a clarification of the runtime engine. */
-    static final Choice NO_CLARIFICATION = new Choice(null, null);
+    static final Choice NO_CLARIFICATION = new Choice(null, null, null);
 
     /** A clarification put to a subject: what was offered, and the input that was not placed. */
-    private record Clarified(List<GoalRecord> goals, String text) {
+    private record Clarified(List<GoalRecord> goals, String text, ControlAction control) {
     }
 
     /** The goal a user chose with a number, and the input that belongs to it. */
-    record Choice(GoalRecord goal, String text) {
+    record Choice(GoalRecord goal, String text, ControlAction control) {
     }
 
     void retainClosed() {

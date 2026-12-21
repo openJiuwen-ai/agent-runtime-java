@@ -23,9 +23,12 @@ public record InputDecision(String goalId, boolean modification, String descript
         ControlAction control) {
 
     public InputDecision {
-        if (control != null && (control == ControlAction.CANCEL_RUN || goalId == null || goalId.isBlank()
-                || modification || clarification != null || description != null)) {
-            throw new IllegalArgumentException("a goal control requires exactly one existing goal");
+        if (control != null) {
+            boolean addressed = goalId != null && !goalId.isBlank();
+            if (control == ControlAction.CANCEL_RUN || modification || description != null
+                    || addressed == (clarification != null)) {
+                throw new IllegalArgumentException("a control requires a goal or a clarification");
+            }
         }
     }
 
@@ -36,6 +39,11 @@ public record InputDecision(String goalId, boolean modification, String descript
     /** Route an explicit instruction to pause or cancel an existing goal. */
     public static InputDecision controlGoal(String goalId, ControlAction action) {
         return new InputDecision(goalId, false, null, null, java.util.Objects.requireNonNull(action));
+    }
+
+    /** Ask which goal to control, retaining the action until the user chooses. */
+    public static InputDecision clarifyControl(Clarification question, ControlAction action) {
+        return new InputDecision(null, false, null, question, java.util.Objects.requireNonNull(action));
     }
 
     private static final InputDecision NEW_GOAL = new InputDecision(null, false, null, null);

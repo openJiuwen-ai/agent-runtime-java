@@ -48,7 +48,6 @@ final class GoalRecord {
     private Object remoteQuestion;
     private volatile String lastQuestion;
     private volatile Clarification clarification;
-    private volatile String clarifiedInput;
     private boolean creationPending;
     private volatile GoalStatus announcedStatus;
     private AgentHandler handler;
@@ -197,15 +196,6 @@ final class GoalRecord {
 
     Clarification clarification() {
         return clarification;
-    }
-
-    /** The input the agent could not place; it belongs to the goal the user chooses. */
-    String clarifiedInput() {
-        return clarifiedInput;
-    }
-
-    void setClarifiedInput(String text) {
-        clarifiedInput = text;
     }
 
     void setClarification(Clarification question) {

@@ -3,34 +3,26 @@
  */
 
 package com.openjiuwen.service.engine;
-import com.openjiuwen.service.goal.DefaultGoalService;
-import com.openjiuwen.service.spec.engine.GoalStateChange;
-import com.openjiuwen.service.spec.engine.InputDecisionException;
-import com.openjiuwen.service.spec.goal.GoalContext;
-import com.openjiuwen.service.spec.goal.GoalNotFoundException;
-import com.openjiuwen.service.spec.goal.GoalSuspendReason;
-import com.openjiuwen.service.spec.goal.GoalResumeInfo;
-import com.openjiuwen.service.spec.goal.GoalStatus;
-import com.openjiuwen.service.spec.goal.GoalWaitReason;
-import com.openjiuwen.service.spec.goal.GoalValidationException;
 
+import com.openjiuwen.service.goal.DefaultGoalService;
 import com.openjiuwen.service.spec.dto.ServeRequest;
-import com.openjiuwen.service.spec.engine.GoalAgentRegistration;
+import com.openjiuwen.service.spec.engine.ContentPart;
 import com.openjiuwen.service.spec.engine.ControlAction;
 import com.openjiuwen.service.spec.engine.ControlCommand;
 import com.openjiuwen.service.spec.engine.EventType;
+import com.openjiuwen.service.spec.engine.GoalAgentRegistration;
 import com.openjiuwen.service.spec.engine.GoalExecutionQuery;
 import com.openjiuwen.service.spec.engine.GoalExecutionView;
+import com.openjiuwen.service.spec.engine.GoalStateChange;
 import com.openjiuwen.service.spec.engine.GoalView;
 import com.openjiuwen.service.spec.engine.InboundMessage;
 import com.openjiuwen.service.spec.engine.InputContext;
 import com.openjiuwen.service.spec.engine.InputDecision;
+import com.openjiuwen.service.spec.engine.InputDecisionException;
 import com.openjiuwen.service.spec.engine.OutputEvent;
 import com.openjiuwen.service.spec.engine.Receipt;
 import com.openjiuwen.service.spec.engine.RemoteInvoker;
 import com.openjiuwen.service.spec.engine.RunState;
-
-import java.time.Duration;
 import com.openjiuwen.service.spec.engine.RuntimeEngine;
 import com.openjiuwen.service.spec.engine.RuntimeError;
 import com.openjiuwen.service.spec.engine.RuntimeErrorCode;
@@ -40,11 +32,16 @@ import com.openjiuwen.service.spec.engine.Trigger;
 import com.openjiuwen.service.spec.engine.TrustedSubject;
 import com.openjiuwen.service.spec.engine.WaitReason;
 import com.openjiuwen.service.spec.goal.CreateGoal;
-import com.openjiuwen.service.spec.spi.AgentHandler;
+import com.openjiuwen.service.spec.goal.GoalContext;
+import com.openjiuwen.service.spec.goal.GoalNotFoundException;
+import com.openjiuwen.service.spec.goal.GoalResumeInfo;
 import com.openjiuwen.service.spec.goal.GoalService;
 import com.openjiuwen.service.spec.goal.GoalStatus;
-import com.openjiuwen.service.spec.goal.GoalWaitReason;
 import com.openjiuwen.service.spec.goal.GoalSummary;
+import com.openjiuwen.service.spec.goal.GoalSuspendReason;
+import com.openjiuwen.service.spec.goal.GoalValidationException;
+import com.openjiuwen.service.spec.goal.GoalWaitReason;
+import com.openjiuwen.service.spec.spi.AgentHandler;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,12 +52,9 @@ import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
 import java.time.Clock;
-import java.util.LinkedHashSet;
+import java.time.Duration;
 import java.util.LinkedHashMap;
-import com.openjiuwen.service.spec.engine.Clarification;
-import com.openjiuwen.service.spec.engine.ContentPart;
-
-import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -509,6 +503,9 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         if (chosen != null && chosen != Registry.NO_CLARIFICATION) {
             // The user answered the question of the engine with a number: the input that could not
             // be placed before now belongs to the goal of that number.
+            if (chosen.control() != null) {
+                return routeControl(message, chosen.goal(), chosen.control(), List.of(ContentPart.text(chosen.text())));
+            }
             return new Routed(chosen.goal(), new InboundMessage(message.agentId(), message.sessionId(),
                     message.messageId(), message.subject(), List.of(ContentPart.text(chosen.text())), Target.none(),
                     Trigger.USER_INPUT, message.metadata()));
@@ -529,24 +526,25 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             return new Routed(createGoal(message, decision == null ? null : decision.description()), message);
         }
         if (decision.isClarification()) {
+            List<GoalRecord> offered = decision.clarification().goals().stream()
+                    .map(choice -> choice.goalId() == null ? null : registry.goal(choice.goalId())).toList();
+            if (offered.stream().anyMatch(goal -> !available(goal, message))) {
+                throw new EngineRequestException(RuntimeError.of(RuntimeErrorCode.GOAL_NOT_FOUND,
+                        "clarification target is unavailable"));
+            }
+            Registry.clarify(session, subjectKey(message.subject()), offered, message.text(), decision.control());
             GoalRecord ask = registry.addRunWithoutGoal(message.sessionId(), message.agentId(), message.subject());
             ask.setClarification(decision.clarification());
-            ask.setClarifiedInput(message.text());
             return new Routed(ask, message);
         }
         GoalRecord existing = registry.goal(decision.goalId());
-        boolean foreign = existing == null || !existing.agentId().equals(message.agentId())
-                || !existing.sessionId().equals(message.sessionId())
-                || !sameSubject(existing, message.subject()) || !existing.isOpen();
+        boolean foreign = !available(existing, message);
         if (decision.control() != null) {
             if (foreign) {
                 throw new EngineRequestException(RuntimeError.of(RuntimeErrorCode.GOAL_NOT_FOUND,
                         "control target is unavailable"));
             }
-            Map<String, Object> control = new LinkedHashMap<>(message.metadata());
-            control.put(Requests.KEY_CONTROL, decision.control().name());
-            return new Routed(existing, new InboundMessage(message.agentId(), message.sessionId(), message.messageId(),
-                    message.subject(), message.content(), Target.goal(existing.goalId()), Trigger.CONTROL, control));
+            return routeControl(message, existing, decision.control(), message.content());
         }
         if (foreign) {
             log.warn("Input was decided for a goal that is not open; a new goal is started goalId={}",
@@ -566,6 +564,19 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                 message.subject(), message.content(), message.target(), message.trigger(), metadata));
     }
 
+    private static boolean available(GoalRecord goal, InboundMessage message) {
+        return goal != null && goal.isOpen() && goal.agentId().equals(message.agentId())
+                && goal.sessionId().equals(message.sessionId()) && sameSubject(goal, message.subject());
+    }
+
+    private static Routed routeControl(InboundMessage message, GoalRecord goal, ControlAction action,
+            List<ContentPart> content) {
+        Map<String, Object> metadata = new LinkedHashMap<>(message.metadata());
+        metadata.put(Requests.KEY_CONTROL, action.name());
+        return new Routed(goal, new InboundMessage(message.agentId(), message.sessionId(), message.messageId(),
+                message.subject(), content, Target.goal(goal.goalId()), Trigger.CONTROL, metadata));
+    }
+
     /**
      * Ends the input with the question of the agent: the user has to say which goal the input
      * belongs to. No goal is started.
@@ -574,16 +585,6 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
      */
     private void askWhichGoal(GoalRecord record) {
         record.events().emit(record.currentRunId(), null, EventType.CLARIFICATION_REQUIRED, record.clarification());
-        // A reply that is a number names one of the goals that were offered.
-        List<GoalRecord> offered = new ArrayList<>();
-        for (Clarification.Choice choice : record.clarification().goals()) {
-            GoalRecord goal = registry.goal(choice.goalId());
-            if (goal != null) {
-                offered.add(goal);
-            }
-        }
-        Registry.clarify(registry.session(record.agentId(), record.sessionId()), subjectKey(record.subject()),
-                offered, record.clarifiedInput());
         record.setClosed(true);
         record.events().completeAll();
         registry.retainClosed();
