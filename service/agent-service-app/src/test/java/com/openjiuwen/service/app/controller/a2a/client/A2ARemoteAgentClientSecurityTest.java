@@ -94,7 +94,8 @@ class A2ARemoteAgentClientSecurityTest {
                     .containsExactly("SendMessage", "SendMessage", "SendStreamingMessage", "SendStreamingMessage");
             assertThat(requests).allSatisfy(request -> {
                 assertThat(request.path()).isEqualTo("/a2a");
-                assertThat(request.body().getAsJsonObject("params").get("tenant").getAsString()).isEmpty();
+                // SDK 1.5 omits unset proto3 scalars. Tenant routing remains in the URL.
+                assertThat(request.body().getAsJsonObject("params").has("tenant")).isFalse();
                 assertThat(request.body().toString()).doesNotContain("Bearer", "Authorization", "test-first");
             });
         });

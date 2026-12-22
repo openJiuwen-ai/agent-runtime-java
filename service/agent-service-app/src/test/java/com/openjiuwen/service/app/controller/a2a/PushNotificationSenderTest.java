@@ -81,6 +81,15 @@ class PushNotificationSenderTest {
     }
 
     @Test
+    void interruptedDeliveryReportsFailure() throws Exception {
+        HttpClient client = mock(HttpClient.class);
+        when(client.send(any(HttpRequest.class), any())).thenThrow(new InterruptedException());
+        var sender = new HttpPushNotificationSender(configStore("https://192.0.2.1/callback", null), client);
+
+        assertThat(sender.sendNotification(completedEvent("task-1"), completedTask("task-1"))).isFalse();
+    }
+
+    @Test
     void postsJsonRpcTaskResultWithStableNotificationIdAndAuthorization() throws Exception {
         CountDownLatch received = new CountDownLatch(1);
         AtomicReference<String> notificationId = new AtomicReference<>();
@@ -253,8 +262,8 @@ class PushNotificationSenderTest {
         Task task = completedTask("task-1");
         TaskStatusUpdateEvent event = completedEvent("task-1");
 
-        sender.sendNotification(event, task);
-        sender.sendNotification(event, task);
+        assertThat(sender.sendNotification(event, task)).isFalse();
+        assertThat(sender.sendNotification(event, task)).isTrue();
 
         assertThat(received.await(2, TimeUnit.SECONDS)).isTrue();
         assertThat(secondNotificationId.get()).isEqualTo(firstNotificationId.get());

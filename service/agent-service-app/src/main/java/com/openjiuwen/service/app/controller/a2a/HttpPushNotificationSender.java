@@ -113,23 +113,23 @@ public class HttpPushNotificationSender implements PushNotificationSender {
     }
 
     @Override
-    public void sendNotification(StreamingEventKind event, Task task) {
+    public boolean sendNotification(StreamingEventKind event, Task task) {
         if (!isCallbackState(task)) {
-            return;
+            return true;
         }
-        sendTerminalTask(task, true);
+        return sendTerminalTask(task, true);
     }
 
-    private void sendTerminalTask(Task task, boolean shouldRecheckConfig) {
+    private boolean sendTerminalTask(Task task, boolean shouldRecheckConfig) {
         Optional<TaskPushNotificationConfig> config = firstConfig(task.id());
         if (config.isEmpty()) {
             if (shouldRecheckConfig) {
                 scheduleConfigRecheck(task);
             }
-            return;
+            return true;
         }
         if (config.get().url() == null || config.get().url().isBlank()) {
-            return;
+            return false;
         }
         String notificationId = notificationId(task.id(), config.get().id());
         sweepExpiredRecords();
@@ -137,11 +137,11 @@ public class HttpPushNotificationSender implements PushNotificationSender {
         synchronized (deliveryLock) {
             DeliveryRecord record = deliveryRecords.get(notificationId);
             if (record != null && record.isSuccess()) {
-                return;
+                return true;
             }
             Optional<URI> callbackUri = A2aPushNotificationCallbackUrlPolicy.callbackUri(
                     config.get().url(), allowedHosts);
-            deliver(task, config.get(), callbackUri, notificationId);
+            return deliver(task, config.get(), callbackUri, notificationId);
         }
     }
 
@@ -168,18 +168,19 @@ public class HttpPushNotificationSender implements PushNotificationSender {
         return state == TaskState.TASK_STATE_COMPLETED || state == TaskState.TASK_STATE_FAILED;
     }
 
-    private void deliver(Task task, TaskPushNotificationConfig config, Optional<URI> callbackUri,
+    private boolean deliver(Task task, TaskPushNotificationConfig config, Optional<URI> callbackUri,
             String notificationId) {
         if (callbackUri.isEmpty()) {
             record(notificationId, task.id(), config.id(), false, "invalid callback URL");
             log.warn("Rejected A2A push notification for invalid callback URL, task {}", task.id());
-            return;
+            return false;
         }
         HttpRequest request = request(callbackUri.get(), notificationId, config, callbackBody(notificationId, task));
         try {
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
             boolean isSuccess = response.statusCode() >= 200 && response.statusCode() < 300;
             record(notificationId, task.id(), config.id(), isSuccess, "HTTP " + response.statusCode());
+            return isSuccess;
         } catch (IOException e) {
             record(notificationId, task.id(), config.id(), false, e.getClass().getSimpleName());
             log.warn("A2A push notification delivery failed for task {}", task.id(), e);
@@ -187,6 +188,7 @@ public class HttpPushNotificationSender implements PushNotificationSender {
             record(notificationId, task.id(), config.id(), false, "interrupted");
             log.warn("A2A push notification delivery interrupted for task {}", task.id(), e);
         }
+        return false;
     }
 
     Optional<DeliveryRecord> deliveryRecord(String notificationId) {
@@ -228,7 +230,8 @@ public class HttpPushNotificationSender implements PushNotificationSender {
 
     String callbackBody(String notificationId, Task task) {
         try {
-            return JsonUtil.toJson(Map.of("jsonrpc", "2.0", "result", task, "notificationId", notificationId));
+            return JsonUtil.toJson(Map.of("jsonrpc", "2.0", "result", Map.of("task", task),
+                    "notificationId", notificationId));
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Failed to serialize A2A callback body", e);
         }

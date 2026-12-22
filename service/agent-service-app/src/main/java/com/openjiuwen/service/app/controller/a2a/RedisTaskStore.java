@@ -5,20 +5,24 @@
 package com.openjiuwen.service.app.controller.a2a;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
 import com.openjiuwen.service.spec.spi.RuntimeRedisClient;
 
 import redis.clients.jedis.exceptions.JedisException;
 
 import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
 import org.a2aproject.sdk.jsonrpc.common.wrappers.ListTasksResult;
+import org.a2aproject.sdk.server.ServerCallContext;
 import org.a2aproject.sdk.server.tasks.TaskPersistenceException;
 import org.a2aproject.sdk.server.tasks.TaskStore;
 import org.a2aproject.sdk.spec.Artifact;
 import org.a2aproject.sdk.spec.ListTasksParams;
 import org.a2aproject.sdk.spec.Message;
+import org.a2aproject.sdk.spec.StreamingEventKind;
 import org.a2aproject.sdk.spec.Task;
-import org.a2aproject.sdk.util.PageToken;
+import org.a2aproject.sdk.spec.util.PageToken;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -65,11 +69,7 @@ public class RedisTaskStore implements TaskStore {
     private static final Comparator<Task> TASK_ORDER = Comparator.comparing(RedisTaskStore::taskTimestamp).reversed()
             .thenComparing(Task::id);
 
-    // Reuse the SDK's configured Gson: it carries the TypeAdapters for Task's
-    // polymorphic Part,
-    // reflects into
-    // java.time.OffsetDateTime and fails on JDK 17+ ("module java.base does not
-    // opens java.time").
+    // Keep the SDK 1.0 {"task": ...} envelope for persisted tasks, including during rolling upgrades.
     private static final Gson GSON = JsonUtil.OBJECT_MAPPER;
 
     private final RuntimeRedisClient redisClient;
@@ -93,7 +93,7 @@ public class RedisTaskStore implements TaskStore {
         // state transition with isOverwrite=false; treating that as "fail if exists"
         // breaks the flow.
         String key = KEY_PREFIX + task.id();
-        byte[] data = GSON.toJson(task).getBytes(StandardCharsets.UTF_8);
+        byte[] data = GSON.toJson(task, StreamingEventKind.class).getBytes(StandardCharsets.UTF_8);
         call("save", task.id(), () -> {
             Map<String, byte[]> values = new LinkedHashMap<>();
             values.put(contextIndexKey(task.contextId(), task.id()), INDEX_VALUE.getBytes(StandardCharsets.UTF_8));
@@ -112,7 +112,7 @@ public class RedisTaskStore implements TaskStore {
         if (data == null) {
             return null;
         }
-        return GSON.fromJson(new String(data, StandardCharsets.UTF_8), Task.class);
+        return readTask(new String(data, StandardCharsets.UTF_8));
     }
 
     @Override
@@ -128,7 +128,7 @@ public class RedisTaskStore implements TaskStore {
     }
 
     @Override
-    public ListTasksResult list(ListTasksParams params) {
+    public ListTasksResult list(ListTasksParams params, ServerCallContext context) {
         List<Task> allFilteredTasks = call("list", null, () -> loadCandidates(params)).stream()
                 .filter(task -> matches(task, params))
                 .sorted(TASK_ORDER).toList();
@@ -196,6 +196,14 @@ public class RedisTaskStore implements TaskStore {
         return tasks;
     }
 
+    private static Task readTask(String json) {
+        JsonElement value = JsonParser.parseString(json);
+        if (value.isJsonObject() && value.getAsJsonObject().has(Task.STREAMING_EVENT_ID)) {
+            value = value.getAsJsonObject().get(Task.STREAMING_EVENT_ID);
+        }
+        return A2aTaskJson.read(value);
+    }
+
     private Optional<Task> deserialize(String key, Object data) {
         if (data == null) {
             return Optional.empty();
@@ -210,7 +218,7 @@ public class RedisTaskStore implements TaskStore {
             return Optional.empty();
         }
         try {
-            return Optional.ofNullable(GSON.fromJson(json, Task.class));
+            return Optional.ofNullable(readTask(json));
         } catch (JsonParseException ex) {
             log.warn("Skipping malformed task entry key={}: {}", key, ex.getMessage());
             return Optional.empty();

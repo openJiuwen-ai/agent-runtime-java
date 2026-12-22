@@ -6,6 +6,8 @@ package com.openjiuwen.service.app.hosting;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 import com.openjiuwen.service.adapters.common.middleware.MiddlewareProperties;
 import com.openjiuwen.service.app.a2a.catalog.A2ARemoteAgentCardRegistry;
@@ -38,6 +40,10 @@ import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
 import com.openjiuwen.service.spec.spi.ServeOrchestrator;
 
+import org.a2aproject.sdk.server.ServerCallContext;
+import org.a2aproject.sdk.server.auth.TaskAuthorizationProvider;
+import org.a2aproject.sdk.server.auth.TaskOperation;
+import org.a2aproject.sdk.server.auth.UnauthenticatedUser;
 import org.a2aproject.sdk.server.events.MainEventBus;
 import org.a2aproject.sdk.server.events.MainEventBusProcessor;
 import org.a2aproject.sdk.server.events.QueueManager;
@@ -47,6 +53,8 @@ import org.a2aproject.sdk.server.tasks.PushNotificationConfigStore;
 import org.a2aproject.sdk.server.tasks.PushNotificationSender;
 import org.a2aproject.sdk.server.tasks.TaskStore;
 import org.a2aproject.sdk.spec.Task;
+import org.a2aproject.sdk.spec.TaskNotFoundError;
+import org.a2aproject.sdk.spec.TaskQueryParams;
 import org.a2aproject.sdk.spec.TaskState;
 import org.a2aproject.sdk.spec.TaskStatus;
 import org.junit.jupiter.api.Test;
@@ -65,6 +73,7 @@ import org.springframework.core.env.Environment;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -267,6 +276,28 @@ class HostedAssemblyTest {
                 .run(context -> assertThatThrownBy(
                         () -> context.getBean(HostedLifecycleCoordinator.class).runInitPhase())
                         .hasStackTraceContaining("does not support instance remote-agent configuration"));
+    }
+
+    @Test
+    void appliesTaskProviderToEveryHostedHandler() {
+        TaskAuthorizationProvider provider = mock(TaskAuthorizationProvider.class);
+        runner.withBean(TaskAuthorizationProvider.class, () -> provider).run(context -> {
+            var lifecycle = context.getBean(HostedLifecycleCoordinator.class);
+            lifecycle.runInitPhase();
+            try {
+                var call = new ServerCallContext(UnauthenticatedUser.INSTANCE, Map.of(), Set.of());
+                for (var runtime : context.getBean(HostedRuntimeCatalog.class).instances()) {
+                    String id = "task-" + runtime.agentId();
+                    runtime.taskStore().save(Task.builder().id(id).contextId("c")
+                            .status(new TaskStatus(TaskState.TASK_STATE_COMPLETED)).build(), false);
+                    assertThatThrownBy(() -> runtime.requestHandler().onGetTask(new TaskQueryParams(id), call))
+                            .isInstanceOf(TaskNotFoundError.class);
+                    verify(provider).checkRead(call, id, TaskOperation.GET_TASK);
+                }
+            } finally {
+                lifecycle.runShutdownPhase();
+            }
+        });
     }
 
     @Test

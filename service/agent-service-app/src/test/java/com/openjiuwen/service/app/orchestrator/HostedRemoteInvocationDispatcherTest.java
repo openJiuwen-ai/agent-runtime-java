@@ -57,7 +57,7 @@ class HostedRemoteInvocationDispatcherTest {
         targets.get(2).outcome().complete(completed("C"));
         assertThat(c.get(1, TimeUnit.SECONDS).results().values()).containsExactly("C");
         for (int index = 0; index < 3; index++) {
-            var tasks = targets.get(index).store().list(ListTasksParams.builder().build()).tasks();
+            var tasks = targets.get(index).store().list(ListTasksParams.builder().build(), null).tasks();
             assertThat(tasks).hasSize(1);
             assertThat(tasks.get(0).metadata().toString()).contains(String.valueOf((char) ('A' + index)));
         }

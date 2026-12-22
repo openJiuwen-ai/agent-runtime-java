@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 import com.openjiuwen.service.app.autoconfigure.A2AAutoConfiguration;
 
 import org.a2aproject.sdk.jsonrpc.common.wrappers.ListTasksResult;
+import org.a2aproject.sdk.server.ServerCallContext;
 import org.a2aproject.sdk.server.events.EventQueue;
 import org.a2aproject.sdk.server.events.InMemoryQueueManager;
 import org.a2aproject.sdk.server.events.MainEventBus;
@@ -123,7 +124,7 @@ class A2AQueueManagerCleanupWiringTest {
         }
 
         @Override
-        public ListTasksResult list(ListTasksParams params) {
+        public ListTasksResult list(ListTasksParams params, ServerCallContext context) {
             return new ListTasksResult(new ArrayList<>(data.values()), data.size(), data.size(), null);
         }
     }

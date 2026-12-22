@@ -152,7 +152,7 @@ class CallbackDestinationSecurityTest {
         Task task = Task.builder().id("task-1").contextId("context-1")
             .status(new TaskStatus(TaskState.TASK_STATE_COMPLETED)).build();
 
-        sender.sendNotification(task, task);
+        assertThat(sender.sendNotification(task, task)).isFalse();
 
         verifyNoInteractions(client);
         assertThat(sender.deliveryRecord(sender.notificationIdFor(task, config))).hasValueSatisfying(record -> {

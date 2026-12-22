@@ -443,11 +443,14 @@ final class RemoteInvocationBatchMapper {
         if (state == TaskState.TASK_STATE_FAILED) {
             return "REMOTE_BUSINESS_FAILURE";
         }
+        if (state == TaskState.TASK_STATE_UNSPECIFIED) {
+            return "REMOTE_UNRECOGNIZED";
+        }
         return "REMOTE_" + state.name().replaceFirst("^TASK_STATE_", "");
     }
 
     private static boolean isResultBearingNonTerminalState(TaskState state) {
-        return state == null || state == TaskState.UNRECOGNIZED || state == TaskState.TASK_STATE_SUBMITTED
+        return state == null || state == TaskState.TASK_STATE_UNSPECIFIED || state == TaskState.TASK_STATE_SUBMITTED
                 || state == TaskState.TASK_STATE_WORKING;
     }
 

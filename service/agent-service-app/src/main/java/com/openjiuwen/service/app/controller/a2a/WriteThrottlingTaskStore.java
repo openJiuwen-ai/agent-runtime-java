@@ -7,6 +7,7 @@ package com.openjiuwen.service.app.controller.a2a;
 import com.google.gson.JsonParseException;
 
 import org.a2aproject.sdk.jsonrpc.common.wrappers.ListTasksResult;
+import org.a2aproject.sdk.server.ServerCallContext;
 import org.a2aproject.sdk.server.tasks.TaskPersistenceException;
 import org.a2aproject.sdk.server.tasks.TaskStateProvider;
 import org.a2aproject.sdk.server.tasks.TaskStore;
@@ -175,14 +176,14 @@ public class WriteThrottlingTaskStore implements TaskStore, TaskStateProvider {
     }
 
     @Override
-    public ListTasksResult list(ListTasksParams params) {
+    public ListTasksResult list(ListTasksParams params, ServerCallContext context) {
         // Flush any coalesced-but-unwritten state so the delegate's scan reflects
         // in-flight tasks too.
         for (Map.Entry<String, Task> e : latest.entrySet()) {
             delegate.save(e.getValue(), true);
             lastWriteMs.put(e.getKey(), clock.getAsLong());
         }
-        return delegate.list(params);
+        return delegate.list(params, context);
     }
 
     @Override

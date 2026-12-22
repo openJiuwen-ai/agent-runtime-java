@@ -9,6 +9,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -894,12 +895,12 @@ class RemoteInvocationBatchCoordinatorTest {
         CyclicBarrier snapshotsRead = new CyclicBarrier(2);
         AtomicInteger listings = new AtomicInteger();
         doAnswer(invocation -> {
-            var tasks = backingStore.list(invocation.getArgument(0));
+            var tasks = backingStore.list(invocation.getArgument(0), null);
             if (listings.getAndIncrement() < 2) {
                 snapshotsRead.await(5, TimeUnit.SECONDS);
             }
             return tasks;
-        }).when(store).list(any(ListTasksParams.class));
+        }).when(store).list(any(ListTasksParams.class), isNull());
 
         RemoteAgentCaller client = (call, observer) -> CompletableFuture.completedFuture(
                 inputRequired("remote-" + call.agentName(), "callback pending"));
@@ -957,7 +958,7 @@ class RemoteInvocationBatchCoordinatorTest {
         Task second = completedTask("remote-b", "result-b");
         AtomicBoolean isFirstLookup = new AtomicBoolean(true);
         doAnswer(invocation -> {
-            var tasks = backingStore.list(invocation.getArgument(0));
+            var tasks = backingStore.list(invocation.getArgument(0), null);
             if (isFirstLookup.getAndSet(false)) {
                 assertThat(tasks.tasks()).isEmpty();
                 // Publish the batch and apply B before A can finish its first lookup.
@@ -967,7 +968,7 @@ class RemoteInvocationBatchCoordinatorTest {
                 assertThat(coordinator.recoverCallback(second)).isTrue();
             }
             return tasks;
-        }).when(store).list(any(ListTasksParams.class));
+        }).when(store).list(any(ListTasksParams.class), isNull());
 
         // When A resumes from the stale empty listing.
         Task first = completedTask("remote-a", "result-a");

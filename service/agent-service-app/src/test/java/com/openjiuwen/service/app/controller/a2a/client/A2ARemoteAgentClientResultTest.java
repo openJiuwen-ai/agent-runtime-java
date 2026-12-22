@@ -174,7 +174,8 @@ class A2ARemoteAgentClientResultTest {
         assertThat(A2ARemoteAgentClient.resultCategory(TaskState.TASK_STATE_FAILED))
                 .isEqualTo("REMOTE_BUSINESS_FAILURE");
         assertThat(A2ARemoteAgentClient.resultCategory(TaskState.TASK_STATE_CANCELED)).isEqualTo("REMOTE_CANCELED");
-        assertThat(A2ARemoteAgentClient.resultCategory(TaskState.UNRECOGNIZED)).isEqualTo("REMOTE_UNRECOGNIZED");
+        assertThat(A2ARemoteAgentClient.resultCategory(TaskState.TASK_STATE_UNSPECIFIED))
+                .isEqualTo("REMOTE_UNRECOGNIZED");
     }
 
     @Test

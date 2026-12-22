@@ -605,7 +605,7 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
         do {
             var page = taskStore.list(ListTasksParams.builder().contextId(conversationId)
                     .pageToken(pageToken)
-                    .historyLength(0).includeArtifacts(false).build());
+                    .historyLength(0).includeArtifacts(false).build(), null);
             if (page == null || page.tasks() == null) {
                 throw new TaskPersistenceException("TaskStore returned an invalid page during conversation reset");
             }
