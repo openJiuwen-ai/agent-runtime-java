@@ -177,4 +177,16 @@ class GoalContextCheckpointersTest {
         assertThat(GoalSessionIds.goalIdOf("conv-1:local-skill:1")).isNull();
         assertThat(GoalSessionIds.isGoalSession("conv-1" + "__goal__")).isFalse();
     }
+
+    @Test
+    void conversationWithSeparatorRoundTripsThroughRootAndNestedSessions() {
+        String conversation = "project__goal__archive";
+        String root = GoalSessionIds.ofGoal(conversation, "goal-current");
+        String nested = root + ":local-skill:1";
+        assertThat(GoalSessionIds.goalIdOf(root)).isEqualTo("goal-current");
+        assertThat(GoalSessionIds.goalIdOf(nested)).isEqualTo("goal-current");
+        assertThat(GoalSessionIds.conversationOf(nested)).isEqualTo(conversation);
+        assertThat(GoalSessionIds.isRoot(root)).isTrue();
+        assertThat(GoalSessionIds.isRoot(nested)).isFalse();
+    }
 }

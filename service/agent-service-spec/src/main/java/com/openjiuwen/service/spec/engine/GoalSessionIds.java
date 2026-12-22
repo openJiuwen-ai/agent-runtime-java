@@ -35,6 +35,18 @@ public final class GoalSessionIds {
         return sessionId + SEPARATOR + goalId;
     }
 
+    /** The conversation is opaque and may itself contain the reserved goal separator. */
+    public static String conversationOf(String sessionId) {
+        int at = sessionId == null ? -1 : sessionId.lastIndexOf(SEPARATOR);
+        return at < 0 ? sessionId : sessionId.substring(0, at);
+    }
+
+    /** Only the root session receives conversation history. Child tool sessions have a suffix. */
+    public static boolean isRoot(String sessionId) {
+        String goalId = goalIdOf(sessionId);
+        return goalId != null && sessionId.endsWith(SEPARATOR + goalId);
+    }
+
     /**
      * Returns the goal a session identifier belongs to. The identifier may carry more parts after
      * the goal, separated by characters that never occur in the identifier of a goal.
@@ -46,7 +58,7 @@ public final class GoalSessionIds {
         if (sessionId == null) {
             return null;
         }
-        int at = sessionId.indexOf(SEPARATOR);
+        int at = sessionId.lastIndexOf(SEPARATOR);
         if (at < 0) {
             return null;
         }
