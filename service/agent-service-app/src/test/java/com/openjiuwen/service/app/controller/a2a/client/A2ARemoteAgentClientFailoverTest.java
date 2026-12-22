@@ -11,18 +11,24 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import com.openjiuwen.service.app.a2a.catalog.A2ARemoteAgentCardRegistry;
 import com.openjiuwen.service.app.a2a.catalog.RemoteAgentEntry;
 import com.openjiuwen.service.app.a2a.catalog.RemoteInstanceCandidate;
+import com.openjiuwen.service.spec.concurrency.TaskAdmissionService;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
 import org.a2aproject.sdk.spec.A2AClientException;
 import org.a2aproject.sdk.spec.A2AClientHTTPError;
+import org.a2aproject.sdk.spec.A2AError;
+import org.a2aproject.sdk.spec.A2AErrorCodes;
 import org.a2aproject.sdk.spec.A2AServerException;
 import org.a2aproject.sdk.spec.AgentCapabilities;
 import org.a2aproject.sdk.spec.AgentCard;
 import org.a2aproject.sdk.spec.AgentInterface;
+import org.a2aproject.sdk.spec.InternalError;
 import org.a2aproject.sdk.spec.TaskState;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
@@ -207,6 +213,36 @@ class A2ARemoteAgentClientFailoverTest {
         assertThat(A2ARemoteAgentClient.isRetryableTransportFailure(new A2AServerException("server side"))).isFalse();
         assertThat(A2ARemoteAgentClient.isRetryableTransportFailure(new IllegalStateException("unclassified")))
                 .isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {TaskAdmissionService.BUSINESS_CODE_EVENT_QUEUE_STATE_UNAVAILABLE,
+            TaskAdmissionService.BUSINESS_CODE_EVENT_QUEUE_OVERLOADED,
+            TaskAdmissionService.BUSINESS_CODE_CONCURRENCY_LIMIT_REACHED})
+    void isRetryableTransportFailure_preAdmissionRejectionEnvelope_true(String businessCode) {
+        // Given a pre-admission rejection envelope: the remote rejected the send
+        // before creating a task, so a re-send cannot duplicate side effects
+        InternalError rejection = new InternalError(A2AErrorCodes.INTERNAL.code(),
+                "Agent Runtime is temporarily unavailable", Map.of("businessCode", businessCode));
+
+        // When / Then the bare envelope and the transport-wrapped form are retryable
+        assertThat(A2ARemoteAgentClient.isRetryableTransportFailure(rejection)).isTrue();
+        assertThat(A2ARemoteAgentClient.isRetryableTransportFailure(
+                new A2AClientException("send failed", rejection))).isTrue();
+    }
+
+    @Test
+    void isRetryableTransportFailure_nonAdmissionErrorEnvelope_false() {
+        // Given error envelopes without a pre-admission rejection businessCode
+        // When / Then they stay permanent: no guarantee the send was not accepted
+        assertThat(A2ARemoteAgentClient.isRetryableTransportFailure(new InternalError("boom"))).isFalse();
+        assertThat(A2ARemoteAgentClient.isRetryableTransportFailure(new A2AError(A2AErrorCodes.INTERNAL.code(),
+                "Conversation already executing", Map.of("businessCode", "CONVERSATION_BUSY")))).isFalse();
+        assertThat(A2ARemoteAgentClient.isRetryableTransportFailure(new A2AError(A2AErrorCodes.INVALID_PARAMS.code(),
+                "bad params", Map.of("businessCode",
+                        TaskAdmissionService.BUSINESS_CODE_EVENT_QUEUE_OVERLOADED)))).isFalse();
+        assertThat(A2ARemoteAgentClient.isRetryableTransportFailure(new A2AClientException("send failed",
+                new InternalError("boom")))).isFalse();
     }
 
     private void startServer() throws IOException {
