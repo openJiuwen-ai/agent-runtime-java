@@ -177,6 +177,24 @@ class QueryMvcIntegrationTest {
     }
 
     @Test
+    void nonStreamingConversationBusyReturns409ConflictContract() throws Exception {
+        Map<String, Object> body = Map.of("message", MultiTurnEchoHandler.BUSY_QUERY, "conversation_id", "c-busy",
+                "stream", false);
+
+        ResponseEntity<String> response = postQuery("/v1/query", body);
+        Map<String, Object> json = responseJson(response);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(response.getHeaders().getContentType().toString()).startsWith(MediaType.APPLICATION_JSON_VALUE);
+        assertThat(json).containsEntry("type", "error");
+        assertThat(json).containsEntry("code", "CONVERSATION_BUSY");
+        assertThat(json).containsEntry("error", "conversation busy: another task is still running");
+        assertThat(json).containsEntry("conversation_id", "c-busy");
+        assertThat(json).containsEntry("retryable", true);
+        assertThat(response.getBody()).doesNotContain("sensitive busy detail");
+    }
+
+    @Test
     void messagesTakePrecedenceOverMessageField() throws Exception {
         Map<String, Object> body = Map.of("message", "ignored", "messages", List.of(userMessage("real")),
                 "conversation_id", "c-priority", "stream", false);

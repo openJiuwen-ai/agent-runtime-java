@@ -6,6 +6,7 @@ package com.openjiuwen.service.app.controller.query;
 
 import com.openjiuwen.service.spec.dto.QueryRequest;
 import com.openjiuwen.service.spec.dto.ServeRequest;
+import com.openjiuwen.service.spec.exception.AgentExecutionException;
 
 import org.springframework.http.HttpHeaders;
 
@@ -177,5 +178,40 @@ public final class QueryIngressSupport {
         body.put("error", "agent execution failed");
         body.put("conversation_id", conversationId);
         return body;
+    }
+
+    /**
+     * Returns the stable error contract for a conversation busy conflict (HTTP 409).
+     *
+     * @param conversationId the conversation identifier
+     * @return the error body map
+     */
+    public static Map<String, Object> conversationBusy(String conversationId) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("type", "error");
+        body.put("code", "CONVERSATION_BUSY");
+        body.put("error", "conversation busy: another task is still running");
+        body.put("conversation_id", conversationId);
+        body.put("retryable", true);
+        return body;
+    }
+
+    /**
+     * Returns whether the failure chain carries a conversation busy descriptor.
+     *
+     * @param failure root failure to inspect
+     * @return true when an {@link AgentExecutionException} cause carries the
+     *         {@code CONVERSATION_BUSY} code
+     */
+    public static boolean isConversationBusy(Throwable failure) {
+        Throwable current = failure;
+        while (current != null) {
+            if (current instanceof AgentExecutionException execution
+                    && "CONVERSATION_BUSY".equals(execution.getDescriptor().code())) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 }

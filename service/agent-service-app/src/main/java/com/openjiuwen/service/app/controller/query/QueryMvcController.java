@@ -347,6 +347,9 @@ class QueryMvcExceptionHandler {
     /**
      * Maps synchronous query execution failures to the stable JSON error contract.
      *
+     * <p>Conversation busy conflicts (retryable) are reported as HTTP 409; other
+     * failures fall back to the generic 500 contract.</p>
+     *
      * @param error root runtime failure
      * @param request servlet request carrying conversation id attribute
      * @return JSON error response when conversation id is present
@@ -357,6 +360,11 @@ class QueryMvcExceptionHandler {
         Object attribute = request.getAttribute(QueryIngressSupport.CONVERSATION_ID_ATTRIBUTE);
         if (!(attribute instanceof String conversationId)) {
             throw error;
+        }
+        if (QueryIngressSupport.isConversationBusy(error)) {
+            log.warn("Synchronous query busy for conversation_id={}", conversationId);
+            return ResponseEntity.status(HttpStatus.CONFLICT).contentType(MediaType.APPLICATION_JSON)
+                    .body(QueryIngressSupport.conversationBusy(conversationId));
         }
         log.error("Synchronous query failed for conversation_id={}", conversationId, error);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).contentType(MediaType.APPLICATION_JSON)

@@ -168,6 +168,25 @@ class QueryWebFluxIntegrationTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void nonStreamingConversationBusyReturns409ConflictContract() throws Exception {
+        Map<String, Object> body = Map.of("message", MultiTurnEchoHandler.BUSY_QUERY, "conversation_id",
+                "c-flux-busy", "stream", false);
+
+        byte[] bytes = webTestClient.post().uri("/v1/query/reactive").contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(body).exchange().expectStatus().isEqualTo(409).expectHeader()
+                .contentTypeCompatibleWith(MediaType.APPLICATION_JSON).expectBody().returnResult().getResponseBody();
+
+        Map<String, Object> json = mapper.readValue(bytes, Map.class);
+        assertThat(json).containsEntry("type", "error");
+        assertThat(json).containsEntry("code", "CONVERSATION_BUSY");
+        assertThat(json).containsEntry("error", "conversation busy: another task is still running");
+        assertThat(json).containsEntry("conversation_id", "c-flux-busy");
+        assertThat(json).containsEntry("retryable", true);
+        assertThat(responseText(bytes)).doesNotContain("sensitive busy detail");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void missingConversationIdReturnsBadRequestBody() throws Exception {
         Map<String, Object> body = Map.of("messages", List.of(userMessage("missing")), "stream", false);
 
