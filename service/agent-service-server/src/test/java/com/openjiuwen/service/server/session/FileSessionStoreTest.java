@@ -17,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -191,6 +192,89 @@ class FileSessionStoreTest {
     }
 
     @Test
+    void cursorBatchesReadNewestFirstWithoutRepeatingOrSkippingRecords() {
+        String sessionId = store.create(request("token-1", "alice")).metadata().sessionId();
+        for (int i = 1; i <= 7; i++) {
+            store.appendHistory(sessionId, HistoryRecord.user("req-" + i, "web", "message " + i, i));
+        }
+
+        HistoryCursorPage first = store.historyCursorPage(sessionId, null, 3);
+        HistoryCursorPage second = store.historyCursorPage(sessionId, first.nextCursor(), 3);
+        HistoryCursorPage last = store.historyCursorPage(sessionId, second.nextCursor(), 3);
+
+        assertThat(first.records()).extracting(HistoryRecord::content)
+                .containsExactly("message 7", "message 6", "message 5");
+        assertThat(second.records()).extracting(HistoryRecord::content)
+                .containsExactly("message 4", "message 3", "message 2");
+        assertThat(last.records()).extracting(HistoryRecord::content).containsExactly("message 1");
+        assertThat(first.hasMore()).isTrue();
+        assertThat(second.hasMore()).isTrue();
+        assertThat(last.hasMore()).isFalse();
+        assertThat(last.nextCursor()).isNull();
+        assertThat(List.of(first.snapshotId(), second.snapshotId(), last.snapshotId())).containsOnly(first.snapshotId());
+        assertThat(List.of(first.snapshotEnd(), second.snapshotEnd(), last.snapshotEnd()))
+                .containsOnly(first.snapshotEnd());
+    }
+
+    @Test
+    void cursorBatchesIgnoreRecordsAppendedAfterTheFirstBatch() {
+        String sessionId = store.create(request("token-1", "alice")).metadata().sessionId();
+        for (int i = 1; i <= 4; i++) {
+            store.appendHistory(sessionId, HistoryRecord.user("req-" + i, "web", "message " + i, i));
+        }
+        HistoryCursorPage first = store.historyCursorPage(sessionId, null, 2);
+
+        store.appendHistory(sessionId, HistoryRecord.user("req-5", "web", "message 5", 5));
+
+        HistoryCursorPage second = store.historyCursorPage(sessionId, first.nextCursor(), 2);
+        assertThat(second.records()).extracting(HistoryRecord::content)
+                .containsExactly("message 2", "message 1");
+        assertThat(second.snapshotId()).isEqualTo(first.snapshotId());
+        assertThat(second.snapshotEnd()).isEqualTo(first.snapshotEnd());
+    }
+
+    @Test
+    void aHistoryFileThatShrankIsReportedAsAChangedSnapshot() throws IOException {
+        String sessionId = store.create(request("token-1", "alice")).metadata().sessionId();
+        for (int i = 1; i <= 4; i++) {
+            store.appendHistory(sessionId, HistoryRecord.user("req-" + i, "web", "message " + i, i));
+        }
+        HistoryCursorPage first = store.historyCursorPage(sessionId, null, 2);
+
+        Files.writeString(root.resolve(sessionId).resolve("history.jsonl"), "");
+
+        assertThatThrownBy(() -> store.historyCursorPage(sessionId, first.nextCursor(), 2))
+                .isInstanceOf(HistoryCursorPage.SnapshotChangedException.class);
+    }
+
+    @Test
+    void aCursorIsRejectedOnceTheHistoryFileIsGone() throws IOException {
+        String sessionId = store.create(request("token-1", "alice")).metadata().sessionId();
+        for (int i = 1; i <= 4; i++) {
+            store.appendHistory(sessionId, HistoryRecord.user("req-" + i, "web", "message " + i, i));
+        }
+        HistoryCursorPage first = store.historyCursorPage(sessionId, null, 2);
+
+        Files.delete(root.resolve(sessionId).resolve("history.jsonl"));
+
+        assertThatThrownBy(() -> store.historyCursorPage(sessionId, first.nextCursor(), 2))
+                .isInstanceOf(HistoryCursorPage.SnapshotChangedException.class);
+    }
+
+    @Test
+    void cursorBatchesOfASessionWithoutHistoryAreEmpty() {
+        String sessionId = store.create(request("token-1", "alice")).metadata().sessionId();
+
+        HistoryCursorPage page = store.historyCursorPage(sessionId, null, 50);
+
+        assertThat(page.records()).isEmpty();
+        assertThat(page.hasMore()).isFalse();
+        assertThat(page.nextCursor()).isNull();
+        assertThat(page.snapshotId()).isNull();
+        assertThat(page.snapshotEnd()).isZero();
+    }
+
+    @Test
     void listsSessionsNewestActivityFirstAndPages() {
         String older = store.create(request("token-a", "alice")).metadata().sessionId();
         String newer = store.create(request("token-b", "alice")).metadata().sessionId();
@@ -258,6 +342,68 @@ class FileSessionStoreTest {
 
         assertThat(failed).containsExactly(damaged);
         assertThat(store.get(crashed).orElseThrow().processing()).isFalse();
+    }
+
+    // --- execution state version ---------------------------------------------------------------
+
+    @Test
+    void aNewSessionHasNoExecutionStateVersionAndTheFileHasNoKey() throws IOException {
+        String sessionId = store.create(request("token-1", "alice")).metadata().sessionId();
+
+        // A version that was never advanced is not written, the same way as an unset permission selection.
+        assertThat(store.get(sessionId).orElseThrow().runtimeStateRevision()).isZero();
+        assertThat(Files.readString(root.resolve(sessionId).resolve("metadata.json")))
+                .doesNotContain(SessionMetadata.KEY_RUNTIME_STATE_REVISION);
+    }
+
+    @Test
+    void acceptingATurnAdvancesTheExecutionStateVersionAndEndingTheTurnKeepsIt() {
+        String sessionId = store.create(request("token-1", "alice")).metadata().sessionId();
+
+        long first = store.markProcessing(sessionId, true);
+        long kept = store.markProcessing(sessionId, false);
+        long second = store.markProcessing(sessionId, true);
+
+        // Only the acceptance of a turn moves the version, so a turn that ends right after another still
+        // carries a version the WebUI has not applied yet.
+        assertThat(first).isEqualTo(1L);
+        assertThat(kept).isEqualTo(1L);
+        assertThat(second).isEqualTo(2L);
+        assertThat(store.get(sessionId).orElseThrow().runtimeStateRevision()).isEqualTo(2L);
+    }
+
+    @Test
+    void theExecutionStateVersionSurvivesUnrelatedWritesAndARestart() {
+        String sessionId = store.create(request("token-1", "alice")).metadata().sessionId();
+        store.markProcessing(sessionId, true);
+        store.markProcessing(sessionId, false);
+
+        // Every other write rewrites the whole metadata file from the record; the version must travel along.
+        store.rename(sessionId, "renamed");
+        store.appendHistory(sessionId, HistoryRecord.user("req-1", "web", "hello", 1.0D));
+        store.updatePermissionSelection(sessionId, null, "full_access");
+
+        assertThat(store.get(sessionId).orElseThrow().runtimeStateRevision()).isEqualTo(1L);
+        // A restart clears the processing flag but not the version: the WebUI's baseline is reset by reloading
+        // the page, not by a server restart, so the version has to keep growing across restarts.
+        FileSessionStore reopened = new FileSessionStore(root);
+        assertThat(reopened.resetProcessing()).isEmpty();
+        assertThat(reopened.get(sessionId).orElseThrow().runtimeStateRevision()).isEqualTo(1L);
+        assertThat(reopened.markProcessing(sessionId, true)).isEqualTo(2L);
+    }
+
+    @Test
+    void aNegativeOrMissingVersionInTheFileReadsAsZero() throws IOException {
+        String sessionId = store.create(request("token-1", "alice")).metadata().sessionId();
+        Path metadata = root.resolve(sessionId).resolve("metadata.json");
+
+        // Python 0.2.5 never writes the key, so a file without it is the normal case, and a hand-edited file
+        // must not make the version go backwards.
+        assertThat(SessionMetadata.fromMap(new LinkedHashMap<>(Map.of("session_id", sessionId)))
+                .runtimeStateRevision()).isZero();
+        Files.writeString(metadata, Files.readString(metadata).replaceFirst("\\{", "{\"runtime_state_revision\":-5,"),
+                StandardCharsets.UTF_8);
+        assertThat(store.get(sessionId).orElseThrow().runtimeStateRevision()).isZero();
     }
 
     @Test

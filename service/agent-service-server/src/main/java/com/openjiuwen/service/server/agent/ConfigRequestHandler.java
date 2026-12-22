@@ -14,36 +14,43 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.math.BigDecimal;
-import java.nio.channels.FileChannel;
-import java.nio.channels.FileLock;
+import java.nio.channels.FileChannel;import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
- * Implements the five configuration RPCs of phase one: {@code config.get}, {@code locale.get_conf},
- * {@code models.list}, {@code config.validate_model} and {@code models.replace_all}.
+ * Implements the seven configuration RPCs of phase one: {@code config.get}, {@code locale.get_conf},
+ * {@code models.list}, {@code models.get}, {@code models.upsert}, {@code config.validate_model} and
+ * {@code models.replace_all}.
  *
  * <p>They arrive only in the personal edition, forwarded over the gateway's WebSocket (design section 1.6,
- * fact 18). The first three read the gateway's {@code config.yaml} through the model configuration reader and
+ * fact 18). The first four read the gateway's {@code config.yaml} through the model configuration reader and
  * never fail on a missing or malformed file: the reference implementation answers defaults instead, and the
  * settings page treats the answer as an open dictionary. {@code config.validate_model} goes through the
- * adapter's probe entry, because the model client type belongs to agent-core. {@code models.replace_all} is
- * the only RPC that writes the file, and it does so through {@link ConfigFileWriter}: validating the input,
- * merging each entry with the entry already in the file, then writing, in that order, and nothing is written
- * when an earlier step fails.
+ * adapter's probe entry, because the model client type belongs to agent-core. {@code models.upsert} and
+ * {@code models.replace_all} are the RPCs that write the file, and both do so through {@link ConfigFileWriter}:
+ * validating the input, merging with what the file already has, then writing, in that order, and nothing is
+ * written when an earlier step fails. The model dialog saves one model with {@code models.upsert}; the page's
+ * older save-all path sends {@code models.replace_all}.
  *
  * <p>Dependencies carry no agent-core type (design R7, invariant I7): the probe and the provider list come
  * from the adapter's harness entry package, and the provider list is read from the agent-core registry at
@@ -261,6 +268,7 @@ public final class ConfigRequestHandler {
         entry.put("plan", text(client.get("plan")));
         entry.put("vendor_key", text(client.get("vendor_key")));
         entry.put("endpoint_profile", text(client.get("endpoint_profile")));
+        entry.put("model_id", modelIdOf(raw, profile));
         return entry;
     }
 
@@ -347,6 +355,546 @@ public final class ConfigRequestHandler {
             return "";
         }
         return secret.isEmpty() ? text : text.replace(secret, ModelProfile.MASKED_SECRET);
+    }
+
+    // ------------------------------------------------------------------ one model: models.get, models.upsert
+
+    /** Prefix of every {@code model_id}; the rest is 32 lower-case hex digits. */
+    private static final String MODEL_ID_PREFIX = "mdl_";
+    private static final String KEY_MODEL_ID = "model_id";
+    /** The four fields of a {@code models.get} answer that describe the entry rather than configure it. */
+    private static final List<String> READ_ONLY_FIELDS = List.of("source", "is_agentos", "read_only",
+            "write_only_fields");
+    /** Fields the page sends as {@code null} or empty when the user left them blank; a blank removes the key. */
+    private static final List<String> BLANK_REMOVES = List.of("vendor_key", "plan", "endpoint_profile");
+
+    /**
+     * {@code models.get}: one entry of {@code models.defaults}, by {@code model_id}, in the shape the model
+     * dialog of the settings page reads.
+     *
+     * <p>The entry is answered with every field it has in the file, plus {@code source}, {@code is_agentos},
+     * {@code read_only} and {@code write_only_fields}. The API key is answered resolved, for the reason
+     * {@link #listModels} gives; {@code custom_headers} is never answered. {@code model_name} and
+     * {@code api_base} are answered as strings even when the file has none: the page rejects an answer in
+     * which they are not (design section 5.11).
+     *
+     * @param request the request carrying {@code model_id}
+     * @return {@code model}
+     */
+    public HandlerResult getModel(E2ARequestContext request) {
+        String modelId = text(request.params().get(KEY_MODEL_ID));
+        if (modelId.isEmpty()) {
+            return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, "model_id is required");
+        }
+        try {
+            YamlModelConfigReader.ModelEntry found = resolve(modelId);
+            if (found == null) {
+                return HandlerResult.fail(E2AConstants.CODE_MODEL_SELECTION_NOT_FOUND,
+                        "no model has model_id " + modelId);
+            }
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("model", publicDetail(found.raw(), found.profile(), true));
+            return HandlerResult.ok(result);
+        } catch (ModelConfigException unreadable) {
+            return HandlerResult.fail(CODE_INTERNAL_ERROR, unreadable.getMessage());
+        }
+    }
+
+    /**
+     * {@code models.upsert}: saves one model. The entry the {@code model_id} names is edited in place; when no
+     * entry has it the model is appended as a new entry. Other entries change only when this one becomes the
+     * default: their default flag is cleared.
+     *
+     * <p>Four steps in a fixed order, and a failure in one keeps the next from running (design section 5.11):
+     * validate the input ({@code BAD_REQUEST}, file untouched), merge the submitted model over the entry as it
+     * is in the file, write, then re-read the file and answer the saved entry. The write runs under the same
+     * two locks as {@link #replaceModels}, so the two never write at the same time.
+     *
+     * @param request the request carrying {@code model}
+     * @return {@code model}, {@code applied_without_restart}, {@code kv_cache_affinity_status} and
+     *         {@code kv_cache_affinity_auto_disabled}
+     */
+    public HandlerResult upsertModel(E2ARequestContext request) {
+        Object submittedValue = request.params().get("model");
+        if (!(submittedValue instanceof Map<?, ?> submittedMap)) {
+            return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, "model must be an object");
+        }
+        Map<String, Object> submitted = section(submittedMap);
+        List<YamlModelConfigReader.ModelEntry> existing;
+        try {
+            existing = models.entries();
+        } catch (ModelConfigException unreadable) {
+            return HandlerResult.fail(CODE_INTERNAL_ERROR, unreadable.getMessage());
+        }
+        String rejection = validateOne(submitted, existing);
+        if (rejection != null) {
+            return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, rejection);
+        }
+        HandlerResult outcome;
+        try {
+            if (!SAVE_LOCK.tryLock(LOCK_WAIT_SECONDS, TimeUnit.SECONDS)) {
+                return HandlerResult.fail(CODE_INTERNAL_ERROR, "another save is in progress");
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return HandlerResult.fail(CODE_INTERNAL_ERROR, "interrupted while waiting for another save");
+        }
+        try {
+            outcome = saveOne(submitted, existing);
+        } finally {
+            SAVE_LOCK.unlock();
+        }
+        return outcome;
+    }
+
+    /**
+     * Checks the submitted model against the rules of the reference implementation. The entries of the file
+     * are those read before the lock was taken; the alias rule only needs them to know which names are taken.
+     *
+     * @return the reason to answer, or {@code null} when the model passes
+     */
+    private String validateOne(Map<String, Object> submitted, List<YamlModelConfigReader.ModelEntry> existing) {
+        for (String key : List.of(KEY_MODEL_ID, KEY_ALIAS)) {
+            if (submitted.get(key) != null && !(submitted.get(key) instanceof String)) {
+                return key + " must be a string";
+            }
+        }
+        if (submitted.get(KEY_IS_DEFAULT) != null && !(submitted.get(KEY_IS_DEFAULT) instanceof Boolean)) {
+            return KEY_IS_DEFAULT + " must be a boolean";
+        }
+        if (!(submitted.get(KEY_CLIENT) instanceof Map<?, ?> clientMap)) {
+            return KEY_CLIENT + " must be an object";
+        }
+        Map<String, Object> client = section(clientMap);
+        if (text(client.get("model_name")).isEmpty()) {
+            return "model_client_config.model_name is required";
+        }
+        if (client.get("api_key") != null && !(client.get("api_key") instanceof String)) {
+            return "model_client_config.api_key must be a string";
+        }
+        String provider = text(client.get("client_provider"));
+        if (!provider.isEmpty() && !supportedProviders().contains(provider)) {
+            return "model_client_config.client_provider is not supported: " + provider;
+        }
+        if (submitted.get(KEY_REQUEST) != null && !(submitted.get(KEY_REQUEST) instanceof Map<?, ?>)) {
+            return KEY_REQUEST + " must be an object";
+        }
+        Map<String, Object> request = section(submitted.get(KEY_REQUEST));
+        String reasoning = text(request.get("reasoning_level"));
+        if (!reasoning.isEmpty() && normalizedReasoningLevel(reasoning) == null) {
+            return "model_config_obj.reasoning_level is not supported: " + reasoning;
+        }
+        if (request.get("temperature") != null && !isNumberOrEmpty(request.get("temperature"))) {
+            return "model_config_obj.temperature must be a number";
+        }
+        for (String key : List.of("context_window", "max_tokens")) {
+            Object value = request.get(key);
+            if (value != null && !text(value).isEmpty() && positiveLong(value) == null) {
+                return "model_config_obj." + key + " must be a positive integer";
+            }
+        }
+        String alias = text(submitted.get(KEY_ALIAS));
+        if (!alias.isEmpty()) {
+            String ownId = text(submitted.get(KEY_MODEL_ID));
+            for (YamlModelConfigReader.ModelEntry entry : existing) {
+                // The entry being saved is left out: its own alias and name never conflict with themselves.
+                if (!ownId.isEmpty() && ownId.equals(modelIdOf(entry.raw(), entry.profile()))) {
+                    continue;
+                }
+                if (alias.equals(text(entry.raw().get(KEY_ALIAS))) || alias.equals(entry.profile().modelName())) {
+                    return "alias is already used by another model: " + alias;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The reasoning levels the reference implementation knows, in its spelling, and the spellings each is
+     * written as in the file. The table is the reference implementation's {@code normalize_reasoning_level};
+     * whether a given model accepts a level is not checked here, as agent-core answers no such query.
+     */
+    private static final Map<String, String> REASONING_LEVEL_ALIASES = Map.ofEntries(
+            Map.entry("off", "off"), Map.entry("none", "off"), Map.entry("false", "off"),
+            Map.entry("disable", "off"), Map.entry("disabled", "off"),
+            Map.entry("on", "on"), Map.entry("true", "on"), Map.entry("enable", "on"), Map.entry("enabled", "on"),
+            Map.entry("minimum", "minimal"), Map.entry("minimal", "minimal"),
+            Map.entry("low", "low"),
+            Map.entry("medium", "medium"), Map.entry("med", "medium"), Map.entry("mid", "medium"),
+            Map.entry("high", "high"),
+            Map.entry("xhigh", "xhigh"), Map.entry("extra_high", "xhigh"),
+            Map.entry("max", "max"), Map.entry("maximum", "max"), Map.entry("ultra", "max"));
+
+    /** The canonical reasoning level of a value, or {@code null} when the reference implementation rejects it. */
+    static String normalizedReasoningLevel(String value) {
+        String key = value == null ? "" : value.strip().toLowerCase(Locale.ROOT);
+        return REASONING_LEVEL_ALIASES.get(key);
+    }
+
+    /**
+     * The merge and the write of one model, under the file lock. Every failure here is an
+     * {@code INTERNAL_ERROR} and leaves the file as it was.
+     */
+    private HandlerResult saveOne(Map<String, Object> submitted, List<YamlModelConfigReader.ModelEntry> existing) {
+        Path lockFile = models.configFile().toAbsolutePath().getParent().resolve("config.lock");
+        try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
+            FileLock lock = tryLock(channel, LOCK_WAIT_SECONDS);
+            if (lock == null) {
+                return HandlerResult.fail(CODE_INTERNAL_ERROR, "config.lock is held by another process");
+            }
+            try {
+                // Re-read under the lock: a save that ended while this one waited may have changed the file.
+                List<YamlModelConfigReader.ModelEntry> current = models.entries();
+                String modelId = upsertModelId(submitted, current);
+                ConfigFileWriter.replace(models.configFile(), upsertEntries(submitted, current, modelId));
+                List<YamlModelConfigReader.ModelEntry> saved = models.entries();
+                YamlModelConfigReader.ModelEntry found = resolve(modelId, saved);
+                Map<String, Object> result = new LinkedHashMap<>();
+                result.put("model", publicDetail(found == null ? Map.of() : found.raw(),
+                        found == null ? null : found.profile(), false));
+                result.put("applied_without_restart", true);
+                result.put("kv_cache_affinity_status", affinityStatus());
+                result.put("kv_cache_affinity_auto_disabled", false);
+                return HandlerResult.ok(result);
+            } finally {
+                lock.release();
+            }
+        } catch (IOException | ModelConfigException | ConfigWriteException error) {
+            log.warn("models.upsert failed: {}", error.getMessage());
+            return HandlerResult.fail(CODE_INTERNAL_ERROR, error.getMessage());
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return HandlerResult.fail(CODE_INTERNAL_ERROR, "interrupted while waiting for config.lock");
+        }
+    }
+
+    /**
+     * The merge, as a writer entry list over the entries of the file: the saved entry carries the edit, every
+     * other entry is {@link ConfigFileWriter#unchanged} unless its default flag is cleared. A new model is
+     * appended after the last entry.
+     */
+    private static List<ConfigFileWriter.Entry> upsertEntries(Map<String, Object> submitted,
+        List<YamlModelConfigReader.ModelEntry> current, String modelId) {
+        boolean becomesDefault = isDefault(submitted);
+        List<ConfigFileWriter.Entry> entries = new ArrayList<>();
+        boolean placed = false;
+        for (YamlModelConfigReader.ModelEntry entry : current) {
+            int origin = entry.profile().originIndex();
+            if (!placed && modelId.equals(modelIdOf(entry.raw(), entry.profile()))) {
+                entries.add(targetEntry(submitted, entry, modelId));
+                placed = true;
+            } else if (becomesDefault && entry.profile().defaultModel()) {
+                entries.add(new ConfigFileWriter.Entry(origin, Map.of(), Map.of(), Boolean.FALSE,
+                        ConfigFileWriter.UNCHANGED, ConfigFileWriter.UNCHANGED));
+            } else {
+                entries.add(ConfigFileWriter.unchanged(origin));
+            }
+        }
+        if (!placed) {
+            entries.add(newModelEntry(submitted, modelId));
+        }
+        return entries;
+    }
+
+    /**
+     * The {@code model_id} the saved entry has afterwards: the one of the entry the submission names, when
+     * there is one; else the submitted value, when there is one; else a fresh one.
+     */
+    private static String upsertModelId(Map<String, Object> submitted, List<YamlModelConfigReader.ModelEntry> current) {
+        String submittedId = text(submitted.get(KEY_MODEL_ID));
+        if (!submittedId.isEmpty()) {
+            YamlModelConfigReader.ModelEntry target = resolve(submittedId, current);
+            if (target != null) {
+                return modelIdOf(target.raw(), target.profile());
+            }
+            return submittedId;
+        }
+        return freshModelId(current);
+    }
+
+    /** The {@code model_id} of a new entry: {@code mdl_} and 32 hex digits, distinct from every existing one. */
+    private static String freshModelId(List<YamlModelConfigReader.ModelEntry> existing) {
+        Set<String> taken = new HashSet<>();
+        for (YamlModelConfigReader.ModelEntry entry : existing) {
+            taken.add(modelIdOf(entry.raw(), entry.profile()));
+        }
+        while (true) {
+            String candidate = MODEL_ID_PREFIX + UUID.randomUUID().toString().replace("-", "");
+            if (!taken.contains(candidate)) {
+                return candidate;
+            }
+        }
+    }
+
+    /**
+     * The writer entry for a saved entry: the fields whose value changed, {@link ConfigFileWriter#UNCHANGED}
+     * for the rest, and {@code null} for a field the merge removed.
+     */
+    private static ConfigFileWriter.Entry targetEntry(Map<String, Object> submitted,
+        YamlModelConfigReader.ModelEntry base, String modelId) {
+        Map<String, Object> merged = mergeModel(submitted, base);
+        Map<String, Object> client = diff(section(base.raw().get(KEY_CLIENT)), section(merged.get(KEY_CLIENT)));
+        Map<String, Object> request = diff(section(base.raw().get(KEY_REQUEST)), section(merged.get(KEY_REQUEST)));
+        Object isDefault = changed(merged.get(KEY_IS_DEFAULT), base.raw().get(KEY_IS_DEFAULT))
+                ? merged.get(KEY_IS_DEFAULT) : ConfigFileWriter.UNCHANGED;
+        Object alias = changed(merged.get(KEY_ALIAS), base.raw().get(KEY_ALIAS)) ? merged.get(KEY_ALIAS)
+                : ConfigFileWriter.UNCHANGED;
+        // The identifier goes into the file only when the entry has none yet: an entry that has one keeps it.
+        Object modelIdEdit = base.raw().containsKey(KEY_MODEL_ID) ? ConfigFileWriter.UNCHANGED : modelId;
+        return new ConfigFileWriter.Entry(base.profile().originIndex(), client, request, isDefault, alias,
+                modelIdEdit);
+    }
+
+    /** The writer entry of a model that is new to the file, built from the merged model alone. */
+    private static ConfigFileWriter.Entry newModelEntry(Map<String, Object> submitted, String modelId) {
+        Map<String, Object> merged = mergeModel(submitted, null);
+        Map<String, Object> client = section(merged.get(KEY_CLIENT));
+        Map<String, Object> request = section(merged.get(KEY_REQUEST));
+        return new ConfigFileWriter.Entry(null, client, request, isDefault(submitted),
+                textOrNull(merged.get(KEY_ALIAS)), modelId);
+    }
+
+    /**
+     * Merges the submitted model over the entry in the file. Keys of the submission override the base, both
+     * sides being objects merge recursively, and keys only the base has stay. The four read-only fields are
+     * left out, as the page sends them back unchanged. Three fields are treated as the reference
+     * implementation treats them:
+     *
+     * <ul>
+     *   <li>{@code api_key} is write-only. A missing or blank submitted key leaves the key of the base, a
+     *       {@code ${API_KEY}} placeholder included. A submitted key equal to the resolved key the page was
+     *       shown leaves the base as well; only a different key is written.</li>
+     *   <li>{@code vendor_key}, {@code plan} and {@code endpoint_profile} are sent as {@code null} or blank
+     *       when the user left them blank, and then remove the key.</li>
+     *   <li>Every other submitted {@code null} is a value and overrides the base.</li>
+     * </ul>
+     *
+     * @param base the entry in the file, or {@code null} for a new entry
+     * @return the merged entry, a deep copy
+     */
+    private static Map<String, Object> mergeModel(Map<String, Object> submitted, YamlModelConfigReader.ModelEntry base) {
+        Map<String, Object> merged = base == null ? new LinkedHashMap<>() : deepCopy(base.raw());
+        Object submittedClient = submitted.get(KEY_CLIENT);
+        Map<String, Object> submittedRequest = section(submitted.get(KEY_REQUEST));
+        Map<String, Object> baseClient = section(merged.get(KEY_CLIENT));
+        Map<String, Object> baseRequest = section(merged.get(KEY_REQUEST));
+        Map<String, Object> client = deepMerge(baseClient, section(submittedClient));
+        // api_key: the comparison is with the resolved value, the file keeps what it has unless the key changed.
+        if (submittedClient instanceof Map<?, ?> map && map.containsKey("api_key")) {
+            String submittedKey = text(map.get("api_key"));
+            String resolved = base == null ? "" : base.profile().apiKey();
+            if (submittedKey.isEmpty() || (base != null && submittedKey.equals(resolved))) {
+                if (baseClient.containsKey("api_key")) {
+                    client.put("api_key", baseClient.get("api_key"));
+                } else {
+                    client.remove("api_key");
+                }
+            }
+        }
+        for (String key : BLANK_REMOVES) {
+            if (isBlank(client.get(key))) {
+                client.remove(key);
+            }
+        }
+        Map<String, Object> request = deepMerge(baseRequest, submittedRequest);
+        if (!client.isEmpty() || !baseClient.isEmpty() || submittedClient != null) {
+            merged.put(KEY_CLIENT, client);
+        }
+        if (!request.isEmpty() || !baseRequest.isEmpty() || submitted.get(KEY_REQUEST) != null) {
+            merged.put(KEY_REQUEST, request);
+        }
+        for (Map.Entry<String, Object> field : submitted.entrySet()) {
+            String key = field.getKey();
+            if (READ_ONLY_FIELDS.contains(key) || key.equals(KEY_CLIENT) || key.equals(KEY_REQUEST)) {
+                continue;
+            }
+            merged.put(key, field.getValue());
+        }
+        return merged;
+    }
+
+    /**
+     * The entry with the given {@code model_id}: the one whose field says so, else the first entry without a
+     * {@code model_id} field whose content-derived identifier says so.
+     *
+     * @return the entry, or {@code null} when there is none
+     */
+    private static YamlModelConfigReader.ModelEntry resolve(String modelId,
+        List<YamlModelConfigReader.ModelEntry> entries) {
+        for (YamlModelConfigReader.ModelEntry entry : entries) {
+            if (modelId.equals(text(entry.raw().get(KEY_MODEL_ID)))) {
+                return entry;
+            }
+        }
+        for (YamlModelConfigReader.ModelEntry entry : entries) {
+            if (!entry.raw().containsKey(KEY_MODEL_ID) && modelId.equals(derivedModelId(entry.raw()))) {
+                return entry;
+            }
+        }
+        return null;
+    }
+
+    private YamlModelConfigReader.ModelEntry resolve(String modelId) throws ModelConfigException {
+        return resolve(modelId, models.entries());
+    }
+
+    /**
+     * The {@code model_id} an entry is known by: its field, when it has one; else the identifier derived from
+     * its content, which is the same on every read and so can be sent back to save the entry.
+     */
+    private static String modelIdOf(Map<String, Object> raw, ModelProfile profile) {
+        String inFile = text(raw.get(KEY_MODEL_ID));
+        return inFile.isEmpty() ? derivedModelId(raw) : inFile;
+    }
+
+    /**
+     * The identifier of an entry without a {@code model_id} field: {@code mdl_} and the MD5 of
+     * {@code model_name|api_base|client_provider}, each taken as written in the file and as an empty string
+     * when absent. The reference implementation invents a random one on every read; a derived one is what
+     * makes saving by identifier find the entry again.
+     */
+    static String derivedModelId(Map<String, Object> raw) {
+        Map<String, Object> client = section(raw.get(KEY_CLIENT));
+        String content = text(client.get("model_name")) + "|" + text(client.get("api_base")) + "|"
+                + text(client.get("client_provider"));
+        return MODEL_ID_PREFIX + md5(content);
+    }
+
+    /** The MD5 of the UTF-8 text as 32 lower-case hex digits. */
+    private static String md5(String text) {
+        try {
+            byte[] digest = MessageDigest.getInstance("MD5").digest(text.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(32);
+            for (byte b : digest) {
+                hex.append(Character.forDigit((b >> 4) & 0xF, 16)).append(Character.forDigit(b & 0xF, 16));
+            }
+            return hex.toString();
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("MD5 is not available", impossible);
+        }
+    }
+
+    /**
+     * The entry as the model dialog reads it: every field of the file, deep copied, with the two fields the
+     * dialog insists on as strings, without {@code custom_headers}, and with the four fields that describe
+     * the entry. The API key is answered resolved when asked for, as the page compares it with what it submits.
+     *
+     * @param raw the entry as it sits in the file
+     * @param profile the resolved profile, or {@code null} when the entry is not in the file
+     * @param includeApiKey whether the resolved API key is answered
+     * @return the model object
+     */
+    private static Map<String, Object> publicDetail(Map<String, Object> raw, ModelProfile profile,
+        boolean includeApiKey) {
+        Map<String, Object> model = deepCopy(raw);
+        Map<String, Object> client = section(model.get(KEY_CLIENT));
+        // The dialog rejects an answer whose model_name or api_base is not a string; the file may have neither.
+        client.put("model_name", profile == null ? text(client.get("model_name")) : profile.modelName());
+        client.put("api_base", profile == null ? text(client.get("api_base")) : profile.apiBase());
+        client.remove("custom_headers");
+        if (includeApiKey) {
+            client.put("api_key", profile == null ? text(client.get("api_key")) : profile.apiKey());
+        } else {
+            client.remove("api_key");
+        }
+        model.put(KEY_CLIENT, client);
+        model.put(KEY_MODEL_ID, profile == null ? text(raw.get(KEY_MODEL_ID)) : modelIdOf(raw, profile));
+        model.put("source", "defaults");
+        model.put("is_agentos", false);
+        model.put("read_only", false);
+        List<String> writeOnly = new ArrayList<>();
+        if (!includeApiKey) {
+            writeOnly.add(KEY_CLIENT + ".api_key");
+        }
+        if (section(raw.get(KEY_CLIENT)).containsKey("custom_headers")) {
+            writeOnly.add(KEY_CLIENT + ".custom_headers");
+        }
+        model.put("write_only_fields", writeOnly);
+        return model;
+    }
+
+    /** The KV cache affinity status of a personal-edition instance, which configures none. */
+    private static Map<String, Object> affinityStatus() {
+        Map<String, Object> status = new LinkedHashMap<>();
+        status.put("requested_enabled", false);
+        status.put("enabled", false);
+        status.put("can_enable", false);
+        status.put("scope", "configured");
+        status.put("models", List.of());
+        return status;
+    }
+
+    /** A deep copy: nested maps and lists are copied, scalars are shared. */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> deepCopy(Map<String, Object> source) {
+        Map<String, Object> copy = new LinkedHashMap<>();
+        source.forEach((key, value) -> copy.put(key, deepCopyValue(value)));
+        return copy;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Object deepCopyValue(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> copy = new LinkedHashMap<>();
+            map.forEach((key, item) -> copy.put(String.valueOf(key), deepCopyValue(item)));
+            return copy;
+        }
+        if (value instanceof List<?> list) {
+            List<Object> copy = new ArrayList<>(list.size());
+            for (Object item : list) {
+                copy.add(deepCopyValue(item));
+            }
+            return copy;
+        }
+        return value;
+    }
+
+    /**
+     * Merges {@code patch} over {@code base}. A patch key whose value is a map merges into the base map of the
+     * same name; every other patch key overrides. Neither input is modified.
+     */
+    private static Map<String, Object> deepMerge(Map<String, Object> base, Map<String, Object> patch) {
+        Map<String, Object> merged = deepCopy(base);
+        for (Map.Entry<String, Object> field : patch.entrySet()) {
+            Object value = field.getValue();
+            Object previous = merged.get(field.getKey());
+            if (value instanceof Map<?, ?> map && previous instanceof Map<?, ?>) {
+                merged.put(field.getKey(), deepMerge(section(previous), section(map)));
+            } else {
+                merged.put(field.getKey(), deepCopyValue(value));
+            }
+        }
+        return merged;
+    }
+
+    /**
+     * The fields of the merged mapping that differ from the base: a new value to write,
+     * {@link ConfigFileWriter#UNCHANGED} for an equal one, {@code null} to remove one the merge dropped.
+     */
+    private static Map<String, Object> diff(Map<String, Object> base, Map<String, Object> merged) {
+        Map<String, Object> edit = new LinkedHashMap<>();
+        Set<String> keys = new LinkedHashSet<>(base.keySet());
+        keys.addAll(merged.keySet());
+        for (String key : keys) {
+            if (!merged.containsKey(key)) {
+                if (base.containsKey(key)) {
+                    edit.put(key, null);
+                }
+                continue;
+            }
+            Object value = merged.get(key);
+            // Left as it is unless the value differs; a map that is equal is not an edit.
+            if (base.containsKey(key) && Objects.deepEquals(base.get(key), value)) {
+                edit.put(key, ConfigFileWriter.UNCHANGED);
+            } else {
+                edit.put(key, value);
+            }
+        }
+        return edit;
+    }
+
+    private static boolean isBlank(Object value) {
+        return value == null || text(value).isEmpty();
     }
 
     /**
@@ -595,7 +1143,8 @@ public final class ConfigRequestHandler {
         putIfPresent(request, "max_tokens", positiveLong(entry.get("max_tokens")));
         putIfPresent(request, "temperature", numericOrNull(entry.get("temperature")));
         putIfPresent(request, "reasoning_level", textOrNull(entry.get("reasoning_level")));
-        return new ConfigFileWriter.Entry(null, client, request, isDefault(entry), text(entry.get("alias")));
+        return new ConfigFileWriter.Entry(null, client, request, isDefault(entry), text(entry.get("alias")),
+                ConfigFileWriter.UNCHANGED);
     }
 
     /** An existing entry edited in place: unchanged fields are {@link ConfigFileWriter#UNCHANGED}. */
@@ -638,7 +1187,8 @@ public final class ConfigRequestHandler {
                 ? textOrNull(entry.get("reasoning_level")) : ConfigFileWriter.UNCHANGED);
         return new ConfigFileWriter.Entry(profile.originIndex(), client, request, isDefault(entry),
                 changed(entry.get("alias"), echoed.get("alias")) ? text(entry.get("alias"))
-                        : ConfigFileWriter.UNCHANGED);
+                        : ConfigFileWriter.UNCHANGED,
+                ConfigFileWriter.UNCHANGED);
     }
 
     /** The submitted window, or the adapter's table value for the model when submitted empty. */

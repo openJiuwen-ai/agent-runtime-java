@@ -191,13 +191,13 @@ public final class FileSessionStore implements SessionStore {
     }
 
     @Override
-    public void markProcessing(String sessionId, boolean processing) {
+    public long markProcessing(String sessionId, boolean processing) {
         validateSessionId(sessionId);
-        withSessionLock(sessionId, () -> {
+        return withSessionLock(sessionId, () -> {
             SessionMetadata metadata = requireMetadata(sessionId);
-            writeAtomic(resolveSessionDirectory(sessionId, false).resolve(METADATA_FILE),
-                    metadata.withProcessing(processing).toMap());
-            return null;
+            SessionMetadata updated = metadata.withProcessing(processing);
+            writeAtomic(resolveSessionDirectory(sessionId, false).resolve(METADATA_FILE), updated.toMap());
+            return updated.runtimeStateRevision();
         });
     }
 
@@ -273,6 +273,68 @@ public final class FileSessionStore implements SessionStore {
             List<HistoryRecord> all = readHistory(sessionId);
             int from = Math.max(0, all.size() - limit);
             return List.copyOf(all.subList(from, all.size()));
+        });
+    }
+
+    @Override
+    public HistoryCursorPage historyCursorPage(String sessionId, String cursor, int limit) {
+        validateSessionId(sessionId);
+        int size = Math.max(1, Math.min(limit, MAX_PAGE_SIZE));
+        String streamKey = HistoryCursor.streamKey(sessionId);
+        // Decoding before taking the lock keeps a malformed token from waiting on a busy session.
+        HistoryCursor requested = cursor == null ? null : HistoryCursor.decode(cursor, streamKey);
+        return withSessionLock(sessionId, () -> {
+            Path history = resolveSessionDirectory(sessionId, false).resolve(HISTORY_FILE);
+            if (!Files.isRegularFile(history, LinkOption.NOFOLLOW_LINKS)) {
+                if (requested != null) {
+                    // The cursor was issued for a file that no longer exists.
+                    throw new HistoryCursorPage.SnapshotChangedException();
+                }
+                return HistoryCursorPage.EMPTY;
+            }
+            rejectSymbolicLink(history);
+            try {
+                // Java cannot obtain the device and inode numbers Python identifies a file by: on Windows
+                // fileKey() is null and NTFS even hands a replaced file the creation time of the old one.
+                // The two fields therefore stay 0 on the wire, and a history file that no longer matches
+                // the cursor is recognised by its size: a smaller file was truncated or replaced, and a
+                // cursor may not read past the end of it.
+                long device = 0L;
+                long inode = 0L;
+                long fileSize = Files.size(history);
+                long end;
+                long start;
+                if (requested == null) {
+                    end = fileSize;
+                    start = fileSize;
+                } else {
+                    end = requested.end();
+                    start = requested.position();
+                    if (device != requested.device() || inode != requested.inode() || fileSize < end) {
+                        throw new HistoryCursorPage.SnapshotChangedException();
+                    }
+                }
+                List<HistoryRecord> records = new ArrayList<>();
+                String nextCursor = null;
+                // Only the bytes before the cursor position belong to this batch; the newer records were
+                // delivered by the batches that came before.
+                for (LineRange range : reverseLines(history, start)) {
+                    HistoryRecord record = range.decode(mapper);
+                    if (record == null || !isRestorable(record)) {
+                        continue;
+                    }
+                    if (records.size() >= size) {
+                        // One extra record proves that more exist; the next batch starts after it.
+                        nextCursor = new HistoryCursor(streamKey, device, inode, end, range.end()).encode();
+                        break;
+                    }
+                    records.add(record);
+                }
+                String snapshotId = sha256(streamKey + ":" + device + ":" + inode + ":" + end);
+                return new HistoryCursorPage(records, nextCursor, nextCursor != null, snapshotId, end);
+            } catch (IOException e) {
+                throw new IllegalStateException("Failed to read session history for " + sessionId, e);
+            }
         });
     }
 
@@ -370,6 +432,77 @@ public final class FileSessionStore implements SessionStore {
             return records;
         } catch (IOException e) {
             throw new IllegalStateException("Failed to read session history for " + sessionId, e);
+        }
+    }
+
+    /**
+     * Splits the first {@code end} bytes of the history file into lines and yields them newest first. Each
+     * line remembers the byte offsets it occupies, so a cursor can resume exactly after it.
+     *
+     * @param history history file
+     * @param end byte offset the snapshot ends at
+     * @return the lines from newest to oldest, blanks included
+     * @throws IOException when the file cannot be read
+     */
+    private static List<LineRange> reverseLines(Path history, long end) throws IOException {
+        byte[] bytes;
+        try (FileChannel channel = FileChannel.open(history, StandardOpenOption.READ)) {
+            ByteBuffer buffer = ByteBuffer.allocate(Math.toIntExact(end));
+            while (buffer.hasRemaining() && channel.read(buffer) >= 0) {
+                // Reads until the buffer is full or the file ends.
+            }
+            buffer.flip();
+            bytes = new byte[buffer.remaining()];
+            buffer.get(bytes);
+        }
+        List<LineRange> lines = new ArrayList<>();
+        int lineStart = 0;
+        for (int i = 0; i < bytes.length; i++) {
+            if (bytes[i] == '\n') {
+                lines.add(new LineRange(bytes, lineStart, i + 1));
+                lineStart = i + 1;
+            }
+        }
+        if (lineStart < bytes.length) {
+            // The trailing line has no newline yet, as happens while an append is in flight.
+            lines.add(new LineRange(bytes, lineStart, bytes.length));
+        }
+        Collections.reverse(lines);
+        return lines;
+    }
+    /**
+     * Tells whether the WebUI can show a record. The rule is Python's
+     * {@code _is_restorable_history_record}: a user record needs text or media, an assistant record without
+     * an event type needs text, and an event record is kept as it is.
+     *
+     * @param record the record
+     * @return whether the record takes part in paging
+     */
+    private static boolean isRestorable(HistoryRecord record) {
+        if ("user".equals(record.role())) {
+            return !record.content().isBlank() || !record.eventPayload().isEmpty();
+        }
+        if (record.eventType().isEmpty()) {
+            return !record.content().isBlank();
+        }
+        return true;
+    }
+
+    /** One line of the history file and the byte offsets it occupies. */
+    private record LineRange(byte[] bytes, int start, int end) {
+
+        /** @return the parsed record, {@code null} for a blank or damaged line */
+        HistoryRecord decode(ObjectMapper mapper) {
+            String line = new String(bytes, start, end - start, StandardCharsets.UTF_8);
+            if (line.isBlank()) {
+                return null;
+            }
+            try {
+                return HistoryRecord.fromMap(mapper.readValue(line, MAP_TYPE));
+            } catch (IOException malformed) {
+                // A partial trailing line from a crashed append; skipping keeps the readable records usable.
+                return null;
+            }
         }
     }
 
@@ -525,6 +658,11 @@ public final class FileSessionStore implements SessionStore {
     }
 
     private static String sha256(String value) {
+        return sha256Of(value);
+    }
+
+    /** @return lowercase hex SHA-256 of the UTF-8 bytes of the value */
+    static String sha256Of(String value) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(digest);

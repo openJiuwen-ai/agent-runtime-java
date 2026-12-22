@@ -9,6 +9,8 @@ target/
 logs/
 *.log
 *.log.*
+# Logs of the local stack started by scripts/start-java-stack.ps1
+scripts/.stack-logs/
 
 .env
 .env.*

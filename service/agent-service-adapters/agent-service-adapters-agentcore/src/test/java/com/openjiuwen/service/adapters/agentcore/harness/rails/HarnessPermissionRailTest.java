@@ -4,10 +4,15 @@
 
 package com.openjiuwen.service.adapters.agentcore.harness.rails;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.core.foundation.llm.schema.ToolCall;
 import com.openjiuwen.core.singleagent.interrupt.InterruptConstants;
 import com.openjiuwen.core.singleagent.interrupt.ToolInterruptException;
-import com.openjiuwen.harness.rails.CallbackContext;
+import com.openjiuwen.core.singleagent.rail.AgentCallback;
+import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
+import com.openjiuwen.core.singleagent.rail.AgentCallbackEvent;
+import com.openjiuwen.core.singleagent.rail.ToolCallInputs;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -18,12 +23,21 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Unit tests for the permission rail and the built-in policy it loads.
+ *
+ * <p>Every decision test drives the callback the framework registers for {@link AgentCallbackEvent#BEFORE_TOOL_CALL},
+ * which is the hook that runs for a registered rail. Driving {@code resolveInterrupt} directly would leave the
+ * registration path uncovered, and that path is where the policy was once silently bypassed.
  */
 class HarnessPermissionRailTest {
+
+    private static final String CALL_ID = "call-1";
 
     @TempDir
     Path root;
@@ -53,108 +67,170 @@ class HarnessPermissionRailTest {
     }
 
     @Test
+    void frameworkRegistersTheTypedBeforeToolCallHook() {
+        // The policy lives in the typed hook. When this registration disappears the rail stops evaluating tools
+        // altogether, so the presence of the hook is what keeps the rail effective.
+        HarnessPermissionRail rail = new HarnessPermissionRail(root);
+        assertNotNull(rail.getCallbacks().get(AgentCallbackEvent.BEFORE_TOOL_CALL));
+    }
+
+    @Test
     void prohibitedShellCommandIsRejectedWithoutAsking() {
         HarnessPermissionRail rail = new HarnessPermissionRail(root);
-        CallbackContext ctx = context("bash", Map.of("command", "sudo rm -rf /"), null);
-        rail.beforeToolCall(ctx);
-        assertTrue(ctx.isRejected());
-        assertEquals("privilege escalation commands are disabled", ctx.getRejectionMessage());
+        AgentCallbackContext ctx = context("bash", Map.of("command", "sudo rm -rf /"));
+        rail.getCallbacks().get(AgentCallbackEvent.BEFORE_TOOL_CALL).handle(ctx).toCompletableFuture().join();
+        assertTrue(Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool")));
         assertEquals("PERMISSION_DENIED", error(ctx).get("code"));
+        assertEquals("privilege escalation commands are disabled", error(ctx).get("message"));
     }
 
     @Test
     void allowedShellRuleDoesNotInterrupt() {
         HarnessPermissionRail rail = new HarnessPermissionRail(root);
-        CallbackContext ctx = context("bash", Map.of("command", "ls -la"), null);
-        rail.beforeToolCall(ctx);
-        assertFalse(ctx.isRejected());
-        assertFalse(Boolean.TRUE.equals(ctx.get("_skip_tool")));
-        assertEquals(null, ctx.get("tool_result"));
+        AgentCallbackContext ctx = context("bash", Map.of("command", "ls -la"));
+        rail.getCallbacks().get(AgentCallbackEvent.BEFORE_TOOL_CALL).handle(ctx).toCompletableFuture().join();
+        assertFalse(Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool")));
+        assertNull(toolResult(ctx));
     }
 
     @Test
     void shellCommandNeedingApprovalInterruptsWithARiskContext() {
         HarnessPermissionRail rail = new HarnessPermissionRail(root);
-        CallbackContext ctx = context("bash", Map.of("command", "rm -rf build"), null);
-        rail.beforeToolCall(ctx);
-        assertEquals(true, ctx.get("_skip_tool"));
-        assertInstanceOf(ToolInterruptException.class, ctx.get("tool_result"));
-        assertFalse(ctx.isRejected());
+        AgentCallbackContext ctx = context("bash", Map.of("command", "rm -rf build"));
+        ToolInterruptException interrupt = interruptThrownBy(rail, ctx);
+        assertEquals("Permission approval required for tool: bash", interrupt.getRequest().getMessage());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> context = (Map<String, Object>) interrupt.getRequest().getExtraFields().get("context");
+        assertEquals("permission_interrupt", context.get("source"));
+        assertEquals("bash", context.get("tool_name"));
     }
 
     @Test
     void userRejectionWinsOverPolicy() {
         HarnessPermissionRail rail = new HarnessPermissionRail(root);
-        CallbackContext ctx = context("bash", Map.of("command", "rm -rf build"), "no");
-        rail.beforeToolCall(ctx);
-        assertTrue(ctx.isRejected());
-        assertEquals("Rejected by user", ctx.getRejectionMessage());
+        AgentCallbackContext ctx = context("bash", Map.of("command", "rm -rf build"));
+        ctx.getExtra().put(InterruptConstants.RESUME_USER_INPUT_KEY, Map.of(CALL_ID, "no"));
+        rail.getCallbacks().get(AgentCallbackEvent.BEFORE_TOOL_CALL).handle(ctx).toCompletableFuture().join();
+        assertTrue(Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool")));
+        // A user rejection surfaces the bare reason; only a policy denial carries the structured error.
+        assertEquals("Rejected by user", toolResult(ctx));
     }
 
     @Test
     void userApprovalLetsTheToolRun() {
         HarnessPermissionRail rail = new HarnessPermissionRail(root);
-        CallbackContext ctx = context("bash", Map.of("command", "rm -rf build"), "approved");
-        rail.beforeToolCall(ctx);
-        assertFalse(ctx.isRejected());
-        assertFalse(Boolean.TRUE.equals(ctx.get("_skip_tool")));
+        AgentCallbackContext ctx = context("bash", Map.of("command", "rm -rf build"));
+        ctx.getExtra().put(InterruptConstants.RESUME_USER_INPUT_KEY, Map.of(CALL_ID, "approve"));
+        rail.getCallbacks().get(AgentCallbackEvent.BEFORE_TOOL_CALL).handle(ctx).toCompletableFuture().join();
+        assertFalse(Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool")));
+        assertNull(toolResult(ctx));
+    }
+
+    @Test
+    void answeringTheInterruptedCallWithApprovalDoesNotInterruptAgain() {
+        // The regression this guards: the first call pauses, the gateway relays the approval, and the same call
+        // is evaluated again with the answer. It must run now; asking again is the approval loop.
+        HarnessPermissionRail rail = new HarnessPermissionRail(root);
+        AgentCallbackContext first = context("bash", Map.of("command", "date"));
+        assertThrows(ToolInterruptException.class,
+                () -> fire(rail, first), "a command outside every allow rule must pause for an approval");
+
+        AgentCallbackContext resumed = context("bash", Map.of("command", "date"));
+        resumed.getExtra().put(InterruptConstants.RESUME_USER_INPUT_KEY, Map.of(CALL_ID, "approve"));
+        fire(rail, resumed);
+        assertFalse(Boolean.TRUE.equals(resumed.getExtra().get("_skip_tool")));
+        assertNull(toolResult(resumed));
+    }
+
+    @Test
+    void answeringTheInterruptedCallWithRejectionSettlesTheCallAsRejected() {
+        HarnessPermissionRail rail = new HarnessPermissionRail(root);
+        AgentCallbackContext first = context("bash", Map.of("command", "date"));
+        assertThrows(ToolInterruptException.class, () -> fire(rail, first));
+
+        AgentCallbackContext resumed = context("bash", Map.of("command", "date"));
+        resumed.getExtra().put(InterruptConstants.RESUME_USER_INPUT_KEY, Map.of(CALL_ID, "reject"));
+        fire(rail, resumed);
+        assertTrue(Boolean.TRUE.equals(resumed.getExtra().get("_skip_tool")));
+        assertEquals("Rejected by user", toolResult(resumed));
     }
 
     @Test
     void toolsOutsideThePolicyAreNotIntercepted() {
         HarnessPermissionRail rail = new HarnessPermissionRail(root);
-        CallbackContext ctx = context("unknown_tool", Map.of("command", "sudo ls"), "no");
-        rail.beforeToolCall(ctx);
-        assertFalse(ctx.isRejected());
+        AgentCallbackContext ctx = context("unknown_tool", Map.of("command", "sudo ls"));
+        ctx.getExtra().put(InterruptConstants.RESUME_USER_INPUT_KEY, Map.of(CALL_ID, "no"));
+        rail.getCallbacks().get(AgentCallbackEvent.BEFORE_TOOL_CALL).handle(ctx).toCompletableFuture().join();
+        assertFalse(Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool")));
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void aDisabledPolicyLetsEveryToolThroughWithoutAsking() {
         // The full_access profile: the built-in policy with enabled set to false.
-        Map<String, Object> disabled = new java.util.LinkedHashMap<>(HarnessPermissionRail.builtInPermissions());
-        disabled.put("enabled", false);
-        HarnessPermissionRail rail = new HarnessPermissionRail(disabled, root);
+        HarnessPermissionRail rail = disabledPolicyRail();
 
         // A command the enabled policy would stop for an approval now runs without asking.
-        CallbackContext risky = context("bash", Map.of("command", "rm -rf build"), null);
-        rail.beforeToolCall(risky);
-        assertFalse(risky.isRejected());
-        assertFalse(Boolean.TRUE.equals(risky.get("_skip_tool")));
-        assertEquals(null, risky.get("tool_result"));
+        AgentCallbackContext risky = context("bash", Map.of("command", "rm -rf build"));
+        fire(rail, risky);
+        assertFalse(Boolean.TRUE.equals(risky.getExtra().get("_skip_tool")));
+        assertNull(toolResult(risky));
 
-        // A write tool, which the enabled policy asks about through its rules, runs as well.
-        CallbackContext write = context("write_file", Map.of("path", "out.txt"), null);
-        rail.beforeToolCall(write);
-        assertFalse(write.isRejected());
-        assertFalse(Boolean.TRUE.equals(write.get("_skip_tool")));
+        // The date command, which the enabled policy asks about through the bash default, runs as well.
+        AgentCallbackContext date = context("bash", Map.of("command", "date"));
+        fire(rail, date);
+        assertFalse(Boolean.TRUE.equals(date.getExtra().get("_skip_tool")));
+        assertNull(toolResult(date));
     }
 
     @Test
     void aDisabledPolicyStillRejectsProhibitedShellCommands() {
-        Map<String, Object> disabled = new java.util.LinkedHashMap<>(HarnessPermissionRail.builtInPermissions());
-        disabled.put("enabled", false);
-        HarnessPermissionRail rail = new HarnessPermissionRail(disabled, root);
+        HarnessPermissionRail rail = disabledPolicyRail();
 
         // The hard refusal is checked before the policy, so it does not depend on the policy being enabled.
-        CallbackContext ctx = context("bash", Map.of("command", "sudo rm -rf /"), null);
-        rail.beforeToolCall(ctx);
-        assertTrue(ctx.isRejected());
-        assertEquals("privilege escalation commands are disabled", ctx.getRejectionMessage());
+        AgentCallbackContext ctx = context("bash", Map.of("command", "sudo rm -rf /"));
+        fire(rail, ctx);
+        assertEquals("privilege escalation commands are disabled", error(ctx).get("message"));
     }
 
-    private static CallbackContext context(String tool, Map<String, Object> arguments, Object userInput) {
-        CallbackContext ctx = new CallbackContext(null, Map.of("tool_name", tool, "tool_args", arguments,
-                "tool_call", new ToolCall("call-1", tool, "{}", tool, 0)));
-        if (userInput != null) {
-            ctx.put(InterruptConstants.RESUME_USER_INPUT_KEY, userInput);
+    private HarnessPermissionRail disabledPolicyRail() {
+        Map<String, Object> disabled = new java.util.LinkedHashMap<>(HarnessPermissionRail.builtInPermissions());
+        disabled.put("enabled", false);
+        return new HarnessPermissionRail(disabled, root);
+    }
+
+    private static void fire(HarnessPermissionRail rail, AgentCallbackContext ctx) {
+        rail.getCallbacks().get(AgentCallbackEvent.BEFORE_TOOL_CALL).handle(ctx).toCompletableFuture().join();
+    }
+
+    private static ToolInterruptException interruptThrownBy(HarnessPermissionRail rail, AgentCallbackContext ctx) {
+        // AgentRail unwraps the reflective invocation and rethrows the rail's RuntimeException as is.
+        return assertThrows(ToolInterruptException.class, () -> fire(rail, ctx));
+    }
+
+    private static AgentCallbackContext context(String tool, Map<String, Object> arguments) {
+        ToolCall call = new ToolCall(CALL_ID, "function", tool, argumentsJson(arguments), 0);
+        ToolCallInputs inputs = new ToolCallInputs();
+        inputs.setToolCall(call);
+        inputs.setToolName(tool);
+        inputs.setToolArgs(arguments);
+        return AgentCallbackContext.builder().inputs(inputs).build();
+    }
+
+    private static String argumentsJson(Map<String, Object> arguments) {
+        try {
+            return new ObjectMapper().writeValueAsString(arguments);
+        } catch (JsonProcessingException error) {
+            throw new IllegalStateException("test arguments are not serializable", error);
         }
-        return ctx;
     }
 
     @SuppressWarnings("unchecked")
-    private static Map<String, Object> error(CallbackContext ctx) {
-        Map<String, Object> result = (Map<String, Object>) ctx.get("tool_result");
+    private static Map<String, Object> error(AgentCallbackContext ctx) {
+        Map<String, Object> result = (Map<String, Object>) toolResult(ctx);
         return (Map<String, Object>) result.get("error");
+    }
+
+    private static Object toolResult(AgentCallbackContext ctx) {
+        return ((ToolCallInputs) ctx.getInputs()).getToolResult();
     }
 }

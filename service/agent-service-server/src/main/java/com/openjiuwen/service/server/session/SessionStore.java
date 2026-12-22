@@ -63,13 +63,15 @@ public interface SessionStore {
     boolean delete(String sessionId);
 
     /**
-     * Updates the processing flag of a session.
+     * Updates the processing flag of a session. Accepting a turn ({@code processing == true}) also advances
+     * the execution state version; the returned version is the one the turn reports when it ends.
      *
      * @param sessionId session identifier
      * @param processing whether a request is running
+     * @return the execution state version after the update
      * @throws IllegalArgumentException when the session does not exist
      */
-    void markProcessing(String sessionId, boolean processing);
+    long markProcessing(String sessionId, boolean processing);
 
     /**
      * Appends one record to the history and advances the session counters in the same lock.
@@ -90,6 +92,23 @@ public interface SessionStore {
      * @throws IllegalArgumentException when the page number is not positive or exceeds the page count
      */
     HistoryPage historyPage(String sessionId, int pageIndex, int pageSize);
+
+    /**
+     * Reads one batch of the history backwards from a fixed snapshot, newest record first.
+     *
+     * <p>The first batch ({@code cursor == null}) takes the snapshot at the current end of the history file.
+     * Every later batch is read from the snapshot its cursor names, so records appended in between are not
+     * seen and the restored timeline has no duplicates.
+     *
+     * @param sessionId session identifier
+     * @param cursor cursor of the previous batch, {@code null} for the first batch
+     * @param limit maximum number of records, clamped to 1..200
+     * @return the batch, with no records when the session has no history yet
+     * @throws HistoryCursor.InvalidHistoryCursorException when the cursor is malformed or of another stream
+     * @throws HistoryCursorPage.SnapshotChangedException when the history file no longer matches the cursor
+     * @since 2026-12-23
+     */
+    HistoryCursorPage historyCursorPage(String sessionId, String cursor, int limit);
 
     /**
      * Reads the newest records in chronological order.

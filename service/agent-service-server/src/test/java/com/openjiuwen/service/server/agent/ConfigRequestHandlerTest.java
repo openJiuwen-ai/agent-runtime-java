@@ -29,8 +29,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Covers the five configuration RPCs (use case S11): what each read method answers and from where, the input
- * validation of the two write-side methods, and the merge rules that keep placeholders and hidden fields.
+ * Covers the seven configuration RPCs (use case S11): what each read method answers and from where, the input
+ * validation of the three write-side methods, and the merge rules that keep placeholders and hidden fields.
  *
  * @since 2026-12-21
  */
@@ -768,5 +768,356 @@ class ConfigRequestHandlerTest {
         assertThat(text).containsAnyOf("model_name: model-x", "model_name: model-y");
         assertThat(text.split("model_name:", -1)).hasSize(2);
         assertThat((Object) new Yaml().load(text)).isNotNull();
+    }
+
+    // ------------------------------------------------------------------ models.get
+
+    /** The first entry of the file, as the reader reads it. */
+    private Map<String, Object> firstEntry() {
+        return reader().entries().get(0).raw();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> modelOf(HandlerResult result) {
+        return (Map<String, Object>) resultOf(result).get("model");
+    }
+
+    @Test
+    void getModelAnswersTheEntryTheIdNames() throws IOException {
+        write(SAMPLE);
+        String id = ConfigRequestHandler.derivedModelId(firstEntry());
+
+        Map<String, Object> model = modelOf(handler().getModel(request("models.get", Map.of("model_id", id))));
+
+        assertThat(model).containsEntry("model_id", id)
+                .containsEntry("source", "defaults")
+                .containsEntry("is_agentos", false)
+                .containsEntry("read_only", false)
+                .containsEntry("write_only_fields", List.of())
+                .containsEntry("alias", "fast")
+                .containsEntry("is_default", true);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> client = (Map<String, Object>) model.get("model_client_config");
+        assertThat(client).containsEntry("model_name", "model-a")
+                .containsEntry("api_base", "https://provider.real-domain.test/v1")
+                .containsEntry("api_key", "")
+                .doesNotContainKey("custom_headers");
+    }
+
+    @Test
+    void getModelAnswersTheKeyResolvedAndNamesCustomHeadersWriteOnly() throws IOException {
+        write(SAMPLE.replace("        api_key: ${API_KEY}\n", "        api_key: ${API_KEY}\n        custom_headers: {}\n"));
+        String id = ConfigRequestHandler.derivedModelId(firstEntry());
+
+        Map<String, Object> model = modelOf(handlerWithKey("key-from-env")
+                .getModel(request("models.get", Map.of("model_id", id))));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> client = (Map<String, Object>) model.get("model_client_config");
+        // The page compares what it submits with what it was shown, so the key is answered resolved; the
+        // placeholder itself never leaves the file, and the headers are not answered at all.
+        assertThat(client).containsEntry("api_key", "key-from-env").doesNotContainKey("custom_headers");
+        assertThat(model).containsEntry("write_only_fields", List.of("model_client_config.custom_headers"));
+        assertThat(read()).contains("api_key: ${API_KEY}");
+    }
+
+    @Test
+    void getModelAnswersAMissingIdAsBadRequestAndAnUnknownOneAsNotFound() throws IOException {
+        write(SAMPLE);
+
+        HandlerResult missing = handler().getModel(request("models.get", Map.of()));
+        HandlerResult blank = handler().getModel(request("models.get", Map.of("model_id", " ")));
+        HandlerResult unknown = handler().getModel(request("models.get", Map.of("model_id", "mdl_unknown")));
+
+        assertThat(missing.getCode()).isEqualTo("BAD_REQUEST");
+        assertThat(blank.getCode()).isEqualTo("BAD_REQUEST");
+        assertThat(unknown.getCode()).isEqualTo("MODEL_SELECTION_NOT_FOUND");
+    }
+
+    @Test
+    void getModelDoesNotFindAnEntryTheReaderSkips() throws IOException {
+        // An entry that carries nothing is not a model; the reader leaves it out, so there is no entry to read.
+        write("models:\n  defaults:\n    - model_id: mdl_bare\n      model_client_config: {}\n");
+
+        HandlerResult result = handler().getModel(request("models.get", Map.of("model_id", "mdl_bare")));
+
+        assertThat(result.getCode()).isEqualTo("MODEL_SELECTION_NOT_FOUND");
+    }
+
+    @Test
+    void listModelsAnswersTheModelIdOfEveryEntry() throws IOException {
+        write(SAMPLE.replace("    - model_client_config:\n", "    - model_id: mdl_named\n      model_client_config:\n")
+                + "    - model_client_config:\n        api_base: https://b.real-domain.test/v1\n"
+                + "        api_key: key-b\n        model_name: model-b\n        client_provider: OpenAI\n      is_default: false\n");
+
+        Map<String, Object> result = resultOf(handler().listModels(request("models.list", Map.of())));
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> models = (List<Map<String, Object>>) result.get("models");
+        // An entry with the field answers it; one without answers the identifier derived from its content.
+        assertThat(models.get(0)).containsEntry("model_id", "mdl_named");
+        assertThat(models.get(1).get("model_id")).isEqualTo(ConfigRequestHandler.derivedModelId(
+                Map.of("model_client_config", Map.of("model_name", "model-b", "api_base",
+                        "https://b.real-domain.test/v1", "client_provider", "OpenAI"))));
+    }
+
+    @Test
+    void getModelFindsAnEntryByItsFileIdBeforeItsDerivedOne() throws IOException {
+        write(SAMPLE.replace("    - model_client_config:\n", "    - model_id: mdl_named\n      model_client_config:\n"));
+
+        HandlerResult byFileId = handler().getModel(request("models.get", Map.of("model_id", "mdl_named")));
+        String derived = ConfigRequestHandler.derivedModelId(firstEntry());
+        HandlerResult byDerived = handler().getModel(request("models.get", Map.of("model_id", derived)));
+
+        assertThat(byFileId.isSuccess()).isTrue();
+        assertThat(modelOf(byFileId)).containsEntry("model_id", "mdl_named");
+        // An entry with a model_id field is found by that field only.
+        assertThat(byDerived.getCode()).isEqualTo("MODEL_SELECTION_NOT_FOUND");
+    }
+
+    // ------------------------------------------------------------------ models.upsert
+
+    /** A model in the shape the dialog submits: nested, with the optional fields present but blank. */
+    private static Map<String, Object> dialogModel(String modelId, String name, String provider, String key,
+        String alias) {
+        Map<String, Object> client = new LinkedHashMap<>();
+        client.put("api_base", "https://provider.real-domain.test/v1");
+        client.put("model_name", name);
+        client.put("client_provider", provider);
+        client.put("api_key", key);
+        client.put("vendor_key", null);
+        client.put("plan", null);
+        client.put("endpoint_profile", "");
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("temperature", 0.3D);
+        Map<String, Object> model = new LinkedHashMap<>();
+        model.put("model_id", modelId);
+        model.put("model_client_config", client);
+        model.put("model_config_obj", request);
+        model.put("is_default", false);
+        model.put("alias", alias);
+        return model;
+    }
+
+    private static HandlerResult upsert(ConfigRequestHandler handler, Map<String, Object> model) {
+        return handler.upsertModel(request("models.upsert", Map.of("model", model)));
+    }
+
+    @Test
+    void upsertAppendsANewModelWithAFreshIdAndTheDefaultStructure() throws IOException {
+        write(SAMPLE);
+        Map<String, Object> model = dialogModel(null, "model-b", "OpenAI", "key-b", "");
+
+        HandlerResult result = upsert(handler(), model);
+
+        assertThat(result.isSuccess()).as("%s", result.getMessage()).isTrue();
+        String text = read();
+        assertThat(text).contains("model_name: model-a").contains("model_name: model-b");
+        // The new entry keeps the dialog's id out and gets a fresh one; the first entry is untouched.
+        @SuppressWarnings("unchecked")
+        Map<String, Object> saved = (Map<String, Object>) resultOf(result).get("model");
+        String id = (String) saved.get("model_id");
+        assertThat(id).startsWith("mdl_").hasSize(36);
+        assertThat(text).contains("- model_id: " + id + "\n      model_client_config:\n");
+        // The new entry follows the reference structure: the two mappings, is_default, and no blank fields.
+        assertThat(text).contains("      is_default: false\n");
+        assertThat(text).doesNotContain("vendor_key: null").doesNotContain("endpoint_profile: ''");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> loaded = new Yaml().load(text);
+        List<?> defaults = (List<?>) ((Map<String, Object>) loaded.get("models")).get("defaults");
+        assertThat(defaults).hasSize(2);
+        assertThat(resultOf(result)).containsEntry("applied_without_restart", true)
+                .containsEntry("kv_cache_affinity_auto_disabled", false)
+                .containsKey("kv_cache_affinity_status");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> status = (Map<String, Object>) resultOf(result).get("kv_cache_affinity_status");
+        assertThat(status).containsEntry("requested_enabled", false).containsEntry("enabled", false)
+                .containsEntry("can_enable", false).containsEntry("scope", "configured");
+    }
+
+    @Test
+    void upsertEditsTheNamedEntryInPlaceAndKeepsItsHiddenFields() throws IOException {
+        write(SAMPLE);
+        String id = ConfigRequestHandler.derivedModelId(firstEntry());
+        // The dialog sends every field back: the ones the user did not touch carry the value models.get
+        // answered, here the entry's own alias and default flag.
+        Map<String, Object> model = dialogModel(id, "model-a", "OpenAI", "", "fast");
+        model.put("is_default", true);
+
+        HandlerResult result = upsert(handler(), model);
+
+        assertThat(result.isSuccess()).as("%s", result.getMessage()).isTrue();
+        String text = read();
+        // Only the changed lines move: the key placeholder, the window, the alias and the flag stay.
+        assertThat(text).contains("api_key: ${API_KEY}").contains("context_window: 64000")
+                .contains("# Model settings").contains("alias: fast").contains("is_default: true");
+        // The identifier the entry was found by is written into it, once, after its last data line; the
+        // first line of the entry is as it was.
+        assertThat(text).contains("      alias: fast\n      model_id: " + id + "\n");
+        assertThat(text).contains("    - model_client_config:\n");
+        assertThat(text.split("model_id:", -1)).hasSize(2);
+        // The blank optional fields the dialog always sends remove the keys.
+        assertThat(text).doesNotContain("vendor_key:").doesNotContain("plan:").doesNotContain("endpoint_profile:");
+        // The save answers the saved model without the key.
+        @SuppressWarnings("unchecked")
+        Map<String, Object> saved = (Map<String, Object>) resultOf(result).get("model");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> client = (Map<String, Object>) saved.get("model_client_config");
+        assertThat(client).doesNotContainKey("api_key");
+        assertThat(saved).containsEntry("write_only_fields", List.of("model_client_config.api_key"));
+    }
+
+    @Test
+    void upsertKeepsThePlaceholderWhenTheSubmittedKeyIsTheResolvedOne() throws IOException {
+        write(SAMPLE);
+        String id = ConfigRequestHandler.derivedModelId(firstEntry());
+        Map<String, Object> model = dialogModel(id, "model-a", "OpenAI", "key-from-env", "fast");
+
+        HandlerResult result = upsert(handlerWithKey("key-from-env"), model);
+
+        assertThat(result.isSuccess()).as("%s", result.getMessage()).isTrue();
+        assertThat(read()).contains("api_key: ${API_KEY}");
+    }
+
+    @Test
+    void upsertWritesTheSubmittedKeyWhenItDiffersFromTheResolvedOne() throws IOException {
+        write(SAMPLE);
+        String id = ConfigRequestHandler.derivedModelId(firstEntry());
+        Map<String, Object> model = dialogModel(id, "model-a", "OpenAI", "key-new", "fast");
+
+        HandlerResult result = upsert(handlerWithKey("key-from-env"), model);
+
+        assertThat(result.isSuccess()).as("%s", result.getMessage()).isTrue();
+        assertThat(read()).contains("api_key: key-new").doesNotContain("${API_KEY}");
+    }
+
+    /** A second entry after the sample one: name {@code model-b}, alias {@code second}. */
+    private static final String SECOND_ENTRY = "    - model_client_config:\n        api_base: https://b.real-domain.test/v1\n"
+            + "        api_key: key-b\n        model_name: model-b\n        client_provider: OpenAI\n"
+            + "      is_default: false\n      alias: second\n";
+
+    @Test
+    void upsertOfADefaultModelClearsTheFlagOfEveryOtherEntry() throws IOException {
+        write(SAMPLE + SECOND_ENTRY);
+        Map<String, Object> model = dialogModel(null, "model-c", "OpenAI", "key-c", "");
+        model.put("is_default", true);
+
+        HandlerResult result = upsert(handler(), model);
+
+        assertThat(result.isSuccess()).as("%s", result.getMessage()).isTrue();
+        String text = read();
+        // The new entry is the only default; the two others have their flag cleared and nothing else changed.
+        assertThat(text.split("is_default: true", -1)).hasSize(2);
+        assertThat(text.split("is_default: false", -1)).hasSize(3);
+        assertThat(text).contains("alias: fast").contains("max_tokens: 4096").contains("alias: second");
+    }
+
+    @Test
+    void upsertRejectsAModelThatBreaksTheRulesAndLeavesTheFile() throws IOException {
+        write(SAMPLE + SECOND_ENTRY);
+        String id = ConfigRequestHandler.derivedModelId(firstEntry());
+        ConfigRequestHandler handler = handler();
+
+        assertThat(upsert(handler, dialogModel(id, "", "OpenAI", "key", "")).getCode()).isEqualTo("BAD_REQUEST");
+        assertThat(upsert(handler, dialogModel(id, "model-a", "Nope", "key", "")).getCode()).isEqualTo("BAD_REQUEST");
+        // The alias may not be another entry's name or alias.
+        assertThat(upsert(handler, dialogModel(id, "model-a", "OpenAI", "key", "model-b")).getCode())
+                .isEqualTo("BAD_REQUEST");
+        assertThat(upsert(handler, dialogModel(id, "model-a", "OpenAI", "key", "second")).getCode())
+                .isEqualTo("BAD_REQUEST");
+        Map<String, Object> badLevel = dialogModel(id, "model-a", "OpenAI", "", "");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> request = (Map<String, Object>) badLevel.get("model_config_obj");
+        request.put("reasoning_level", "sometimes");
+        assertThat(upsert(handler, badLevel).getCode()).isEqualTo("BAD_REQUEST");
+        assertThat(upsert(handler, Map.of("model_client_config", "flat")).getCode()).isEqualTo("BAD_REQUEST");
+        assertThat(upsert(handler, Map.of("model_id", 3, "model_client_config", Map.of("model_name", "model-a")))
+                .getCode()).isEqualTo("BAD_REQUEST");
+
+        assertThat(read()).isEqualTo(SAMPLE + SECOND_ENTRY);
+    }
+
+    @Test
+    void upsertAcceptsTheEntryOwnAliasAsTheEntryIsLeftOutOfTheComparison() throws IOException {
+        write(SAMPLE);
+        String id = ConfigRequestHandler.derivedModelId(firstEntry());
+
+        HandlerResult result = upsert(handler(), dialogModel(id, "model-a", "OpenAI", "", "fast"));
+
+        assertThat(result.isSuccess()).as("%s", result.getMessage()).isTrue();
+        assertThat(read()).contains("alias: fast");
+    }
+
+    @Test
+    void upsertWritesAnEmptyAliasWhenTheDialogSendsItBackEmpty() throws IOException {
+        write(SAMPLE);
+        String id = ConfigRequestHandler.derivedModelId(firstEntry());
+
+        HandlerResult result = upsert(handler(), dialogModel(id, "model-a", "OpenAI", "", ""));
+
+        assertThat(result.isSuccess()).as("%s", result.getMessage()).isTrue();
+        // The same as models.replace_all: the alias is cleared on its line, not removed.
+        assertThat(read()).contains("alias: ''").doesNotContain("alias: fast");
+    }
+
+    @Test
+    void upsertOfAModelWhoseIdNoEntryHasAppendsItWithThatId() throws IOException {
+        write(SAMPLE);
+
+        HandlerResult result = upsert(handler(), dialogModel("mdl_gone", "model-b", "OpenAI", "key-b", ""));
+
+        assertThat(result.isSuccess()).as("%s", result.getMessage()).isTrue();
+        assertThat(read()).contains("- model_id: mdl_gone\n").contains("model_name: model-a");
+    }
+
+    @Test
+    void upsertNeverWritesTheReadOnlyFieldsTheDialogSendsBack() throws IOException {
+        write(SAMPLE);
+        String id = ConfigRequestHandler.derivedModelId(firstEntry());
+        Map<String, Object> model = dialogModel(id, "model-a", "OpenAI", "", "");
+        model.put("source", "defaults");
+        model.put("is_agentos", false);
+        model.put("read_only", false);
+        model.put("write_only_fields", List.of());
+
+        HandlerResult result = upsert(handler(), model);
+
+        assertThat(result.isSuccess()).as("%s", result.getMessage()).isTrue();
+        assertThat(read()).doesNotContain("is_agentos").doesNotContain("write_only_fields").doesNotContain("read_only");
+    }
+
+    @Test
+    void upsertCreatesTheFileWhenItIsMissing() throws IOException {
+        HandlerResult result = upsert(handler(), dialogModel(null, "model-a", "OpenAI", "key-a", ""));
+
+        assertThat(result.isSuccess()).as("%s", result.getMessage()).isTrue();
+        assertThat(read()).contains("models:\n  defaults:\n    - model_id: mdl_").contains("model_name: model-a");
+    }
+
+    @Test
+    void derivedModelIdIsStableAndDependsOnNameBaseAndProvider() {
+        Map<String, Object> client = new LinkedHashMap<>();
+        client.put("model_name", "model-a");
+        client.put("api_base", "https://provider.real-domain.test/v1");
+        client.put("client_provider", "OpenAI");
+        Map<String, Object> raw = Map.of("model_client_config", client);
+
+        String id = ConfigRequestHandler.derivedModelId(raw);
+
+        assertThat(id).startsWith("mdl_").hasSize(36).isEqualTo(ConfigRequestHandler.derivedModelId(raw));
+        Map<String, Object> other = Map.of("model_client_config", Map.of("model_name", "model-b",
+                "api_base", "https://provider.real-domain.test/v1", "client_provider", "OpenAI"));
+        assertThat(ConfigRequestHandler.derivedModelId(other)).isNotEqualTo(id);
+        // Missing values count as empty strings, not as failures.
+        assertThat(ConfigRequestHandler.derivedModelId(Map.of())).hasSize(36).startsWith("mdl_");
+    }
+
+    @Test
+    void normalizedReasoningLevelFollowsTheReferenceTable() {
+        assertThat(ConfigRequestHandler.normalizedReasoningLevel("Low")).isEqualTo("low");
+        assertThat(ConfigRequestHandler.normalizedReasoningLevel("medium")).isEqualTo("medium");
+        assertThat(ConfigRequestHandler.normalizedReasoningLevel(" FALSE ")).isEqualTo("off");
+        assertThat(ConfigRequestHandler.normalizedReasoningLevel("ultra")).isEqualTo("max");
+        assertThat(ConfigRequestHandler.normalizedReasoningLevel("sometimes")).isNull();
     }
 }

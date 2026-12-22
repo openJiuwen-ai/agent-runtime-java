@@ -327,11 +327,12 @@ final class ConfigFileEditor {
         return out;
     }
 
-    /** The fields written directly on the entry: is_default and alias. */
+    /** The fields written directly on the entry: is_default, alias and model_id. */
     private static Map<String, Object> topLevel(ConfigFileWriter.Entry entry) {
         Map<String, Object> fields = new LinkedHashMap<>();
         fields.put("is_default", entry.isDefault());
         fields.put("alias", entry.alias());
+        fields.put("model_id", entry.modelId());
         return fields;
     }
 
@@ -522,19 +523,30 @@ final class ConfigFileEditor {
      * Builds the lines of a new entry. The two nested mappings are always written, even when they have no
      * field to carry, as the reference implementation does. {@code null} and {@link ConfigFileWriter#UNCHANGED}
      * both leave the field out: a new entry has nothing in the file to keep or to remove.
+     *
+     * <p>A {@code model_id} is the first key of the entry, as in the default {@code config.yaml}; the dash of
+     * the item then sits before it and {@code model_client_config} moves to the next line.
      */
     private List<String> generate(ConfigFileWriter.Entry entry, int indent) {
         List<String> client = fieldsOf(KEY_CLIENT, entry.client(), indent + 4);
         List<String> request = fieldsOf(KEY_REQUEST, entry.request(), indent + 4);
-        List<String> out = new ArrayList<>(client.size() + request.size() + 4);
+        List<String> out = new ArrayList<>(client.size() + request.size() + 5);
         String pad = " ".repeat(indent);
         String inner = " ".repeat(indent + 2);
-        // A mapping without fields is written in flow style on the key's line, so the key keeps a value.
-        out.add(pad + (client.isEmpty() ? "- " + KEY_CLIENT + ": {}" : "- " + KEY_CLIENT + ":"));
+        Object modelId = entry.modelId();
+        if (modelId != null && modelId != ConfigFileWriter.UNCHANGED) {
+            out.add(pad + "- model_id: " + format(modelId));
+            // A mapping without fields is written in flow style on the key's line, so the key keeps a value.
+            out.add(inner + (client.isEmpty() ? KEY_CLIENT + ": {}" : KEY_CLIENT + ":"));
+        } else {
+            out.add(pad + (client.isEmpty() ? "- " + KEY_CLIENT + ": {}" : "- " + KEY_CLIENT + ":"));
+        }
         out.addAll(client);
         out.add(inner + (request.isEmpty() ? KEY_REQUEST + ": {}" : KEY_REQUEST + ":"));
         out.addAll(request);
-        out.add(inner + "is_default: " + format(entry.isDefault() == null ? Boolean.FALSE : entry.isDefault()));
+        Object isDefault = entry.isDefault();
+        out.add(inner + "is_default: "
+            + format(isDefault == null || isDefault == ConfigFileWriter.UNCHANGED ? Boolean.FALSE : isDefault));
         if (entry.alias() != null && entry.alias() != ConfigFileWriter.UNCHANGED) {
             out.add(inner + "alias: " + format(entry.alias()));
         }

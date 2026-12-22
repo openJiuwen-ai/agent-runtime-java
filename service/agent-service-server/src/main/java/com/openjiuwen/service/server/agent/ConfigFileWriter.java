@@ -52,11 +52,24 @@ public final class ConfigFileWriter {
      * @param client fields of {@code model_client_config}: a value to write, {@code null} to remove the field,
      *             or {@link #UNCHANGED} to leave the file as it is
      * @param request fields of {@code model_config_obj}, same conventions
-     * @param isDefault the {@code is_default} flag to write
+     * @param isDefault the {@code is_default} flag to write, or {@link #UNCHANGED}
      * @param alias the {@code alias} to write, {@code null} to remove it, or {@link #UNCHANGED}
+     * @param modelId the {@code model_id} to write, {@code null} to remove it, or {@link #UNCHANGED}; written
+     *             before {@code model_client_config} in a new entry
      */
     public record Entry(Integer originIndex, Map<String, Object> client, Map<String, Object> request,
-            Boolean isDefault, Object alias) {
+            Object isDefault, Object alias, Object modelId) {
+    }
+
+    /**
+     * An entry that carries no edit at all: every line of it in the file is copied as it is. Used when a
+     * caller rewrites the sequence for the sake of one entry and must leave the others untouched.
+     *
+     * @param originIndex index of the entry in the existing {@code models.defaults}
+     * @return the entry
+     */
+    public static ConfigFileWriter.Entry unchanged(int originIndex) {
+        return new Entry(originIndex, Map.of(), Map.of(), UNCHANGED, UNCHANGED, UNCHANGED);
     }
 
     /**

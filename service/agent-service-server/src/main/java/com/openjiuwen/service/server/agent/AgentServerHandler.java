@@ -20,6 +20,8 @@ import com.openjiuwen.service.e2a.wire.E2AConstants;
 import com.openjiuwen.service.e2a.wire.E2AResponse;
 import com.openjiuwen.service.server.session.FileProjectStore;
 import com.openjiuwen.service.server.session.FileSessionStore;
+import com.openjiuwen.service.server.session.HistoryCursor;
+import com.openjiuwen.service.server.session.HistoryCursorPage;
 import com.openjiuwen.service.server.session.HistoryPage;
 import com.openjiuwen.service.server.session.HistoryRecord;
 import com.openjiuwen.service.server.session.ProjectStore;
@@ -66,6 +68,8 @@ public final class AgentServerHandler implements E2ARequestHandler {
 
     private static final Logger log = LoggerFactory.getLogger(AgentServerHandler.class);
     private static final String CODE_MODEL_NOT_CONFIGURED = "MODEL_NOT_CONFIGURED";
+    private static final String CODE_INVALID_HISTORY_CURSOR = "INVALID_HISTORY_CURSOR";
+    private static final String CODE_HISTORY_SNAPSHOT_CHANGED = "HISTORY_SNAPSHOT_CHANGED";
     private static final String MODE_AGENT = "agent";
     private static final Set<String> WORK_MODES = Set.of("work", "code");
     private static final int HISTORY_PAGE_SIZE = 50;
@@ -420,16 +424,26 @@ public final class AgentServerHandler implements E2ARequestHandler {
                     "Session not found: " + request.sessionId());
             return;
         }
+        String sessionId = session.get().sessionId();
+        // The WebUI always asks with a cursor key, even for the first batch. Python picks the protocol the
+        // same way: a cursor key, or a limit without a page number, means the cursor protocol.
+        boolean cursorProtocol = request.params().containsKey("cursor")
+                || (request.params().containsKey("limit") && !request.params().containsKey("page_idx"));
+        if (cursorProtocol) {
+            historyByCursor(request, channel, sessionId);
+            return;
+        }
         int pageIndex = integer(request.params().get("page_idx"), 1);
         int pageSize = integer(request.params().get("limit"), HISTORY_PAGE_SIZE);
         try {
-            HistoryPage page = storesOf(request).sessions().historyPage(session.get().sessionId(), pageIndex,
-                    pageSize);
+            HistoryPage page = storesOf(request).sessions().historyPage(sessionId, pageIndex, pageSize);
             // The dispatcher numbers every frame of the stream, starting at 0; the number written here is
             // replaced on the way out, so one constant serves.
             for (HistoryRecord record : page.records()) {
-                Map<String, Object> event = new LinkedHashMap<>(record.toMap());
+                Map<String, Object> event = new LinkedHashMap<>();
                 event.put("event_type", E2AResponse.EVENT_HISTORY_MESSAGE);
+                event.put("message", record.toMap());
+                event.put("session_id", sessionId);
                 event.put("page_idx", page.pageIndex());
                 event.put("total_pages", page.totalPages());
                 channel.send(E2AResponse.chunk(request.requestId(), event, request.channel(), 0));
@@ -437,7 +451,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
             Map<String, Object> done = new LinkedHashMap<>();
             done.put("event_type", E2AResponse.EVENT_HISTORY_MESSAGE);
             done.put("status", "done");
-            done.put("session_id", session.get().sessionId());
+            done.put("session_id", sessionId);
             done.put("page_idx", page.pageIndex());
             done.put("total_pages", page.totalPages());
             channel.send(E2AResponse.complete(request.requestId(), done, request.channel(), request.stream(), 0));
@@ -445,6 +459,96 @@ public final class AgentServerHandler implements E2ARequestHandler {
             sendErrorAndClose(channel, request, E2AConstants.CODE_BAD_REQUEST, invalid.getMessage());
             return;
         }
+        channel.close();
+    }
+
+    /**
+     * Streams one batch of the cursor protocol the WebUI restores a session with: one {@code history.message}
+     * frame per record with the record under {@code message}, and a closing frame that carries the cursor
+     * metadata. The WebUI treats a closing frame without that metadata as an invalid response and retries,
+     * so the four cursor fields are present on every frame, as they are in Python.
+     *
+     * @param request the request
+     * @param channel the response channel
+     * @param sessionId the authorized session
+     */
+    private void historyByCursor(E2ARequestContext request, ResponseChannel channel, String sessionId) {
+        SessionStore store = storesOf(request).sessions();
+        String cursor = text(request.params().get("cursor"), null);
+        int limit = integer(request.params().get("limit"), HISTORY_PAGE_SIZE);
+        HistoryCursorPage page;
+        try {
+            page = store.historyCursorPage(sessionId, cursor, limit);
+        } catch (HistoryCursor.InvalidHistoryCursorException invalid) {
+            sendHistoryErrorAndClose(channel, request, sessionId, cursor, CODE_INVALID_HISTORY_CURSOR,
+                    invalid.getMessage());
+            return;
+        } catch (HistoryCursorPage.SnapshotChangedException changed) {
+            sendHistoryErrorAndClose(channel, request, sessionId, cursor, CODE_HISTORY_SNAPSHOT_CHANGED,
+                    changed.getMessage());
+            return;
+        }
+        // The dispatcher numbers every frame of the stream, starting at 0; the number written here is
+        // replaced on the way out, so one constant serves.
+        for (HistoryRecord record : page.records()) {
+            Map<String, Object> event = new LinkedHashMap<>();
+            event.put("event_type", E2AResponse.EVENT_HISTORY_MESSAGE);
+            event.put("message", record.toMap());
+            event.putAll(cursorMeta(sessionId, cursor, page));
+            channel.send(E2AResponse.chunk(request.requestId(), event, request.channel(), 0));
+        }
+        Map<String, Object> done = new LinkedHashMap<>();
+        done.put("event_type", E2AResponse.EVENT_HISTORY_MESSAGE);
+        done.put("status", "done");
+        done.putAll(cursorMeta(sessionId, cursor, page));
+        channel.send(E2AResponse.complete(request.requestId(), done, request.channel(), request.stream(), 0));
+        channel.close();
+    }
+
+    /**
+     * Builds the cursor metadata every frame of a batch carries. {@code has_more} and {@code next_cursor}
+     * are bound together the way the WebUI validates them: a {@code next_cursor} only with more records,
+     * {@code null} otherwise.
+     *
+     * @param sessionId the session
+     * @param cursor the cursor this batch was requested with
+     * @param page the batch
+     * @return the metadata, in wire order
+     */
+    private static Map<String, Object> cursorMeta(String sessionId, String cursor, HistoryCursorPage page) {
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("session_id", sessionId);
+        meta.put("subagent_id", "");
+        meta.put("cursor", cursor);
+        meta.put("next_cursor", page.nextCursor());
+        meta.put("has_more", page.hasMore());
+        meta.put("snapshot_id", page.snapshotId());
+        meta.put("snapshot_end", page.snapshotEnd());
+        return meta;
+    }
+
+    /**
+     * Ends a history stream with a {@code history.message} frame in error state, the form the WebUI handles
+     * for a cursor it cannot use; it then restarts the restore or reports the failure.
+     *
+     * @param channel the response channel
+     * @param request the request
+     * @param sessionId the session
+     * @param cursor the cursor that failed
+     * @param code error code
+     * @param message what is wrong with the cursor
+     */
+    private static void sendHistoryErrorAndClose(ResponseChannel channel, E2ARequestContext request,
+            String sessionId, String cursor, String code, String message) {
+        Map<String, Object> event = new LinkedHashMap<>();
+        event.put("event_type", E2AResponse.EVENT_HISTORY_MESSAGE);
+        event.put("status", "error");
+        event.put("error", message);
+        event.put("code", code);
+        event.put("session_id", sessionId);
+        event.put("subagent_id", "");
+        event.put("cursor", cursor);
+        channel.send(E2AResponse.complete(request.requestId(), event, request.channel(), request.stream(), 0));
         channel.close();
     }
 
@@ -462,10 +566,30 @@ public final class AgentServerHandler implements E2ARequestHandler {
         boolean cancelled = routing.interrupt(sessionId);
         commandRuntimes.cancelActive(sessionId);
         pendingInteractions.remove(sessionId);
+        String intent = interruptIntent(request.params().get("intent"));
+        // The gateway decides whether an interrupt succeeded from the event type alone, and reads accepted
+        // when it closes the request; an answer without either is reported to the user as a failed stop.
         Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("event_type", "chat.interrupt_result");
+        payload.put("intent", intent);
+        payload.put("success", true);
+        payload.put("message", "supplement".equals(intent) ? "任务已切换" : "任务已取消");
         payload.put("accepted", true);
+        // Nothing in flight is a normal outcome: the request may have finished or be waiting for an approval.
         payload.put("cancelled", cancelled);
+        payload.put("session_id", sessionId);
         return HandlerResult.ok(payload);
+    }
+
+    /**
+     * Reads the intent of an interrupt. Every intent stops the running request the same way; the answer
+     * echoes the intent so that the gateway can tell the two apart.
+     *
+     * @param raw the {@code intent} parameter, may be absent
+     * @return {@code cancel} or {@code supplement}
+     */
+    private static String interruptIntent(Object raw) {
+        return raw instanceof String text && "supplement".equals(text.strip()) ? "supplement" : "cancel";
     }
 
     @Override
@@ -582,6 +706,16 @@ public final class AgentServerHandler implements E2ARequestHandler {
     @Override
     public HandlerResult listModels(E2ARequestContext request) {
         return viaConfig(request, config -> config.listModels(request));
+    }
+
+    @Override
+    public HandlerResult getModel(E2ARequestContext request) {
+        return viaConfig(request, config -> config.getModel(request));
+    }
+
+    @Override
+    public HandlerResult upsertModel(E2ARequestContext request) {
+        return viaConfig(request, config -> config.upsertModel(request));
     }
 
     @Override
@@ -749,7 +883,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
                 store.appendHistory(sessionId, HistoryRecord.user(request.requestId(), channel(request), userText,
                         now()));
             }
-            store.markProcessing(sessionId, true);
+            execution.accept(store.markProcessing(sessionId, true));
             serve = E2AServeBridge.toServeRequest(request);
             serve.setStream(true);
             applySessionWorkspace(serve, metadata);
