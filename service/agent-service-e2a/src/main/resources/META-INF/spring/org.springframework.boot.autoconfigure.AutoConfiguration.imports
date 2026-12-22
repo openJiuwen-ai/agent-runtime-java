@@ -1,0 +1,3 @@
+com.openjiuwen.service.e2a.dispatch.E2ADispatchConfiguration
+com.openjiuwen.service.e2a.ingress.E2AWireConfiguration
+com.openjiuwen.service.e2a.http.E2AHttpConfiguration

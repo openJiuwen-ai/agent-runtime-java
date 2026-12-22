@@ -1,0 +1,848 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
+ */
+
+package com.openjiuwen.service.server.agent;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.openjiuwen.service.e2a.bridge.E2ARequestContext;
+import com.openjiuwen.service.e2a.bridge.HandlerResult;
+import com.openjiuwen.service.e2a.bridge.ResponseChannel;
+import com.openjiuwen.service.e2a.wire.E2AConstants;
+import com.openjiuwen.service.e2a.wire.E2AResponse;
+import com.openjiuwen.service.server.session.FileSessionStore;
+import com.openjiuwen.service.server.session.SessionCreateRequest;
+import com.openjiuwen.service.server.session.SessionMetadata;
+import com.openjiuwen.service.server.session.SessionPaths;
+import com.openjiuwen.service.server.session.SessionStore;
+import com.openjiuwen.service.spec.dto.QueryChunk;
+import com.openjiuwen.service.spec.dto.QueryResponse;
+import com.openjiuwen.service.spec.dto.ServeRequest;
+import com.openjiuwen.service.spec.spi.AgentHandler;
+import com.openjiuwen.service.spec.spi.QueryStreamObserver;
+import com.openjiuwen.service.spec.spi.ServeOrchestrator;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Covers the business rules of the request handler (requirement R3): parameter checks and error codes of the
+ * unary RPCs, ownership of sessions (requirement R9), the model-not-configured answer (requirement R5), and
+ * the persistence the chat turn performs around the orchestrator.
+ *
+ * <p>The orchestrator is replaced by a recording stub, so no model is called: these tests are about what the
+ * handler does before and after the orchestrator runs.
+ *
+ * @since 2026-12-19
+ */
+class AgentServerHandlerTest {
+
+    private static final String MODEL_NOT_CONFIGURED = "MODEL_NOT_CONFIGURED";
+
+    @TempDir
+    Path home;
+
+    private SessionStore store;
+    private Path configFile;
+    private YamlModelConfigReader models;
+    private RoutingAgentHandler routing;
+    private RecordingOrchestrator orchestrator;
+    private CommandRuntimeRegistry commandRuntimes;
+    private AgentServerHandler handler;
+
+    @BeforeEach
+    void setUp() throws IOException {
+        store = new FileSessionStore(home.resolve("sessions"));
+        configFile = home.resolve("config").resolve("config.yaml");
+        Files.createDirectories(configFile.getParent());
+        writeModels("model-a", "key-a");
+        models = new YamlModelConfigReader(configFile, name -> null);
+        routing = new RoutingAgentHandler((profile, request) -> new NoopHandler());
+        orchestrator = new RecordingOrchestrator();
+        commandRuntimes = new CommandRuntimeRegistry();
+        handler = new AgentServerHandler(store, models, routing, orchestrator, commandRuntimes,
+                home.resolve("workspace"), home);
+    }
+
+    @AfterEach
+    void tearDown() {
+        commandRuntimes.close();
+    }
+
+    private void writeModels(String modelName, String apiKey) throws IOException {
+        Files.writeString(configFile, """
+                models:
+                  defaults:
+                    - model_client_config:
+                        model_name: %s
+                        api_base: https://api.real-provider.test/v1
+                        api_key: %s
+                """.formatted(modelName, apiKey), StandardCharsets.UTF_8);
+    }
+
+    // --- session.create -------------------------------------------------------------------------
+
+    @Test
+    void createSessionRejectsUnsupportedModes() {
+        HandlerResult team = handler.createSession(request("session.create", "mode", "team", "create_token", "t1"));
+        HandlerResult chatMode = handler.createSession(request("session.create", "work_mode", "chat",
+                "create_token", "t2"));
+
+        assertThat(team.getCode()).isEqualTo(E2AConstants.CODE_MODE_NOT_IMPLEMENTED);
+        assertThat(chatMode.getCode()).isEqualTo(E2AConstants.CODE_MODE_NOT_IMPLEMENTED);
+        assertThat(store.list(20, 0).total()).isEqualTo(0);
+    }
+
+    @Test
+    void createSessionRequiresACreateToken() {
+        HandlerResult missing = handler.createSession(request("session.create"));
+        HandlerResult blank = handler.createSession(request("session.create", "create_token", "  "));
+
+        assertThat(missing.getCode()).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+        assertThat(blank.getCode()).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+    }
+
+    @Test
+    void createSessionRejectsAModelThatIsNotConfigured() {
+        HandlerResult result = handler.createSession(request("session.create", "create_token", "t1",
+                "model_name", "missing"));
+
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(result.getCode()).isEqualTo(MODEL_NOT_CONFIGURED);
+    }
+
+    @Test
+    void createSessionUsesTheActiveModelWhenNoneIsNamed() {
+        HandlerResult result = handler.createSession(request("session.create", "create_token", "t1"));
+
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(result.getResult().get("model")).isEqualTo("model-a");
+        assertThat(result.getResult().get("created")).isEqualTo(true);
+        assertThat(result.getResult().get("is_processing")).isEqualTo(false);
+    }
+
+    @Test
+    void createSessionStillWorksWhenNoModelIsConfigured() throws IOException {
+        Files.delete(configFile);
+
+        HandlerResult result = handler.createSession(request("session.create", "create_token", "t1"));
+
+        // requirement R5: only chat.send needs a model; the session is created with an empty one
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(result.getResult().get("model")).isEqualTo("");
+    }
+
+    @Test
+    void createSessionIsIdempotentForOneToken() {
+        HandlerResult first = handler.createSession(request("session.create", "create_token", "same-token"));
+        HandlerResult second = handler.createSession(request("session.create", "create_token", "same-token"));
+
+        assertThat(second.getResult().get("created")).isEqualTo(false);
+        assertThat(second.getResult().get("session_id")).isEqualTo(first.getResult().get("session_id"));
+        assertThat(store.list(20, 0).total()).isEqualTo(1);
+    }
+
+    @Test
+    void createSessionRecordsTheRequestingUser() {
+        HandlerResult result = handler.createSession(forUser("user-bob", "session.create", "create_token", "t1"));
+
+        assertThat(result.getResult().get("user_id")).isEqualTo("user-bob");
+        assertThat(result.getResult().get("mode")).isEqualTo("agent");
+        assertThat(result.getResult().get("work_mode")).isEqualTo("work");
+    }
+
+    @Test
+    void createSessionNormalizesTheThreeSegmentModeTheWebUiSends() {
+        HandlerResult work = handler.createSession(request("session.create", "create_token", "t1", "mode",
+                "agent.work.normal"));
+        HandlerResult code = handler.createSession(request("session.create", "create_token", "t2", "mode",
+                "agent.code.fast"));
+
+        // Only the first segment decides; the stored mode and the answer carry the normalized value.
+        assertThat(work.isSuccess()).as("agent.work.normal").isTrue();
+        assertThat(work.getResult().get("mode")).isEqualTo("agent");
+        assertThat(code.isSuccess()).as("agent.code.fast").isTrue();
+        assertThat(code.getResult().get("mode")).isEqualTo("agent");
+        assertThat(store.get(String.valueOf(work.getResult().get("session_id"))).orElseThrow().mode())
+                .isEqualTo("agent");
+    }
+
+    @Test
+    void createSessionStillRefusesAModeWhoseFirstSegmentIsNotAgent() {
+        HandlerResult team = handler.createSession(request("session.create", "create_token", "t1", "mode",
+                "team.research"));
+        HandlerResult lookalike = handler.createSession(request("session.create", "create_token", "t2", "mode",
+                "agentx.work.normal"));
+
+        assertThat(team.getCode()).isEqualTo(E2AConstants.CODE_MODE_NOT_IMPLEMENTED);
+        // "agentx" is not the agent spelling: the prefix check must be followed by the dot.
+        assertThat(lookalike.getCode()).isEqualTo(E2AConstants.CODE_MODE_NOT_IMPLEMENTED);
+        assertThat(store.list(20, 0).total()).isZero();
+    }
+
+    @Test
+    void createSessionWithoutAProjectResolvesTheDefaultProjectOfItsWorkMode() {
+        // Regression for the E2E round trip: a code-mode request that names no project used to be
+        // materialized as the work-mode default ("default") before the binding rules ran, so the
+        // agreement check of design section 5.13 refused a perfectly valid request.
+        HandlerResult work = handler.createSession(request("session.create", "create_token", "t1"));
+        HandlerResult code = handler.createSession(request("session.create", "create_token", "t2",
+                "work_mode", "code"));
+
+        assertThat(work.isSuccess()).isTrue();
+        assertThat(work.getResult().get("project_id")).isEqualTo("default");
+        assertThat(code.isSuccess()).as("code mode with no project named").isTrue();
+        assertThat(code.getResult().get("project_id")).isEqualTo("default_code");
+
+        HandlerResult contradictory = handler.createSession(request("session.create", "create_token", "t3",
+                "work_mode", "code", "project_id", "default"));
+        // An explicit default identifier must still disagree with an explicit code work mode.
+        assertThat(contradictory.getCode()).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+    }
+
+    // --- session.list / get / rename / delete ---------------------------------------------------
+
+    @Test
+    void listSessionsAppliesPagingAndReportsTheTotal() {
+        for (int i = 0; i < 3; i++) {
+            handler.createSession(request("session.create", "create_token", "token-" + i));
+        }
+
+        HandlerResult result = handler.listSessions(request("session.list", "limit", 2, "offset", 0));
+
+        List<?> sessions = (List<?>) result.getResult().get("sessions");
+        assertThat(sessions).hasSize(2);
+        assertThat(result.getResult().get("total")).isEqualTo(3);
+        assertThat(result.getResult().get("limit")).isEqualTo(2);
+        assertThat(result.getResult().get("offset")).isEqualTo(0);
+    }
+
+    @Test
+    void sessionsAreInvisibleToAnotherUser() {
+        String sessionId = createSessionAs("user-alice", "alice-token");
+        // an empty owner always passes, so the anonymous listing of a personal installation is not filtered
+        String legacy = createSessionAs(null, "legacy-token");
+
+        List<?> bobListing = sessions(handler.listSessions(forUser("user-bob", "session.list")));
+        List<?> anonymousListing = sessions(handler.listSessions(request("session.list")));
+
+        assertThat(bobListing).extracting(map -> String.valueOf(((Map<?, ?>) map).get("session_id")))
+                .containsExactly(legacy);
+        assertThat(anonymousListing).hasSize(2);
+        assertThat(handler.getSession(forUser("user-bob", "session.get_metadata", "session_id", sessionId))
+                .getCode()).isEqualTo(E2AConstants.CODE_SESSION_NOT_FOUND);
+        HandlerResult aliceView = handler.getSession(forUser("user-alice", "session.get_metadata", "session_id",
+                sessionId));
+        assertThat(aliceView.isSuccess()).as("alice reading her own session").isTrue();
+        assertThat(aliceView.getResult().get("user_id")).isEqualTo("user-alice");
+    }
+
+    @Test
+    void getRenameAndDeleteReportAMissingSession() {
+        assertThat(handler.getSession(request("session.get_metadata", "session_id", "session-missing")).getCode())
+                .isEqualTo(E2AConstants.CODE_SESSION_NOT_FOUND);
+        assertThat(handler.renameSession(request("session.rename", "session_id", "session-missing")).getCode())
+                .isEqualTo(E2AConstants.CODE_SESSION_NOT_FOUND);
+        assertThat(handler.deleteSession(request("session.delete", "session_id", "session-missing")).getCode())
+                .isEqualTo(E2AConstants.CODE_SESSION_NOT_FOUND);
+        // a malformed identifier is answered as not found, never as an internal error
+        assertThat(handler.getSession(request("session.get_metadata", "session_id", "../escape")).getCode())
+                .isEqualTo(E2AConstants.CODE_SESSION_NOT_FOUND);
+    }
+
+    @Test
+    void renameSessionStoresTheTitle() {
+        String sessionId = createSession("t1");
+
+        HandlerResult result = handler.renameSession(request("session.rename", "session_id", sessionId, "title",
+                "Renamed"));
+
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(result.getResult().get("title")).isEqualTo("Renamed");
+        assertThat(store.get(sessionId).orElseThrow().title()).isEqualTo("Renamed");
+    }
+
+    @Test
+    void deleteSessionRemovesItFromTheListing() {
+        String sessionId = createSession("t1");
+
+        HandlerResult result = handler.deleteSession(request("session.delete", "session_id", sessionId));
+
+        assertThat(result.getResult().get("session_id")).isEqualTo(sessionId);
+        assertThat(store.get(sessionId)).isEmpty();
+        assertThat(sessions(handler.listSessions(request("session.list")))).isEmpty();
+    }
+
+    @Test
+    void aUserCannotRenameOrDeleteAnotherUsersSession() {
+        String sessionId = createSessionAs("user-alice", "alice-token");
+
+        assertThat(handler.renameSession(forUser("user-bob", "session.rename", "session_id", sessionId, "title",
+                "stolen")).getCode()).isEqualTo(E2AConstants.CODE_SESSION_NOT_FOUND);
+        assertThat(handler.deleteSession(forUser("user-bob", "session.delete", "session_id", sessionId)).getCode())
+                .isEqualTo(E2AConstants.CODE_SESSION_NOT_FOUND);
+        assertThat(store.get(sessionId)).isPresent();
+    }
+
+    // --- tenant resolution (design D11, section 5.15) --------------------------------------------
+
+    /**
+     * Two tenants that share the same user identifier, so the owner filter of {@code session.list} cannot hide
+     * a directory resolution defect: a leak shows up as a listing entry, not as an absence.
+     */
+    @Test
+    void tenantDirectoriesAreIsolatedEvenWhenUsersShareOneIdentifier() {
+        E2ARequestContext.TenantIdentity groupA = new E2ARequestContext.TenantIdentity("group-a", "bot-a",
+                "user-shared");
+        E2ARequestContext.TenantIdentity groupB = new E2ARequestContext.TenantIdentity("group-b", "bot-b",
+                "user-shared");
+
+        String sessionOfA = handler.createSession(forTenant(groupA.groupId(), groupA.botId(), groupA.userId(),
+                "session.create", "create_token", "token-a")).getResult().get("session_id").toString();
+        String sessionOfB = handler.createSession(forTenant(groupB.groupId(), groupB.botId(), groupB.userId(),
+                "session.create", "create_token", "token-b")).getResult().get("session_id").toString();
+
+        List<Map<?, ?>> listingOfA = sessions(handler.listSessions(forTenant(groupA.groupId(), groupA.botId(),
+                groupA.userId(), "session.list")));
+        List<Map<?, ?>> listingOfB = sessions(handler.listSessions(forTenant(groupB.groupId(), groupB.botId(),
+                groupB.userId(), "session.list")));
+
+        assertThat(ids(listingOfA)).containsExactly(sessionOfA);
+        assertThat(ids(listingOfB)).containsExactly(sessionOfB);
+        // Tenant sessions never touch the personal directories: the personal listing stays empty and
+        // neither session id resolves in the personal store.
+        assertThat(store.list(20, 0).total()).isZero();
+        assertThat(store.get(sessionOfA)).isEmpty();
+        assertThat(store.get(sessionOfB)).isEmpty();
+
+        // Reading the other tenant's session answers not-found and never leaks its existence.
+        assertThat(handler.getSession(forTenant(groupA.groupId(), groupA.botId(), groupA.userId(),
+                "session.get_metadata", "session_id", sessionOfB)).getCode())
+                .isEqualTo(E2AConstants.CODE_SESSION_NOT_FOUND);
+        assertThat(handler.getSession(forTenant(groupB.groupId(), groupB.botId(), groupB.userId(),
+                "session.get_metadata", "session_id", sessionOfA)).getCode())
+                .isEqualTo(E2AConstants.CODE_SESSION_NOT_FOUND);
+
+        RecordingChannel channelOfA = new RecordingChannel();
+        handler.history(forTenant(groupA.groupId(), groupA.botId(), groupA.userId(), "history.get", "session_id",
+                sessionOfB), channelOfA);
+        assertThat(channelOfA.frames).hasSize(1);
+        assertThat(businessCode(channelOfA.frames.get(0))).isEqualTo(E2AConstants.CODE_SESSION_NOT_FOUND);
+    }
+
+    /**
+     * The first request of a tenant in the process clears its stale processing flags once; later requests of
+     * the same tenant must not reset again, so a session the user deliberately keeps processing stays so.
+     */
+    @Test
+    void aTenantIsResetOnlyOnItsFirstRequestInTheProcess() throws IOException {
+        String groupId = "group-reset";
+        String botId = "bot-reset";
+        String userId = "user-reset";
+        SessionPaths tenantPaths = SessionPaths.enterprise(home, TenantKey.of(groupId, botId, userId));
+        FileSessionStore tenantStore = new FileSessionStore(tenantPaths.sessionsRoot());
+
+        // Left over from before a pod restart: two sessions stuck in processing, unknown to the handler.
+        SessionCreateRequest create = new SessionCreateRequest("leftover-token", "web", userId, "", "agent", "work",
+                "", "", "");
+        String firstStuck = tenantStore.create(create).metadata().sessionId();
+        String secondStuck = tenantStore.create(new SessionCreateRequest("leftover-token-2", "web", userId, "",
+                "agent", "work", "", "", "")).metadata().sessionId();
+        tenantStore.markProcessing(firstStuck, true);
+        tenantStore.markProcessing(secondStuck, true);
+
+        // The very first tenant request of this process performs the reset (requirement R6, lazy form).
+        assertThat(handler.listSessions(forTenant(groupId, botId, userId, "session.list")).isSuccess()).isTrue();
+        assertThat(tenantStore.get(firstStuck).orElseThrow().processing()).isFalse();
+        assertThat(tenantStore.get(secondStuck).orElseThrow().processing()).isFalse();
+
+        // A session that starts processing afterwards is the user's business: no later request may clear it.
+        tenantStore.markProcessing(firstStuck, true);
+        assertThat(handler.listSessions(forTenant(groupId, botId, userId, "session.list")).isSuccess()).isTrue();
+        assertThat(tenantStore.get(firstStuck).orElseThrow().processing()).isTrue();
+    }
+
+    /** The session ids of a {@code session.list} answer. */
+    private static List<String> ids(List<Map<?, ?>> listing) {
+        return listing.stream().map(entry -> String.valueOf(entry.get("session_id"))).toList();
+    }
+
+    // --- history.get ----------------------------------------------------------------------------
+
+    @Test
+    void historySendsOneFramePerRecordNewestFirstAndAClosingFrame() {
+        String sessionId = createSession("t1");
+        store.appendHistory(sessionId,
+                com.openjiuwen.service.server.session.HistoryRecord.user("req-1", "web", "first", 1.0D));
+        store.appendHistory(sessionId,
+                com.openjiuwen.service.server.session.HistoryRecord.user("req-2", "web", "second", 2.0D));
+
+        RecordingChannel channel = new RecordingChannel();
+        handler.history(request("history.get", "session_id", sessionId), channel);
+
+        assertThat(channel.frames).hasSize(3);
+        assertThat(event(channel.frames.get(0))).containsEntry("content", "second");
+        assertThat(event(channel.frames.get(0))).containsEntry("event_type", E2AResponse.EVENT_HISTORY_MESSAGE);
+        assertThat(event(channel.frames.get(1))).containsEntry("content", "first");
+        // Frame numbers are assigned by the dispatcher on the way out, not by the handler.
+        assertThat(channel.frames.get(2).finalFrame()).isTrue();
+        assertThat(channel.frames.get(2).body().get("result")).isInstanceOfSatisfying(Map.class,
+                event -> assertThat(event.get("status")).isEqualTo("done"));
+        assertThat(channel.closed).isTrue();
+    }
+
+    @Test
+    void historyReportsAnInvalidPage() {
+        String sessionId = createSession("t1");
+
+        RecordingChannel outOfRange = new RecordingChannel();
+        handler.history(request("history.get", "session_id", sessionId, "page_idx", 5), outOfRange);
+        RecordingChannel zero = new RecordingChannel();
+        handler.history(request("history.get", "session_id", sessionId, "page_idx", 0), zero);
+
+        assertThat(outOfRange.frames).hasSize(1);
+        assertThat(businessCode(outOfRange.frames.get(0))).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+        assertThat(businessCode(zero.frames.get(0))).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+    }
+
+    @Test
+    void historyOfAnUnknownSessionIsRejected() {
+        RecordingChannel channel = new RecordingChannel();
+
+        handler.history(request("history.get", "session_id", "session-missing"), channel);
+
+        assertThat(channel.frames).hasSize(1);
+        assertThat(businessCode(channel.frames.get(0))).isEqualTo(E2AConstants.CODE_SESSION_NOT_FOUND);
+    }
+
+    // --- chat.send ------------------------------------------------------------------------------
+
+    @Test
+    void chatAnswersModelNotConfiguredWithoutStartingTheTurn() throws IOException {
+        writeModels("your-model-name", "sk-xxxxxxxxx");
+
+        RecordingChannel channel = new RecordingChannel();
+        handler.chat(request("chat.send", "session_id", createSession("t1"), "query", "hello"), channel);
+
+        assertThat(channel.frames).hasSize(1);
+        assertThat(businessCode(channel.frames.get(0))).isEqualTo(MODEL_NOT_CONFIGURED);
+        assertThat(orchestrator.requests).isEmpty();
+        // the rejected message is not written to the history
+        assertThat(store.list(20, 0).sessions().get(0).messageCount()).isZero();
+    }
+
+    @Test
+    void chatRejectsAMessageWithoutContent() {
+        RecordingChannel channel = new RecordingChannel();
+        handler.chat(request("chat.send", "session_id", createSession("t1")), channel);
+
+        assertThat(channel.frames).hasSize(1);
+        assertThat(businessCode(channel.frames.get(0))).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+    }
+
+    @Test
+    void chatPersistsTheTurnAroundTheOrchestrator() {
+        String sessionId = createSession("t1");
+
+        RecordingChannel channel = new RecordingChannel();
+        handler.chat(request("chat.send", "session_id", sessionId, "query", "hello", "model_name", "model-a"),
+                channel);
+
+        assertThat(orchestrator.requests).hasSize(1);
+        ServeRequest served = orchestrator.requests.get(0);
+        assertThat(served.getConversationId()).isEqualTo(sessionId);
+        assertThat(served.isStream()).isTrue();
+        assertThat(served.getMessages()).hasSize(1);
+        assertThat(served.getMetadata().get("workspace_dir")).isEqualTo(home.resolve("workspace")
+                .resolve("projects").resolve(sessionId).toString());
+        // the user message is on disk before the turn starts and the assistant record closes it
+        assertThat(store.recentHistory(sessionId, 10)).extracting(record -> record.role())
+                .containsExactly("user", "assistant");
+        assertThat(store.get(sessionId).orElseThrow().processing()).isFalse();
+        assertThat(store.get(sessionId).orElseThrow().title()).isEqualTo("hello");
+    }
+
+    @Test
+    void chatFeedsThePreviousTurnsIntoTheRequest() {
+        String sessionId = createSession("t1");
+        store.appendHistory(sessionId,
+                com.openjiuwen.service.server.session.HistoryRecord.user("req-0", "web", "earlier question", 1.0D));
+        store.appendHistory(sessionId, com.openjiuwen.service.server.session.HistoryRecord.assistant("req-0",
+                "web", "earlier answer", 2.0D, "complete", "", 0, Map.of()));
+
+        handler.chat(request("chat.send", "session_id", sessionId, "query", "follow-up"), new RecordingChannel());
+
+        List<Map<String, Object>> messages = orchestrator.requests.get(0).getMessages();
+        assertThat(messages).extracting(message -> message.get("role"))
+                .containsExactly("user", "assistant", "user");
+        assertThat(messages.get(2).get("content")).isEqualTo("follow-up");
+    }
+
+    @Test
+    void aFailureOfTheOrchestratorEndsTheTurnAndClearsTheProcessingFlag() {
+        String sessionId = createSession("t1");
+        orchestrator.failure = new IllegalStateException("model unavailable");
+
+        RecordingChannel channel = new RecordingChannel();
+        handler.chat(request("chat.send", "session_id", sessionId, "query", "hello"), channel);
+
+        assertThat(channel.frames).extracting(frame -> frame.finalFrame()).contains(true);
+        assertThat(store.get(sessionId).orElseThrow().processing()).isFalse();
+    }
+
+    // --- chat.interrupt -------------------------------------------------------------------------
+
+    @Test
+    void interruptReportsAMissingSession() {
+        HandlerResult result = handler.interrupt(request("chat.interrupt", "session_id", "session-missing"));
+
+        assertThat(result.getCode()).isEqualTo(E2AConstants.CODE_SESSION_NOT_FOUND);
+    }
+
+    @Test
+    void interruptIsAcceptedAndReportsWhetherSomethingWasRunning() {
+        String sessionId = createSession("t1");
+
+        HandlerResult result = handler.interrupt(request("chat.interrupt", "session_id", sessionId));
+
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(result.getResult().get("accepted")).isEqualTo(true);
+        assertThat(result.getResult().get("cancelled")).isEqualTo(false);
+    }
+
+    // --- session.permission.get / set -----------------------------------------------------------
+
+    @Test
+    void permissionGetAnswersTheDefaultProfileWithoutWritingAnything() throws IOException {
+        String sessionId = createSession("t1");
+
+        HandlerResult result = handler.getSessionPermission(permission("session.permission.get", sessionId));
+
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(result.getResult().get("permission_selection")).isEqualTo(selection("default", null));
+        assertThat(result.getResult().get("ready")).isEqualTo(true);
+        assertThat(result.getResult().get("read_only")).isEqualTo(false);
+        // A read never writes: the revision stays null until the first set.
+        assertThat(Files.readString(home.resolve("sessions").resolve(sessionId).resolve("metadata.json")))
+                .doesNotContain("permission_selection");
+    }
+
+    @Test
+    void permissionSetWritesTheFirstSelectionAndReadsItBack() {
+        String sessionId = createSession("t1");
+
+        HandlerResult set = handler.setSessionPermission(permission("session.permission.set", sessionId, "profile",
+                "full_access", "revision", null));
+        HandlerResult get = handler.getSessionPermission(permission("session.permission.get", sessionId));
+
+        assertThat(set.isSuccess()).isTrue();
+        assertThat(set.getResult().get("permission_selection"))
+                .isEqualTo(Map.of("profile", "full_access", "revision", 1));
+        assertThat(get.getResult().get("permission_selection"))
+                .isEqualTo(Map.of("profile", "full_access", "revision", 1));
+        assertThat(store.get(sessionId).orElseThrow().permissionSelection())
+                .isEqualTo(new SessionMetadata.PermissionSelection("full_access", 1));
+    }
+
+    @Test
+    void permissionSetAdvancesTheRevisionOnEveryChange() {
+        String sessionId = createSession("t1");
+
+        handler.setSessionPermission(permission("session.permission.set", sessionId, "profile", "full_access",
+                "revision", null));
+        HandlerResult second = handler.setSessionPermission(permission("session.permission.set", sessionId,
+                "profile", "default", "revision", 1));
+
+        assertThat(second.getResult().get("permission_selection"))
+                .isEqualTo(Map.of("profile", "default", "revision", 2));
+    }
+
+    @Test
+    void permissionSetRefusesARevisionThatDoesNotMatch() {
+        String sessionId = createSession("t1");
+
+        HandlerResult stale = handler.setSessionPermission(permission("session.permission.set", sessionId,
+                "profile", "full_access", "revision", 1));
+        handler.setSessionPermission(permission("session.permission.set", sessionId, "profile", "full_access",
+                "revision", null));
+        HandlerResult reused = handler.setSessionPermission(permission("session.permission.set", sessionId,
+                "profile", "default", "revision", null));
+
+        assertThat(stale.getCode()).isEqualTo(E2AConstants.CODE_PERMISSION_CONFLICT);
+        assertThat(reused.getCode()).isEqualTo(E2AConstants.CODE_PERMISSION_CONFLICT);
+        // The refused request leaves the recorded selection untouched.
+        assertThat(store.get(sessionId).orElseThrow().permissionSelection())
+                .isEqualTo(new SessionMetadata.PermissionSelection("full_access", 1));
+    }
+
+    @Test
+    void permissionSetRefusesARevisionOfTheWrongType() {
+        String sessionId = createSession("t1");
+
+        HandlerResult bool = handler.setSessionPermission(permission("session.permission.set", sessionId,
+                "profile", "full_access", "revision", true));
+        HandlerResult text = handler.setSessionPermission(permission("session.permission.set", sessionId,
+                "profile", "full_access", "revision", "1"));
+        HandlerResult fraction = handler.setSessionPermission(permission("session.permission.set", sessionId,
+                "profile", "full_access", "revision", 1.5D));
+
+        assertThat(bool.getCode()).isEqualTo(E2AConstants.CODE_PERMISSION_CONFLICT);
+        assertThat(text.getCode()).isEqualTo(E2AConstants.CODE_PERMISSION_CONFLICT);
+        assertThat(fraction.getCode()).isEqualTo(E2AConstants.CODE_PERMISSION_CONFLICT);
+        assertThat(store.get(sessionId).orElseThrow().permissionSelection()).isNull();
+    }
+
+    @Test
+    void permissionSetRefusesTheAutomaticProfile() {
+        String sessionId = createSession("t1");
+
+        HandlerResult result = handler.setSessionPermission(permission("session.permission.set", sessionId,
+                "profile", "automatic", "revision", null));
+
+        // agent-core has no way to approve a tool automatically, so this profile is refused rather than faked.
+        assertThat(result.getCode()).isEqualTo(E2AConstants.CODE_MODE_NOT_IMPLEMENTED);
+        assertThat(store.get(sessionId).orElseThrow().permissionSelection()).isNull();
+    }
+
+    @Test
+    void permissionSetRefusesAnUnknownProfile() {
+        String sessionId = createSession("t1");
+
+        HandlerResult result = handler.setSessionPermission(permission("session.permission.set", sessionId,
+                "profile", "yolo", "revision", null));
+
+        assertThat(result.getCode()).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+    }
+
+    @Test
+    void permissionMethodsAnswerNotFoundForAMissingSession() {
+        HandlerResult get = handler.getSessionPermission(permission("session.permission.get", "session-missing"));
+        HandlerResult set = handler.setSessionPermission(permission("session.permission.set", "session-missing",
+                "profile", "default", "revision", null));
+
+        // NOT_FOUND, not SESSION_NOT_FOUND: the WebUI reads this code to learn that the session is gone.
+        assertThat(get.getCode()).isEqualTo(E2AConstants.CODE_NOT_FOUND);
+        assertThat(set.getCode()).isEqualTo(E2AConstants.CODE_NOT_FOUND);
+    }
+
+    @Test
+    void permissionMethodsRequireMatchingSessionIdsInTheEnvelopeAndTheParams() {
+        String sessionId = createSession("t1");
+        E2ARequestContext envelopeMissing = new E2ARequestContext("session.permission.get",
+                Map.of("session_id", sessionId), null, "req-x", E2ARequestContext.ANONYMOUS_USER, "web", true,
+                Map.of());
+        E2ARequestContext paramsMissing = new E2ARequestContext("session.permission.get", Map.of(), sessionId,
+                "req-y", E2ARequestContext.ANONYMOUS_USER, "web", true, Map.of());
+        E2ARequestContext mismatch = new E2ARequestContext("session.permission.get",
+                Map.of("session_id", "session-other"), sessionId, "req-z", E2ARequestContext.ANONYMOUS_USER, "web",
+                true, Map.of());
+
+        assertThat(handler.getSessionPermission(envelopeMissing).getCode()).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+        assertThat(handler.getSessionPermission(paramsMissing).getCode()).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+        assertThat(handler.getSessionPermission(mismatch).getCode()).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+    }
+
+    @Test
+    void permissionMethodsRequireTheWebChannel() {
+        String sessionId = createSession("t1");
+        E2ARequestContext otherChannel = new E2ARequestContext("session.permission.get",
+                Map.of("session_id", sessionId), sessionId, "req-z", E2ARequestContext.ANONYMOUS_USER, "api", true,
+                Map.of());
+
+        assertThat(handler.getSessionPermission(otherChannel).getCode()).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+    }
+
+    @Test
+    void permissionSetRefusesWhileTheSessionIsProcessing() {
+        String sessionId = createSession("t1");
+        store.markProcessing(sessionId, true);
+
+        HandlerResult result = handler.setSessionPermission(permission("session.permission.set", sessionId,
+                "profile", "full_access", "revision", null));
+
+        // The profile is applied when the agent of the next turn is assembled, so it must not change mid-turn.
+        assertThat(result.getCode()).isEqualTo(E2AConstants.CODE_SESSION_BUSY);
+        assertThat(store.get(sessionId).orElseThrow().permissionSelection()).isNull();
+    }
+
+    @Test
+    void permissionSetAcceptsAChangeOnceTheTurnHasEnded() {
+        String sessionId = createSession("t1");
+        handler.chat(request("chat.send", "session_id", sessionId, "query", "hello"), new RecordingChannel());
+
+        // The turn cleared the processing flag and left no pending approval, so the profile may change again.
+        HandlerResult afterTurn = handler.setSessionPermission(permission("session.permission.set", sessionId,
+                "profile", "full_access", "revision", null));
+
+        assertThat(afterTurn.isSuccess()).isTrue();
+    }
+
+    @Test
+    void chatCarriesThePermissionProfileIntoTheServeRequest() {
+        String sessionId = createSession("t1");
+        handler.setSessionPermission(permission("session.permission.set", sessionId, "profile", "full_access",
+                "revision", null));
+
+        handler.chat(request("chat.send", "session_id", sessionId, "query", "hello"), new RecordingChannel());
+
+        // Only the profile name travels to the assembly, under the key the metadata file uses.
+        assertThat(orchestrator.requests.get(0).getMetadata().get("permission_selection")).isEqualTo("full_access");
+    }
+
+    @Test
+    void chatCarriesTheDefaultProfileWhenTheSessionHasNoSelection() {
+        String sessionId = createSession("t1");
+
+        handler.chat(request("chat.send", "session_id", sessionId, "query", "hello"), new RecordingChannel());
+
+        assertThat(orchestrator.requests.get(0).getMetadata().get("permission_selection")).isEqualTo("default");
+    }
+
+    // --- helpers --------------------------------------------------------------------------------
+
+    private String createSession(String token) {
+        return (String) handler.createSession(request("session.create", "create_token", token)).getResult()
+                .get("session_id");
+    }
+
+    private String createSessionAs(String user, String token) {
+        E2ARequestContext request = user == null ? request("session.create", "create_token", "token-" + token)
+                : forUser(user, "session.create", "create_token", "token-" + token);
+        return (String) handler.createSession(request).getResult().get("session_id");
+    }
+
+    private static List<Map<?, ?>> sessions(HandlerResult result) {
+        return (List<Map<?, ?>>) result.getResult().get("sessions");
+    }
+
+    /** The business code of an error frame, which the protocol layer nests under {@code body.details}. */
+    private static Object businessCode(E2AResponse frame) {
+        return ((Map<?, ?>) frame.body().get(E2AResponse.BODY_DETAILS)).get(E2AResponse.BODY_CODE);
+    }
+
+    /** The {@code permission_selection} object of an answer; {@code Map.of} refuses the {@code null} revision. */
+    private static Map<String, Object> selection(String profile, Integer revision) {
+        Map<String, Object> expected = new LinkedHashMap<>();
+        expected.put("profile", profile);
+        expected.put("revision", revision);
+        return expected;
+    }
+
+    /** The visible event of a {@code custom} chunk frame, which the protocol layer places under {@code body.delta}. */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> event(E2AResponse frame) {
+        return (Map<String, Object>) frame.body().get(E2AResponse.BODY_DELTA);
+    }
+
+    private static E2ARequestContext request(String method, Object... keyValues) {
+        return forUser(null, method, keyValues);
+    }
+
+    /** A permission request: the envelope and the params carry the same {@code session_id}, as the gateway sends it. */
+    private static E2ARequestContext permission(String method, String sessionId, Object... keyValues) {
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("session_id", sessionId);
+        for (int i = 0; i + 1 < keyValues.length; i += 2) {
+            params.put(String.valueOf(keyValues[i]), keyValues[i + 1]);
+        }
+        return new E2ARequestContext(method, params, sessionId, "req-" + REQUEST_COUNTER.incrementAndGet(),
+                E2ARequestContext.ANONYMOUS_USER, "web", true, Map.of());
+    }
+
+    private static E2ARequestContext forUser(String user, String method, Object... keyValues) {
+        Map<String, Object> params = new LinkedHashMap<>();
+        for (int i = 0; i + 1 < keyValues.length; i += 2) {
+            params.put(String.valueOf(keyValues[i]), keyValues[i + 1]);
+        }
+        String sessionId = params.get("session_id") instanceof String id ? id : null;
+        return new E2ARequestContext(method, params, sessionId, "req-" + REQUEST_COUNTER.incrementAndGet(),
+                user == null ? E2ARequestContext.ANONYMOUS_USER : user, "web", true, Map.of());
+    }
+
+    /**
+     * A request that arrived over the enterprise HTTP ingress: it carries the raw identity triple, so the
+     * handler resolves the tenant's directories instead of the personal ones (design D11, section 5.15).
+     */
+    private static E2ARequestContext forTenant(String groupId, String botId, String userId, String method,
+            Object... keyValues) {
+        Map<String, Object> params = new LinkedHashMap<>();
+        for (int i = 0; i + 1 < keyValues.length; i += 2) {
+            params.put(String.valueOf(keyValues[i]), keyValues[i + 1]);
+        }
+        String sessionId = params.get("session_id") instanceof String id ? id : null;
+        return new E2ARequestContext(method, params, sessionId, "req-" + REQUEST_COUNTER.incrementAndGet(),
+                userId, "web", true, Map.of(),
+                new E2ARequestContext.TenantIdentity(groupId, botId, userId));
+    }
+
+    private static final java.util.concurrent.atomic.AtomicLong REQUEST_COUNTER = new java.util.concurrent.atomic.AtomicLong();
+
+    /** Collects the frames a streaming handler writes. */
+    private static final class RecordingChannel implements ResponseChannel {
+        private final List<E2AResponse> frames = new ArrayList<>();
+        private boolean closed;
+
+        @Override
+        public void send(E2AResponse response) {
+            frames.add(response);
+        }
+
+        @Override
+        public void close() {
+            closed = true;
+        }
+    }
+
+    /** Drives one turn synchronously and records what the handler handed over. */
+    private static final class RecordingOrchestrator implements ServeOrchestrator {
+        private final List<ServeRequest> requests = new ArrayList<>();
+        private volatile RuntimeException failure;
+
+        @Override
+        public QueryResponse query(ServeRequest serveRequest) {
+            return null;
+        }
+
+        @Override
+        public void streamQuery(ServeRequest serveRequest, QueryStreamObserver observer) {
+            requests.add(serveRequest);
+            if (failure != null) {
+                throw failure;
+            }
+            observer.onComplete();
+        }
+
+        @Override
+        public void cancelActive(String conversationId) {
+        }
+
+        @Override
+        public void resetConversation(String conversationId) {
+        }
+    }
+
+    /** A handler without behaviour, so the routing handler has something to build. */
+    private static final class NoopHandler implements AgentHandler {
+        @Override
+        public QueryResponse query(ServeRequest request) {
+            return null;
+        }
+
+        @Override
+        public void streamQuery(ServeRequest request, QueryStreamObserver observer) {
+            observer.onComplete();
+        }
+    }
+}

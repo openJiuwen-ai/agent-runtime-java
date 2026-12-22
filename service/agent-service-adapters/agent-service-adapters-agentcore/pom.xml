@@ -27,6 +27,14 @@
             <groupId>com.openjiuwen</groupId>
             <artifactId>agent-service-spec</artifactId>
         </dependency>
+        <!--
+          The harness package implements the protocol layer's bridge interfaces (ChunkEventMapper and
+          TokenEstimator). e2a depends on spec only, so this edge does not form a cycle.
+        -->
+        <dependency>
+            <groupId>com.openjiuwen</groupId>
+            <artifactId>agent-service-e2a</artifactId>
+        </dependency>
         <dependency>
             <groupId>com.openjiuwen</groupId>
             <artifactId>agent-core-java</artifactId>

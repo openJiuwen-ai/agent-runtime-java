@@ -1,0 +1,315 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ */
+
+package com.openjiuwen.service.server.agent;
+
+import com.openjiuwen.service.e2a.bridge.ChunkEventMapper;
+import com.openjiuwen.service.e2a.bridge.ResponseChannel;
+import com.openjiuwen.service.adapters.agentcore.harness.event.HarnessChunkEventMapper;
+import com.openjiuwen.service.e2a.wire.E2AConstants;
+import com.openjiuwen.service.e2a.wire.E2AResponse;
+import com.openjiuwen.service.server.session.HistoryRecord;
+import com.openjiuwen.service.server.session.SessionContextUsage;
+import com.openjiuwen.service.server.session.SessionStore;
+import com.openjiuwen.service.spec.dto.QueryChunk;
+import com.openjiuwen.service.spec.dto.ServeRequest;
+import com.openjiuwen.service.spec.spi.ServeOrchestrator;
+import com.openjiuwen.service.spec.spi.QueryStreamObserver;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+
+/**
+ * One {@code chat.send} execution: the observer that routes the agent's results, and the terminal transitions
+ * that close the stream and persist the turn.
+ *
+ * <p>The dispatcher owns frame numbering, session mutual exclusion and the pending-approval gate; this class
+ * owns everything that is specific to one turn: the event mapper, the visible-event forwarding, the three ways
+ * an execution can end (complete, fail, pause for approval) and the history records each of them writes.
+ *
+ * <p>An instance is created per request and must be used from one thread at a time; the observer methods are
+ * synchronized because the agent may emit from several threads.
+ *
+ * @since 2026-12-18
+ */
+final class ChatExecution {
+
+    private static final Logger log = LoggerFactory.getLogger(ChatExecution.class);
+    private static final String TERMINAL_COMPLETE = "complete";
+    private static final String TERMINAL_CANCELLED = "cancelled";
+    private static final String TERMINAL_ERROR = "error";
+    private static final String EVENT_CONTEXT_USAGE = "context.usage";
+
+    private final String sessionId;
+    private final String requestId;
+    private final String channel;
+    private final SessionStore store;
+    private final ServeOrchestrator orchestrator;
+    private final ChunkEventMapper mapper;
+    private final ResponseChannel outbound;
+    private final Consumer<ChatExecution> onPaused;
+    private final boolean resume;
+    private final AtomicBoolean terminal = new AtomicBoolean();
+    private volatile PendingInteraction pendingInteraction;
+
+    /**
+     * Creates the execution.
+     *
+     * @param sessionId session the request belongs to
+     * @param requestId request identifier
+     * @param channel ingress name echoed in the frames
+     * @param store session storage
+     * @param orchestrator the SDK orchestrator that drives the turn; it acquires the agent of this request
+     *                     from the routing handler and releases it when the turn ends
+     * @param mapper event mapper of this request
+     * @param outbound channel the frames are written to
+     * @param resume whether this request resumes a paused approval
+     * @param onPaused receives this execution when it pauses on an approval, so the caller can record the
+     *                  pending interaction and resume it with the next request
+     */
+    ChatExecution(String sessionId, String requestId, String channel, SessionStore store, ServeOrchestrator orchestrator,
+            ChunkEventMapper mapper, ResponseChannel outbound, boolean resume, Consumer<ChatExecution> onPaused) {
+        this.sessionId = sessionId;
+        this.requestId = requestId;
+        this.channel = channel;
+        this.store = store;
+        this.orchestrator = orchestrator;
+        this.mapper = mapper;
+        this.outbound = outbound;
+        this.resume = resume;
+        this.onPaused = onPaused;
+    }
+
+    /** @return the request identifier */
+    String requestId() {
+        return requestId;
+    }
+
+    /** @return whether this execution resumes a paused approval */
+    boolean isResume() {
+        return resume;
+    }
+
+    /** @return the interaction this execution paused on, null unless it paused */
+    PendingInteraction pendingInteraction() {
+        return pendingInteraction;
+    }
+
+    /** @return whether a terminal transition already happened */
+    boolean isTerminal() {
+        return terminal.get();
+    }
+
+    /**
+     * Runs the turn on the calling thread. Returns once the agent has finished or the execution has ended
+     * for another reason; the frames were sent meanwhile.
+     *
+     * <p>The turn is started through the SDK orchestrator rather than the agent directly, so that admission,
+     * stream registration and cancellation run the same way as for every other ingress of the SDK. The
+     * orchestrator acquires the agent of this request from the routing handler and releases it in its own
+     * {@code finally} block, whether this method returns normally or throws.
+     *
+     * @param request the serve request
+     */
+    void run(ServeRequest request) {
+        try {
+            orchestrator.streamQuery(request, observer());
+        } catch (RuntimeException error) {
+            log.warn("chat failed, session_id={} request_id={}", sessionId, requestId, error);
+            finish(false, error.getMessage());
+        }
+    }
+
+    private QueryStreamObserver observer() {
+        return new QueryStreamObserver() {
+            @Override
+            public synchronized void onNext(QueryChunk chunk) {
+                if (terminal.get() || outbound.isCancelled()) {
+                    return;
+                }
+                Object data = chunk.getData();
+                try {
+                    if (data instanceof Map<?, ?> map && "permission.awaiting".equals(map.get("type"))
+                            && isInteractiveInterrupt(data)) {
+                        pause(map);
+                    } else if (QueryChunk.TYPE_INTERRUPT.equals(chunk.getType())) {
+                        if (isInteractiveInterrupt(data)) {
+                            pause(data);
+                        } else {
+                            finish(true, null);
+                        }
+                    } else if (QueryChunk.TYPE_ERROR.equals(chunk.getType())) {
+                        finish(false, extractError(data));
+                    } else {
+                        mapper.visibleEvents(chunk).forEach(ChatExecution.this::send);
+                    }
+                } catch (RuntimeException error) {
+                    finish(false, error.getMessage());
+                }
+            }
+
+            @Override
+            public void onError(Throwable error) {
+                finish(false, error == null ? "Agent stream failed" : error.getMessage());
+            }
+
+            @Override
+            public void onComplete() {
+                finish(outbound.isCancelled(), null);
+            }
+
+            @Override
+            public boolean isCancelled() {
+                return terminal.get() || outbound.isCancelled();
+            }
+        };
+    }
+
+    /**
+     * Closes the stream and persists the turn. Exactly one of the terminal transitions runs; later calls
+     * are ignored.
+     *
+     * @param cancelled whether the gateway interrupted the request
+     * @param error failure text, null on success
+     */
+    void finish(boolean cancelled, String error) {
+        if (!terminal.compareAndSet(false, true)) {
+            return;
+        }
+        mapper.closePendingTools(cancelled).forEach(this::send);
+        boolean failed = error != null && !error.isBlank();
+        if (failed) {
+            send(mapper.errorEvent(E2AConstants.CODE_AGENT_STREAM_ERROR, error));
+        } else {
+            mapper.fallbackUsageEvent().ifPresent(this::send);
+        }
+        sendTerminal(mapper.finalEvent(cancelled));
+        persistAssistant(cancelled, failed ? error : null);
+    }
+
+    /**
+     * Ends the stream with the approval question and keeps the interaction pending for the resume request.
+     *
+     * @param interruptData the interrupt data of the execution
+     */
+    void pause(Object interruptData) {
+        if (!terminal.compareAndSet(false, true)) {
+            return;
+        }
+        PendingInteraction pending = PendingInteraction.from(interruptData, mapper, requestId);
+        this.pendingInteraction = pending;
+        sendTerminal(pending.visibleEvent());
+        try {
+            persistToolEvents();
+            store.markProcessing(sessionId, false);
+        } finally {
+            onPaused.accept(this);
+        }
+    }
+
+    private void send(Map<String, Object> event) {
+        enrich(event);
+        persistContextUsage(event);
+        outbound.send(E2AResponse.chunk(requestId, event, channel, 0));
+    }
+
+    private void sendTerminal(Map<String, Object> event) {
+        enrich(event);
+        outbound.send(E2AResponse.complete(requestId, event, channel, true, 0));
+        outbound.close();
+    }
+
+    private void enrich(Map<String, Object> payload) {
+        payload.put("session_id", sessionId);
+        payload.put("request_id", requestId);
+        payload.put("stream_id", requestId);
+    }
+
+    private void persistContextUsage(Map<String, Object> event) {
+        if (!EVENT_CONTEXT_USAGE.equals(event.get("event_type"))) {
+            return;
+        }
+        try {
+            store.saveContextUsage(sessionId, SessionContextUsage.fromMap(event));
+        } catch (RuntimeException error) {
+            log.warn("persist context usage failed, session_id={} msg={}", sessionId, error.getMessage());
+        }
+    }
+
+    private void persistAssistant(boolean cancelled, String error) {
+        String status = cancelled ? TERMINAL_CANCELLED : error == null ? TERMINAL_COMPLETE : TERMINAL_ERROR;
+        try {
+            persistToolEvents();
+            Map<String, Object> terminalDetails = new LinkedHashMap<>();
+            terminalDetails.put("stream_id", requestId);
+            terminalDetails.put("sequence", mapper.toolEvents().size() + 1);
+            terminalDetails.put("cancelled", cancelled);
+            if (error != null) {
+                terminalDetails.put("error", error);
+            }
+            store.appendHistory(sessionId, HistoryRecord.assistant(requestId, channel, mapper.text(), now(),
+                    status, mapper.pendingReasoning(), mapper.reasoningUpdatedAt(), terminalDetails));
+        } finally {
+            try {
+                store.markProcessing(sessionId, false);
+            } catch (RuntimeException ignored) {
+                // Preserve the original stream result when best-effort metadata cleanup fails.
+            }
+        }
+    }
+
+    private void persistToolEvents() {
+        int ordinal = 0;
+        for (Map<String, Object> event : mapper.toolEvents()) {
+            Map<String, Object> persisted = new LinkedHashMap<>(event);
+            persisted.put("stream_id", requestId);
+            persisted.put("sequence", ordinal + 1);
+            store.appendHistory(sessionId, HistoryRecord.toolEvent(requestId, channel, persisted, ordinal++));
+        }
+    }
+
+    private static String extractError(Object data) {
+        if (data instanceof Map<?, ?> map) {
+            Object error = map.get("error");
+            if (error == null) {
+                error = map.get("message");
+            }
+            if (error != null) {
+                return String.valueOf(error);
+            }
+        }
+        String text = HarnessChunkEventMapper.extractText(data);
+        return text.isBlank() ? "Agent stream failed" : text;
+    }
+
+    private static boolean isInteractiveInterrupt(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            if ("__interaction__".equals(text(map.get("type"))) || "permission_interrupt".equals(text(map.get("source")))) {
+                return true;
+            }
+            return map.values().stream().anyMatch(ChatExecution::isInteractiveInterrupt);
+        }
+        if (value instanceof Iterable<?> values) {
+            for (Object item : values) {
+                if (isInteractiveInterrupt(item)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static double now() {
+        return Instant.now().toEpochMilli() / 1000.0D;
+    }
+
+    private static String text(Object value) {
+        return value == null ? "" : String.valueOf(value).strip();
+    }
+}

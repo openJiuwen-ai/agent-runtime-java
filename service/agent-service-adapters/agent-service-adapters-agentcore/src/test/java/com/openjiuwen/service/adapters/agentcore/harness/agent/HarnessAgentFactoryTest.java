@@ -1,0 +1,204 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ */
+
+package com.openjiuwen.service.adapters.agentcore.harness.agent;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.openjiuwen.core.foundation.tool.Tool;
+import com.openjiuwen.core.foundation.tool.ToolCard;
+import com.openjiuwen.harness.deep_agent.DeepAgent;
+import com.openjiuwen.harness.rails.DeepAgentRail;
+import com.openjiuwen.harness.rails.SysOperationRail;
+import com.openjiuwen.harness.rails.skills.SkillUseRail;
+import com.openjiuwen.harness.rails.security.SecurityRail;
+import com.openjiuwen.service.adapters.agentcore.harness.prompts.ResponsePromptRail;
+import com.openjiuwen.service.adapters.agentcore.harness.prompts.RuntimePromptRail;
+import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermissionRail;
+import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessStreamEventRail;
+import com.openjiuwen.service.adapters.agentcore.harness.tools.ManagedCommandRuntime;
+import com.openjiuwen.service.adapters.common.llm.LlmModelCatalog.ModelDefinition;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Builds real agents through {@link HarnessAgentFactory} and inspects what was wired.
+ *
+ * <p>The agents are never initialised, so no model request is made.
+ */
+class HarnessAgentFactoryTest {
+
+    private static final ModelDefinition MODEL = new ModelDefinition("openai", "key", "http://localhost:1/v1",
+            "test-model", true);
+
+    @TempDir
+    Path workspace;
+
+    @Test
+    void wiresTheBuiltInRailsInProductOrder() {
+        try (DeepAgent agent = HarnessAgentFactory.build(MODEL, workspace)) {
+            List<Class<?>> types = agent.getRails().stream().map(Object::getClass).toList();
+            int prompt = types.indexOf(RuntimePromptRail.class);
+            int response = types.indexOf(ResponsePromptRail.class);
+            int events = types.indexOf(HarnessStreamEventRail.class);
+            int sysop = types.indexOf(SysOperationRail.class);
+            int skills = types.indexOf(SkillUseRail.class);
+            int security = types.indexOf(SecurityRail.class);
+            int permission = types.indexOf(HarnessPermissionRail.class);
+            assertTrue(prompt >= 0 && response > prompt && events > response && sysop > events && skills > sysop
+                    && security > skills && permission > security, "rail order: " + types);
+        }
+    }
+
+    @Test
+    void registersEveryFirstPartyToolWithTheAbilityManager() {
+        try (DeepAgent agent = HarnessAgentFactory.build(MODEL, workspace)) {
+            List<String> names = agent.getTools().keySet().stream().toList();
+            assertTrue(names.contains("read_file"), "tools: " + names);
+            assertTrue(names.contains("todo_create"), "tools: " + names);
+            assertTrue(names.contains("memory_search"), "tools: " + names);
+            assertTrue(names.contains("web_free_search"), "tools: " + names);
+        }
+    }
+
+    @Test
+    void theCommandToolIsAbsentWithoutACommandRuntime() {
+        try (DeepAgent agent = HarnessAgentFactory.build(MODEL, workspace)) {
+            List<String> names = agent.getTools().keySet().stream().toList();
+            assertFalse(names.contains("bash"), "tools: " + names);
+        }
+    }
+
+    @Test
+    void aRuntimeFactoryReceivesTheWorkspaceAndItsRuntimeRegistersTheCommandTool() throws IOException {
+        Path project = Files.createDirectories(workspace.resolve("projects/session-1"));
+        List<Path> seen = new ArrayList<>();
+        ManagedCommandRuntime[] created = new ManagedCommandRuntime[1];
+        HarnessOptions options = HarnessOptions.builder().commandRuntimeFactory(directory -> {
+            seen.add(directory);
+            created[0] = new ManagedCommandRuntime(directory, Map.of());
+            return created[0];
+        }).build();
+
+        DeepAgent agent;
+        try (DeepAgent built = HarnessAgentFactory.build(MODEL, project, options)) {
+            agent = built;
+            List<String> names = built.getTools().keySet().stream().toList();
+            assertTrue(names.contains("bash"), "tools: " + names);
+            assertTrue(seen.contains(project.toAbsolutePath().normalize()), "factory saw: " + seen);
+        } finally {
+            if (created[0] != null) {
+                created[0].close();
+            }
+        }
+    }
+
+    @Test
+    void aFixedRuntimeOfAnotherWorkspaceIsRejectedBeforeTheAgentIsBuilt() throws IOException {
+        Path other = Files.createDirectories(workspace.resolve("elsewhere"));
+        ManagedCommandRuntime runtime = new ManagedCommandRuntime(other, Map.of());
+        try {
+            IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                    () -> HarnessAgentFactory.build(MODEL, workspace, HarnessOptions.builder()
+                            .commandRuntime(runtime).build()));
+
+            // the message names both directories so the assembly mistake can be located
+            assertTrue(error.getMessage().contains(other.toRealPath().toString()), error.getMessage());
+            assertTrue(error.getMessage().contains(workspace.toRealPath().toString()), error.getMessage());
+        } finally {
+            runtime.close();
+        }
+    }
+
+    @Test
+    void aFixedRuntimeOfTheSameWorkspaceRegistersTheCommandTool() {
+        ManagedCommandRuntime runtime = new ManagedCommandRuntime(workspace, Map.of());
+        try (DeepAgent agent = HarnessAgentFactory.build(MODEL, workspace,
+                HarnessOptions.builder().commandRuntime(runtime).build())) {
+            assertTrue(agent.getTools().containsKey("bash"), "tools: " + agent.getTools().keySet());
+        } finally {
+            runtime.close();
+        }
+    }
+
+    @Test
+    void eachAgentOwnsAPrivateToolScope() {
+        try (DeepAgent first = HarnessAgentFactory.build(MODEL, workspace);
+                DeepAgent second = HarnessAgentFactory.build(MODEL, workspace)) {
+            String firstId = scopedId(first);
+            String secondId = scopedId(second);
+            assertNotEquals(firstId, secondId);
+            assertTrue(firstId.startsWith("harness.instance."), firstId);
+            assertTrue(secondId.startsWith("harness.instance."), secondId);
+        }
+    }
+
+    @Test
+    void explicitToolsReplaceTheDefaultToolSet() {
+        Tool probe = new ProbeTool();
+        try (DeepAgent agent = HarnessAgentFactory.build(MODEL, workspace, HarnessOptions.defaults(), List.of(probe))) {
+            List<String> names = agent.getTools().keySet().stream().toList();
+            // SkillUseRail is always wired, so core contributes skill_tool on top of the explicit tools.
+            assertEquals(List.of("probe", "skill_tool"), names);
+        }
+    }
+
+    @Test
+    void anAdditionalRailOfAnExistingTypeIsNotDuplicated() {
+        HarnessOptions options = HarnessOptions.builder().addRail(new SecurityRail()).build();
+        try (DeepAgent agent = HarnessAgentFactory.build(MODEL, workspace, options)) {
+            long securityRails = agent.getRails().stream().filter(rail -> rail instanceof SecurityRail).count();
+            assertEquals(1L, securityRails);
+        }
+    }
+
+    @Test
+    void anAdditionalRailOfANewTypeIsAppendedAfterTheBuiltInOnes() {
+        DeepAgentRail marker = new DeepAgentRail() {
+        };
+        try (DeepAgent agent = HarnessAgentFactory.build(MODEL, workspace, HarnessOptions.builder()
+                .addRail(marker).build())) {
+            List<DeepAgentRail> rails = agent.getRails();
+            assertTrue(rails.indexOf(marker) > indexOfType(rails, HarnessPermissionRail.class),
+                    "marker must follow the built-in rails: " + rails);
+        }
+    }
+
+    private static int indexOfType(List<DeepAgentRail> rails, Class<?> type) {
+        for (int i = 0; i < rails.size(); i++) {
+            if (type.isInstance(rails.get(i))) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** A minimal tool whose only purpose is to be visible under a known name. */
+    private static final class ProbeTool extends Tool {
+        ProbeTool() {
+            super(new ToolCard("probe", "probe", "a probe tool"));
+        }
+
+        @Override
+        public Object invoke(Map<String, Object> inputs, Map<String, Object> kwargs) {
+            return "probe";
+        }
+    }
+
+    private static String scopedId(DeepAgent agent) {
+        return agent.getRegisteredTools().stream().filter(Tool.class::isInstance).map(Tool.class::cast)
+                .map(tool -> tool.getCard().getId()).findFirst().orElseThrow();
+    }
+}

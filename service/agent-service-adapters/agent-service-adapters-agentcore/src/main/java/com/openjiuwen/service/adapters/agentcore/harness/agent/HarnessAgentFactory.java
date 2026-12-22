@@ -1,0 +1,302 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ */
+
+package com.openjiuwen.service.adapters.agentcore.harness.agent;
+
+import com.openjiuwen.core.foundation.llm.Model;
+import com.openjiuwen.core.foundation.llm.modelclients.DefaultModelClientFactories;
+import com.openjiuwen.core.foundation.llm.schema.ModelClientConfig;
+import com.openjiuwen.core.foundation.llm.schema.ModelRequestConfig;
+import com.openjiuwen.core.foundation.tool.Tool;
+import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
+import com.openjiuwen.core.singleagent.schema.AgentCard;
+import com.openjiuwen.harness.deep_agent.DeepAgent;
+import com.openjiuwen.harness.factory.HarnessFactory;
+import com.openjiuwen.harness.rails.security.SecurityRail;
+import com.openjiuwen.harness.rails.skills.SkillUseRail;
+import com.openjiuwen.harness.rails.SysOperationRail;
+import com.openjiuwen.harness.schema.config.DeepAgentConfig;
+import com.openjiuwen.harness.workspace.Workspace;
+import com.openjiuwen.service.adapters.agentcore.harness.prompts.HarnessPromptTemplates;
+import com.openjiuwen.service.adapters.agentcore.harness.prompts.ResponsePromptRail;
+import com.openjiuwen.service.adapters.agentcore.harness.prompts.RuntimePromptRail;
+import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermissionRail;
+import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessStreamEventRail;
+import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessToolContext;
+import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessToolRegistry;
+import com.openjiuwen.service.adapters.agentcore.harness.tools.ManagedCommandRuntime;
+import com.openjiuwen.service.adapters.common.llm.LlmModelCatalog.ModelDefinition;
+import com.openjiuwen.service.spec.spi.AgentHandler;
+
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.function.Function;
+
+/**
+ * Builds the {@link DeepAgent} the AgentServer runs.
+ *
+ * <p>The product runtime uses DeepAgent as its base agent type. This factory wires the harness
+ * prompt rails, the permission rail, the first-party tools and optional MCP servers into a
+ * {@link DeepAgentConfig} before {@link HarnessFactory#createDeepAgent} is called. Every agent
+ * instance receives a private Core resource scope so separately built agents never share
+ * tool identities inside the process-wide resource manager.
+ *
+ * @since 0.1.0
+ */
+public final class HarnessAgentFactory {
+
+    private static final String HARNESS_AGENT_ID = "harness-deep-agent";
+    private static final String DEFAULT_NAME = "Harness Deep agent";
+    private static final String LANGUAGE = "zh-CN";
+    private static final String TOOL_SCOPE_PREFIX = "harness.instance.";
+
+    private HarnessAgentFactory() {
+    }
+
+    /**
+     * Builds the default agent for a resolved model.
+     *
+     * @param model the resolved model connection
+     * @param workspaceRoot the directory the agent works in
+     * @return the configured DeepAgent
+     */
+    public static DeepAgent build(ModelDefinition model, Path workspaceRoot) {
+        return build(model, workspaceRoot, HarnessOptions.defaults());
+    }
+
+    /**
+     * Builds an agent with explicit options.
+     *
+     * @param model the resolved model connection
+     * @param workspaceRoot the directory the agent works in
+     * @param options rails, MCP servers, skills and loop settings to apply on top of the defaults
+     * @return the configured DeepAgent
+     */
+    public static DeepAgent build(ModelDefinition model, Path workspaceRoot, HarnessOptions options) {
+        Objects.requireNonNull(model, "model");
+        Objects.requireNonNull(options, "options");
+        Path resolvedWorkspace = workspace(workspaceRoot);
+        HarnessToolContext toolContext = new HarnessToolContext(resolvedWorkspace);
+        ManagedCommandRuntime commandRuntime = resolveCommandRuntime(options, resolvedWorkspace);
+        if (commandRuntime != null) {
+            toolContext = toolContext.withCommandRuntime(commandRuntime);
+        }
+        List<Object> tools = new ArrayList<>(HarnessToolRegistry.defaults().build(toolContext));
+        return buildWithPrompt(HARNESS_AGENT_ID, DEFAULT_NAME, "Harness Deep agent", model, resolvedWorkspace,
+                options, tools);
+    }
+
+    /**
+     * Resolves the command runtime of the agent about to be built.
+     *
+     * <p>A fixed runtime, set through {@link HarnessOptions.Builder#commandRuntime(ManagedCommandRuntime)}, must
+     * be confined to the workspace the agent works in: the command tool runs every process in the runtime's
+     * directory and binds only that directory writable, so a runtime of another directory would make the agent
+     * execute in the wrong place. A runtime factory, set through
+     * {@link HarnessOptions.Builder#commandRuntimeFactory(Function)}, receives the workspace and is
+     * expected to return a runtime confined to it.
+     *
+     * @param options the options carrying the runtime or the factory
+     * @param resolvedWorkspace the workspace the agent works in
+     * @return the runtime for the tool context, {@code null} leaves the command tool out
+     * @throws IllegalArgumentException when a fixed runtime belongs to another workspace
+     */
+    private static ManagedCommandRuntime resolveCommandRuntime(HarnessOptions options, Path resolvedWorkspace) {
+        ManagedCommandRuntime fixed = options.commandRuntime();
+        if (fixed != null) {
+            if (!fixed.workspaceRoot().equals(resolvedWorkspace)) {
+                throw new IllegalArgumentException("command runtime workspace " + fixed.workspaceRoot()
+                        + " does not match agent workspace " + resolvedWorkspace);
+            }
+            return fixed;
+        }
+        Function<Path, ManagedCommandRuntime> factory = options.commandRuntimeFactory();
+        return factory == null ? null : factory.apply(resolvedWorkspace);
+    }
+
+    /**
+     * Builds an agent with an explicit tool list, for embedders and tests that need a scoped tool set.
+     *
+     * @param model the resolved model connection
+     * @param workspaceRoot the directory the agent works in
+     * @param options rails, MCP servers, skills and loop settings to apply on top of the defaults
+     * @param tools the tools to register
+     * @return the configured DeepAgent
+     */
+    public static DeepAgent build(ModelDefinition model, Path workspaceRoot, HarnessOptions options,
+            List<Object> tools) {
+        Objects.requireNonNull(model, "model");
+        Objects.requireNonNull(options, "options");
+        Objects.requireNonNull(tools, "tools");
+        return buildWithPrompt(HARNESS_AGENT_ID, DEFAULT_NAME, "Harness Deep agent", model, workspace(workspaceRoot),
+                options, new ArrayList<>(tools));
+    }
+
+    /**
+     * Builds the agent and wraps it as a pool-owned {@link AgentHandler} that restores persisted history.
+     *
+     * <p>This is the entry point for embedders that must not see agent-core types, such as the AgentServer
+     * instance: it returns the protocol-neutral {@code AgentHandler} and hides the {@link DeepAgent} inside the
+     * history-aware handler. The handler is owned by the lifecycle; calling {@code stop()} on it releases the
+     * agent's tools without stopping the process-wide Runner.
+     *
+     * @param model the resolved model connection
+     * @param workspaceRoot the directory the agent works in
+     * @param options rails, MCP servers, skills and loop settings to apply on top of the defaults
+     * @param lifecycle process owner shared by every agent built for this server
+     * @return a handler ready to be invoked
+     */
+    public static AgentHandler buildHandler(ModelDefinition model, Path workspaceRoot, HarnessOptions options,
+            PooledCoreRunnerLifecycle lifecycle) {
+        DeepAgent agent = build(model, workspaceRoot, options);
+        return new HistoryAwareCoreAgentHandler(agent, lifecycle);
+    }
+
+    private static DeepAgent buildWithPrompt(String agentId, String name, String description, ModelDefinition model,
+            Path workspaceRoot, HarnessOptions options, List<Object> tools) {
+        String workspacePath = workspaceRoot.toString();
+        List<String> skillDirectories = options.skillDirectories();
+        // Core's resource manager is process-global. Tool names stay public and stable,
+        // but each built agent must own distinct resources and workspace closures.
+        String toolScope = TOOL_SCOPE_PREFIX + UUID.randomUUID();
+        List<Object> resolvedTools = new ArrayList<>();
+        for (Object candidate : tools) {
+            resolvedTools.add(candidate instanceof Tool tool ? new ScopedAgentTool(toolScope, tool) : candidate);
+        }
+        DeepAgentConfig agentConfig = DeepAgentConfig.builder()
+            .systemPrompt(HarnessPromptTemplates.identityAndTaskExecution())
+            .maxIterations(options.maxIterations())
+            .language(LANGUAGE)
+            .workspacePath(workspacePath)
+            .tools(resolvedTools)
+            .rails(defaultRails(options.additionalRails(), skillDirectories, workspaceRoot,
+                    options.isPermissionPolicyEnabled()))
+            .mcps(options.mcps())
+            .subagents(List.of())
+            .skillDirectories(skillDirectories)
+            .skillMode("all")
+            .enableSkillDiscovery(true)
+            .model(buildModel(model, options.timeout()))
+            .restrictToWorkDir(true)
+            .enableTaskLoop(options.isTaskLoopEnabled())
+            .enableTaskPlanning(false)
+            .addGeneralPurposeAgent(false)
+            .isEnableKvCacheAffinity(isAscendAffinityModel(model))
+            .build();
+        AgentCard card = AgentCard.builder().id(agentId).name(name).description(description).build();
+        Workspace workspace = Workspace.builder().rootPath(workspacePath).language(LANGUAGE).build();
+        DeepAgent agent = HarnessFactory.createDeepAgent(card, agentConfig, workspace);
+        // HarnessFactory registers tool instances with ResourceMgr only. DeepAgent.registerHarnessTool
+        // is the public forwarder that also adds the ToolCard to AbilityManager.tools; without it
+        // the LLM emits a tool call whose name dispatch cannot resolve.
+        registerToolsWithAbilityManager(agent, resolvedTools);
+        return agent;
+    }
+
+    /**
+     * Backfills {@code AbilityManager.tools} through DeepAgent's public {@code registerHarnessTool}.
+     *
+     * @param agent the agent to register the tools with
+     * @param tools the tools to register
+     */
+    private static void registerToolsWithAbilityManager(DeepAgent agent, List<Object> tools) {
+        for (Object tool : tools) {
+            if (tool instanceof Tool toolInstance && toolInstance.getCard() != null) {
+                agent.registerHarnessTool(toolInstance);
+            }
+        }
+    }
+
+    /**
+     * Registers the harness model client provider with Agent Core.
+     *
+     * <p>Agent Core validates {@code clientProvider} against the client registry when a
+     * {@link ModelClientConfig} is built, so the provider must be registered before any model
+     * configuration is created.
+     */
+    public static void ensureModelProviderRegistered() {
+        DefaultModelClientFactories.ensureRegistered();
+        Model.registerFactory(new Model.ModelClientFactory() {
+            @Override
+            public String providerName() {
+                return HarnessOpenAiCompatibleModelClient.PROVIDER_NAME;
+            }
+
+            @Override
+            public HarnessOpenAiCompatibleModelClient create(ModelRequestConfig modelConfig,
+                    ModelClientConfig clientConfig) {
+                return new HarnessOpenAiCompatibleModelClient(modelConfig, clientConfig);
+            }
+        });
+    }
+
+    private static boolean isAscendAffinityModel(ModelDefinition model) {
+        return "ascend_affinity".equalsIgnoreCase(model.provider().trim());
+    }
+
+    private static Model buildModel(ModelDefinition model, Duration timeout) {
+        ensureModelProviderRegistered();
+        ModelClientConfig clientConfig = ModelClientConfig.builder()
+            .clientProvider(HarnessOpenAiCompatibleModelClient.PROVIDER_NAME)
+            .apiKey(model.apiKey())
+            .apiBase(model.apiBase())
+            .timeout(timeout.toMillis() / 1000.0D)
+            .verifySsl(model.sslVerify())
+            .build();
+        ModelRequestConfig requestConfig = ModelRequestConfig.builder()
+            .modelName(model.modelName())
+            .build();
+        return new Model(clientConfig, requestConfig);
+    }
+
+    private static List<Object> defaultRails(List<Object> requestedRails, List<String> skillDirectories,
+            Path workspaceRoot, boolean permissionPolicyEnabled) {
+        List<Object> result = new ArrayList<>();
+        result.add(new RuntimePromptRail());
+        result.add(new ResponsePromptRail());
+        result.add(new HarnessStreamEventRail());
+        result.add(new SysOperationRail());
+        result.add(new SkillUseRail(skillDirectories, "all"));
+        result.add(new SecurityRail());
+        result.add(permissionRail(workspaceRoot, permissionPolicyEnabled));
+        for (Object rail : requestedRails) {
+            if (rail != null
+                    && result.stream().noneMatch(existing -> existing.getClass().equals(rail.getClass()))) {
+                result.add(rail);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Builds the permission rail for one agent.
+     *
+     * <p>With the policy enabled the rail applies the built-in policy unchanged. With the policy disabled the
+     * rail is built from the built-in policy with {@code enabled} set to {@code false}: the rail re-reads the
+     * policy on every tool call and lets a tool through without asking when {@code enabled} is not {@code true},
+     * so every tool of such an agent runs without approval.
+     *
+     * @param workspaceRoot directory the agent works in
+     * @param enabled whether the permission engine asks the user before a restricted tool runs
+     * @return the permission rail
+     */
+    private static HarnessPermissionRail permissionRail(Path workspaceRoot, boolean enabled) {
+        if (enabled) {
+            return new HarnessPermissionRail(workspaceRoot);
+        }
+        Map<String, Object> disabled = new LinkedHashMap<>(HarnessPermissionRail.builtInPermissions());
+        disabled.put("enabled", false);
+        return new HarnessPermissionRail(disabled, workspaceRoot);
+    }
+
+    private static Path workspace(Path workspaceRoot) {
+        return Objects.requireNonNull(workspaceRoot, "workspaceRoot").toAbsolutePath().normalize();
+    }
+}

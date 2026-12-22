@@ -1,0 +1,55 @@
+# com.openjiuwen.service.server.bootstrap
+
+AgentServer 实例的 Spring Boot 入口、配置属性与装配。
+
+## 类
+
+| Class | Description |
+| --- | --- |
+| `AgentServerApplication` | 入口。扫描 `com.openjiuwen.service.server`，端口 8766。 |
+| `AgentServerProperties` | 配置属性，前缀 `openjiuwen.agent-server`。 |
+| `AgentServerConfiguration` | 装配：会话存储、命令运行时、处理方、协议层入口。 |
+
+## AgentServerProperties
+
+| Property | Default | Description |
+| --- | --- | --- |
+| `paths.data-dir` | 见下 | 数据目录。 |
+| `paths.sessions-dir` | `<data-dir>/agent/sessions-java` | 会话根目录。 |
+| `paths.config-file` | `<data-dir>/config/config.yaml` | 模型配置文件。 |
+
+数据目录按以下顺序解析，与 gateway 一致：
+
+1. `paths.data-dir`
+2. 环境变量 `AGENT_GATEWAY_DATA_DIR`
+3. 环境变量 `JIUWENSWARM_DATA_DIR`（旧名）
+4. `~/.jiuwenswarm`
+
+| 方法 | 返回 |
+| --- | --- |
+| `resolveDataDirectory()` | 数据目录 |
+| `resolveSessionsDirectory()` | 会话根目录 |
+| `resolveConfigFile()` | 模型配置文件路径 |
+
+## AgentServerConfiguration
+
+| Bean | 说明 |
+| --- | --- |
+| `sessionStore` | `FileSessionStore`。创建后立即调用 `resetProcessing()`，清掉上一进程遗留的标志；无法清理的会话 id 记 WARN。 |
+| `modelConfigReader` | `YamlModelConfigReader`，读取 `paths.config-file`，并以它同级的 `.env` 作为环境变量的第二来源。 |
+| `managedCommandRuntime` | `ManagedCommandRuntime`，供 `bash` 工具使用；工作区为 `<data-dir>/workspace`。进程退出时关闭。 |
+| `routingAgentHandler` | `RoutingAgentHandler`，进程级处理方。每个请求构建的 Agent 共享命令运行时，技能目录为 `<data-dir>/skills`。 |
+| `lifecycleInterruptHandler` | `LifecycleInterruptHandler`，让 SDK 的生命周期关闭与 A2A pause/terminate 能中断正在运行的 Agent。 |
+| `agentServerHandler` | `AgentServerHandler`，注册到协议层。它的存在即开启协议层。 |
+
+每个 bean 都带 `@ConditionalOnMissingBean`，嵌入方可以提供自己的实现替换。
+
+类上 `@Import(HarnessLifecycleConfiguration.class)`，由适配层提供进程级 Core Runner 的生命周期 bean。
+
+## Agent Service SDK 的 REST 开关
+
+实例依赖 `agent-service-app` 并复用其编排器、生命周期与 A2A 协议，但通过属性 `openjiuwen.service.rest.enabled` 关闭它的 REST 入口。该开关的默认值是 `true`，只有显式设为 `false` 的应用才受影响；需要时可用命令行参数或环境变量 `OPENJIUWEN_SERVICE_REST_ENABLED=true` 重新打开。
+
+## 源码路径
+
+`service/agent-service-server/src/main/java/com/openjiuwen/service/server/bootstrap/`

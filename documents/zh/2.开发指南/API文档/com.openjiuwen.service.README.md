@@ -9,6 +9,7 @@
 | [`spec`](./com.openjiuwen.service/spec.README.md) | `agent-service-spec` | 纯 Java 契约层，包含 DTO、路径常量、SPI 和 Lifecycle 接口。 |
 | [`app`](./com.openjiuwen.service/app.README.md) | `agent-service-app` | Spring Boot Agent Service 实现，包含 Controller、Orchestrator、Lifecycle 和 A2A 自动装配。 |
 | [`adapters`](./com.openjiuwen.service/adapters.README.md) | `agent-service-adapters-*` | 执行后端和外部服务适配层，包含通用策略、middleware、Agent Core Handler 和 external adapters。 |
+| [`server`](./com.openjiuwen.service/server.README.md) | `agent-service-server` | AgentServer 实例：把 E2A 协议层与 Agent 适配层装到一起，提供 gateway 的 WebSocket / HTTP-SSE 接入、会话文件存储与模型配置读取。 |
 
 ## 推荐阅读顺序
 
@@ -29,5 +30,6 @@
 service/
 ├── agent-service-spec
 ├── agent-service-app
+├── agent-service-server
 └── agent-service-adapters
 ```

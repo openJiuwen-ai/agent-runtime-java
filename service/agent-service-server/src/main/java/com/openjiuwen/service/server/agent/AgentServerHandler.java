@@ -1,0 +1,1033 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ */
+
+package com.openjiuwen.service.server.agent;
+
+import com.openjiuwen.service.adapters.agentcore.harness.event.HarnessChunkEventMapper;
+import com.openjiuwen.service.adapters.agentcore.harness.event.HarnessContextWindowResolver;
+import com.openjiuwen.service.adapters.agentcore.harness.event.HarnessTokenEstimator;
+import com.openjiuwen.service.adapters.agentcore.harness.prompts.RuntimePromptContext;
+import com.openjiuwen.service.adapters.agentcore.harness.prompts.RuntimePromptContextRegistry;
+import com.openjiuwen.service.adapters.common.llm.LlmModelCatalog;
+import com.openjiuwen.service.e2a.bridge.ChunkEventMapper;
+import com.openjiuwen.service.e2a.bridge.E2ARequestContext;
+import com.openjiuwen.service.e2a.bridge.E2ARequestHandler;
+import com.openjiuwen.service.e2a.bridge.E2AServeBridge;
+import com.openjiuwen.service.e2a.bridge.HandlerResult;
+import com.openjiuwen.service.e2a.bridge.ResponseChannel;
+import com.openjiuwen.service.e2a.wire.E2AConstants;
+import com.openjiuwen.service.e2a.wire.E2AResponse;
+import com.openjiuwen.service.server.session.FileProjectStore;
+import com.openjiuwen.service.server.session.FileSessionStore;
+import com.openjiuwen.service.server.session.HistoryPage;
+import com.openjiuwen.service.server.session.HistoryRecord;
+import com.openjiuwen.service.server.session.ProjectStore;
+import com.openjiuwen.service.server.session.SessionCreateRequest;
+import com.openjiuwen.service.server.session.SessionCreateResult;
+import com.openjiuwen.service.server.session.SessionMetadata;
+import com.openjiuwen.service.server.session.SessionPage;
+import com.openjiuwen.service.server.session.SessionPaths;
+import com.openjiuwen.service.server.session.SessionStore;
+import com.openjiuwen.service.server.session.WorkMode;
+import com.openjiuwen.service.spec.dto.ServeRequest;
+import com.openjiuwen.service.spec.spi.ServeOrchestrator;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Implements the RPCs of phase one on top of the session store, the model configuration and the harness agent:
+ * the eight session and chat RPCs every handler implements, plus the two session permission profile RPCs.
+ *
+ * <p>Responsibilities follow the split of design section 3.3: the protocol layer parses and encodes frames
+ * and checks the request format; this handler enforces the business rules (mode, ownership, paging), reads
+ * and writes the session files, selects the model and runs the agent. Session mutual exclusion, the approval
+ * gate and frame numbering are already done by the dispatcher and are not repeated here.
+ *
+ * <p>Each chat turn is started through the SDK orchestrator, which acquires the agent of the turn from the
+ * {@link RoutingAgentHandler} and releases it when the turn ends. The model, the workspace and the permission
+ * profile of the session are bound before the turn starts, so the agent is built from the model the request
+ * resolved to and from the profile recorded for the session at that moment.
+ *
+ * @since 2026-12-18
+ */
+public final class AgentServerHandler implements E2ARequestHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(AgentServerHandler.class);
+    private static final String CODE_MODEL_NOT_CONFIGURED = "MODEL_NOT_CONFIGURED";
+    private static final String MODE_AGENT = "agent";
+    private static final Set<String> WORK_MODES = Set.of("work", "code");
+    private static final int HISTORY_PAGE_SIZE = 50;
+    private static final int HISTORY_WINDOW = 200;
+    private static final String DEFAULT_CHANNEL = "web";
+    private static final String DEFAULT_LANGUAGE = "zh-CN";
+    private static final String PROFILE_AUTOMATIC = "automatic";
+    private static final Set<String> PERMISSION_PROFILES = Set.of(
+            SessionMetadata.PermissionSelection.PROFILE_DEFAULT, PROFILE_AUTOMATIC,
+            SessionMetadata.PermissionSelection.PROFILE_FULL_ACCESS);
+
+    /**
+     * The storage of one request: a session store and, when wired, a project registry built on the paths the
+     * request's identity resolves to (design D11, section 5.15). Built fresh per request and dropped after it,
+     * so the process never holds a directory handle across requests (invariant I16).
+     *
+     * @param sessions session storage rooted at the request's directory
+     * @param projects project registry rooted at the request's directory, null when not wired
+     * @param agentRoot the agent root of the request: the data root of the personal edition, the tenant root
+     *                  of the enterprise edition
+     */
+    private record RequestStores(SessionStore sessions, ProjectStore projects, Path agentRoot) {
+
+        /** @return a project handler over this request's registry and session storage, null without a registry */
+        ProjectRequestHandler projectHandler() {
+            return projects == null ? null
+                    : new ProjectRequestHandler(projects, sessions, agentRoot);
+        }
+    }
+
+    private final YamlModelConfigReader models;
+    private final RoutingAgentHandler routing;
+    private final ServeOrchestrator orchestrator;
+    private final Path workspaceRoot;
+    private final Path agentHome;
+    private final ConcurrentHashMap<String, PendingInteraction> pendingInteractions = new ConcurrentHashMap<>();
+    private final CommandRuntimeRegistry commandRuntimes;
+    /**
+     * The session storage the personal edition and the tests use: fixed paths, built once at construction
+     * (design D9). The enterprise edition resolves per request instead, see {@link #storesOf(E2ARequestContext)}.
+     */
+    private final SessionStore personalStore;
+    /** The project registry of the personal edition, consulted when a request names a project; null unwired. */
+    private final ProjectStore personalProjects;
+    /** Tenant keys whose processing flags this process has already reset; see section 5.15. */
+    private final Set<String> resetTenants = ConcurrentHashMap.newKeySet();
+
+    /** Handlers of the configuration and project RPCs this class delegates to; may be {@code null}. */
+    private final ConfigRequestHandler configHandler;
+
+    /**
+     * Creates the handler.
+     *
+     * @param store session storage
+     * @param models model configuration reader
+     * @param routing process-wide handler the orchestrator talks to; it builds the agent of each request from
+     *                the model this handler binds before the request is handed over
+     * @param orchestrator the SDK orchestrator that drives every chat turn
+     * @param commandRuntimes owner of the command runtimes of every agent; an interrupt terminates the
+     *                       foreground commands of the session through it
+     * @param workspaceRoot directory the agent works in when the session names no project
+     * @param agentHome directory holding configuration and skills
+     */
+    public AgentServerHandler(SessionStore store, YamlModelConfigReader models, RoutingAgentHandler routing,
+            ServeOrchestrator orchestrator, CommandRuntimeRegistry commandRuntimes, Path workspaceRoot,
+            Path agentHome) {
+        this(store, models, routing, orchestrator, commandRuntimes, workspaceRoot, agentHome, null);
+    }
+
+    /**
+     * Creates the handler with the project registry a {@code session.create} consults to bind a session to
+     * its project (design section 5.13). The registry is absent in tests that do not exercise projects.
+     *
+     * @param projects project registry shared with the Python kernel, may be {@code null}
+     */
+    public AgentServerHandler(SessionStore store, YamlModelConfigReader models, RoutingAgentHandler routing,
+            ServeOrchestrator orchestrator, CommandRuntimeRegistry commandRuntimes, Path workspaceRoot,
+            Path agentHome, ProjectStore projects) {
+        this(store, models, routing, orchestrator, commandRuntimes, workspaceRoot, agentHome, projects,
+                new ConfigRequestHandler(models));
+    }
+
+    /**
+     * Creates the handler that answers every phase-one RPC. The configuration RPCs are delegated to the
+     * configuration handler (design section 3.3); {@code null} leaves them at the interface defaults, which
+     * answer {@code METHOD_NOT_FOUND}. The stores travel with the request: a request carrying an identity
+     * triple resolves to the tenant's directories, every other request uses the given fixed stores.
+     *
+     * @param store session storage of the personal edition
+     * @param projects project registry of the personal edition, may be {@code null}
+     * @param configHandler handler of the five configuration RPCs, may be {@code null}
+     */
+    public AgentServerHandler(SessionStore store, YamlModelConfigReader models, RoutingAgentHandler routing,
+            ServeOrchestrator orchestrator, CommandRuntimeRegistry commandRuntimes, Path workspaceRoot,
+            Path agentHome, ProjectStore projects, ConfigRequestHandler configHandler) {
+        this.personalStore = store;
+        this.models = models;
+        this.routing = routing;
+        this.orchestrator = orchestrator;
+        this.commandRuntimes = commandRuntimes;
+        this.personalProjects = projects;
+        this.configHandler = configHandler;
+        this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
+        this.agentHome = agentHome.toAbsolutePath().normalize();
+    }
+
+    /** @return the process-wide handler, for the assembly to cancel or clear a conversation from outside a chat */
+    public RoutingAgentHandler routing() {
+        return routing;
+    }
+
+    /**
+     * Resolves the storage of one request from its identity (design D11, section 5.15). A request that
+     * carries an identity triple resolves to the tenant's directories on the shared volume; the first request
+     * of a tenant in this process also resets the tenant's processing flags, the enterprise form of
+     * requirement R6. Every other request uses the fixed personal stores built at construction, whose paths
+     * and reset timing stay as they were before the tenant resolution existed.
+     *
+     * <p>The stores are built fresh and used for exactly this request; nothing caches a directory handle
+     * across requests (invariant I16).
+     *
+     * @param request the request about to be processed
+     * @return the storage the request reads and writes
+     */
+    private RequestStores storesOf(E2ARequestContext request) {
+        E2ARequestContext.TenantIdentity identity = request.tenantIdentity();
+        if (identity == null) {
+            return new RequestStores(personalStore, personalProjects, agentHome);
+        }
+        String tenantKey = TenantKey.of(identity.groupId(), identity.botId(), identity.userId());
+        SessionPaths paths = SessionPaths.enterprise(agentHome, tenantKey);
+        FileSessionStore sessions = new FileSessionStore(paths.sessionsRoot());
+        if (resetTenants.add(tenantKey)) {
+            List<String> stuck = sessions.resetProcessing();
+            if (!stuck.isEmpty()) {
+                log.warn("Could not clear the processing flag of {} session(s) of tenant {}: {}",
+                        stuck.size(), tenantKey, stuck);
+            }
+        }
+        // The agent root of the tenant is the directory the session paths share; the default projects anchor
+        // at its workspace subdirectory (section 5.12), so the registry resolves inside the tenant too.
+        Path tenantAgentRoot = paths.projectsFile().getParent();
+        FileProjectStore projects = new FileProjectStore(paths.projectsFile(),
+                tenantAgentRoot.resolve("workspace"));
+        return new RequestStores(sessions, projects, tenantAgentRoot);
+    }
+
+    @Override
+    public HandlerResult createSession(E2ARequestContext request) {
+        String mode = normalizedMode(text(request.params().get("mode"), MODE_AGENT));
+        String workMode = text(request.params().get("work_mode"), "work");
+        if (!MODE_AGENT.equals(mode) || !WORK_MODES.contains(workMode)) {
+            return HandlerResult.fail(E2AConstants.CODE_MODE_NOT_IMPLEMENTED,
+                    "Only agent sessions with work or code mode are supported");
+        }
+        String createToken = text(request.params().get("create_token"), "");
+        if (createToken.isBlank()) {
+            return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, "create_token is required");
+        }
+        String requestedModel = text(request.params().get("model_name"), "");
+        String resolvedModel;
+        try {
+            if (requestedModel.isBlank()) {
+                resolvedModel = models.active().map(ModelProfile::modelName).orElse("");
+            } else {
+                Optional<ModelProfile> profile = models.resolve(requestedModel);
+                if (profile.isEmpty()) {
+                    return HandlerResult.fail(CODE_MODEL_NOT_CONFIGURED,
+                            "Requested model is not configured: " + requestedModel);
+                }
+                resolvedModel = profile.get().modelName();
+            }
+        } catch (ModelConfigException error) {
+            return HandlerResult.fail(E2AConstants.CODE_AGENT_EXECUTION_ERROR, error.getMessage());
+        }
+        SessionCreateRequest createRequest;
+        RequestStores stores = storesOf(request);
+        try {
+            createRequest = new SessionCreateRequest(createToken, request.channel(), requester(request),
+                    text(request.params().get("title"), ""), mode, workMode, resolvedModel,
+                    text(request.params().get("project_id"), ""),
+                    text(request.params().get("project_dir"), ""));
+            // The binding rules of design section 5.13 run before the session is written: they decide which
+            // project the session belongs to and whether the request may proceed at all.
+            ProjectBinding binding = bindProject(createRequest, stores.projects());
+            createRequest = new SessionCreateRequest(createRequest.createToken(), createRequest.channelId(),
+                    createRequest.userId(), createRequest.title(), createRequest.mode(), createRequest.workMode(),
+                    createRequest.model(), binding.projectId(), binding.projectDir());
+        } catch (IllegalArgumentException invalid) {
+            return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, invalid.getMessage());
+        } catch (BindFailure refused) {
+            return HandlerResult.fail(refused.code, refused.getMessage());
+        }
+        SessionCreateResult result;
+        try {
+            result = stores.sessions().create(createRequest);
+        } catch (IllegalArgumentException invalid) {
+            return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, invalid.getMessage());
+        }
+        Map<String, Object> payload = new LinkedHashMap<>(result.metadata().toMap());
+        payload.put("created", result.created());
+        return HandlerResult.ok(payload);
+    }
+
+    /**
+     * Resolves the project binding of a new session (design section 5.13). A request that names no project
+     * is bound to the virtual default project of its work mode; a request that names a real project must
+     * name one that exists and is visible, and a {@code project_dir} that contradicts the record is refused.
+     *
+     * <p>Failures travel as {@link BindFailure}, so the caller answers the code the design fixes per case:
+     * {@code NOT_FOUND} for a project that is absent or removed, {@code BAD_REQUEST} for contradictory or
+     * malformed parameters.
+     */
+    private ProjectBinding bindProject(SessionCreateRequest createRequest, ProjectStore projects) {
+        String requestedId = createRequest.projectId();
+        String requestedDir = createRequest.projectDir();
+        if (WorkMode.isDefaultProjectId(requestedId)) {
+            if (!requestedDir.isEmpty()) {
+                throw new BindFailure(E2AConstants.CODE_BAD_REQUEST,
+                        "project_dir is not allowed for a default project");
+            }
+            // An explicit default identifier must agree with the work mode of the session.
+            if (!requestedId.isEmpty() && !WorkMode.resolveDefaultProjectId(createRequest.workMode())
+                    .equals(requestedId)) {
+                throw new BindFailure(E2AConstants.CODE_BAD_REQUEST, "work_mode " + createRequest.workMode()
+                        + " does not match project_id " + requestedId);
+            }
+            return new ProjectBinding(WorkMode.resolveDefaultProjectId(createRequest.workMode()), "");
+        }
+        if (projects == null) {
+            throw new BindFailure(E2AConstants.CODE_BAD_REQUEST,
+                    "project_id requires a project registry, which is not configured");
+        }
+        // The store validates the identifier's shape and throws its coded failure for a malformed one; the
+        // caller turns that failure into the same code the store would have answered.
+        com.openjiuwen.service.server.session.ProjectMetadata project;
+        try {
+            project = projects.get(requestedId).orElse(null);
+        } catch (com.openjiuwen.service.server.session.ProjectStoreException malformed) {
+            throw new BindFailure(malformed.code(), malformed.getMessage());
+        }
+        if (project == null || project.hidden()) {
+            // NOT_FOUND: the design fixes this code so the WebUI can tell a removed project from a bad one.
+            throw new BindFailure(E2AConstants.CODE_NOT_FOUND,
+                    "Project not found: " + requestedId);
+        }
+        if (!requestedDir.isEmpty()) {
+            String normalized = Path.of(requestedDir).toAbsolutePath().normalize().toString();
+            if (!project.projectDir().equals(normalized)) {
+                throw new BindFailure(E2AConstants.CODE_BAD_REQUEST, "project_dir does not match the project"
+                        + " record: " + requestedId);
+            }
+        }
+        return new ProjectBinding(project.projectId(), project.projectDir());
+    }
+
+    /** A binding refusal that carries the code the design fixes for its case. */
+    private static final class BindFailure extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        private final String code;
+
+        BindFailure(String code, String message) {
+            super(message);
+            this.code = code;
+        }
+    }
+
+    /** The project a new session is bound to. */
+    private record ProjectBinding(String projectId, String projectDir) {
+    }
+
+    @Override
+    public HandlerResult listSessions(E2ARequestContext request) {
+        int limit = integer(request.params().get("limit"), 20);
+        int offset = integer(request.params().get("offset"), 0);
+        SessionPage page = storesOf(request).sessions().list(limit, offset);
+        List<Map<String, Object>> sessions = new ArrayList<>();
+        for (SessionMetadata metadata : page.sessions()) {
+            if (ownedBy(metadata, requester(request))) {
+                sessions.add(metadata.toMap());
+            }
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("sessions", sessions);
+        payload.put("total", page.total());
+        payload.put("limit", page.limit());
+        payload.put("offset", page.offset());
+        return HandlerResult.ok(payload);
+    }
+
+    @Override
+    public HandlerResult getSession(E2ARequestContext request) {
+        return authorizedSession(request).map(metadata -> HandlerResult.ok(metadata.toMap()))
+                .orElseGet(() -> HandlerResult.fail(E2AConstants.CODE_SESSION_NOT_FOUND,
+                        "Session not found: " + request.sessionId()));
+    }
+
+    @Override
+    public HandlerResult renameSession(E2ARequestContext request) {
+        return authorizedSession(request).flatMap(metadata -> storesOf(request).sessions().rename(
+                metadata.sessionId(), text(request.params().get("title"), ""))).map(renamed -> {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("session_id", renamed.sessionId());
+            payload.put("title", renamed.title());
+            return HandlerResult.ok(payload);
+        }).orElseGet(() -> HandlerResult.fail(E2AConstants.CODE_SESSION_NOT_FOUND,
+                "Session not found: " + request.sessionId()));
+    }
+
+    @Override
+    public HandlerResult deleteSession(E2ARequestContext request) {
+        return authorizedSession(request).map(metadata -> {
+            storesOf(request).sessions().delete(metadata.sessionId());
+            pendingInteractions.remove(metadata.sessionId());
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("session_id", metadata.sessionId());
+            return HandlerResult.ok(payload);
+        }).orElseGet(() -> HandlerResult.fail(E2AConstants.CODE_SESSION_NOT_FOUND,
+                "Session not found: " + request.sessionId()));
+    }
+
+    /** Ownership rule of design section 1.6, fact 14: an empty side always passes. */
+    private Optional<SessionMetadata> authorizedSession(E2ARequestContext request) {
+        String sessionId = request.sessionId();
+        if (sessionId == null || sessionId.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            Optional<SessionMetadata> metadata = storesOf(request).sessions().get(sessionId);
+            return metadata.filter(value -> ownedBy(value, requester(request)));
+        } catch (IllegalArgumentException malformed) {
+            return Optional.empty();
+        }
+    }
+
+    private static boolean ownedBy(SessionMetadata metadata, String requester) {
+        String owner = metadata.userId() == null ? "" : metadata.userId();
+        return owner.isEmpty() || requester.isEmpty() || owner.equals(requester);
+    }
+
+    private static String requester(E2ARequestContext request) {
+        String userId = request.userId();
+        return E2ARequestContext.ANONYMOUS_USER.equals(userId) ? "" : text(userId, "");
+    }
+
+    @Override
+    public void history(E2ARequestContext request, ResponseChannel channel) {
+        Optional<SessionMetadata> session = authorizedSession(request);
+        if (session.isEmpty()) {
+            sendErrorAndClose(channel, request, E2AConstants.CODE_SESSION_NOT_FOUND,
+                    "Session not found: " + request.sessionId());
+            return;
+        }
+        int pageIndex = integer(request.params().get("page_idx"), 1);
+        int pageSize = integer(request.params().get("limit"), HISTORY_PAGE_SIZE);
+        try {
+            HistoryPage page = storesOf(request).sessions().historyPage(session.get().sessionId(), pageIndex,
+                    pageSize);
+            // The dispatcher numbers every frame of the stream, starting at 0; the number written here is
+            // replaced on the way out, so one constant serves.
+            for (HistoryRecord record : page.records()) {
+                Map<String, Object> event = new LinkedHashMap<>(record.toMap());
+                event.put("event_type", E2AResponse.EVENT_HISTORY_MESSAGE);
+                event.put("page_idx", page.pageIndex());
+                event.put("total_pages", page.totalPages());
+                channel.send(E2AResponse.chunk(request.requestId(), event, request.channel(), 0));
+            }
+            Map<String, Object> done = new LinkedHashMap<>();
+            done.put("event_type", E2AResponse.EVENT_HISTORY_MESSAGE);
+            done.put("status", "done");
+            done.put("session_id", session.get().sessionId());
+            done.put("page_idx", page.pageIndex());
+            done.put("total_pages", page.totalPages());
+            channel.send(E2AResponse.complete(request.requestId(), done, request.channel(), request.stream(), 0));
+        } catch (IllegalArgumentException invalid) {
+            sendErrorAndClose(channel, request, E2AConstants.CODE_BAD_REQUEST, invalid.getMessage());
+            return;
+        }
+        channel.close();
+    }
+
+    @Override
+    public HandlerResult interrupt(E2ARequestContext request) {
+        Optional<SessionMetadata> session = authorizedSession(request);
+        if (session.isEmpty()) {
+            return HandlerResult.fail(E2AConstants.CODE_SESSION_NOT_FOUND,
+                    "Session not found: " + request.sessionId());
+        }
+        String sessionId = session.get().sessionId();
+        // The dispatcher has already cancelled the stream and owns the pending-approval rollback. What is
+        // left for this handler is to make the execution itself stop: interrupt the thread that runs the
+        // model loop and terminate the foreground commands the agent started for this session.
+        boolean cancelled = routing.interrupt(sessionId);
+        commandRuntimes.cancelActive(sessionId);
+        pendingInteractions.remove(sessionId);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("accepted", true);
+        payload.put("cancelled", cancelled);
+        return HandlerResult.ok(payload);
+    }
+
+    @Override
+    public HandlerResult getSessionPermission(E2ARequestContext request) {
+        HandlerResult rejected = permissionRequestError(request);
+        if (rejected != null) {
+            return rejected;
+        }
+        // NOT_FOUND rather than SESSION_NOT_FOUND: the WebUI reads this code to learn that the session is gone.
+        Optional<SessionMetadata> session = storesOf(request).sessions().get(request.sessionId());
+        if (session.isEmpty()) {
+            return HandlerResult.fail(E2AConstants.CODE_NOT_FOUND,
+                    "Session not found: " + request.sessionId());
+        }
+        return HandlerResult.ok(permissionAnswer(session.get().permissionSelection()));
+    }
+
+    @Override
+    public HandlerResult setSessionPermission(E2ARequestContext request) {
+        HandlerResult rejected = permissionRequestError(request);
+        if (rejected != null) {
+            return rejected;
+        }
+        Optional<SessionMetadata> existing = storesOf(request).sessions().get(request.sessionId());
+        if (existing.isEmpty()) {
+            return HandlerResult.fail(E2AConstants.CODE_NOT_FOUND,
+                    "Session not found: " + request.sessionId());
+        }
+        SessionMetadata metadata = existing.get();
+        String profile = text(request.params().get("profile"), "");
+        if (!PERMISSION_PROFILES.contains(profile)) {
+            return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST,
+                    "profile must be one of " + PERMISSION_PROFILES);
+        }
+        if (PROFILE_AUTOMATIC.equals(profile)) {
+            // agent-core has no way to approve a tool automatically, so this profile cannot be honoured.
+            return HandlerResult.fail(E2AConstants.CODE_MODE_NOT_IMPLEMENTED,
+                    "Permission profile is not supported: " + profile);
+        }
+        Integer expectedRevision = permissionRevision(request.params().get("revision"));
+        if (expectedRevision == null && request.params().get("revision") != null) {
+            // A boolean, a string or a fraction never matches, whatever the session's revision is.
+            return HandlerResult.fail(E2AConstants.CODE_PERMISSION_CONFLICT,
+                    "revision must be an integer or null");
+        }
+        // The profile takes effect when the agent of the next chat turn is assembled, so it must not change
+        // while a turn runs or waits for an approval: the turn would use two policies.
+        if (metadata.processing() || pendingInteractions.containsKey(metadata.sessionId())) {
+            return HandlerResult.fail(E2AConstants.CODE_SESSION_BUSY,
+                    "Session is processing a request or waiting for an approval");
+        }
+        SessionMetadata updated;
+        try {
+            // The store compares the expected revision with the current one and writes the new selection
+            // inside one lock on the session, so two requests carrying the same revision cannot both succeed.
+            updated = storesOf(request).sessions().updatePermissionSelection(metadata.sessionId(), expectedRevision,
+                    profile).orElse(null);
+        } catch (SessionStore.RevisionMismatchException mismatch) {
+            return HandlerResult.fail(E2AConstants.CODE_PERMISSION_CONFLICT,
+                    "revision does not match the current revision of the session");
+        }
+        if (updated == null) {
+            return HandlerResult.fail(E2AConstants.CODE_NOT_FOUND,
+                    "Session not found: " + request.sessionId());
+        }
+        return HandlerResult.ok(permissionAnswer(updated.permissionSelection()));
+    }
+
+    /**
+     * Delegates the five configuration RPCs to the configuration handler, answering {@code METHOD_NOT_FOUND}
+     * when the wiring left it out.
+     *
+     * @param request the request
+     * @param call the configuration handler call to run
+     * @return the outcome of the configuration handler
+     */
+    private HandlerResult viaConfig(E2ARequestContext request,
+            java.util.function.Function<ConfigRequestHandler, HandlerResult> call) {
+        if (configHandler == null) {
+            return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                    "Method is not implemented: " + request.method());
+        }
+        return call.apply(configHandler);
+    }
+
+    /**
+     * Delegates the nine project RPCs to a project handler built over this request's registry and session
+     * storage, answering {@code METHOD_NOT_FOUND} when the wiring left the registry out.
+     *
+     * @param request the request
+     * @param call the project handler call to run
+     * @return the outcome of the project handler
+     */
+    private HandlerResult viaProject(E2ARequestContext request,
+            java.util.function.Function<ProjectRequestHandler, HandlerResult> call) {
+        ProjectRequestHandler projectHandler = storesOf(request).projectHandler();
+        if (projectHandler == null) {
+            return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                    "Method is not implemented: " + request.method());
+        }
+        return call.apply(projectHandler);
+    }
+
+    @Override
+    public HandlerResult getConfig(E2ARequestContext request) {
+        return viaConfig(request, config -> config.getConfig(request));
+    }
+
+    @Override
+    public HandlerResult getLocale(E2ARequestContext request) {
+        return viaConfig(request, config -> config.getLocale(request));
+    }
+
+    @Override
+    public HandlerResult listModels(E2ARequestContext request) {
+        return viaConfig(request, config -> config.listModels(request));
+    }
+
+    @Override
+    public HandlerResult validateModel(E2ARequestContext request) {
+        return viaConfig(request, config -> config.validateModel(request));
+    }
+
+    @Override
+    public HandlerResult replaceModels(E2ARequestContext request) {
+        return viaConfig(request, config -> config.replaceModels(request));
+    }
+
+    @Override
+    public HandlerResult listProjects(E2ARequestContext request) {
+        return viaProject(request, project -> project.listProjects(request));
+    }
+
+    @Override
+    public HandlerResult getProject(E2ARequestContext request) {
+        return viaProject(request, project -> project.getProject(request));
+    }
+
+    @Override
+    public HandlerResult listProjectSessions(E2ARequestContext request) {
+        return viaProject(request, project -> project.listProjectSessions(request));
+    }
+
+    @Override
+    public HandlerResult listPinnedSessions(E2ARequestContext request) {
+        return viaProject(request, project -> project.listPinnedSessions(request));
+    }
+
+    @Override
+    public HandlerResult createProject(E2ARequestContext request) {
+        return viaProject(request, project -> project.createProject(request));
+    }
+
+    @Override
+    public HandlerResult renameProject(E2ARequestContext request) {
+        return viaProject(request, project -> project.renameProject(request));
+    }
+
+    @Override
+    public HandlerResult pinProject(E2ARequestContext request) {
+        return viaProject(request, project -> project.pinProject(request));
+    }
+
+    @Override
+    public HandlerResult removeProject(E2ARequestContext request) {
+        return viaProject(request, project -> project.removeProject(request));
+    }
+
+    @Override
+    public HandlerResult restoreProject(E2ARequestContext request) {
+        return viaProject(request, project -> project.restoreProject(request));
+    }
+
+    /**
+     * Checks what both permission RPCs require of the request itself, in the order the reference implementation
+     * uses: the envelope {@code session_id} and {@code params.session_id} must be present and equal, and the
+     * request must arrive on the {@code web} channel.
+     *
+     * @param request the request
+     * @return the failure to answer, or {@code null} when the request passes
+     */
+    private static HandlerResult permissionRequestError(E2ARequestContext request) {
+        String envelope = request.sessionId() == null ? "" : request.sessionId().strip();
+        Object nested = request.params().get("session_id");
+        String inner = nested == null ? "" : String.valueOf(nested).strip();
+        if (envelope.isEmpty() || !envelope.equals(inner)) {
+            return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST,
+                    "session_id is required and params.session_id must match it");
+        }
+        if (!DEFAULT_CHANNEL.equals(channel(request))) {
+            return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST,
+                    "session permission is only available on the web channel");
+        }
+        return null;
+    }
+
+    /**
+     * Converts the {@code revision} the client sent. Absent and {@code null} both mean "the session has no
+     * selection yet" and come back as {@code null}; an integer comes back as itself. Any other value also comes
+     * back as {@code null} while the parameter itself is not {@code null}, which is how the caller tells "not
+     * sent" from "sent as the wrong type" and refuses the latter.
+     *
+     * @param value the raw parameter value
+     * @return the revision, or {@code null} when absent, {@code null} or not an integer
+     */
+    private static Integer permissionRevision(Object value) {
+        if (value instanceof Integer integer) {
+            return integer;
+        }
+        if (value instanceof Number number) {
+            double asDouble = number.doubleValue();
+            // A fraction is not a revision, and a value beyond the int range would wrap around in intValue().
+            if (asDouble == Math.rint(asDouble) && asDouble >= Integer.MIN_VALUE && asDouble <= Integer.MAX_VALUE) {
+                return number.intValue();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Builds the answer the reference implementation gives, including the case of a session that has no
+     * selection recorded: the profile then reads as {@code default} and the revision as {@code null}. The
+     * default profile is not written to the session on a read, so the revision stays {@code null} until the
+     * first {@code session.permission.set}.
+     *
+     * @param selection the recorded selection, or {@code null}
+     * @return a mutable map ready for serialization
+     */
+    private static Map<String, Object> permissionAnswer(SessionMetadata.PermissionSelection selection) {
+        Map<String, Object> answer = new LinkedHashMap<>();
+        Map<String, Object> permissionSelection = new LinkedHashMap<>();
+        permissionSelection.put("profile", selection == null ? SessionMetadata.PermissionSelection.PROFILE_DEFAULT
+                : selection.profile());
+        permissionSelection.put("revision", selection == null ? null : selection.revision());
+        answer.put(SessionMetadata.PermissionSelection.KEY, permissionSelection);
+        answer.put("ready", true);
+        answer.put("read_only", false);
+        return answer;
+    }
+
+    @Override
+    public void chat(E2ARequestContext request, ResponseChannel channel) {
+        Optional<SessionMetadata> session = authorizedSession(request);
+        if (session.isEmpty()) {
+            sendErrorAndClose(channel, request, E2AConstants.CODE_SESSION_NOT_FOUND,
+                    "Session not found: " + request.sessionId());
+            return;
+        }
+        SessionMetadata metadata = session.get();
+        String sessionId = metadata.sessionId();
+        String userText = queryText(request);
+        PendingInteraction pending = pendingInteractions.get(sessionId);
+        boolean resume = pending != null && isApprovalAnswer(request);
+        if (userText.isBlank() && !resume) {
+            sendErrorAndClose(channel, request, E2AConstants.CODE_BAD_REQUEST, "query or content is required");
+            return;
+        }
+        ModelSelection selection = selectModel(text(request.params().get("model_name"), metadata.model()), metadata);
+        if (selection == null) {
+            sendErrorAndClose(channel, request, CODE_MODEL_NOT_CONFIGURED, "Agent model is not configured");
+            return;
+        }
+        ModelProfile profile = selection.profile();
+        metadata = selection.metadata();
+        ChunkEventMapper mapper;
+        try {
+            mapper = new HarnessChunkEventMapper(
+                    HarnessContextWindowResolver.resolve(profile.modelName()), profile.modelName(), sessionId);
+        } catch (RuntimeException error) {
+            sendErrorAndClose(channel, request, E2AConstants.CODE_AGENT_EXECUTION_ERROR, error.getMessage());
+            return;
+        }
+        SessionStore store = storesOf(request).sessions();
+        ChatExecution execution = new ChatExecution(sessionId, request.requestId(), channel(request), store,
+                orchestrator, mapper, channel, resume,
+                paused -> pendingInteractions.put(sessionId, paused.pendingInteraction()));
+        ServeRequest serve;
+        try {
+            List<HistoryRecord> previous = resume ? List.of() : store.recentHistory(sessionId, HISTORY_WINDOW);
+            if (!resume) {
+                store.appendHistory(sessionId, HistoryRecord.user(request.requestId(), channel(request), userText,
+                        now()));
+            }
+            store.markProcessing(sessionId, true);
+            serve = E2AServeBridge.toServeRequest(request);
+            serve.setStream(true);
+            applySessionWorkspace(serve, metadata);
+            serve.setMessages(resume ? List.of() : conversationMessages(previous, userText));
+            mapper.setEstimatedTokens(new HarnessTokenEstimator().estimate(serve));
+            if (resume) {
+                Map<String, Object> serveMetadata = new LinkedHashMap<>(serve.getMetadata());
+                serveMetadata.put("runtime.remoteToolResults", approvalResults(pending,
+                        request.params().get("answers")));
+                pendingInteractions.remove(sessionId);
+                serve.setMetadata(serveMetadata);
+            }
+            RuntimePromptContextRegistry.put(runtimePromptContext(metadata, request));
+            routing.bind(profile, serve.getConversationId());
+        } catch (RuntimeException error) {
+            sendErrorAndClose(channel, request, E2AConstants.CODE_AGENT_EXECUTION_ERROR, error.getMessage());
+            return;
+        }
+        execution.run(serve);
+    }
+
+    private ModelSelection selectModel(String requestedModel, SessionMetadata metadata) {
+        Optional<ModelProfile> selected;
+        try {
+            selected = models.resolve(requestedModel);
+        } catch (ModelConfigException error) {
+            log.warn("model configuration unreadable: {}", error.getMessage());
+            return null;
+        }
+        if (selected.isEmpty()) {
+            return null;
+        }
+        ModelProfile profile = selected.get();
+        return new ModelSelection(profile, metadata);
+    }
+
+    private void applySessionWorkspace(ServeRequest request, SessionMetadata session) {
+        Map<String, Object> metadata = request.getMetadata() == null
+                ? new LinkedHashMap<>() : new LinkedHashMap<>(request.getMetadata());
+        String projectDirectory = projectDirectory(session.projectDir(), session.sessionId());
+        metadata.put("project_id", session.projectId());
+        metadata.put("project_dir", projectDirectory);
+        metadata.put("workspace_dir", projectDirectory);
+        metadata.put("mode", session.mode());
+        metadata.put("work_mode", session.workMode());
+        // The agent of this turn is assembled from the profile recorded at this moment, which is why the profile
+        // cannot change while a turn runs. Only the name travels to the assembly, never an agent-core type.
+        metadata.put(SessionMetadata.PermissionSelection.KEY, session.permissionSelection() == null
+                ? SessionMetadata.PermissionSelection.PROFILE_DEFAULT : session.permissionSelection().profile());
+        request.setMetadata(metadata);
+    }
+
+    private String projectDirectory(String configured, String sessionId) {
+        if (configured == null || configured.isBlank()) {
+            return agentHome.resolve("workspace").resolve("projects").resolve(sessionId).toString();
+        }
+        return Path.of(configured.strip()).toAbsolutePath().normalize().toString();
+    }
+
+    private RuntimePromptContext runtimePromptContext(SessionMetadata metadata, E2ARequestContext request) {
+        Map<String, Object> params = request.params();
+        String language = text(params.get("preferred_response_language"), text(params.get("language"), DEFAULT_LANGUAGE));
+        List<String> availableModels;
+        try {
+            availableModels = models.profiles().stream().filter(ModelProfile::configured)
+                    .map(ModelProfile::modelName).distinct().toList();
+        } catch (ModelConfigException error) {
+            availableModels = List.of();
+        }
+        return new RuntimePromptContext(metadata.sessionId(), metadata.model(), availableModels, metadata.mode(),
+                metadata.workMode(), language, channel(request), Path.of(projectDirectory(metadata.projectDir(),
+                metadata.sessionId())), agentHome.resolve("workspace"), agentHome.resolve("config"),
+                agentHome.resolve("skills"));
+    }
+
+    private static List<Map<String, Object>> conversationMessages(List<HistoryRecord> previous, String userText) {
+        List<Map<String, Object>> messages = new ArrayList<>();
+        List<Map<String, Object>> pendingToolCalls = new ArrayList<>();
+        StringBuilder pendingToolReasoning = new StringBuilder();
+        Set<String> emittedToolCallIds = new java.util.HashSet<>();
+        for (HistoryRecord record : previous) {
+            if ("user".equals(record.role())) {
+                flushToolCalls(messages, pendingToolCalls, emittedToolCallIds, pendingToolReasoning);
+                if (!record.content().isBlank()) {
+                    messages.add(Map.of("role", "user", "content", record.content()));
+                }
+                continue;
+            }
+            if ("chat.tool_call".equals(record.eventType())) {
+                Map<String, Object> call = openAiToolCall(record.eventPayload());
+                if (!call.isEmpty()) {
+                    pendingToolCalls.add(call);
+                }
+                if (!record.reasoningContent().isBlank()) {
+                    pendingToolReasoning.append(record.reasoningContent());
+                }
+                continue;
+            }
+            if ("chat.tool_result".equals(record.eventType())) {
+                flushToolCalls(messages, pendingToolCalls, emittedToolCallIds, pendingToolReasoning);
+                String toolCallId = firstText(record.eventPayload(), "tool_call_id", "toolCallId", "id");
+                if (!toolCallId.isBlank() && emittedToolCallIds.contains(toolCallId)) {
+                    Map<String, Object> toolMessage = new LinkedHashMap<>();
+                    toolMessage.put("role", "tool");
+                    toolMessage.put("tool_call_id", toolCallId);
+                    toolMessage.put("content", firstText(record.eventPayload(), "result", "content", "output"));
+                    messages.add(toolMessage);
+                }
+                continue;
+            }
+            flushToolCalls(messages, pendingToolCalls, emittedToolCallIds, pendingToolReasoning);
+            if (!record.content().isBlank() || !record.reasoningContent().isBlank()) {
+                Map<String, Object> assistant = new LinkedHashMap<>();
+                assistant.put("role", "assistant");
+                assistant.put("content", record.content());
+                if (!record.reasoningContent().isBlank()) {
+                    assistant.put("reasoning_content", record.reasoningContent());
+                }
+                messages.add(assistant);
+            }
+        }
+        flushToolCalls(messages, pendingToolCalls, emittedToolCallIds, pendingToolReasoning);
+        messages.add(Map.of("role", "user", "content", userText));
+        return messages;
+    }
+
+    private static void flushToolCalls(List<Map<String, Object>> messages, List<Map<String, Object>> pendingToolCalls,
+            Set<String> emittedToolCallIds, StringBuilder reasoning) {
+        if (pendingToolCalls.isEmpty()) {
+            return;
+        }
+        Map<String, Object> assistant = new LinkedHashMap<>();
+        assistant.put("role", "assistant");
+        assistant.put("content", "");
+        assistant.put("tool_calls", List.copyOf(pendingToolCalls));
+        if (!reasoning.isEmpty()) {
+            assistant.put("reasoning_content", reasoning.toString());
+        }
+        messages.add(assistant);
+        for (Map<String, Object> call : pendingToolCalls) {
+            String id = text(call.get("id"), "");
+            if (!id.isBlank()) {
+                emittedToolCallIds.add(id);
+            }
+        }
+        pendingToolCalls.clear();
+        reasoning.setLength(0);
+    }
+
+    private static Map<String, Object> openAiToolCall(Map<String, Object> payload) {
+        Object nested = payload.get("tool_call");
+        Map<?, ?> call = nested instanceof Map<?, ?> map ? map : payload;
+        String id = firstText(call, "id", "tool_call_id", "toolCallId");
+        String name = firstText(call, "name", "tool_name");
+        if (id.isBlank() || name.isBlank()) {
+            return Map.of();
+        }
+        Object arguments = call.get("arguments");
+        String serializedArguments;
+        if (arguments instanceof String value) {
+            serializedArguments = value;
+        } else {
+            serializedArguments = toJsonString(arguments == null ? Map.of() : arguments);
+        }
+        return Map.of("id", id, "type", text(call.get("type"), "function"),
+                "function", Map.of("name", name, "arguments", serializedArguments));
+    }
+
+    private static String toJsonString(Object value) {
+        try {
+            return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(value);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            return "{}";
+        }
+    }
+
+    private static String firstText(Map<?, ?> map, String... keys) {
+        for (String key : keys) {
+            Object value = map.get(key);
+            if (value != null && !String.valueOf(value).isBlank()) {
+                return String.valueOf(value);
+            }
+        }
+        return "";
+    }
+
+    private static Map<String, Object> approvalResults(PendingInteraction pending, Object rawAnswers) {
+        boolean approved = approvalAnswer(rawAnswers);
+        Map<String, Object> results = new LinkedHashMap<>();
+        for (String toolCallId : pending.toolCallIds()) {
+            results.put(toolCallId, approved ? "approve" : "reject");
+        }
+        return results;
+    }
+
+    private static boolean approvalAnswer(Object rawAnswers) {
+        if (!(rawAnswers instanceof List<?> answers) || answers.isEmpty()) {
+            return false;
+        }
+        Object first = answers.get(0);
+        if (!(first instanceof Map<?, ?> answer)) {
+            return false;
+        }
+        List<String> values = new ArrayList<>();
+        Object options = answer.get("selected_options");
+        if (options instanceof List<?> selected) {
+            selected.forEach(value -> values.add(text(value, "").toLowerCase(Locale.ROOT)));
+        }
+        values.add(text(answer.get("custom_input"), "").toLowerCase(Locale.ROOT));
+        if (values.stream().anyMatch(REJECT_WORDS::contains)) {
+            return false;
+        }
+        return values.stream().anyMatch(APPROVE_WORDS::contains);
+    }
+
+    private static final Set<String> REJECT_WORDS = Set.of("reject", "deny", "no", "\u62d2\u7edd", "\u4e0d\u540c\u610f", "\u53d6\u6d88");
+    private static final Set<String> APPROVE_WORDS = Set.of("approve", "allow", "yes", "\u540c\u610f", "\u5141\u8bb8", "\u7ee7\u7eed");
+
+    private static boolean isApprovalAnswer(E2ARequestContext request) {
+        Object answers = request.params().get("answers");
+        if (!(answers instanceof List<?>)) {
+            return false;
+        }
+        String source = text(request.params().get("source"), "");
+        return source.isBlank() || source.endsWith("_interrupt");
+    }
+
+    private static String queryText(E2ARequestContext request) {
+        Object value = request.params().get("query");
+        if (value == null) {
+            value = request.params().get("content");
+        }
+        return value == null ? "" : String.valueOf(value);
+    }
+
+    private static String channel(E2ARequestContext request) {
+        return request.channel() == null || request.channel().isBlank() ? DEFAULT_CHANNEL : request.channel();
+    }
+
+    /**
+     * Normalizes the {@code mode} of {@code session.create} the way Python resolves the session mode. Only the
+     * first segment decides: {@code agent.work.normal} and {@code agent.code.fast} are the three-segment spellings
+     * the WebUI sends, and both mean an {@code agent} session whose work mode travels in {@code work_mode}. A mode
+     * whose first segment is something else is returned unchanged, so the caller rejects it as not implemented
+     * instead of silently turning it into an {@code agent} session (design section 5.14).
+     *
+     * @param mode the requested mode, already defaulted to {@code agent} when absent
+     * @return {@code agent} for every spelling that starts with {@code agent}, otherwise the input unchanged
+     */
+    private static String normalizedMode(String mode) {
+        return mode.startsWith(MODE_AGENT + ".") ? MODE_AGENT : mode;
+    }
+
+    private static void sendErrorAndClose(ResponseChannel channel, E2ARequestContext request, String code, String message) {
+        channel.send(E2AResponse.error(request.requestId(), code, message, request.channel(), 0, request.stream()));
+        channel.close();
+    }
+
+    private static int integer(Object value, int fallback) {
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        try {
+            return Integer.parseInt(text(value, ""));
+        } catch (NumberFormatException ignored) {
+            return fallback;
+        }
+    }
+
+    private static double now() {
+        return Instant.now().toEpochMilli() / 1000.0D;
+    }
+
+    private static String text(Object value, String fallback) {
+        String normalized = value == null ? "" : String.valueOf(value).strip();
+        return normalized.isEmpty() ? fallback : normalized;
+    }
+
+    private record ModelSelection(ModelProfile profile, SessionMetadata metadata) {
+    }
+}

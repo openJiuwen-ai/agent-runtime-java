@@ -1,0 +1,5 @@
+# Simulates an embedder that ships its own application.yml with the REST ingress switched off.
+openjiuwen:
+  service:
+    rest:
+      enabled: false

@@ -4,11 +4,13 @@
 
 package com.openjiuwen.service.app.controller.probe;
 
+import com.openjiuwen.service.app.config.RestIngressSwitch;
 import com.openjiuwen.service.spec.concurrency.ActiveTaskInfo;
 import com.openjiuwen.service.spec.concurrency.ActiveTaskQuery;
 import com.openjiuwen.service.spec.concurrency.ConcurrencyLoadSnapshot;
 import com.openjiuwen.service.spec.paths.AgentServicePaths;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -31,6 +33,8 @@ import java.util.Optional;
  * @since 0.1.2
  */
 @RestController
+@ConditionalOnProperty(prefix = RestIngressSwitch.PREFIX, name = RestIngressSwitch.ENABLED, havingValue = "true",
+        matchIfMissing = true)
 public class ActiveTaskController {
     private final ObjectProvider<ActiveTaskQuery> queryProvider;
 

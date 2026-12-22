@@ -10,6 +10,7 @@
 | [`autoconfigure`](agentcore/autoconfigure.README.md) | Agent Core adapter 自动装配。 |
 | [`middleware`](agentcore/middleware.README.md) | Core Runner middleware 配置接线。 |
 | [`external`](agentcore/external.README.md) | MCP、A2A Remote、Sandbox 外部服务接线。 |
+| [`harness`](agentcore/harness.README.md) | 产品运行时：提示词、一方工具、权限与流式 rail，以及装配 `DeepAgent` 的入口。 |
 
 ## 典型启动链路
 

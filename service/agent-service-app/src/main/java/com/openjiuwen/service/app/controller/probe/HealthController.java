@@ -4,12 +4,14 @@
 
 package com.openjiuwen.service.app.controller.probe;
 
+import com.openjiuwen.service.app.config.RestIngressSwitch;
 import com.openjiuwen.service.app.config.ServiceProperties;
 import com.openjiuwen.service.spec.dto.HealthResponse;
 import com.openjiuwen.service.spec.lifecycle.AgentReadiness;
 import com.openjiuwen.service.spec.lifecycle.AgentServiceIdentity;
 import com.openjiuwen.service.spec.paths.AgentServicePaths;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -21,6 +23,8 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @ConditionalOnWebApplication
+@ConditionalOnProperty(prefix = RestIngressSwitch.PREFIX, name = RestIngressSwitch.ENABLED, havingValue = "true",
+        matchIfMissing = true)
 public class HealthController {
     private static final String STATUS_HEALTHY = "healthy";
 
