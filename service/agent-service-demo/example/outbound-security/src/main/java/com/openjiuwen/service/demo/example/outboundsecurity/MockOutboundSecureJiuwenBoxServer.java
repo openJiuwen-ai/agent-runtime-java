@@ -172,10 +172,14 @@ public class MockOutboundSecureJiuwenBoxServer {
         Map<String, String> query = queryParameters(uri);
 
         if ("POST".equals(method) && "/api/v1/sandboxes".equals(path)) {
-            writeJson(exchange, 200, Map.of("id", SANDBOX_ID));
+            writeJson(exchange, 200, Map.of("id", SANDBOX_ID, "phase", "ready"));
             return;
         }
         String sandboxId = sandboxIdFrom(path);
+        if ("GET".equals(method) && sandboxId != null && path.equals("/api/v1/sandboxes/" + sandboxId)) {
+            writeJson(exchange, 200, Map.of("id", sandboxId, "phase", "ready"));
+            return;
+        }
         if ("GET".equals(method) && sandboxId != null && path.endsWith("/download")) {
             String sandboxPath = query.getOrDefault("sandbox_path", "/tmp/demo.txt");
             writeBytes(exchange, 200, ("secure jiuwenbox file:" + sandboxPath).getBytes(StandardCharsets.UTF_8));

@@ -277,7 +277,7 @@ agent-runtime-java/                 # Agent Distributed Runtime（Java）
 ## Community 联系人
 
 - GitCode 账号：fujilie
-- 邮箱：fujilie@huawei.com
+- 邮箱：fujilie163@163.com
 
 ## 开源许可证
 
