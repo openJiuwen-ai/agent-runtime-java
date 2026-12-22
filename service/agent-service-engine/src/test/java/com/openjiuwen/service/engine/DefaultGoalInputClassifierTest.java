@@ -44,6 +44,10 @@ class DefaultGoalInputClassifierTest {
                 {"action":"PAUSE","goalId":"goal-2"}
                 """, List.of(HOTEL, FLIGHT));
         assertThat(decision.control()).isEqualTo(com.openjiuwen.service.spec.engine.ControlAction.PAUSE_GOAL);
+        var suspended = view("goal-3", "订机票", GoalStatus.SUSPENDED, null, null);
+        assertThat(DefaultGoalInputClassifier.parse("""
+                {"action":"RESUME","goalId":"goal-3"}
+                """, List.of(suspended)).control()).isEqualTo(com.openjiuwen.service.spec.engine.ControlAction.RESUME_GOAL);
         assertThatThrownBy(() -> DefaultGoalInputClassifier.parse("""
                 {"action":"CANCEL","goalId":"wrong"}
                 """, List.of(HOTEL))).isInstanceOf(InputDecisionException.class);

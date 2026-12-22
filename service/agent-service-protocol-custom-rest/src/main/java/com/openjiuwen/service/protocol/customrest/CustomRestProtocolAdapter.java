@@ -69,7 +69,7 @@ public final class CustomRestProtocolAdapter implements ProtocolAdapter {
     private static final String KEY_CONTROL = "edp.control";
 
     /** Controls the existing front end sends. */
-    private static final java.util.Set<String> CONTROL_ACTIONS = java.util.Set.of("pause", "cancel");
+    private static final java.util.Set<String> CONTROL_ACTIONS = java.util.Set.of("pause", "cancel", "resume");
     private static final String KEY_QUERY_TEXT = "query";
     private static final String KEY_STREAM = "stream";
     private static final String KEY_MESSAGE_ID = "message_id";

@@ -139,7 +139,7 @@ public interface GoalService {
 
     /** Apply agent fields to the owning session without reconstructing its identity. */
     default void writeSharedContext(String goalId, Map<String, Object> fields) {
-        if (fields.keySet().stream().anyMatch(name -> name.startsWith("runtime."))) {
+        if (fields.keySet().stream().anyMatch(name -> name.startsWith(SessionContext.RUNTIME_PREFIX))) {
             throw new IllegalArgumentException("runtime fields are reserved");
         }
         writeSessionRecord(read(goalId).sessionKey(), fields);

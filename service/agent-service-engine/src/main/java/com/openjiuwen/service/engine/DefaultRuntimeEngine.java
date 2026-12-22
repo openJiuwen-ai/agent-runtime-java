@@ -5,18 +5,13 @@
 package com.openjiuwen.service.engine;
 
 import com.openjiuwen.service.spec.dto.ServeRequest;
-import com.openjiuwen.service.spec.engine.ContentPart;
 import com.openjiuwen.service.spec.engine.ControlAction;
 import com.openjiuwen.service.spec.engine.ControlCommand;
 import com.openjiuwen.service.spec.engine.EventType;
 import com.openjiuwen.service.spec.engine.GoalAgentRegistration;
 import com.openjiuwen.service.spec.engine.GoalExecutionQuery;
 import com.openjiuwen.service.spec.engine.GoalExecutionView;
-import com.openjiuwen.service.spec.engine.GoalView;
 import com.openjiuwen.service.spec.engine.InboundMessage;
-import com.openjiuwen.service.spec.engine.InputContext;
-import com.openjiuwen.service.spec.engine.InputDecision;
-import com.openjiuwen.service.spec.engine.InputDecisionException;
 import com.openjiuwen.service.spec.engine.OutputEvent;
 import com.openjiuwen.service.spec.engine.Receipt;
 import com.openjiuwen.service.spec.engine.RemoteInvoker;
@@ -29,12 +24,9 @@ import com.openjiuwen.service.spec.engine.Target;
 import com.openjiuwen.service.spec.engine.Trigger;
 import com.openjiuwen.service.spec.engine.TrustedSubject;
 import com.openjiuwen.service.spec.engine.WaitReason;
-import com.openjiuwen.service.spec.goal.CreateGoal;
-import com.openjiuwen.service.spec.goal.GoalContext;
 import com.openjiuwen.service.spec.goal.GoalService;
 import com.openjiuwen.service.spec.goal.GoalStatus;
 import com.openjiuwen.service.spec.goal.SessionKey;
-import com.openjiuwen.service.spec.goal.GoalSummary;
 import com.openjiuwen.service.spec.goal.GoalWaitReason;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 
@@ -107,7 +99,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
     private static final int REMOTE_WAIT_LIMIT_SECONDS = 120;
 
     private final Function<String, GoalAgentRegistration> agents;
-    private final GoalService goals;
+    private final GoalInputRouter router;
     private final int maxConcurrentRuns;
 
     /** How many goals of one session may run at the same time. */
@@ -190,7 +182,6 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             throw new IllegalArgumentException("maxConcurrentRuns must be at least 1");
         }
         this.agents = agents;
-        this.goals = goalService;
         if (newMaxConcurrentGoalsPerSession < 1) {
             throw new IllegalArgumentException("maxConcurrentGoalsPerSession must be at least 1");
         }
@@ -198,6 +189,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         this.maxConcurrentGoalsPerSession = newMaxConcurrentGoalsPerSession;
         this.sessions = new SessionRecords(goalService, clock);
         this.registry = new Registry(clock);
+        this.router = new GoalInputRouter(agents, registry, goalService, sessions);
         this.executor = new ThreadPoolExecutor(newMaxConcurrentRuns, newMaxConcurrentRuns, 0L, TimeUnit.MILLISECONDS,
                 new LinkedBlockingQueue<>(newMaxConcurrentRuns), namedThreads(), new ThreadPoolExecutor.AbortPolicy()) {
             @Override
@@ -215,7 +207,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         this.admissionScheduler = Schedulers.fromExecutorService(admission, "engine-admission");
         RemoteInvoker invoker = remoteInvoker == null ? new UnsupportedRemoteInvoker() : remoteInvoker;
         this.remote = new RemoteCoordinator(invoker, new RemoteListener());
-        this.transitions = new GoalTransitions(goals, sessions, registry, this::schedule);
+        this.transitions = new GoalTransitions(goalService, sessions, registry, this::schedule);
         invoker.bind(remote::deliver);
     }
 
@@ -333,7 +325,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         }
         Accepted accepted;
         try {
-            Routed routed = route(message);
+            GoalInputRouter.Routed routed = router.route(message);
             GoalRecord record = routed.record();
             boolean idle = record.offer(routed.message());
             Registry.Session session = registry.session(record.agentId(), record.sessionId());
@@ -354,118 +346,6 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         return accepted;
     }
 
-    private Routed route(InboundMessage message) {
-        GoalAgentRegistration agent = agents.apply(message.agentId());
-        if (agent == null) {
-            throw new EngineRequestException(
-                    RuntimeError.of(RuntimeErrorCode.UNKNOWN_AGENT, "agent not hosted " + message.agentId()));
-        }
-        if (message.trigger() == Trigger.CONTROL) {
-            if (!message.target().isEmpty() && message.target().goalId() == null) {
-                throw new EngineRequestException(RuntimeError.of(RuntimeErrorCode.INVALID_INPUT,
-                        "goal control requires a goal target"));
-            }
-            // A control names a goal or applies to the goal of the conversation; it never goes
-            // through the placement of an input.
-            InboundMessage control = forControl(message);
-            return new Routed(message.target().isEmpty() ? goalOfControl(message) : resolveTarget(message),
-                    control);
-        }
-        if (!message.target().isEmpty()) {
-            if (message.target().goalId() == null && message.target().runId() == null) {
-                // An interaction or an operation is addressed inside a goal, never on its own.
-                throw new EngineRequestException(RuntimeError.of(RuntimeErrorCode.INVALID_INPUT,
-                        "an interaction or an operation is addressed within its goal; give the goal"));
-            }
-            return new Routed(resolveTarget(message), message);
-        }
-        if (!agent.worksWithGoals()) {
-            return new Routed(registry.addRunWithoutGoal(message.sessionId(), message.agentId(), message.subject()),
-                    message);
-        }
-        if (goals == null) {
-            throw new EngineRequestException(RuntimeError.of(RuntimeErrorCode.UNSUPPORTED,
-                    "the agent works with goals but this runtime has no goal service"));
-        }
-        Registry.Session session = registry.session(message.agentId(), message.sessionId());
-        Registry.Choice chosen = Registry.choice(session, message.subject(), message.text());
-        if (chosen != null && chosen != Registry.NO_CLARIFICATION) {
-            // The user answered the question of the engine with a number: the input that could not
-            // be placed before now belongs to the goal of that number.
-            if (chosen.control() != null) {
-                return routeControl(message, chosen.goal(), chosen.control(), List.of(ContentPart.text(chosen.text())));
-            }
-            return new Routed(chosen.goal(), new InboundMessage(message.agentId(), message.sessionId(),
-                    message.messageId(), message.subject(), List.of(ContentPart.text(chosen.text())), Target.none(),
-                    Trigger.USER_INPUT, message.metadata()));
-        }
-        List<GoalView> openGoals = registry.openGoals(message.agentId(), message.sessionId(), message.subject())
-                .stream().map(this::toView).toList();
-        InputDecision decision;
-        try {
-            decision = agent.classifier().classify(
-                    new InputContext(Requests.forClassification(message),
-                            Registry.history(session, message.subject()), openGoals,
-                            sessions.agentData(message)));
-        } catch (InputDecisionException failure) {
-            // The agent could not place the input: it is rejected and reaches no goal.
-            throw new EngineRequestException(failure.error());
-        }
-        if (decision == null || decision.isNewGoal()) {
-            return new Routed(createGoal(message, decision == null ? null : decision.description()), message);
-        }
-        if (decision.isClarification()) {
-            List<GoalRecord> offered = decision.clarification().goals().stream()
-                    .map(choice -> choice.goalId() == null ? null : registry.goal(choice.goalId())).toList();
-            if (offered.stream().anyMatch(goal -> !available(goal, message))) {
-                throw new EngineRequestException(RuntimeError.of(RuntimeErrorCode.GOAL_NOT_FOUND,
-                        "clarification target is unavailable"));
-            }
-            Registry.clarify(session, message.subject(), offered, message.text(), decision.control());
-            GoalRecord ask = registry.addRunWithoutGoal(message.sessionId(), message.agentId(), message.subject());
-            ask.setClarification(decision.clarification());
-            return new Routed(ask, message);
-        }
-        GoalRecord existing = registry.goal(decision.goalId());
-        boolean foreign = !available(existing, message);
-        if (decision.control() != null) {
-            if (foreign) {
-                throw new EngineRequestException(RuntimeError.of(RuntimeErrorCode.GOAL_NOT_FOUND,
-                        "control target is unavailable"));
-            }
-            return routeControl(message, existing, decision.control(), message.content());
-        }
-        if (foreign) {
-            log.warn("Input was decided for a goal that is not open; a new goal is started goalId={}",
-                    decision.goalId());
-            return new Routed(createGoal(message, null), message);
-        }
-        // An input that changes the goal is marked, so that it is not taken for an answer.
-        Map<String, Object> metadata = new LinkedHashMap<>(message.metadata());
-        if (decision.modification()) {
-            metadata.put(KEY_INPUT_KIND, INPUT_KIND_MODIFICATION);
-            if (decision.description() != null) {
-                // What the goal is about after the change, as the agent described it.
-                metadata.put(KEY_MODIFIED_DESCRIPTION, decision.description());
-            }
-        }
-        return new Routed(existing, new InboundMessage(message.agentId(), message.sessionId(), message.messageId(),
-                message.subject(), message.content(), message.target(), message.trigger(), metadata));
-    }
-
-    private static boolean available(GoalRecord goal, InboundMessage message) {
-        return goal != null && goal.isOpen() && goal.agentId().equals(message.agentId())
-                && goal.sessionId().equals(message.sessionId()) && goal.subject().equals(message.subject());
-    }
-
-    private static Routed routeControl(InboundMessage message, GoalRecord goal, ControlAction action,
-            List<ContentPart> content) {
-        Map<String, Object> metadata = new LinkedHashMap<>(message.metadata());
-        metadata.put(Requests.KEY_CONTROL, action.name());
-        return new Routed(goal, new InboundMessage(message.agentId(), message.sessionId(), message.messageId(),
-                message.subject(), content, Target.goal(goal.goalId()), Trigger.CONTROL, metadata));
-    }
-
     /**
      * Ends the input with the question of the agent: the user has to say which goal the input
      * belongs to. No goal is started.
@@ -477,97 +357,6 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         record.closeAdmission();
         record.events().completeAll();
         registry.retainClosed();
-    }
-
-    /**
-     * Finds the goal a control applies to when the control names none: the goal of the conversation
-     * that waits for the user or is running, or the only goal that is open.
-     *
-     * @param message the control
-     * @return the goal
-     */
-    private GoalRecord goalOfControl(InboundMessage message) {
-        List<GoalRecord> open = registry.openGoals(message.agentId(), message.sessionId(), message.subject());
-        List<GoalRecord> candidates = open.stream()
-                .filter(record -> record.waitingFor() == WaitReason.USER_INPUT || record.isExecuting()).toList();
-        if (candidates.size() == 1) {
-            return candidates.get(0);
-        }
-        if (open.size() == 1) {
-            return open.get(0);
-        }
-        throw new EngineRequestException(RuntimeError.of(RuntimeErrorCode.GOAL_NOT_FOUND, open.isEmpty()
-                ? "the conversation has no open goal" : "the conversation has several open goals; name the goal"));
-    }
-
-    /**
-     * Says what a control asks the agent to do. The action is taken from the metadata of the
-     * message, or from the text of the message, which is {@code pause} or {@code cancel}.
-     *
-     * @param message the control
-     * @return the control, marked with its action
-     * @throws EngineRequestException when the action is missing or is not known
-     */
-    private static InboundMessage forControl(InboundMessage message) {
-        String action = message.metadata().get(Requests.KEY_CONTROL) instanceof String named ? named.trim()
-                .toLowerCase(java.util.Locale.ROOT) : message.text().trim().toLowerCase(java.util.Locale.ROOT);
-        ControlAction control = switch (action) {
-            case "pause", "pause_goal" -> ControlAction.PAUSE_GOAL;
-            case "cancel", "cancel_goal" -> ControlAction.CANCEL_GOAL;
-            default -> null;
-        };
-        if (control == null) {
-            // A control whose action is not understood must not reach the agent: the agent would
-            // act on an action the caller never asked for.
-            throw new EngineRequestException(RuntimeError.of(RuntimeErrorCode.INVALID_INPUT,
-                    "the control action is missing or not known: pause and cancel are supported"));
-        }
-        Map<String, Object> metadata = new LinkedHashMap<>(message.metadata());
-        metadata.put(Requests.KEY_CONTROL, control.name());
-        return new InboundMessage(message.agentId(), message.sessionId(), message.messageId(), message.subject(),
-                message.content(), message.target(), message.trigger(), metadata);
-    }
-
-    private GoalRecord createGoal(InboundMessage message, String description) {
-        if (goals == null) {
-            throw new EngineRequestException(RuntimeError.of(RuntimeErrorCode.UNSUPPORTED,
-                    "the agent works with goals but this runtime has no goal service"));
-        }
-        GoalContext created = goals.create(new CreateGoal(message.agentId(), message.sessionId(),
-                message.subject().tenantId(), message.subject().userId(),
-                description == null ? message.text() : description, message.subject().spaceId()));
-        GoalRecord record = registry.addGoal(created.getGoalId(), message.sessionId(), message.agentId(), message.subject());
-        // Which input started the goal is told to every goal of the session.
-        sessions.markBaseline(record);
-        sessions.goal(record, created, message.text());
-        // The creation is told when the goal starts, so that a caller who streams sees it.
-        record.markCreated();
-        return record;
-    }
-
-    private GoalView toView(GoalRecord record) {
-        GoalContext context = goals.read(record.goalId());
-        return new GoalView(GoalSummary.of(context), record.view(), context.getPlans(), record.lastQuestion());
-    }
-
-    private GoalRecord resolveTarget(InboundMessage message) {
-        String goalId = message.target().goalId();
-        GoalRecord record = goalId != null ? registry.goal(goalId)
-                : registry.runWithoutGoal(message.target().runId());
-        if (record == null) {
-            throw new EngineRequestException(
-                    RuntimeError.of(RuntimeErrorCode.GOAL_NOT_FOUND, "the addressed goal does not exist"));
-        }
-        if (!record.agentId().equals(message.agentId()) || !record.sessionId().equals(message.sessionId())
-                || !record.subject().equals(message.subject())) {
-            throw new EngineRequestException(RuntimeError.of(RuntimeErrorCode.TARGET_FORBIDDEN,
-                    "the addressed goal belongs to another session or user"));
-        }
-        if (!record.isOpen()) {
-            throw new EngineRequestException(
-                    RuntimeError.of(RuntimeErrorCode.GOAL_CLOSED, "the addressed goal is closed"));
-        }
-        return record;
     }
 
     private GoalRecord recordOf(SubscriptionRequest request) {
@@ -698,25 +487,35 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             consumeRemote(record, session, input);
             return;
         }
-        if (record.hasGoal() && record.remoteOrigin() != null && input.trigger() == Trigger.CONTROL
-                && ControlAction.PAUSE_GOAL.name().equals(input.metadata().get(Requests.KEY_CONTROL))) {
-            // The handler is interrupted inside a tool. Passing the control as its next input
-            // would consume the continuation as if "pause" were the tool's result.
+        ControlAction action = router.action(record, input);
+        if (action == ControlAction.RESUME_GOAL && !record.isPutAside()) {
+            rejectInput(record, input, "目标没有挂起，无法恢复。");
+            return;
+        }
+        if (record.isPutAside() && action == null && !GoalInputRouter.modification(input)) {
+            record.events().emit(record.currentRunId(), input.messageId(), EventType.RESULT,
+                    "目标已暂停。请明确要求继续办理，或取消目标。");
+            return;
+        }
+        if (record.remoteOrigin() != null && action == ControlAction.PAUSE_GOAL) {
             pauseRemote(record, input);
             return;
         }
+        if (action == ControlAction.RESUME_GOAL) {
+            if (record.remoteOrigin() != null) {
+                resumeRemote(record, session);
+                return;
+            }
+            input = GoalInputRouter.routeControl(input, record, action, input.content()).message();
+        }
         if (record.remoteOrigin() != null && input.trigger() == Trigger.USER_INPUT) {
-            boolean change = INPUT_KIND_MODIFICATION.equals(input.metadata().get(KEY_INPUT_KIND));
+            boolean change = GoalInputRouter.modification(input);
             if (change && record.remoteAwaitingAnswer() != null && remote.onlyQuestion(record)) {
                 // A proposed change supersedes an unanswered question, never an in-flight transaction.
                 remote.cancelGoal(record.goalId());
                 record.setRemoteOrigin(null);
             } else if (change) {
-                record.events().emit(record.currentRunId(), input.messageId(), EventType.ERROR,
-                        RuntimeError.of(RuntimeErrorCode.INVALID_INPUT, "请先核实在途操作的结果，再变更目标。"));
-                return;
-            } else if (record.isPutAside()) {
-                resumeRemote(record, session);
+                rejectInput(record, input, "请先核实在途操作的结果，再变更目标。");
                 return;
             } else if (record.remoteAwaitingAnswer() != null && record.remoteQuestion() != null) {
                 record.setRemoteQuestion(null);
@@ -726,12 +525,16 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                 remote.reply(record, input.text());
                 return;
             } else {
-                record.events().emit(record.currentRunId(), input.messageId(), EventType.ERROR,
-                        RuntimeError.of(RuntimeErrorCode.INVALID_INPUT, "正在等待原操作的结果，请等待回执。"));
+                rejectInput(record, input, "正在等待原操作的结果，请等待回执。");
                 return;
             }
         }
         execute(record, session, input);
+    }
+
+    private static void rejectInput(GoalRecord record, InboundMessage input, String message) {
+        record.events().emit(record.currentRunId(), input.messageId(), EventType.ERROR,
+                RuntimeError.of(RuntimeErrorCode.INVALID_INPUT, message));
     }
 
     private void pauseRemote(GoalRecord record, InboundMessage input) {
@@ -800,7 +603,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         }
         String runId = record.newRunId();
         // A run takes the goal up again, whichever way it was started.
-        boolean resumed = record.waitingFor() != null || input.trigger() == Trigger.EXTERNAL_RESULT;
+        boolean resumed = record.isPutAside() || record.waitingFor() != null || input.trigger() == Trigger.EXTERNAL_RESULT;
         record.setWaitingFor(null);
         record.setLastQuestion(null);
         if (resumed) {
@@ -995,10 +798,6 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             thread.setDaemon(true);
             return thread;
         };
-    }
-
-    /** A record together with the input it receives. */
-    private record Routed(GoalRecord record, InboundMessage message) {
     }
 
     /** An input together with the record that received it. */

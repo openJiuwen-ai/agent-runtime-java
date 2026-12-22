@@ -15,5 +15,7 @@ public enum ControlAction {
     /** Ask the agent to close the goal. Work already sent to an external system is not undone. */
     CANCEL_GOAL,
     /** Ask the agent to put the goal aside. The goal stays open and can run again. */
-    PAUSE_GOAL
+    PAUSE_GOAL,
+    /** Explicitly resume an already suspended goal. */
+    RESUME_GOAL
 }

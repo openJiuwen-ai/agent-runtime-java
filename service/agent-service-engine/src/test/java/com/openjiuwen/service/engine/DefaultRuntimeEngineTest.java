@@ -588,6 +588,10 @@ class DefaultRuntimeEngineTest {
             });
             assertThat(handler.requests).hasSize(1);
             assertThat(goals.read(goalId).getStatus()).isEqualTo(GoalStatus.SUSPENDED);
+            List<OutputEvent> query = runTurn(answerTo(goalId, "progress", "现在进展如何？"));
+            assertThat(query).extracting(OutputEvent::type).contains(EventType.RESULT);
+            assertThat(goals.read(goalId).getStatus()).isEqualTo(GoalStatus.SUSPENDED);
+            assertThat(handler.requests).hasSize(1);
             runTurn(answerTo(goalId, "resume", "continue"));
             assertThat(remote.calls).hasSize(1);
             assertThat(handler.requests).hasSize(2);
@@ -608,7 +612,8 @@ class DefaultRuntimeEngineTest {
             engine.control(new ControlCommand("agent-1", "session-1", Target.goal(id), ControlAction.PAUSE_GOAL,
                     USER)).block(TIMEOUT);
             waitUntil(() -> goals.read(id).getStatus() == GoalStatus.SUSPENDED);
-            engine.submit(answerTo(id, "resume", "continue")).block(TIMEOUT);
+            engine.control(new ControlCommand("agent-1", "session-1", Target.goal(id), ControlAction.RESUME_GOAL,
+                    USER)).block(TIMEOUT);
             waitUntil(() -> goals.read(id).getStatus() == GoalStatus.WAITING);
             assertThat(handler.requests).hasSize(1);
             assertThat(remote.calls).hasSize(1);

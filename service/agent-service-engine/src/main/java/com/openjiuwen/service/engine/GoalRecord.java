@@ -10,6 +10,7 @@ import com.openjiuwen.service.spec.goal.GoalWaitReason;
 import com.openjiuwen.service.spec.goal.GoalSuspendReason;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.engine.Clarification;
+import com.openjiuwen.service.spec.engine.ControlAction;
 
 import com.openjiuwen.service.spec.engine.GoalExecutionView;
 import com.openjiuwen.service.spec.engine.InboundMessage;
@@ -310,7 +311,8 @@ final class GoalRecord {
             throw new EngineRequestException(RuntimeError.of(
                     RuntimeErrorCode.GOAL_CLOSED, "the goal has closed"));
         }
-        if (message.trigger() == Trigger.CONTROL && executing) {
+        if (message.trigger() == Trigger.CONTROL && executing
+                && !ControlAction.RESUME_GOAL.name().equals(message.metadata().get(Requests.KEY_CONTROL))) {
             // Cooperatively end the current call. The handler processes the command at the
             // next safe boundary, never on the admission thread.
             cancelled = true;

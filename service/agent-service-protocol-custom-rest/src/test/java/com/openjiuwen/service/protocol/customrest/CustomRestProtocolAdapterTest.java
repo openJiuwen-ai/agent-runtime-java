@@ -80,6 +80,11 @@ class CustomRestProtocolAdapterTest {
                 {"edp.control":{"action":"cancel"},"goal_id":"goal-2"}
                 """));
         assertThat(message.target().goalId()).isEqualTo("goal-2");
+        InboundMessage resume = adapter.decode(request("""
+                {"edp.control":{"action":"resume"},"goal_id":"goal-2"}
+                """));
+        assertThat(resume.trigger()).isEqualTo(message.trigger());
+        assertThat(resume.text()).isEqualTo("resume");
         assertThatThrownBy(() -> adapter.decode(request("""
                 {"edp.control":{"action":"pause"},"goal_id":""}
                 """))).isInstanceOf(ProtocolDecodeException.class);

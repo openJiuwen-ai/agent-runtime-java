@@ -31,4 +31,13 @@ public interface GoalInputClassifier {
      *     input and no goal receives it
      */
     InputDecision classify(InputContext context) throws InputDecisionException;
+
+    /**
+     * Recognize an explicit legacy text command addressed to an already suspended goal.
+     * Called on the goal queue. Do not invoke a model or execute business logic here.
+     * Prefer controlGoal with RESUME_GOAL for unaddressed natural language.
+     */
+    default boolean requestsResume(String text) {
+        return "continue".equalsIgnoreCase(text.strip()) || "resume".equalsIgnoreCase(text.strip());
+    }
 }
