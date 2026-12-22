@@ -218,7 +218,7 @@ class ConfigFileWriterTest {
     void aNewEntryWithoutOptionalFieldsWritesBothMappings() {
         Map<String, Object> client = new LinkedHashMap<>();
         client.put("model_name", "bare");
-        ConfigFileWriter.Entry fresh = new ConfigFileWriter.Entry(null, client, null, Boolean.TRUE, null);
+        ConfigFileWriter.Entry fresh = entry(null, client, null, Boolean.TRUE, null, ConfigFileWriter.UNCHANGED);
 
         String result = ConfigFileWriter.rewrite(SAMPLE, List.of(fresh));
 
@@ -227,6 +227,55 @@ class ConfigFileWriterTest {
         assertThat(result).doesNotContain("alias:");
         assertThat(defaultsOf(result)).hasSize(1);
         assertThat(entryOf(result, 0).get("model_config_obj")).isInstanceOf(Map.class);
+    }
+
+    @Test
+    void aNewEntryWithAModelIdWritesItFirstAndMovesTheDash() {
+        Map<String, Object> client = new LinkedHashMap<>();
+        client.put("model_name", "bare");
+        ConfigFileWriter.Entry fresh = entry(null, client, null, Boolean.TRUE, null, "mdl_fresh");
+
+        String result = ConfigFileWriter.rewrite(SAMPLE, List.of(fresh));
+
+        assertThat(result).contains("\n    - model_id: mdl_fresh\n      model_client_config:\n        model_name: bare\n")
+            .contains("      is_default: true\n");
+        assertThat(entryOf(result, 0)).containsEntry("model_id", "mdl_fresh")
+                .containsEntry("model_client_config", Map.of("model_name", "bare"));
+    }
+
+    @Test
+    void anEditedModelIdReplacesTheValueOnItsLineAndKeepsTheComment() {
+        String sample = SAMPLE.replace("    - model_id: mdl_default_primary\n", "    - model_id: mdl_old # kept\n");
+        ConfigFileWriter.Entry edit = entry(0, Map.of(), Map.of(), ConfigFileWriter.UNCHANGED,
+                ConfigFileWriter.UNCHANGED, "mdl_new");
+
+        String result = ConfigFileWriter.rewrite(sample, List.of(edit));
+
+        assertThat(result).contains("    - model_id: mdl_new # kept\n").doesNotContain("mdl_old");
+        // The line after the identifier still belongs to the same entry.
+        assertThat(result).contains("    - model_id: mdl_new # kept\n      model_client_config:\n");
+        assertThat(entryOf(result, 0)).containsEntry("model_id", "mdl_new");
+    }
+
+    @Test
+    void aModelIdAddedToAnEntryGoesAfterItsLastDataLine() {
+        // The sample entry's model_id is removed for this case, so the identifier is a missing field.
+        String sample = SAMPLE.replace("    - model_id: mdl_default_primary\n      model_client_config:\n",
+                "    - model_client_config:\n");
+        ConfigFileWriter.Entry edit = entry(0, Map.of(), Map.of(), ConfigFileWriter.UNCHANGED,
+                ConfigFileWriter.UNCHANGED, "mdl_added");
+
+        String result = ConfigFileWriter.rewrite(sample, List.of(edit));
+
+        assertThat(result).contains("      is_default: true\n      model_id: mdl_added\n");
+        assertThat(entryOf(result, 0)).containsEntry("model_id", "mdl_added");
+    }
+
+    @Test
+    void anUnchangedEntryKeepsItsModelIdAndDefaultLine() {
+        String result = ConfigFileWriter.rewrite(SAMPLE, List.of(ConfigFileWriter.unchanged(0)));
+
+        assertThat(result).isEqualTo(SAMPLE);
     }
 
     @Test
@@ -250,7 +299,8 @@ class ConfigFileWriterTest {
         second.put("api_key", "${SECOND_KEY}");
         second.put("model_name", "second");
         second.put("client_provider", "OpenAI");
-        ConfigFileWriter.Entry keepSecond = new ConfigFileWriter.Entry(1, second, Map.of(), Boolean.FALSE, "second");
+        ConfigFileWriter.Entry keepSecond = entry(1, second, Map.of(), Boolean.FALSE, "second",
+            ConfigFileWriter.UNCHANGED);
 
         String result = ConfigFileWriter.rewrite(sample, List.of(keepSecond));
 
@@ -582,7 +632,13 @@ class ConfigFileWriterTest {
 
     private static ConfigFileWriter.Entry edit(int index, Map<String, Object> client, Map<String, Object> request,
         Boolean isDefault, Object alias) {
-        return new ConfigFileWriter.Entry(index, client, request, isDefault, alias);
+        return entry(index, client, request, isDefault, alias, ConfigFileWriter.UNCHANGED);
+    }
+
+    /** An entry whose model_id is left as it is in the file, or left out of a new entry. */
+    private static ConfigFileWriter.Entry entry(Integer index, Map<String, Object> client, Map<String, Object> request,
+        Object isDefault, Object alias, Object modelId) {
+        return new ConfigFileWriter.Entry(index, client, request, isDefault, alias, modelId);
     }
 
     private static Map<String, Object> remove(String key) {
@@ -601,7 +657,7 @@ class ConfigFileWriterTest {
         client.put("verify_ssl", false);
         Map<String, Object> request = new LinkedHashMap<>();
         request.put("context_window", contextWindow);
-        return new ConfigFileWriter.Entry(null, client, request, Boolean.FALSE, "alias-new");
+        return entry(null, client, request, Boolean.FALSE, "alias-new", ConfigFileWriter.UNCHANGED);
     }
 
     private static List<?> defaultsOf(String text) {

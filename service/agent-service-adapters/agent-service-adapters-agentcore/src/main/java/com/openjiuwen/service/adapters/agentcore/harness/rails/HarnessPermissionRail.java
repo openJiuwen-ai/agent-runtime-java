@@ -9,13 +9,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import com.openjiuwen.core.foundation.llm.schema.ToolCall;
 import com.openjiuwen.core.foundation.llm.schema.ToolMessage;
-import com.openjiuwen.core.session.interaction.InteractiveInput;
-import com.openjiuwen.core.singleagent.interrupt.InterruptConstants;
 import com.openjiuwen.core.singleagent.interrupt.InterruptRequest;
-import com.openjiuwen.core.singleagent.interrupt.ToolInterruptException;
+import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
 import com.openjiuwen.core.sysop.cwd.CwdContext;
-import com.openjiuwen.harness.rails.CallbackContext;
+import com.openjiuwen.harness.rails.interrupt.ApproveResult;
 import com.openjiuwen.harness.rails.interrupt.BaseInterruptRail;
+import com.openjiuwen.harness.rails.interrupt.InterruptDecision;
+import com.openjiuwen.harness.rails.interrupt.RejectResult;
 import com.openjiuwen.harness.security.PermissionEngine;
 import com.openjiuwen.harness.security.PermissionLevel;
 import com.openjiuwen.harness.security.PermissionResult;
@@ -41,6 +41,11 @@ import java.util.function.Supplier;
  * where it is named {@code SwarmPermissionRail} and reads the live {@code Config} singleton. Phase 1 reads the
  * built-in policy from {@code harness/harness-permissions.yaml} on the classpath instead; the private
  * repository's permission persistence and RPC are not migrated.
+ *
+ * <p>The policy is applied in {@link #resolveInterrupt}, the hook the callback framework registers for this
+ * rail. The {@code beforeToolCall(CallbackContext)} overload of {@link BaseInterruptRail} is never invoked for a
+ * rail that inherits the typed overload, because {@code DeepAgentRail.getCallbacks()} only adapts the dynamic
+ * overload when the typed one is not registered.
  */
 public final class HarnessPermissionRail extends BaseInterruptRail {
     /** Tool name the private repository's external-script tools use; intercepted defensively, never registered. */
@@ -92,78 +97,58 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
     }
 
     @Override
-    public void beforeToolCall(CallbackContext ctx) {
-        // The DeepAgentRail adapter translates the runtime AgentCallbackContext into this CallbackContext
-        // (tool_call/tool_name/tool_args/tool_result/tool_msg + extra entries) and copies back extra values and
-        // tool-input rewrites after the hook returns, mirroring Python's interrupt_base.before_tool_call.
-        if (ctx == null) {
-            return;
-        }
-        Object toolNameObj = ctx.get("tool_name");
-        String toolName = toolNameObj == null ? "" : String.valueOf(toolNameObj);
-        if (toolName.isEmpty() || !getTools().contains(toolName)) {
-            return;
-        }
-        Object userInput = ctx.get(InterruptConstants.RESUME_USER_INPUT_KEY);
-        Map<String, Object> arguments = toolArguments(ctx.get("tool_args"));
-        if (COMMAND_TOOL.equals(toolName)) {
-            String prohibited = CommandRiskClassifier.prohibitedReason(String.valueOf(
-                    arguments.getOrDefault("command", "")));
-            if (!prohibited.isEmpty()) {
-                rejectWith(ctx, toolName, prohibited);
-                return;
-            }
-        }
-        if (userInput instanceof InteractiveInput interactive) {
-            userInput = interactive.getUserInputs();
-        }
-        if (userInput instanceof Map<?, ?> answers) {
-            Object call = ctx.get("tool_call");
-            userInput = call instanceof ToolCall toolCall ? answers.get(toolCall.getId()) : null;
-        }
+    protected InterruptDecision resolveInterrupt(AgentCallbackContext context, ToolCall toolCall, Object userInput) {
+        // A user's rejection always wins over the policy, whatever the policy would decide.
         if (rejected(userInput)) {
-            rejectWith(ctx, toolName, "Rejected by user");
-            return;
+            return reject("Rejected by user");
+        }
+        String prohibited = prohibitedReason(toolCall);
+        if (!prohibited.isEmpty()) {
+            // The hard refusal is checked before the policy, so it does not depend on the policy being enabled.
+            return rejectWithMessage(toolCall, prohibited);
         }
         Map<String, Object> permissions = permissionsSupplier.get();
-        if (Boolean.TRUE.equals(permissions.get("enabled"))) {
-            PermissionResult result = permissionEngine(permissions).checkPermission(toolName, arguments);
-            List<String> commandRisks = COMMAND_TOOL.equals(toolName)
-                    ? CommandRiskClassifier.labels(arguments) : List.of();
-            if (!commandRisks.isEmpty() && result.getPermission() == PermissionLevel.ALLOW) {
-                result = new PermissionResult(PermissionLevel.ASK,
-                        "command-risk:" + String.join(",", commandRisks), null);
-            }
-            if (result.getPermission() == PermissionLevel.ALLOW) {
-                return;
-            }
-            if (result.getPermission() == PermissionLevel.DENY) {
-                rejectWith(ctx, toolName, "Permission denied for tool: " + toolName);
-                return;
-            }
-            if (userInput != null && approved(userInput)) {
-                return;
-            }
-            // agent-core logs callback exceptions and continues, so the interruption is expressed as a skipped
-            // tool result; no side effect can run.
-            ctx.put("_skip_tool", true);
-            ctx.put("tool_result", new ToolInterruptException(
-                    buildInterruptRequest(toolName, result.getMatchedRule(), commandRisks),
-                    ctx.get("tool_call") instanceof ToolCall call ? call : null));
+        if (!Boolean.TRUE.equals(permissions.get("enabled"))) {
+            // The full_access profile: the policy is off, so no tool call is stopped for an approval.
+            return approve();
         }
+        Map<String, Object> arguments = toolArguments(toolCall.getArguments());
+        PermissionResult result = permissionEngine(permissions).checkPermission(toolCall.getName(), arguments);
+        List<String> commandRisks = COMMAND_TOOL.equals(toolCall.getName())
+                ? CommandRiskClassifier.labels(arguments) : List.of();
+        if (!commandRisks.isEmpty() && result.getPermission() == PermissionLevel.ALLOW) {
+            result = new PermissionResult(PermissionLevel.ASK,
+                    "command-risk:" + String.join(",", commandRisks), null);
+        }
+        if (result.getPermission() == PermissionLevel.ALLOW) {
+            return approve();
+        }
+        if (result.getPermission() == PermissionLevel.DENY) {
+            return rejectWithMessage(toolCall, "Permission denied for tool: " + toolCall.getName());
+        }
+        // ASK: the approval of the user lets the tool run, otherwise the call is paused until an answer arrives.
+        if (approved(userInput)) {
+            return approve();
+        }
+        return interrupt(buildInterruptRequest(toolCall.getName(), result.getMatchedRule(), commandRisks));
     }
 
-    private static void rejectWith(CallbackContext ctx, String toolName, String message) {
-        ctx.reject(message);
+    private static String prohibitedReason(ToolCall toolCall) {
+        if (!COMMAND_TOOL.equals(toolCall.getName())) {
+            return "";
+        }
+        return CommandRiskClassifier.prohibitedReason(String.valueOf(
+                toolArguments(toolCall.getArguments()).getOrDefault("command", "")));
+    }
+
+    private static RejectResult rejectWithMessage(ToolCall toolCall, String message) {
         Map<String, Object> result = Map.of("success", false,
                 "error", Map.of("code", "PERMISSION_DENIED", "message", message));
-        ctx.put("tool_result", result);
-        if (ctx.get("tool_call") instanceof ToolCall call) {
-            ctx.put("tool_msg", new ToolMessage(HarnessJson.stringify(result), call.getId(), toolName));
-        }
+        return new RejectResult(result, new ToolMessage(HarnessJson.stringify(result), toolCall.getId(),
+                toolCall.getName()));
     }
 
-    private InterruptRequest buildInterruptRequest(String toolName, String matchedRule, List<String> commandRisks) {
+    private static InterruptRequest buildInterruptRequest(String toolName, String matchedRule, List<String> commandRisks) {
         Map<String, Object> interruptContext = new LinkedHashMap<>();
         interruptContext.put("source", "permission_interrupt");
         interruptContext.put("tool_name", toolName);

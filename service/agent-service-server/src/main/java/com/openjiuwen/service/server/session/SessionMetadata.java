@@ -39,13 +39,19 @@ import java.util.Map;
  * @param teamTemplateId reserved
  * @param permissionSelection permission profile chosen for the session, or {@code null} before the first
  *                           {@code session.permission.set}
+ * @param runtimeStateRevision version of the session's execution state, {@code 0} until the first turn is
+ *                             accepted; the WebUI only accepts a {@code chat.processing_status} frame that
+ *                             carries a higher version than the one it applied last
  * @since 2026-12-18
  */
 public record SessionMetadata(String sessionId, String channelId, String userId, String title, String mode,
         String workMode, String model, String projectId, String projectDir, String status, int messageCount,
         String createdAt, String updatedAt, double lastMessageAt, double lastUserMessageAt, boolean processing,
         boolean pinned, int pinOrder, String cronId, String teamName, String teamTemplateId,
-        PermissionSelection permissionSelection) {
+        PermissionSelection permissionSelection, long runtimeStateRevision) {
+
+    /** Key of the execution state version in the metadata file and in {@code chat.processing_status} frames. */
+    public static final String KEY_RUNTIME_STATE_REVISION = "runtime_state_revision";
 
     /**
      * Permission profile a user chose for one session, and the revision that choice has reached.
@@ -126,11 +132,12 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         double epoch = now.toEpochMilli() / 1000.0D;
         return new SessionMetadata(sessionId, request.channelId(), request.userId(), request.title(),
                 request.mode(), request.workMode(), request.model(), request.projectId(), request.projectDir(),
-                "active", 0, now.toString(), now.toString(), epoch, epoch, false, false, 0, "", "", "", null);
+                "active", 0, now.toString(), now.toString(), epoch, epoch, false, false, 0, "", "", "", null, 0L);
     }
 
     /**
-     * Copy with a new processing flag and a refreshed update time.
+     * Copy with a new processing flag and a refreshed update time. Accepting a turn advances the execution
+     * state version, so that the frame which ends the turn carries a version the WebUI has not applied yet.
      *
      * @param value whether a request is running
      * @return the copy
@@ -139,7 +146,8 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         Instant now = Instant.now();
         return new SessionMetadata(sessionId, channelId, userId, title, mode, workMode, model, projectId,
                 projectDir, value ? "active" : status, messageCount, createdAt, now.toString(), lastMessageAt,
-                lastUserMessageAt, value, pinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection);
+                lastUserMessageAt, value, pinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection,
+                value ? runtimeStateRevision + 1 : runtimeStateRevision);
     }
 
     /**
@@ -159,7 +167,7 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         }
         return new SessionMetadata(sessionId, channelId, userId, nextTitle, mode, workMode, model, projectId,
                 projectDir, status, messageCount + 1, createdAt, now.toString(), messageAt, userAt, processing,
-                pinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection);
+                pinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection, runtimeStateRevision);
     }
 
     /**
@@ -176,7 +184,8 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         }
         return new SessionMetadata(sessionId, channelId, userId, normalized, mode, workMode, model, projectId,
                 projectDir, status, messageCount, createdAt, now.toString(), lastMessageAt, lastUserMessageAt,
-                processing, pinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection);
+                processing, pinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection,
+                runtimeStateRevision);
     }
 
     /**
@@ -190,7 +199,8 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         String normalized = nextModel == null ? "" : nextModel.strip();
         return new SessionMetadata(sessionId, channelId, userId, title, mode, workMode, normalized, projectId,
                 projectDir, status, messageCount, createdAt, now.toString(), lastMessageAt, lastUserMessageAt,
-                processing, pinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection);
+                processing, pinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection,
+                runtimeStateRevision);
     }
 
     /**
@@ -204,7 +214,7 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         Instant now = Instant.now();
         return new SessionMetadata(sessionId, channelId, userId, title, mode, workMode, model, projectId,
                 projectDir, status, messageCount, createdAt, now.toString(), lastMessageAt, lastUserMessageAt,
-                processing, pinned, pinOrder, cronId, teamName, teamTemplateId, value);
+                processing, pinned, pinOrder, cronId, teamName, teamTemplateId, value, runtimeStateRevision);
     }
 
     /**
@@ -241,6 +251,9 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         if (permissionSelection != null) {
             out.put(PermissionSelection.KEY, permissionSelection.toMap());
         }
+        if (runtimeStateRevision > 0) {
+            out.put(KEY_RUNTIME_STATE_REVISION, runtimeStateRevision);
+        }
         return out;
     }
 
@@ -269,7 +282,8 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
                 number(value.get("last_user_message_at"), updatedEpoch), bool(value.get("is_processing")),
                 bool(value.get("pinned")), integer(value.get("pin_order"), 0), string(value.get("cron_id")),
                 string(value.get("team_name")), string(value.get("team_template_id")),
-                PermissionSelection.fromMap(value.get(PermissionSelection.KEY)));
+                PermissionSelection.fromMap(value.get(PermissionSelection.KEY)),
+                Math.max(0L, integer(value.get(KEY_RUNTIME_STATE_REVISION), 0)));
     }
 
     private static String string(Object value) {

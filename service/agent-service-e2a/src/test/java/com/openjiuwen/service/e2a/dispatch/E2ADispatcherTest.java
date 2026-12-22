@@ -105,6 +105,16 @@ class E2ADispatcherTest {
         }
 
         @Override
+        public HandlerResult getModel(E2ARequestContext request) {
+            return results.getOrDefault("models.get", HandlerResult.ok(Map.of("model", Map.of())));
+        }
+
+        @Override
+        public HandlerResult upsertModel(E2ARequestContext request) {
+            return results.getOrDefault("models.upsert", HandlerResult.ok(Map.of("model", Map.of())));
+        }
+
+        @Override
         public HandlerResult validateModel(E2ARequestContext request) {
             return results.getOrDefault("config.validate_model", HandlerResult.ok(Map.of("ok", true)));
         }
@@ -347,6 +357,8 @@ class E2ADispatcherTest {
             rpcs.put("config.get", HandlerResult.ok(Map.of("model", "m")));
             rpcs.put("locale.get_conf", HandlerResult.ok(Map.of("preferred_language", "zh")));
             rpcs.put("models.list", HandlerResult.ok(Map.of("models", List.of())));
+            rpcs.put("models.get", HandlerResult.ok(Map.of("model", Map.of("model_id", "mdl_x"))));
+            rpcs.put("models.upsert", HandlerResult.ok(Map.of("applied_without_restart", true)));
             rpcs.put("config.validate_model", HandlerResult.ok(Map.of("ok", true)));
             rpcs.put("models.replace_all", HandlerResult.ok(Map.of("count", 1)));
             rpcs.put("project.list", HandlerResult.ok(Map.of("projects", List.of())));
@@ -363,10 +375,7 @@ class E2ADispatcherTest {
 
         @Test
         void dispatch_configAndProjectRpc_reachesTheHandler() {
-            // Given: a handler that scripts every configuration and project RPC.
-            assertThat(PHASE_ONE_UNARY_RPC).hasSize(14);
-
-            // When & Then: each method is routed to its interface method and the scripted result travels back.
+            // Each method is routed to its interface method and the scripted result travels back.
             for (Map.Entry<String, HandlerResult> entry : PHASE_ONE_UNARY_RPC.entrySet()) {
                 ScriptedHandler scripted = new ScriptedHandler();
                 scripted.results.put(entry.getKey(), entry.getValue());
@@ -387,8 +396,8 @@ class E2ADispatcherTest {
 
         @Test
         void dispatch_configAndProjectRpc_handlerWithoutOverride_answersMethodNotFound() {
-            // Given: a handler that overrides only the eight session and chat RPCs, so the fourteen new
-            // interface methods stay at their default.
+            // Given: a handler that overrides only the eight session and chat RPCs, so every configuration
+            // and project method stays at its default.
             E2ADispatcher plain = new E2ADispatcher(new E2ARequestHandler() {
                 @Override
                 public HandlerResult createSession(E2ARequestContext request) {

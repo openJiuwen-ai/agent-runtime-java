@@ -11,6 +11,7 @@ import com.openjiuwen.service.e2a.wire.E2AConstants;
 import com.openjiuwen.service.e2a.wire.E2AResponse;
 import com.openjiuwen.service.server.session.HistoryRecord;
 import com.openjiuwen.service.server.session.SessionContextUsage;
+import com.openjiuwen.service.server.session.SessionMetadata;
 import com.openjiuwen.service.server.session.SessionStore;
 import com.openjiuwen.service.spec.dto.QueryChunk;
 import com.openjiuwen.service.spec.dto.ServeRequest;
@@ -45,6 +46,7 @@ final class ChatExecution {
     private static final String TERMINAL_CANCELLED = "cancelled";
     private static final String TERMINAL_ERROR = "error";
     private static final String EVENT_CONTEXT_USAGE = "context.usage";
+    private static final String EVENT_PROCESSING_STATUS = "chat.processing_status";
 
     private final String sessionId;
     private final String requestId;
@@ -57,6 +59,7 @@ final class ChatExecution {
     private final boolean resume;
     private final AtomicBoolean terminal = new AtomicBoolean();
     private volatile PendingInteraction pendingInteraction;
+    private volatile long runtimeStateRevision;
 
     /**
      * Creates the execution.
@@ -189,12 +192,15 @@ final class ChatExecution {
         } else {
             mapper.fallbackUsageEvent().ifPresent(this::send);
         }
+        send(processingStatusEvent());
         sendTerminal(mapper.finalEvent(cancelled));
         persistAssistant(cancelled, failed ? error : null);
     }
 
     /**
      * Ends the stream with the approval question and keeps the interaction pending for the resume request.
+     * The turn is not over, so no processing status is sent: the WebUI keeps the session in processing
+     * until the resumed turn ends.
      *
      * @param interruptData the interrupt data of the execution
      */
@@ -223,6 +229,42 @@ final class ChatExecution {
         enrich(event);
         outbound.send(E2AResponse.complete(requestId, event, channel, true, 0));
         outbound.close();
+    }
+
+    /**
+     * Records the execution state version this turn was accepted under. The frame that ends the turn
+     * carries it: the WebUI only accepts a {@code chat.processing_status} frame whose version is higher than
+     * the last one it applied, and drops a frame without a version. Without it a finished turn leaves the
+     * session shown as processing.
+     *
+     * @param revision version the session reached when this turn was accepted
+     */
+    void accept(long revision) {
+        this.runtimeStateRevision = revision;
+    }
+
+    /**
+     * Builds the event that tells the WebUI the turn is no longer processing. It is sent as the frame
+     * before the terminal one: the WebUI only updates the session's processing state from this event, and
+     * the personal gateway forwards it for a {@code chat.send} but never synthesizes it, so a turn that ends
+     * without it leaves the session shown as processing. The version is written at the top level and under
+     * {@code metadata}, the two places the WebUI reads it from.
+     *
+     * <p>The start of the turn is not announced the same way: the WebUI marks the session as processing
+     * itself when it sends the message.
+     *
+     * @return the processing status event
+     */
+    private Map<String, Object> processingStatusEvent() {
+        Map<String, Object> event = new LinkedHashMap<>();
+        event.put("event_type", EVENT_PROCESSING_STATUS);
+        event.put("is_processing", false);
+        event.put("is_complete", true);
+        if (runtimeStateRevision > 0) {
+            event.put(SessionMetadata.KEY_RUNTIME_STATE_REVISION, runtimeStateRevision);
+            event.put("metadata", Map.of(SessionMetadata.KEY_RUNTIME_STATE_REVISION, runtimeStateRevision));
+        }
+        return event;
     }
 
     private void enrich(Map<String, Object> payload) {

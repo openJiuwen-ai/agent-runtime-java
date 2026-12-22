@@ -82,6 +82,9 @@ public final class E2AConstants {
     /** A model probe against the configured endpoint failed. */
     public static final String CODE_LLM_ERROR = "LLM_ERROR";
 
+    /** {@code models.get} names a {@code model_id} that no entry of {@code models.defaults} has. */
+    public static final String CODE_MODEL_SELECTION_NOT_FOUND = "MODEL_SELECTION_NOT_FOUND";
+
     /** The handler failed for a reason its contract does not name, e.g. an unreadable configuration file. */
     public static final String CODE_INTERNAL_ERROR = "INTERNAL_ERROR";
 
@@ -111,7 +114,7 @@ public final class E2AConstants {
 
     /**
      * The RPCs implemented in phase one. The design counts the {@code METHOD_NOT_FOUND} fallback as the last
-     * contract row, so the routed set holds the 24 method names below: eight session and chat RPCs, five
+     * contract row, so the routed set holds the 26 method names below: eight session and chat RPCs, seven
      * configuration RPCs of the settings page, nine project RPCs of the workspace, and the two session
      * permission RPCs.
      */
@@ -129,6 +132,8 @@ public final class E2AConstants {
             "config.get",
             "locale.get_conf",
             "models.list",
+            "models.get",
+            "models.upsert",
             "config.validate_model",
             "models.replace_all",
             "project.list",

@@ -393,13 +393,89 @@ class AgentServerHandlerTest {
         handler.history(request("history.get", "session_id", sessionId), channel);
 
         assertThat(channel.frames).hasSize(3);
-        assertThat(event(channel.frames.get(0))).containsEntry("content", "second");
+        // Python puts the record under "message"; the WebUI reads that key first.
+        assertThat(message(channel.frames.get(0))).containsEntry("content", "second");
         assertThat(event(channel.frames.get(0))).containsEntry("event_type", E2AResponse.EVENT_HISTORY_MESSAGE);
-        assertThat(event(channel.frames.get(1))).containsEntry("content", "first");
+        assertThat(event(channel.frames.get(0)).get("page_idx")).isEqualTo(1);
+        assertThat(message(channel.frames.get(1))).containsEntry("content", "first");
         // Frame numbers are assigned by the dispatcher on the way out, not by the handler.
         assertThat(channel.frames.get(2).finalFrame()).isTrue();
         assertThat(channel.frames.get(2).body().get("result")).isInstanceOfSatisfying(Map.class,
                 event -> assertThat(event.get("status")).isEqualTo("done"));
+        assertThat(channel.closed).isTrue();
+    }
+
+    @Test
+    void historyAnswersTheCursorProtocolWhenTheRequestCarriesACursorKey() {
+        String sessionId = createSession("t1");
+        for (int i = 1; i <= 3; i++) {
+            store.appendHistory(sessionId,
+                    com.openjiuwen.service.server.session.HistoryRecord.user("req-" + i, "web", "message " + i, i));
+        }
+
+        RecordingChannel channel = new RecordingChannel();
+        // The WebUI always sends cursor: null with a limit and no page_idx.
+        handler.history(request("history.get", "session_id", sessionId, "cursor", null, "limit", 2), channel);
+
+        // Two records, then the closing frame.
+        assertThat(channel.frames).hasSize(3);
+        assertThat(message(channel.frames.get(0))).containsEntry("content", "message 3");
+        assertThat(message(channel.frames.get(1))).containsEntry("content", "message 2");
+        Map<String, Object> first = event(channel.frames.get(0));
+        assertThat(first).containsEntry("has_more", true);
+        assertThat(first).containsEntry("cursor", null);
+        assertThat(first.get("next_cursor")).isInstanceOf(String.class);
+        assertThat(first.get("snapshot_id")).isInstanceOf(String.class);
+        assertThat(first.get("snapshot_end")).isInstanceOf(Long.class);
+        // The closing frame carries the same cursor metadata as the record frames.
+        Map<?, ?> done = (Map<?, ?>) channel.frames.get(2).body().get("result");
+        assertThat(done.get("status")).isEqualTo("done");
+        assertThat(done.get("has_more")).isEqualTo(true);
+        assertThat(done.get("next_cursor")).isEqualTo(first.get("next_cursor"));
+        assertThat(done.get("snapshot_id")).isEqualTo(first.get("snapshot_id"));
+        assertThat(done.get("snapshot_end")).isEqualTo(first.get("snapshot_end"));
+        assertThat(channel.closed).isTrue();
+    }
+
+    @Test
+    void historyFollowsACursorToTheOldestRecordsWithoutRepeatingThem() {
+        String sessionId = createSession("t1");
+        for (int i = 1; i <= 3; i++) {
+            store.appendHistory(sessionId,
+                    com.openjiuwen.service.server.session.HistoryRecord.user("req-" + i, "web", "message " + i, i));
+        }
+        RecordingChannel first = new RecordingChannel();
+        handler.history(request("history.get", "session_id", sessionId, "cursor", null, "limit", 2), first);
+        String nextCursor = (String) event(first.frames.get(0)).get("next_cursor");
+
+        RecordingChannel second = new RecordingChannel();
+        handler.history(request("history.get", "session_id", sessionId, "cursor", nextCursor, "limit", 2), second);
+
+        assertThat(second.frames).hasSize(2);
+        assertThat(message(second.frames.get(0))).containsEntry("content", "message 1");
+        Map<?, ?> done = (Map<?, ?>) second.frames.get(1).body().get("result");
+        assertThat(done.get("has_more")).isEqualTo(false);
+        assertThat(done.get("next_cursor")).isNull();
+        assertThat(done.get("snapshot_id")).isEqualTo(event(first.frames.get(0)).get("snapshot_id"));
+    }
+
+    @Test
+    void historyRejectsACursorItCannotReadWithTheCodeTheWebUIHandles() {
+        String sessionId = createSession("t1");
+        store.appendHistory(sessionId,
+                com.openjiuwen.service.server.session.HistoryRecord.user("req-1", "web", "first", 1.0D));
+
+        RecordingChannel channel = new RecordingChannel();
+        handler.history(request("history.get", "session_id", sessionId, "cursor", "not-a-cursor", "limit", 2),
+                channel);
+
+        assertThat(channel.frames).hasSize(1);
+        assertThat(channel.frames.get(0).finalFrame()).isTrue();
+        Map<?, ?> failure = (Map<?, ?>) channel.frames.get(0).body().get("result");
+        assertThat(failure.get("event_type")).isEqualTo(E2AResponse.EVENT_HISTORY_MESSAGE);
+        assertThat(failure.get("status")).isEqualTo("error");
+        assertThat(failure.get("code")).isEqualTo("INVALID_HISTORY_CURSOR");
+        assertThat(failure.get("session_id")).isEqualTo(sessionId);
         assertThat(channel.closed).isTrue();
     }
 
@@ -474,6 +550,94 @@ class AgentServerHandlerTest {
         assertThat(store.get(sessionId).orElseThrow().title()).isEqualTo("hello");
     }
 
+    /**
+     * The WebUI's session list only leaves "processing" on a {@code chat.processing_status} event whose
+     * {@code is_processing} is false, and the personal gateway forwards that event without synthesizing it,
+     * so the turn must end with it right before the closing frame. Whatever else the turn emitted, such as
+     * the context usage event, comes before it.
+     */
+    @Test
+    void chatAnnouncesTheEndOfProcessingRightBeforeTheFinalFrame() {
+        String sessionId = createSession("t1");
+
+        RecordingChannel channel = new RecordingChannel();
+        handler.chat(request("chat.send", "session_id", sessionId, "query", "hello"), channel);
+
+        List<Object> types = channel.frames.stream().map(AgentServerHandlerTest::eventType).toList();
+        assertThat(types.subList(types.size() - 2, types.size())).containsExactly("chat.processing_status", "chat.final");
+        assertThat(types).contains("context.usage");
+
+        E2AResponse statusFrame = channel.frames.get(channel.frames.size() - 2);
+        Map<String, Object> status = event(statusFrame);
+        assertThat(status.get("is_processing")).isEqualTo(false);
+        assertThat(status.get("is_complete")).isEqualTo(true);
+        assertThat(status.get("session_id")).isEqualTo(sessionId);
+        assertThat(status.get("request_id")).isEqualTo(statusFrame.requestId());
+        assertThat(statusFrame.finalFrame()).isFalse();
+        assertThat(channel.frames.get(channel.frames.size() - 1).finalFrame()).isTrue();
+    }
+
+    /**
+     * The WebUI drops a {@code chat.processing_status} frame that carries no execution state version, and
+     * only accepts a version higher than the last one it applied for the session. So the version must be on
+     * the frame, in both places the WebUI reads it from, and it must grow from one turn to the next even
+     * though the page was never reloaded.
+     */
+    @Test
+    void theEndOfProcessingCarriesAVersionThatGrowsWithEveryTurnOfTheSession() {
+        String sessionId = createSession("t1");
+
+        RecordingChannel firstTurn = new RecordingChannel();
+        handler.chat(request("chat.send", "session_id", sessionId, "query", "hello"), firstTurn);
+        RecordingChannel secondTurn = new RecordingChannel();
+        handler.chat(request("chat.send", "session_id", sessionId, "query", "again"), secondTurn);
+
+        Map<String, Object> firstStatus = lastStatusEvent(firstTurn);
+        Map<String, Object> secondStatus = lastStatusEvent(secondTurn);
+        assertThat(firstStatus.get("runtime_state_revision")).isInstanceOf(Long.class);
+        assertThat(secondStatus.get("runtime_state_revision")).isInstanceOf(Long.class);
+        assertThat((long) secondStatus.get("runtime_state_revision"))
+                .isGreaterThan((long) firstStatus.get("runtime_state_revision"));
+        assertThat(((Map<?, ?>) secondStatus.get("metadata")).get("runtime_state_revision"))
+                .isEqualTo(secondStatus.get("runtime_state_revision"));
+        // The version outlives the request: it is part of the session metadata on disk.
+        assertThat(store.get(sessionId).orElseThrow().runtimeStateRevision())
+                .isEqualTo((long) secondStatus.get("runtime_state_revision"));
+        assertThat(store.get(sessionId).orElseThrow().processing()).isFalse();
+    }
+
+    @Test
+    void theEndOfASeparateSessionCarriesItsOwnVersion() {
+        String first = createSession("t1");
+        String second = createSession("t2");
+        handler.chat(request("chat.send", "session_id", first, "query", "hello"), new RecordingChannel());
+        handler.chat(request("chat.send", "session_id", first, "query", "again"), new RecordingChannel());
+
+        RecordingChannel channel = new RecordingChannel();
+        handler.chat(request("chat.send", "session_id", second, "query", "hello"), channel);
+
+        // Two turns on another session did not move this session's version.
+        assertThat((long) lastStatusEvent(channel).get("runtime_state_revision")).isEqualTo(1L);
+    }
+
+    @Test
+    void aFailureOfTheOrchestratorEndsTheTurnAndClearsTheProcessingFlag() {
+        String sessionId = createSession("t1");
+        orchestrator.failure = new IllegalStateException("model unavailable");
+
+        RecordingChannel channel = new RecordingChannel();
+        handler.chat(request("chat.send", "session_id", sessionId, "query", "hello"), channel);
+
+        // a failed turn announces the end of processing too, after its error event, and with the version
+        // the WebUI requires just the same
+        assertThat(channel.frames).extracting(frame -> eventType(frame)).containsExactly("chat.error",
+                "chat.processing_status", "chat.final");
+        assertThat(lastStatusEvent(channel).get("is_processing")).isEqualTo(false);
+        assertThat(lastStatusEvent(channel).get("runtime_state_revision")).isEqualTo(1L);
+        assertThat(channel.frames).extracting(frame -> frame.finalFrame()).containsExactly(false, false, true);
+        assertThat(store.get(sessionId).orElseThrow().processing()).isFalse();
+    }
+
     @Test
     void chatFeedsThePreviousTurnsIntoTheRequest() {
         String sessionId = createSession("t1");
@@ -488,18 +652,6 @@ class AgentServerHandlerTest {
         assertThat(messages).extracting(message -> message.get("role"))
                 .containsExactly("user", "assistant", "user");
         assertThat(messages.get(2).get("content")).isEqualTo("follow-up");
-    }
-
-    @Test
-    void aFailureOfTheOrchestratorEndsTheTurnAndClearsTheProcessingFlag() {
-        String sessionId = createSession("t1");
-        orchestrator.failure = new IllegalStateException("model unavailable");
-
-        RecordingChannel channel = new RecordingChannel();
-        handler.chat(request("chat.send", "session_id", sessionId, "query", "hello"), channel);
-
-        assertThat(channel.frames).extracting(frame -> frame.finalFrame()).contains(true);
-        assertThat(store.get(sessionId).orElseThrow().processing()).isFalse();
     }
 
     // --- chat.interrupt -------------------------------------------------------------------------
@@ -520,6 +672,44 @@ class AgentServerHandlerTest {
         assertThat(result.isSuccess()).isTrue();
         assertThat(result.getResult().get("accepted")).isEqualTo(true);
         assertThat(result.getResult().get("cancelled")).isEqualTo(false);
+    }
+
+    @Test
+    void interruptAnswerCarriesWhatTheGatewayNeedsToReportSuccess() {
+        // The gateway reports a failed stop unless the answer is typed as an interrupt result, so an answer
+        // that merely says accepted leaves the interface waiting for an end that never comes.
+        String sessionId = createSession("t1");
+
+        HandlerResult result = handler.interrupt(request("chat.interrupt", "session_id", sessionId));
+
+        assertThat(result.getResult().get("event_type")).isEqualTo("chat.interrupt_result");
+        assertThat(result.getResult().get("success")).isEqualTo(true);
+        assertThat(result.getResult().get("intent")).isEqualTo("cancel");
+        assertThat(result.getResult().get("message")).isEqualTo("任务已取消");
+        assertThat(result.getResult().get("session_id")).isEqualTo(sessionId);
+    }
+
+    @Test
+    void interruptAnswerEchoesASupplementIntent() {
+        String sessionId = createSession("t1");
+
+        HandlerResult result = handler.interrupt(
+                request("chat.interrupt", "session_id", sessionId, "intent", "supplement"));
+
+        assertThat(result.getResult().get("intent")).isEqualTo("supplement");
+        assertThat(result.getResult().get("message")).isEqualTo("任务已切换");
+        assertThat(result.getResult().get("event_type")).isEqualTo("chat.interrupt_result");
+    }
+
+    @Test
+    void interruptWithoutAKnownIntentIsAnsweredAsACancel() {
+        String sessionId = createSession("t1");
+
+        HandlerResult result = handler.interrupt(
+                request("chat.interrupt", "session_id", sessionId, "intent", "resume"));
+
+        // Only cancel and supplement reach a session of this phase; any other value stops the same way.
+        assertThat(result.getResult().get("intent")).isEqualTo("cancel");
     }
 
     // --- session.permission.get / set -----------------------------------------------------------
@@ -744,6 +934,25 @@ class AgentServerHandlerTest {
     @SuppressWarnings("unchecked")
     private static Map<String, Object> event(E2AResponse frame) {
         return (Map<String, Object>) frame.body().get(E2AResponse.BODY_DELTA);
+    }
+
+    /** The {@code event_type} of any frame: the event under {@code body.delta}, or the closing event under {@code body.result}. */
+    private static Object eventType(E2AResponse frame) {
+        Map<?, ?> source = frame.finalFrame()
+                ? (Map<?, ?>) frame.body().get(E2AResponse.BODY_RESULT)
+                : (Map<?, ?>) frame.body().get(E2AResponse.BODY_DELTA);
+        return source.get("event_type");
+    }
+
+    /** The history record of a {@code history.message} chunk frame, which the handler puts under {@code message}. */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> message(E2AResponse frame) {
+        return (Map<String, Object>) event(frame).get("message");
+    }
+
+    /** The {@code chat.processing_status} event of a chat stream, which a finished turn sends before its closing frame. */
+    private static Map<String, Object> lastStatusEvent(RecordingChannel channel) {
+        return event(channel.frames.get(channel.frames.size() - 2));
     }
 
     private static E2ARequestContext request(String method, Object... keyValues) {

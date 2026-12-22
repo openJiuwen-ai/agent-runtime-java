@@ -26,6 +26,7 @@ import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessStreamEven
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessToolContext;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessToolRegistry;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.ManagedCommandRuntime;
+import com.openjiuwen.service.adapters.agentcore.harness.tools.WorkspacePaths;
 import com.openjiuwen.service.adapters.common.llm.LlmModelCatalog.ModelDefinition;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 
@@ -103,6 +104,9 @@ public final class HarnessAgentFactory {
      * {@link HarnessOptions.Builder#commandRuntimeFactory(Function)}, receives the workspace and is
      * expected to return a runtime confined to it.
      *
+     * <p>Both spellings of one directory are the same workspace: the runtime reports its directory resolved,
+     * the options may name it through a link, see {@link WorkspacePaths#sameDirectory(Path, Path)}.
+     *
      * @param options the options carrying the runtime or the factory
      * @param resolvedWorkspace the workspace the agent works in
      * @return the runtime for the tool context, {@code null} leaves the command tool out
@@ -111,7 +115,7 @@ public final class HarnessAgentFactory {
     private static ManagedCommandRuntime resolveCommandRuntime(HarnessOptions options, Path resolvedWorkspace) {
         ManagedCommandRuntime fixed = options.commandRuntime();
         if (fixed != null) {
-            if (!fixed.workspaceRoot().equals(resolvedWorkspace)) {
+            if (!WorkspacePaths.sameDirectory(fixed.workspaceRoot(), resolvedWorkspace)) {
                 throw new IllegalArgumentException("command runtime workspace " + fixed.workspaceRoot()
                         + " does not match agent workspace " + resolvedWorkspace);
             }

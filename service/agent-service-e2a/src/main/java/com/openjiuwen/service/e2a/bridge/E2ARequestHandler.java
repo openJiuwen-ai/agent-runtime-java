@@ -179,6 +179,38 @@ public interface E2ARequestHandler {
     }
 
     /**
+     * Handle {@code models.get}. Returns the one entry of {@code config.yaml} the {@code model_id} names, in
+     * the shape the model dialog of the settings page reads.
+     *
+     * <p>Reaches the AgentServer only on the WebSocket transport of the personal edition. The default answer is
+     * {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request carrying {@code model_id}
+     * @return {@code model}, or {@code BAD_REQUEST} / {@code MODEL_SELECTION_NOT_FOUND}
+     * @since 2026-12-22
+     */
+    default HandlerResult getModel(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code models.upsert}. Saves one model: the entry the {@code model_id} names is edited in place,
+     * a model without a matching entry is appended.
+     *
+     * <p>Reaches the AgentServer only on the WebSocket transport of the personal edition. The default answer is
+     * {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request carrying {@code model}
+     * @return {@code model} and the apply flags, or {@code BAD_REQUEST} / {@code INTERNAL_ERROR}
+     * @since 2026-12-22
+     */
+    default HandlerResult upsertModel(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
      * Handle {@code config.validate_model}. Probes the model endpoint the settings page is about to save.
      *
      * <p>Reaches the AgentServer only on the WebSocket transport of the personal edition. The default answer is

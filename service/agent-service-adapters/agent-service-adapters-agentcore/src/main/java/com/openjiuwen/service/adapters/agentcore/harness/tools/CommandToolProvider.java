@@ -7,6 +7,7 @@ package com.openjiuwen.service.adapters.agentcore.harness.tools;
 import com.openjiuwen.core.foundation.tool.Tool;
 import com.openjiuwen.service.adapters.agentcore.harness.event.SensitiveDataFilter;
 
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -34,8 +35,10 @@ public final class CommandToolProvider implements HarnessToolProvider {
         if (runtime == null) {
             return List.of();
         }
-        if (!runtime.workspaceRoot().equals(context.workspaceRoot().toAbsolutePath().normalize())) {
-            throw new IllegalArgumentException("command runtime workspace does not match tool workspace");
+        Path workspaceRoot = context.workspaceRoot().toAbsolutePath().normalize();
+        if (!WorkspacePaths.sameDirectory(runtime.workspaceRoot(), workspaceRoot)) {
+            throw new IllegalArgumentException("command runtime workspace " + runtime.workspaceRoot()
+                    + " does not match tool workspace " + workspaceRoot);
         }
         return List.of(
                 ToolSupport.contextFunction("harness.command.bash", "bash",

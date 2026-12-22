@@ -79,6 +79,8 @@ public final class E2ADispatcher {
                 case "config.get" -> unary(channel, request, handler.getConfig(request));
                 case "locale.get_conf" -> unary(channel, request, handler.getLocale(request));
                 case "models.list" -> unary(channel, request, handler.listModels(request));
+                case "models.get" -> unary(channel, request, handler.getModel(request));
+                case "models.upsert" -> unary(channel, request, handler.upsertModel(request));
                 case "config.validate_model" -> unary(channel, request, handler.validateModel(request));
                 case "models.replace_all" -> unary(channel, request, handler.replaceModels(request));
                 case "project.list" -> unary(channel, request, handler.listProjects(request));

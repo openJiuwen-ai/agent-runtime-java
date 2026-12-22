@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.openjiuwen.core.foundation.tool.Tool;
 import com.openjiuwen.core.foundation.tool.ToolCard;
@@ -131,6 +132,43 @@ class HarnessAgentFactoryTest {
         } finally {
             runtime.close();
         }
+    }
+
+    @Test
+    void aWorkspaceNamedThroughAJunctionRegistersTheCommandTool() throws IOException {
+        assumeTrue(isWindows(), "junctions exist on Windows only");
+        // the personal edition's layout: <data dir>\workspace is a junction to <data dir>\profile
+        Files.createDirectories(workspace.resolve("profile/projects/session-1"));
+        createJunction(workspace.resolve("workspace"), workspace.resolve("profile"));
+        Path throughLink = workspace.resolve("workspace").resolve("projects").resolve("session-1");
+        assertTrue(throughLink.toRealPath().toString().contains("profile"), throughLink.toRealPath().toString());
+
+        // the production factory: the runtime resolves its directory itself and reports it without the junction
+        HarnessOptions options = HarnessOptions.builder()
+                .commandRuntimeFactory(directory -> new ManagedCommandRuntime(directory, Map.of())).build();
+
+        try (DeepAgent agent = HarnessAgentFactory.build(MODEL, throughLink, options)) {
+            assertTrue(agent.getTools().containsKey("bash"), "tools: " + agent.getTools().keySet());
+        }
+    }
+
+    private static boolean isWindows() {
+        return System.getProperty("os.name", "").toLowerCase().startsWith("windows");
+    }
+
+    private static void createJunction(Path link, Path target) throws IOException {
+        Process mklink = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toString(), target.toString())
+                .redirectErrorStream(true).start();
+        String output;
+        int exit;
+        try {
+            output = new String(mklink.getInputStream().readAllBytes());
+            exit = mklink.waitFor();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(interrupted);
+        }
+        assumeTrue(exit == 0 && Files.isDirectory(link), "mklink failed: " + output);
     }
 
     @Test
