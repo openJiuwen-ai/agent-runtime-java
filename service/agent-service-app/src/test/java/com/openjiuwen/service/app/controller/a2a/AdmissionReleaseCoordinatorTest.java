@@ -284,6 +284,25 @@ class AdmissionReleaseCoordinatorTest {
     }
 
     @Test
+    void idlePastDeadlineThenFirstEventEnqueuedIsNotStalled() throws InterruptedException {
+        MainEventBus bus = mock(MainEventBus.class);
+        when(bus.size()).thenReturn(0);
+        AdmissionReleaseCoordinator coordinator = new AdmissionReleaseCoordinator(gate(30), bus,
+                null, null, FAST);
+
+        // Given: an idle period longer than the stall deadline with an empty queue.
+        Thread.sleep(160L);
+        // The burst's first request is checked while the queue is still empty.
+        assertThat(coordinator.checkEventSafety()).isEmpty();
+
+        // When: that first task's event has just landed, before the processor consumed it.
+        when(bus.size()).thenReturn(1);
+
+        // Then: a healthy processor that merely idled must not be classified as stalled.
+        assertThat(coordinator.checkEventSafety()).isEmpty();
+    }
+
+    @Test
     void poolExhaustionAttributionFollowsPendingReleaseCount() {
         AdmissionReleaseCoordinator coordinator = new AdmissionReleaseCoordinator(gate(30),
                 mock(MainEventBus.class), null, null, FAST);
