@@ -243,7 +243,8 @@ final class GoalInputRouter {
         GoalContext created = goals.create(new CreateGoal(message.agentId(), message.sessionId(),
                 message.subject().tenantId(), message.subject().userId(),
                 description == null ? message.text() : description, message.subject().spaceId()));
-        GoalRecord record = registry.addGoal(created.getGoalId(), message.sessionId(), message.agentId(), message.subject());
+        GoalRecord record = registry.addGoal(created.getGoalId(), message.sessionId(), message.agentId(),
+                message.subject());
         // Which input started the goal is told to every goal of the session.
         sessions.markBaseline(record);
         sessions.goal(record, created, message.text());

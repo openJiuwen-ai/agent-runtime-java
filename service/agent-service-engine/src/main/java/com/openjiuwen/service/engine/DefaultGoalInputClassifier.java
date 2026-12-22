@@ -68,7 +68,7 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
               把用户这次的话与该目标原来的描述合在一起，不照抄原话，不添加用户没有说的条件。
             - PAUSE 或 CANCEL：用户明确要求暂停或取消整个在办目标。必须给出准确的 goalId。
               拒绝报价、取消某个订单、否定取消、询问进度、仅变更部分步骤都不属于整项目标控制。
-              - RESUME：用户明确要求恢复已挂起的目标。询问进展不能恢复办理。正在等待答复的目标仍用 CONTINUE。
+            - RESUME：用户明确要求恢复已挂起的目标。询问进展不能恢复办理。正在等待答复的目标仍用 CONTINUE。
               多个目标且控制对象不明确时仍输出 PAUSE、CANCEL 或 RESUME，goalId 留空以便澄清。
             - CLARIFY：无法判断最新输入属于哪个目标，或需要用户在几个目标之间做出选择。
               此时 description 必填，写一句向用户提出的问题，并在问题中列出可选的目标及其编号。

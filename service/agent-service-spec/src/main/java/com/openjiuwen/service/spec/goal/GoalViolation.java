@@ -16,6 +16,7 @@ public record GoalViolation(String field, String code, String message) {
 
     public static final String CODE_REQUIRED = "REQUIRED";
     public static final String CODE_INVALID = "INVALID";
+    public static final String CODE_STALE = "STALE";
     public static final String CODE_STATE_CHANGE = "STATE_CHANGE";
 
     /** Creates a violation for a missing value. */

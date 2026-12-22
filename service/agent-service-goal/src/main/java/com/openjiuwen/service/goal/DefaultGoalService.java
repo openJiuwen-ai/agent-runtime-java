@@ -50,7 +50,13 @@ public class DefaultGoalService implements GoalService {
 
     private final GoalStore store;
     private final Clock clock;
-    private final Object commitLock = new Object();
+    // Bound lock memory independently of goal retention. Only writers to the same stripe serialize.
+    private final Object[] commitLocks = java.util.stream.Stream.generate(Object::new).limit(256).toArray();
+
+    private Object commitLock(String goalId) {
+        return commitLocks[Math.floorMod(goalId.hashCode(), commitLocks.length)];
+    }
+
     private final List<Consumer<GoalChange>> listeners = new CopyOnWriteArrayList<>();
 
     /**
@@ -158,8 +164,12 @@ public class DefaultGoalService implements GoalService {
         if (!violations.isEmpty()) {
             throw new GoalValidationException(context.getGoalId(), violations);
         }
-        synchronized (commitLock) {
+        synchronized (commitLock(context.getGoalId())) {
             GoalContext current = require(context.getGoalId());
+            if (current.getRevision() != context.getRevision()) {
+                throw new GoalValidationException(context.getGoalId(), List.of(new GoalViolation("revision",
+                        GoalViolation.CODE_STALE, "read the current goal before applying the change")));
+            }
             GoalViolation change = GoalRules.checkStateChange(current.getStatus(), context.getStatus());
             if (change != null) {
                 violations.add(change);
@@ -167,7 +177,10 @@ public class DefaultGoalService implements GoalService {
             }
             GoalContext next = apply(current, context);
             // A copy is stored: the agent may go on changing the context it handed back.
-            store.save(copyOf(next));
+            GoalContext stored = copyOf(next);
+            stored.setRevision(current.getRevision() + 1);
+            store.save(stored);
+            next.setRevision(stored.getRevision());
             if (current.getStatus() != next.getStatus() || current.getWaitReason() != next.getWaitReason()
                     || current.getSuspendReason() != next.getSuspendReason()) {
                 announce(next.getGoalId(), current.getStatus(), next);
@@ -254,7 +267,7 @@ public class DefaultGoalService implements GoalService {
         for (String key : values.keySet()) {
             requireDataName(key);
         }
-        synchronized (commitLock) {
+        synchronized (commitLock(goalId)) {
             GoalContext current = copyOf(require(goalId));
             Map<String, Object> data = new LinkedHashMap<>(current.getAgentData());
             values.forEach((key, value) -> {
@@ -342,6 +355,7 @@ public class DefaultGoalService implements GoalService {
     private static GoalContext copyOf(GoalContext source) {
         GoalContext copy = new GoalContext();
         copy.setGoalId(source.getGoalId());
+        copy.setRevision(source.getRevision());
         copy.setAgentId(source.getAgentId());
         copy.setSessionId(source.getSessionId());
         copy.setTenantId(source.getTenantId());

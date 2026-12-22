@@ -25,6 +25,7 @@ import java.util.Map;
 public final class GoalContext {
 
     private String goalId;
+    private long revision;
     private String sessionId;
     private String agentId;
     private String tenantId;
@@ -502,5 +503,15 @@ public final class GoalContext {
         details.put(key, value);
         return new GoalTodo(todo.todoId(), todo.capability(), todo.status(), todo.result(), todo.checkpoint(),
                 details);
+    }
+
+    /** Version of the committed goal snapshot, independent of the business plan revision. */
+    public long getRevision() {
+        return revision;
+    }
+
+    /** For the store and serializers. A caller must retain the revision it read. */
+    public void setRevision(long value) {
+        revision = value;
     }
 }

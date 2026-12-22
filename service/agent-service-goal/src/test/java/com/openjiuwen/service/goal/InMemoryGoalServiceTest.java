@@ -466,4 +466,19 @@ class InMemoryGoalServiceTest {
         first.writeSessionRecord(key, java.util.Collections.singletonMap("count", null));
         assertThat(second.readSessionRecord(key)).hasSize(200).doesNotContainKey("count");
     }
+
+    @Test
+    void staleSnapshotCannotEraseChangesMadeByAnotherWriter() {
+        GoalContext business = newGoal();
+        GoalContext stale = service.read(business.getGoalId());
+        business.setDescription("updated request");
+        service.commit(business);
+        stale.setStatus(GoalStatus.WAITING);
+        stale.setWaitReason(GoalWaitReason.USER_INPUT);
+        assertThatThrownBy(() -> service.commit(stale)).isInstanceOf(GoalValidationException.class)
+                .hasMessageContaining("STALE");
+        GoalContext stored = service.read(business.getGoalId());
+        assertThat(stored.getDescription()).isEqualTo("updated request");
+        assertThat(stored.getStatus()).isEqualTo(GoalStatus.ACTIVE);
+    }
 }

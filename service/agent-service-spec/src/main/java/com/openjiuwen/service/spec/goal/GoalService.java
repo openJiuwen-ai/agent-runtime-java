@@ -56,6 +56,9 @@ public interface GoalService {
      * entry to the record of state changes when the state changed, and sets the closing time when
      * the goal is closed.
      *
+     * <p>Keep the revision returned by read. A stale snapshot must be reread and the change
+     * reconsidered. Never repeat an external action when retrying a rejected state change.
+     *
      * @param context the context as the agent changed it
      * @return the stored context
      * @throws GoalNotFoundException when the goal does not exist
