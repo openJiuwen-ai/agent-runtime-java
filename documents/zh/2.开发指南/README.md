@@ -28,7 +28,7 @@
 
 | 栏目 | 导读 | 核心页面 |
 | --- | --- | --- |
-| 入门 | — | [快速开始](快速开始.md)、[Agent Core 依赖](Agent Core 依赖.md)、[AaaS](AaaS.md) |
+| 入门 | — | [快速开始](快速开始.md)、[Agent Core 依赖](Agent Core 依赖.md)、[本地整栈脚本](本地整栈脚本.md)、[AaaS](AaaS.md) |
 | [架构](架构/README.md) | 本仓模块 + 目标全景 | [架构概述](架构概述.md)、[逻辑架构](逻辑架构.md) |
 | HTTP 数据面 | Ingress 契约 | [HTTP 对话面](HTTP对话面.md)、[对话接口输入与输出](对话接口输入与输出.md) |
 | [开发与扩展](开发与扩展/README.md) | 镜像、Handler、实例托管、生命周期、外部 egress | [开发 Agent Service](开发Agent Service.md)、[多 Agent 实例托管](多Agent实例托管.md)、[Adapters 与 Handler](Adapters与Handler.md)、[生命周期与探针](生命周期与探针.md)、[外部服务](开发与扩展/外部服务.md) |
