@@ -29,6 +29,7 @@ import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.function.Predicate;
 import java.util.Map;
 import java.util.UUID;
 
@@ -139,6 +140,7 @@ public class DefaultGoalService implements GoalService {
         context.setSessionId(command.sessionId());
         context.setTenantId(command.tenantId());
         context.setSpaceId(command.spaceId());
+        context.setProjectId(command.projectId());
         context.setUserId(command.userId());
         context.setDescription(command.description());
         context.setStatus(GoalStatus.ACTIVE);
@@ -195,12 +197,24 @@ public class DefaultGoalService implements GoalService {
 
     @Override
     public List<GoalSummary> query(GoalQuery query) {
-        return store.all().stream().filter(goal -> matches(goal, query)).map(GoalSummary::of).toList();
+        return query(query, goal -> true);
+    }
+
+    @Override
+    public List<GoalSummary> query(GoalQuery query, Predicate<GoalContext> visible) {
+        return store.all().stream().filter(goal -> matches(goal, query)).filter(goal -> visible.test(copyOf(goal)))
+                .map(GoalSummary::of).toList();
     }
 
     @Override
     public GoalStatistics statistics(GoalQuery query) {
-        List<GoalContext> matching = store.all().stream().filter(goal -> matches(goal, query)).toList();
+        return statistics(query, goal -> true);
+    }
+
+    @Override
+    public GoalStatistics statistics(GoalQuery query, Predicate<GoalContext> visible) {
+        List<GoalContext> matching = store.all().stream().filter(goal -> matches(goal, query))
+                .filter(goal -> visible.test(copyOf(goal))).toList();
         List<GoalContext> closed = matching.stream().filter(goal -> goal.getStatus() == GoalStatus.CLOSED)
                 .filter(goal -> goal.getClosedAt() != null).toList();
         long achieved = closed.stream().filter(goal -> goal.getOutcome() != null && GoalRules.isAchieved(
@@ -337,6 +351,7 @@ public class DefaultGoalService implements GoalService {
         submitted.setSessionId(current.getSessionId());
         submitted.setTenantId(current.getTenantId());
         submitted.setSpaceId(current.getSpaceId());
+        submitted.setProjectId(current.getProjectId());
         submitted.setUserId(current.getUserId());
         submitted.setCreatedAt(current.getCreatedAt());
     }
@@ -360,6 +375,7 @@ public class DefaultGoalService implements GoalService {
         copy.setSessionId(source.getSessionId());
         copy.setTenantId(source.getTenantId());
         copy.setSpaceId(source.getSpaceId());
+        copy.setProjectId(source.getProjectId());
         copy.setUserId(source.getUserId());
         copy.setDescription(source.getDescription());
         copy.setConstraints(source.getConstraints());

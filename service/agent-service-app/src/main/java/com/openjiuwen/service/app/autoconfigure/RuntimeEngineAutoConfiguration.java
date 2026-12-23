@@ -10,18 +10,29 @@ import com.openjiuwen.service.app.engine.EngineProperties;
 import com.openjiuwen.service.app.engine.GoalAgentRegistry;
 import com.openjiuwen.service.app.engine.RestSubjectResolver;
 import com.openjiuwen.service.engine.DefaultRuntimeEngine;
-import com.openjiuwen.service.protocol.customrest.CustomRestProtocolAdapter;
 import com.openjiuwen.service.goal.InMemoryGoalService;
-import com.openjiuwen.service.spec.engine.ProtocolAdapter;
 import com.openjiuwen.service.spec.engine.RemoteInvoker;
 import com.openjiuwen.service.spec.engine.RuntimeEngine;
 import com.openjiuwen.service.spec.goal.GoalService;
+import com.openjiuwen.service.spec.security.EntryAccess;
+import com.openjiuwen.service.spec.security.FineGrainedAuthorizer;
+
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
+import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.servlet.handler.MappedInterceptor;
+
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * Wires the runtime engine and the goal context management.
@@ -42,10 +53,33 @@ public class RuntimeEngineAutoConfiguration {
 
     private static final int DEFAULT_MAX_CONCURRENT_RUNS = 64;
 
+    /** Only a host that explicitly provides a resolver may authenticate via gateway headers. */
     @Bean
-    @ConditionalOnMissingBean
-    RestSubjectResolver restSubjectResolver() {
-        return RestSubjectResolver::fromGatewayHeaders;
+    @ConditionalOnBean(RestSubjectResolver.class)
+    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+    MappedInterceptor restIdentity(RestSubjectResolver resolver) {
+        String[] paths = {"/v1/agents/*/messages", "/v1/agents/*/goals/*/events"};
+        return new MappedInterceptor(paths, new HandlerInterceptor() {
+            @Override
+            public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+                if (request.getAttribute(EntryAccess.SUBJECT) != null) {
+                    return true;
+                }
+                Map<String, String> headers = new LinkedHashMap<>();
+                Collections.list(request.getHeaderNames()).forEach(name -> headers.put(name, request.getHeader(name)));
+                try {
+                    var subject = resolver.resolve(headers);
+                    if (subject != null) {
+                        request.setAttribute(EntryAccess.SUBJECT, subject);
+                        return true;
+                    }
+                } catch (RuntimeException rejected) {
+                    // Never pass authentication details to the client or fall back to another owner.
+                }
+                response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                return false;
+            }
+        });
     }
 
     @Bean
@@ -63,18 +97,6 @@ public class RuntimeEngineAutoConfiguration {
     @ConditionalOnMissingBean
     GoalService goalService() {
         return new InMemoryGoalService();
-    }
-
-    /**
-     * Creates the protocol adapter of Custom REST. An application that registers a
-     * {@link ProtocolAdapter} of its own replaces it, and the entry point uses that one.
-     *
-     * @return the adapter
-     */
-    @Bean
-    @ConditionalOnMissingBean(ProtocolAdapter.class)
-    CustomRestProtocolAdapter engineCustomRestProtocolAdapter() {
-        return new CustomRestProtocolAdapter();
     }
 
     /**
@@ -106,14 +128,17 @@ public class RuntimeEngineAutoConfiguration {
      * @param goalService manages the contexts of goals
      * @param remoteInvoker calls remote capabilities, when the application provides one
      * @param properties settings of the engine
+     * @param policy optional access policy
      * @return the engine
      */
     @Bean(destroyMethod = "close")
     @ConditionalOnMissingBean(RuntimeEngine.class)
     RuntimeEngine runtimeEngine(GoalAgentRegistry agents, GoalService goalService,
-            ObjectProvider<RemoteInvoker> remoteInvoker, EngineProperties properties) {
+            ObjectProvider<RemoteInvoker> remoteInvoker, EngineProperties properties,
+            ObjectProvider<FineGrainedAuthorizer> policy) {
         RemoteInvoker invoker = remoteInvoker.getIfAvailable();
         return new DefaultRuntimeEngine(agents::resolve, invoker, goalService, DEFAULT_MAX_CONCURRENT_RUNS,
-                java.time.Clock.systemUTC(), Math.max(1, properties.getMaxConcurrentGoalsPerSession()));
+                java.time.Clock.systemUTC(), Math.max(1, properties.getMaxConcurrentGoalsPerSession()),
+                policy.getIfAvailable());
     }
 }

@@ -6,6 +6,7 @@ package com.openjiuwen.service.engine;
 
 import com.openjiuwen.service.spec.engine.ContentPart;
 import com.openjiuwen.service.spec.engine.ControlAction;
+import com.openjiuwen.service.spec.engine.EngineRequestException;
 import com.openjiuwen.service.spec.engine.GoalAgentRegistration;
 import com.openjiuwen.service.spec.engine.GoalView;
 import com.openjiuwen.service.spec.engine.InboundMessage;
@@ -22,24 +23,23 @@ import com.openjiuwen.service.spec.goal.GoalContext;
 import com.openjiuwen.service.spec.goal.GoalService;
 import com.openjiuwen.service.spec.goal.GoalSummary;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 /** Resolves ownership and action once, before scheduling. Does not run a handler. */
 final class GoalInputRouter {
-    private static final Logger log = LoggerFactory.getLogger(GoalInputRouter.class);
     private final Function<String, GoalAgentRegistration> agents;
     private final Registry registry;
     private final GoalService goals;
     private final SessionRecords sessions;
+    private final Predicate<GoalRecord> canInput;
 
     GoalInputRouter(Function<String, GoalAgentRegistration> agents, Registry registry, GoalService goals,
-            SessionRecords sessions) {
+            SessionRecords sessions, Predicate<GoalRecord> canInput) {
+        this.canInput = canInput;
         this.agents = agents;
         this.registry = registry;
         this.goals = goals;
@@ -68,7 +68,7 @@ final class GoalInputRouter {
             // A control names a goal or applies to the goal of the conversation; it never goes
             // through the placement of an input.
             InboundMessage control = forControl(message);
-            return new Routed(message.target().isEmpty() ? goalOfControl(control) : resolveTarget(message),
+            return new Routed(message.target().isEmpty() ? goalOfControl(control) : resolveTarget(control),
                     control);
         }
         if (!message.target().isEmpty()) {
@@ -92,6 +92,7 @@ final class GoalInputRouter {
         if (chosen != null && chosen != Registry.NO_CLARIFICATION) {
             // The user answered the question of the engine with a number: the input that could not
             // be placed before now belongs to the goal of that number.
+            requireInput(chosen.goal(), message);
             if (chosen.control() != null) {
                 return routeControl(message, chosen.goal(), chosen.control(), List.of(ContentPart.text(chosen.text())));
             }
@@ -100,7 +101,7 @@ final class GoalInputRouter {
                     Trigger.USER_INPUT, message.metadata()));
         }
         List<GoalView> openGoals = registry.openGoals(message.agentId(), message.sessionId(), message.subject())
-                .stream().map(this::toView).toList();
+                .stream().filter(canInput).map(this::toView).toList();
         InputDecision decision;
         try {
             decision = agent.classifier().classify(
@@ -117,28 +118,16 @@ final class GoalInputRouter {
         if (decision.isClarification()) {
             List<GoalRecord> offered = decision.clarification().goals().stream()
                     .map(choice -> choice.goalId() == null ? null : registry.goal(choice.goalId())).toList();
-            if (offered.stream().anyMatch(goal -> !available(goal, message))) {
-                throw new EngineRequestException(RuntimeError.of(RuntimeErrorCode.GOAL_NOT_FOUND,
-                        "clarification target is unavailable"));
-            }
+            offered.forEach(goal -> requireInput(goal, message));
             Registry.clarify(session, message.subject(), offered, message.text(), decision.control());
             GoalRecord ask = registry.addRunWithoutGoal(message.sessionId(), message.agentId(), message.subject());
             ask.setClarification(decision.clarification());
             return new Routed(ask, message);
         }
         GoalRecord existing = registry.goal(decision.goalId());
-        boolean foreign = !available(existing, message);
+        requireInput(existing, message);
         if (decision.control() != null) {
-            if (foreign) {
-                throw new EngineRequestException(RuntimeError.of(RuntimeErrorCode.GOAL_NOT_FOUND,
-                        "control target is unavailable"));
-            }
             return routeControl(message, existing, decision.control(), message.content());
-        }
-        if (foreign) {
-            log.warn("Input was decided for a goal that is not open; a new goal is started goalId={}",
-                    decision.goalId());
-            return new Routed(createGoal(message, null), message);
         }
         // An input that changes the goal is marked, so that it is not taken for an answer.
         Map<String, Object> metadata = new LinkedHashMap<>(message.metadata());
@@ -151,11 +140,6 @@ final class GoalInputRouter {
         }
         return new Routed(existing, new InboundMessage(message.agentId(), message.sessionId(), message.messageId(),
                 message.subject(), message.content(), message.target(), message.trigger(), metadata));
-    }
-
-    private static boolean available(GoalRecord goal, InboundMessage message) {
-        return goal != null && goal.isOpen() && goal.agentId().equals(message.agentId())
-                && goal.sessionId().equals(message.sessionId()) && goal.subject().equals(message.subject());
     }
 
     /** Addressing a suspended goal does not authorize resuming it. */
@@ -192,7 +176,8 @@ final class GoalInputRouter {
      * @return the goal
      */
     private GoalRecord goalOfControl(InboundMessage message) {
-        List<GoalRecord> open = registry.openGoals(message.agentId(), message.sessionId(), message.subject());
+        List<GoalRecord> open = registry.openGoals(message.agentId(), message.sessionId(), message.subject())
+                .stream().filter(canInput).toList();
         boolean resume = ControlAction.RESUME_GOAL.name().equals(message.metadata().get(Requests.KEY_CONTROL));
         List<GoalRecord> candidates = open.stream().filter(record -> resume ? record.isPutAside()
                 : record.waitingFor() == WaitReason.USER_INPUT || record.isExecuting()).toList();
@@ -242,7 +227,8 @@ final class GoalInputRouter {
         }
         GoalContext created = goals.create(new CreateGoal(message.agentId(), message.sessionId(),
                 message.subject().tenantId(), message.subject().userId(),
-                description == null ? message.text() : description, message.subject().spaceId()));
+                description == null ? message.text() : description, message.subject().spaceId(),
+                message.subject().projectId()));
         GoalRecord record = registry.addGoal(created.getGoalId(), message.sessionId(), message.agentId(),
                 message.subject());
         // Which input started the goal is told to every goal of the session.
@@ -262,18 +248,26 @@ final class GoalInputRouter {
         String goalId = message.target().goalId();
         GoalRecord record = goalId != null ? registry.goal(goalId)
                 : registry.runWithoutGoal(message.target().runId());
+        return requireInput(record, message);
+    }
+
+    private GoalRecord requireInput(GoalRecord record, InboundMessage message) {
         if (record == null) {
             throw new EngineRequestException(
                     RuntimeError.of(RuntimeErrorCode.GOAL_NOT_FOUND, "the addressed goal does not exist"));
         }
         if (!record.agentId().equals(message.agentId()) || !record.sessionId().equals(message.sessionId())
-                || !record.subject().equals(message.subject())) {
+                || !record.subject().equals(message.subject()) || !canInput.test(record)) {
             throw new EngineRequestException(RuntimeError.of(RuntimeErrorCode.TARGET_FORBIDDEN,
                     "the addressed goal belongs to another session or user"));
         }
         if (!record.isOpen()) {
             throw new EngineRequestException(
                     RuntimeError.of(RuntimeErrorCode.GOAL_CLOSED, "the addressed goal is closed"));
+        }
+        if (message.target().interactionId() != null || message.target().operationId() != null) {
+            throw new EngineRequestException(RuntimeError.of(RuntimeErrorCode.UNSUPPORTED,
+                    "directed replies are unavailable"));
         }
         return record;
     }

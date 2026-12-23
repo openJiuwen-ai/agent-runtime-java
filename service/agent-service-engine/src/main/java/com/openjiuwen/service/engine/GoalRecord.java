@@ -12,6 +12,7 @@ import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.engine.Clarification;
 import com.openjiuwen.service.spec.engine.ControlAction;
 
+import com.openjiuwen.service.spec.engine.EngineRequestException;
 import com.openjiuwen.service.spec.engine.GoalExecutionView;
 import com.openjiuwen.service.spec.engine.InboundMessage;
 import com.openjiuwen.service.spec.engine.RuntimeError;
@@ -73,6 +74,8 @@ final class GoalRecord {
     private String lastRunId;
     private int runCounter;
     private boolean executing;
+    private boolean streaming;
+    private volatile String currentMessageId;
 
     GoalRecord(String goalId, String runIdForRunWithoutGoal, String sessionId, String agentId, TrustedSubject subject,
             Instant firstRunAt) {
@@ -141,6 +144,13 @@ final class GoalRecord {
         operationId = null;
         remoteQuestion = null;
         parkedResult = null;
+    }
+
+    /** Keep the remote request content but return its next public response to the answering turn. */
+    void replyToRemote(String messageId) {
+        InboundMessage origin = remoteOrigin;
+        remoteOrigin = new InboundMessage(origin.agentId(), origin.sessionId(), messageId, origin.subject(),
+                origin.content(), origin.target(), origin.trigger(), origin.metadata());
     }
 
     Object remoteQuestion() {
@@ -282,9 +292,32 @@ final class GoalRecord {
         return pending;
     }
 
+    String currentMessageId() {
+        return currentMessageId;
+    }
+
+    synchronized boolean claimStream(boolean control) {
+        // Controls can interrupt a non-streaming run. A remote question published just
+        // before its answer is processed first on the same goal queue.
+        boolean pendingQuestion = remoteAwaitingAnswer() != null && inputs.size() == 1
+                && inputs.getFirst().trigger() == Trigger.EXTERNAL_RESULT;
+        if (streaming || (!control && !pendingQuestion && (!inputs.isEmpty() || executing && waitingFor == null))) {
+            return false;
+        }
+        streaming = true;
+        return true;
+    }
+
+    synchronized void releaseStream() {
+        streaming = false;
+    }
+
     /** The identifier of the run that is in progress, or of the most recent one. */
     String currentRunId() {
         synchronized (this) {
+            if (!hasGoal()) {
+                return id();
+            }
             return lastRunId == null ? id() + "-run-0" : lastRunId;
         }
     }
@@ -292,7 +325,7 @@ final class GoalRecord {
     /** Allocates the identifier of the next run. */
     String newRunId() {
         synchronized (this) {
-            lastRunId = id() + "-run-" + ++runCounter;
+            lastRunId = hasGoal() ? id() + "-run-" + ++runCounter : id();
             return lastRunId;
         }
     }
@@ -317,6 +350,9 @@ final class GoalRecord {
             // next safe boundary, never on the admission thread.
             cancelled = true;
         }
+        if (inputs.isEmpty() && !executing) {
+            currentMessageId = message.messageId();
+        }
         inputs.addLast(message);
         return !executing && inputs.size() == 1;
     }
@@ -325,7 +361,12 @@ final class GoalRecord {
     synchronized InboundMessage beginExecution() {
         cancelled = false;
         executing = true;
-        return closing ? null : inputs.removeFirst();
+        if (closing) {
+            return null;
+        }
+        InboundMessage input = inputs.removeFirst();
+        currentMessageId = input.messageId();
+        return input;
     }
 
     /** Hand off to the next turn atomically with respect to incoming messages. */

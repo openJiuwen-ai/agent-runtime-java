@@ -5,8 +5,6 @@
 package com.openjiuwen.service.engine;
 
 import com.openjiuwen.service.spec.engine.ControlAction;
-import com.openjiuwen.service.spec.engine.GoalExecutionQuery;
-import com.openjiuwen.service.spec.engine.GoalExecutionView;
 import com.openjiuwen.service.spec.engine.SessionEntry;
 import com.openjiuwen.service.spec.engine.TrustedSubject;
 
@@ -175,26 +173,6 @@ final class Registry {
     }
 
     /**
-     * Returns what the engine knows about the goals that match a filter.
-     *
-     * @param query the filter
-     * @return matching goals
-     */
-    List<GoalExecutionView> query(GoalExecutionQuery query) {
-        List<GoalExecutionView> views = new ArrayList<>();
-        for (GoalRecord record : goals.values()) {
-            boolean byAgent = query.agentId() == null || query.agentId().equals(record.agentId());
-            boolean bySession = query.sessionId() == null || query.sessionId().equals(record.sessionId());
-            boolean byUser = query.userId() == null || query.userId().equals(record.subject().userId());
-            if (byAgent && bySession && byUser) {
-                views.add(record.view());
-            }
-        }
-        views.sort((first, second) -> first.firstRunAt().compareTo(second.firstRunAt()));
-        return views;
-    }
-
-    /**
      * Returns the recent history of one subject of a session, oldest first. Subjects that share a
      * session identifier do not see each other's inputs and answers.
      *
@@ -261,7 +239,7 @@ final class Registry {
             return clarified == null ? NO_CLARIFICATION : null;
         }
         int index = Integer.parseInt(text.strip()) - 1;
-        return index < clarified.goals().size() && clarified.goals().get(index).isOpen()
+        return index < clarified.goals().size()
                 ? new Choice(clarified.goals().get(index), clarified.text(), clarified.control()) : null;
     }
 

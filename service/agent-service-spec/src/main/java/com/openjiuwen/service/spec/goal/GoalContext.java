@@ -30,6 +30,7 @@ public final class GoalContext {
     private String agentId;
     private String tenantId;
     private String spaceId;
+    private String projectId;
     private String userId;
     private String description;
     private List<GoalConstraint> constraints = new ArrayList<>();
@@ -124,17 +125,29 @@ public final class GoalContext {
         this.tenantId = newTenantId;
     }
 
+    /** Space in the authenticated creation scope. */
     public String getSpaceId() {
         return spaceId;
     }
 
+    /** Set by the goal service when creating or restoring the record. */
     public void setSpaceId(String newSpaceId) {
-        spaceId = newSpaceId;
+        this.spaceId = newSpaceId;
+    }
+
+    /** Optional project in the authenticated creation scope. */
+    public String getProjectId() {
+        return projectId;
+    }
+
+    /** Set by the goal service when creating or restoring the record. */
+    public void setProjectId(String newProjectId) {
+        this.projectId = newProjectId;
     }
 
     /** The session boundary is fixed at goal creation. */
     public SessionKey sessionKey() {
-        return new SessionKey(agentId, sessionId, userId, tenantId, spaceId);
+        return SessionKey.of(this);
     }
 
     /**
