@@ -32,6 +32,9 @@ import com.openjiuwen.service.spec.dto.QueryResponse;
 import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
+import com.openjiuwen.service.spec.spi.ServeInputBoundary;
+import com.openjiuwen.service.spec.spi.ServeInputBoundaryFactory;
+import com.openjiuwen.service.spec.spi.ServeRootState;
 
 import org.a2aproject.sdk.jsonrpc.common.wrappers.ListTasksResult;
 import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
@@ -53,6 +56,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -1385,6 +1389,52 @@ class A2AEnabledServeOrchestratorTest {
             "toolCallId", toolCallId,
             "toolName", toolName,
             "context", Map.of("_interrupt_kind", "client_tool"));
+    }
+
+    @Test
+    void streamQuery_handlerThrowsCancellation_settlesInputOnce() {
+        var request = req("input-handler-cancel");
+        var boundary = mock(ServeInputBoundary.class);
+        when(boundary.context()).thenReturn(new Object());
+        request.setInputTurnContext((ServeInputBoundaryFactory) accepted -> boundary);
+        var failure = new CancellationException("handler cancelled");
+        doThrow(failure).when(agentHandler).streamQuery(any(), any());
+
+        assertThatThrownBy(() -> orchestrator.streamQuery(request, mock(QueryStreamObserver.class)))
+                .isSameAs(failure);
+
+        verify(boundary).finish(ServeRootState.CANCELLED);
+        verify(boundary, times(1)).finish(any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true, CANCELLED", "false, COMPLETED"})
+    void streamQuery_runtimeCancellation_settlesByCompletionOrder(boolean isCancelledBeforeCompletion,
+            ServeRootState expected) {
+        String conversationId = "input-cancel-order";
+        var realRegistry = new ActiveStreamRegistry();
+        var realOrchestrator = new A2AEnabledServeOrchestrator(agentHandler, taskStore, a2aClient, realRegistry,
+                "test-agent", 16, 256, 30);
+        var request = req(conversationId);
+        var boundary = mock(ServeInputBoundary.class);
+        when(boundary.context()).thenReturn(new Object());
+        request.setInputTurnContext((ServeInputBoundaryFactory) accepted -> boundary);
+        doAnswer(invocation -> {
+            QueryStreamObserver agentObserver = invocation.getArgument(1);
+            if (isCancelledBeforeCompletion) {
+                realOrchestrator.cancelActive(conversationId);
+            }
+            agentObserver.onComplete();
+            if (!isCancelledBeforeCompletion) {
+                realOrchestrator.cancelActive(conversationId);
+            }
+            return null;
+        }).when(agentHandler).streamQuery(any(), any());
+
+        realOrchestrator.streamQuery(request, mock(QueryStreamObserver.class));
+
+        verify(boundary).finish(expected);
+        verify(boundary, times(1)).finish(any());
     }
 
     @ParameterizedTest

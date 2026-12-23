@@ -13,9 +13,11 @@ import com.openjiuwen.service.spec.lifecycle.AgentReadiness;
 import com.openjiuwen.service.spec.paths.AgentServicePaths;
 import com.openjiuwen.service.spec.security.AuthorizedResource;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
+import com.openjiuwen.service.spec.spi.ServeInputBoundaryFactory;
 import com.openjiuwen.service.spec.spi.ServeOrchestrator;
 
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpHeaders;
@@ -53,11 +55,36 @@ public class QueryWebFluxController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private HostedIngressResolver hostedResolver;
 
+    private final ObjectProvider<ServeInputBoundaryFactory> inputBoundaryProvider;
+
+    /**
+     * Creates the reactive controller with its standard query dependencies.
+     *
+     * @param orchestratorProvider query orchestrator provider
+     * @param readinessProvider agent readiness provider
+     * @param objectMapper JSON mapper
+     */
     public QueryWebFluxController(ObjectProvider<ServeOrchestrator> orchestratorProvider,
             ObjectProvider<AgentReadiness> readinessProvider, ObjectMapper objectMapper) {
+        this(orchestratorProvider, readinessProvider, objectMapper, null);
+    }
+
+    /**
+     * Creates the reactive controller with the optional input boundary extension.
+     *
+     * @param orchestratorProvider query orchestrator provider
+     * @param readinessProvider agent readiness provider
+     * @param objectMapper JSON mapper
+     * @param inputBoundaryProvider optional input boundary provider
+     */
+    @Autowired
+    public QueryWebFluxController(ObjectProvider<ServeOrchestrator> orchestratorProvider,
+            ObjectProvider<AgentReadiness> readinessProvider, ObjectMapper objectMapper,
+            ObjectProvider<ServeInputBoundaryFactory> inputBoundaryProvider) {
         this.orchestratorProvider = orchestratorProvider;
         this.readinessProvider = readinessProvider;
         this.objectMapper = objectMapper;
+        this.inputBoundaryProvider = inputBoundaryProvider;
     }
 
     /**
@@ -104,6 +131,9 @@ public class QueryWebFluxController {
         if (orchestrator == null) {
             return reactor.core.publisher.Mono.just(ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .body(QueryIngressSupport.serviceUnavailable()));
+        }
+        if (inputBoundaryProvider != null) {
+            validation.serveRequest().setInputTurnContext(inputBoundaryProvider.getIfAvailable());
         }
         if (request.isStream()) {
             reactor.core.publisher.Flux<ServerSentEvent<String>> flux = reactor.core.publisher.Flux

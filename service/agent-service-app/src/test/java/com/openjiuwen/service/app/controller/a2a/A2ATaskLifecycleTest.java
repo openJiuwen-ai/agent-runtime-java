@@ -8,7 +8,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.AdditionalAnswers.answerVoid;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -25,6 +27,7 @@ import com.openjiuwen.service.spec.spi.ServeOrchestrator;
 import org.a2aproject.sdk.server.ServerCallContext;
 import org.a2aproject.sdk.server.auth.UnauthenticatedUser;
 import org.a2aproject.sdk.server.agentexecution.RequestContext;
+import org.a2aproject.sdk.server.events.EventQueue;
 import org.a2aproject.sdk.server.events.InMemoryQueueManager;
 import org.a2aproject.sdk.server.events.MainEventBus;
 import org.a2aproject.sdk.server.events.MainEventBusProcessor;
@@ -97,7 +100,7 @@ class A2ATaskLifecycleTest {
     @BeforeEach
     void setUp() {
         MainEventBus bus = new MainEventBus();
-        queues = new InMemoryQueueManager(store, bus);
+        queues = spy(new InMemoryQueueManager(store, bus));
         executor = new A2AAgentExecutor(orchestrator, new A2AProtocolAdapter());
         executor.setDeferredTaskStore(store);
         MainEventBusProcessor processor = A2AAutoConfiguration.createEventProcessor(bus, store,
@@ -118,6 +121,47 @@ class A2ATaskLifecycleTest {
         assertThat(workers.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
         assertThat(consumers.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
         assertThat(processors.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+    }
+
+    @Test
+    void streamEndsAndTaskResumesWhenGracefulQueueCloseKeepsFailing()
+            throws InterruptedException, ExecutionException, TimeoutException {
+        failFirstStreamClose();
+        doAnswer(answerVoid((ServeRequest request, QueryStreamObserver observer) -> {
+            observer.onNext(new QueryChunk(QueryChunk.TYPE_INTERRUPT, Map.of("message", "Which page?")));
+            observer.onComplete();
+        })).when(orchestrator).streamQuery(any(), any());
+
+        List<StreamingEventKind> events = collect(handler.onMessageSendStream(input("input-1", null), streamContext()));
+        Task waiting = streamedTask(events);
+        assertThat(waiting.status().state()).isEqualTo(TaskState.TASK_STATE_INPUT_REQUIRED);
+        assertThat(events).filteredOn(TaskStatusUpdateEvent.class::isInstance)
+                .map(TaskStatusUpdateEvent.class::cast).map(event -> event.status().state())
+                .contains(TaskState.TASK_STATE_INPUT_REQUIRED)
+                .doesNotContain(TaskState.TASK_STATE_COMPLETED, TaskState.TASK_STATE_FAILED);
+        assertThat(queues.getActiveChildQueueCount(waiting.id())).isZero();
+
+        when(orchestrator.query(any())).thenReturn(reply("Resolved"));
+        Task done = send(input("input-2", waiting.id()));
+        assertThat(done.id()).isEqualTo(waiting.id());
+        assertThat(done.status().state()).isEqualTo(TaskState.TASK_STATE_COMPLETED);
+    }
+
+    @Test
+    void failedTransportClosePreservesCancelledStream()
+            throws InterruptedException, ExecutionException, TimeoutException {
+        failFirstStreamClose();
+        doAnswer(answerVoid((ServeRequest request, QueryStreamObserver observer) -> {
+            observer.onNext(new QueryChunk(QueryChunk.TYPE_CANCEL, "cancel"));
+            observer.onComplete();
+        })).when(orchestrator).streamQuery(any(), any());
+
+        List<StreamingEventKind> events = collect(handler.onMessageSendStream(input("input-1", null), streamContext()));
+        assertThat(streamedTask(events).status().state()).isEqualTo(TaskState.TASK_STATE_CANCELED);
+        assertThat(events).filteredOn(TaskStatusUpdateEvent.class::isInstance)
+                .map(TaskStatusUpdateEvent.class::cast).map(event -> event.status().state())
+                .containsOnlyOnce(TaskState.TASK_STATE_CANCELED)
+                .doesNotContain(TaskState.TASK_STATE_COMPLETED, TaskState.TASK_STATE_FAILED);
     }
 
     @Test
@@ -382,6 +426,23 @@ class A2ATaskLifecycleTest {
         assertThat(done.history().get(1).parts()).hasSize(2);
         assertThat(done.history().get(1).parts().get(1)).isInstanceOfSatisfying(DataPart.class,
                 part -> assertThat(part.data()).isEqualTo(Map.of("page", "second")));
+    }
+
+    private void failFirstStreamClose() {
+        // Fail only the first stream's transport close, not the resumed request.
+        doAnswer(call -> {
+            if (!(call.callRealMethod() instanceof EventQueue child)) {
+                throw new AssertionError("Expected child event queue");
+            }
+            EventQueue queue = spy(child);
+            doThrow(new IllegalStateException("transport close failed")).when(queue).close(false, false);
+            // The parent tracks the original child by identity. Let the SDK consumer remove that child.
+            doAnswer(close -> {
+                child.close();
+                return null;
+            }).when(queue).close();
+            return queue;
+        }).doCallRealMethod().when(queues).createOrTap(any());
     }
 
     private static ServeRequest deferredInput() {

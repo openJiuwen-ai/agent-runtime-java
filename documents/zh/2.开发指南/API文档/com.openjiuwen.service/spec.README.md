@@ -129,3 +129,9 @@ Orchestrator 检测到此 chunk 后调远端 Agent，根据结果决定 resume �
 ## 源码路径
 
 `service/agent-service-spec/src/main/java/com/openjiuwen/service/spec/`
+
+## 可信输入轮扩展
+
+宿主可注册一个 Spring `ServeInputBoundaryFactory` Bean。Runtime 在可执行请求完成准备后为这条输入创建一个进程内 `ServeInputBoundary`，通过 `ServeRequest.getInputTurnContext()` 向同轮续跑传递。该字段不参与序列化、反序列化或日志输出。每条排队后实际执行的新用户输入都会单独调用工厂。后台回调和未获准入的请求不创建轮次。
+
+`ServeInputBoundary.finish` 接收 `COMPLETED`、`WAITING_INPUT`、`FAILED` 或 `CANCELLED`。A2A 由现有任务发射器确认结果，或由运行时接受等待并取得下一条已排队输入后结算。客户端断流不产生执行取消。监听器负责按业务需要持久化，扩展不改变现有 HTTP、SSE 或 A2A 协议结构。
