@@ -16,6 +16,7 @@ import com.openjiuwen.service.spec.security.AuthorizedResource;
 import jakarta.servlet.http.HttpServletRequest;
 
 import org.a2aproject.sdk.spec.AgentCard;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -35,6 +36,7 @@ import java.util.Map;
  * @since 0.1.0
  */
 @RestController
+@ConditionalOnProperty(name = "openjiuwen.service.ingress", havingValue = "legacy-a2a", matchIfMissing = true)
 public class AgentCardController {
     private final StandardAgentCardFactory standardCards;
 
