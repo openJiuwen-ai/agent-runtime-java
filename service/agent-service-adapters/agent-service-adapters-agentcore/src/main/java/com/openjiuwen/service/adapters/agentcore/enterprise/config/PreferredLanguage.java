@@ -1,0 +1,109 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ */
+
+package com.openjiuwen.service.adapters.agentcore.enterprise.config;
+
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.GatewayAccess;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Resolves the language a request is answered in (port of the Python {@code preferred_language}): the
+ * user's row of {@code user_preference}, then the default row, then the configured language, then {@code en}.
+ *
+ * <p>The personal edition reads only the configured language. The enterprise edition reads the preference
+ * once per request from the gateway database; a user without a row falls back to the default row
+ * {@code __default__}, a failed read to the configured language. The normalized result is {@code zh} or
+ * {@code en}, mapped to the prompt language names the Java side uses.
+ *
+ * @since 2026-12-23
+ */
+public final class PreferredLanguage {
+
+    /** The row that holds the language of users without a preference of their own. */
+    public static final String DEFAULT_USER_ID = "__default__";
+    /** The language used when nothing else applies. */
+    public static final String FALLBACK_LANGUAGE = "en";
+
+    private static final Logger LOG = LoggerFactory.getLogger(PreferredLanguage.class);
+
+    private PreferredLanguage() {
+    }
+
+    /**
+     * Maps a raw language value to {@code zh} or {@code en}.
+     *
+     * @param raw the value, may be {@code null}
+     * @return the language, or {@code null} when the value names neither
+     */
+    public static String normalize(Object raw) {
+        if (!(raw instanceof String text)) {
+            return null;
+        }
+        String value = text.strip().toLowerCase(Locale.ROOT);
+        if (value.isEmpty()) {
+            return null;
+        }
+        String compact = value.replace('-', '_');
+        if (value.equals("zh") || value.equals("cn") || compact.equals("zh_cn") || compact.equals("zh_cn")) {
+            return "zh";
+        }
+        if (value.equals("en") || compact.equals("en_us")) {
+            return "en";
+        }
+        return null;
+    }
+
+    /**
+     * Resolves the language of a request.
+     *
+     * @param enterprise whether the process runs the enterprise edition
+     * @param gateway the gateway database access
+     * @param userId the user of the request, may be blank
+     * @param configured the configured language, may be {@code null}
+     * @return the prompt language name the Java side uses
+     */
+    public static String resolve(boolean enterprise, GatewayAccess gateway, String userId, String configured) {
+        String fallback = normalize(configured) == null ? FALLBACK_LANGUAGE : normalize(configured);
+        if (!enterprise) {
+            return promptName(fallback);
+        }
+        String uid = userId == null ? "" : userId.strip();
+        if (!uid.isEmpty() && !DEFAULT_USER_ID.equals(uid)) {
+            String language = lookup(gateway, uid);
+            if (language != null) {
+                return promptName(language);
+            }
+        }
+        String language = lookup(gateway, DEFAULT_USER_ID);
+        if (language != null) {
+            return promptName(language);
+        }
+        return promptName(fallback);
+    }
+
+    private static String lookup(GatewayAccess gateway, String userId) {
+        try {
+            return gateway.findUserPreference(userId)
+                    .map(row -> normalize(row.get("preferred_language")))
+                    .orElse(null);
+        } catch (RuntimeException error) {
+            LOG.warn("[preferred_language] read failed user_id={}: {}", userId, error.getMessage());
+            return null;
+        }
+    }
+
+    /** {@code zh} is the {@code zh-CN} prompt language the Java side uses; anything else is {@code en-US}. */
+    private static String promptName(String language) {
+        return "zh".equals(language) ? "zh-CN" : "en-US";
+    }
+
+    /** Convenience for one row: the normalized language of a user preference row, {@code null} when none. */
+    public static String fromRow(Map<String, Object> row) {
+        return row == null ? null : normalize(row.get("preferred_language"));
+    }
+}

@@ -16,3 +16,7 @@ modules:
     name: Lifecycle
     description: Handler readiness, startup validation, shutdown and stream interruption.
     parent: null
+  enterprise:
+    name: Enterprise
+    description: Edition switch, tenant isolation, enterprise configuration, team control plane and quotas, and workspace capabilities of the AgentServer.
+    parent: null

@@ -23,6 +23,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
@@ -53,6 +54,42 @@ class E2AHttpControllerBindingTest {
         assertThat(seen.requestId()).isEqualTo("req-42");
         assertThat(seen.channel()).isEqualTo("wecom");
         assertThat(seen.method()).isEqualTo("session.create");
+    }
+
+    @Test
+    void enterpriseHeadersReachTheMetadataUnderThePythonNames() throws Exception {
+        RecordingHandler recorder = new RecordingHandler();
+        MockMvc mvc = enterpriseMvc(recorder);
+
+        mvc.perform(post(PREFIX + "/sessions").header("X-User-Id", "alice").header("X-Group-Id", "org-1")
+                .header("X-Bot-Id", "bot-1").header("X-Gateway-Id", "gw-1").header("X-Service-Id", "svc-1")
+                .header("X-Agent-Id", "agent-hash").header("X-Workspace-Key", "ws-key")
+                .header("X-Agent-Identity-Id", "identity-1").header("X-Agent-Template-Id", "tpl-1")
+                .header("X-Jiuwenswarm-Expert-Packages", "[{\"id\":\"pkg-1\"}]")
+                .contentType("application/json").content("{\"create_token\":\"t1\"}")).andReturn();
+
+        Map<String, Object> metadata = recorder.context.get().metadata();
+        assertThat(metadata.get("routing")).isEqualTo(Map.of("group_id", "org-1", "bot_id", "bot-1", "gateway_id",
+                "gw-1"));
+        assertThat(metadata.get("service_id")).isEqualTo("svc-1");
+        assertThat(metadata.get("agent_id")).isEqualTo("agent-hash");
+        assertThat(metadata.get("workspace_key")).isEqualTo("ws-key");
+        assertThat(metadata.get("agent_identity")).isEqualTo(Map.of("agent_id", "identity-1", "agent_template_id",
+                "tpl-1"));
+        assertThat(metadata.get("expert_packages")).isEqualTo("[{\"id\":\"pkg-1\"}]");
+    }
+
+    @Test
+    void aRequestWithoutEnterpriseHeadersCarriesNoEnterpriseMetadata() throws Exception {
+        RecordingHandler recorder = new RecordingHandler();
+        MockMvc mvc = enterpriseMvc(recorder);
+
+        mvc.perform(post(PREFIX + "/sessions").header("X-User-Id", "alice").contentType("application/json")
+                .content("{\"create_token\":\"t1\"}")).andReturn();
+
+        Map<String, Object> metadata = recorder.context.get().metadata();
+        assertThat(metadata).doesNotContainKeys("routing", "service_id", "agent_id", "workspace_key",
+                "agent_identity", "targets", "cron", "expert_packages");
     }
 
     @Test
@@ -199,12 +236,56 @@ class E2AHttpControllerBindingTest {
         }
     }
 
+    @Test
+    void workspacePathsBindTheirQueryParameters() throws Exception {
+        RecordingHandler recorder = new RecordingHandler();
+        MockMvc mvc = enterpriseMvc(recorder);
+
+        mvc.perform(get(PREFIX + "/workspace/tree").param("relative_path", "agent/workspace/uploads"))
+                .andExpect(status().isOk());
+        assertThat(recorder.context.get().method()).isEqualTo("workspace.tree");
+        assertThat(recorder.context.get().params()).containsEntry("relative_path", "agent/workspace/uploads");
+
+        mvc.perform(get(PREFIX + "/workspace/usage").param("force_refresh", "1")).andExpect(status().isOk());
+        assertThat(recorder.context.get().method()).isEqualTo("workspace.usage");
+        assertThat(recorder.context.get().params()).containsEntry("force_refresh", "1");
+
+        mvc.perform(get(PREFIX + "/workspace/preview").param("relative_path", "agent/workspace/uploads/a.txt")
+                .param("max_bytes", "1024")).andExpect(status().isOk());
+        assertThat(recorder.context.get().params()).containsEntry("relative_path", "agent/workspace/uploads/a.txt")
+                .containsEntry("max_bytes", "1024");
+
+        mvc.perform(get(PREFIX + "/workspace/download").param("relative_path", "agent/workspace/uploads/a.txt"))
+                .andExpect(status().isOk());
+        assertThat(recorder.context.get().method()).isEqualTo("workspace.download");
+
+        mvc.perform(delete(PREFIX + "/workspace/entries").contentType("application/json")
+                .content("{\"relative_paths\":[\"agent/workspace/uploads/a.txt\"]}")).andExpect(status().isOk());
+        assertThat(recorder.context.get().method()).isEqualTo("workspace.entries.delete");
+        assertThat(recorder.context.get().params()).containsEntry("relative_paths",
+                List.of("agent/workspace/uploads/a.txt"));
+    }
+
     private static MockMvc mvc(RecordingHandler handler) {
         Executor executor = Executors.newSingleThreadExecutor();
         E2ADispatcher dispatcher = new E2ADispatcher(handler, r -> executor.execute(r));
         E2AHttpController controller = new E2AHttpController(dispatcher,
                 Executors.newSingleThreadScheduledExecutor());
         return standaloneSetup(controller).build();
+    }
+
+    /**
+     * Builds the controller behind a {@link org.springframework.web.filter.RequestContextFilter}, so the
+     * servlet request is visible to the controller the way the {@code DispatcherServlet} makes it in
+     * production and the enterprise headers are collected.
+     */
+    private static MockMvc enterpriseMvc(RecordingHandler handler) {
+        Executor executor = Executors.newSingleThreadExecutor();
+        E2ADispatcher dispatcher = new E2ADispatcher(handler, r -> executor.execute(r));
+        E2AHttpController controller = new E2AHttpController(dispatcher,
+                Executors.newSingleThreadScheduledExecutor());
+        return standaloneSetup(controller).addFilters(new org.springframework.web.filter.RequestContextFilter())
+                .build();
     }
 
     /** Answers every unary request with its own identity, so the answer can be traced back. */
@@ -320,6 +401,31 @@ class E2AHttpControllerBindingTest {
 
         @Override
         public HandlerResult restoreProject(E2ARequestContext request) {
+            return record(request);
+        }
+
+        @Override
+        public HandlerResult workspaceTree(E2ARequestContext request) {
+            return record(request);
+        }
+
+        @Override
+        public HandlerResult workspaceUsage(E2ARequestContext request) {
+            return record(request);
+        }
+
+        @Override
+        public HandlerResult workspacePreview(E2ARequestContext request) {
+            return record(request);
+        }
+
+        @Override
+        public HandlerResult deleteWorkspaceEntries(E2ARequestContext request) {
+            return record(request);
+        }
+
+        @Override
+        public HandlerResult downloadWorkspaceEntry(E2ARequestContext request) {
             return record(request);
         }
 
