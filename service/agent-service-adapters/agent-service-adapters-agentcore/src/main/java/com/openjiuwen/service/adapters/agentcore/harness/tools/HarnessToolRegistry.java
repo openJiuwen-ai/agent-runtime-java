@@ -16,8 +16,9 @@ import java.util.Map;
  * Deterministically assembles the harness-owned tools and rejects ambiguous names.
  *
  * <p>Migrated from the private repository's {@code jiuwenswarm-agents} module, {@code agents/tools} package,
- * where it is named {@code SwarmToolRegistry}. {@link #defaults()} registers the six providers of this phase;
- * the cron, browser, multimodal, team and external-script providers stay in the private repository.
+ * where it is named {@code SwarmToolRegistry}. {@link #defaults()} registers the six migrated providers and the
+ * one for {@code package_skill}; the cron, browser, multimodal, team and external-script providers stay in the
+ * private repository.
  */
 public final class HarnessToolRegistry {
 
@@ -31,7 +32,8 @@ public final class HarnessToolRegistry {
                 .register(new CommandToolProvider())
                 .register(new WebToolProvider())
                 .register(new TodoToolProvider())
-                .register(new MemoryToolProvider());
+                .register(new MemoryToolProvider())
+                .register(new PackageSkillToolProvider());
     }
 
     /**

@@ -4,6 +4,7 @@
 
 package com.openjiuwen.service.server.agent;
 
+import com.openjiuwen.service.server.extension.TurnEquipment;
 import com.openjiuwen.service.spec.dto.QueryResponse;
 import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.spi.AgentHandler;
@@ -14,7 +15,9 @@ import org.slf4j.LoggerFactory;
 
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
 
 /**
  * Process-wide {@link AgentHandler} that the service SDK's orchestrator talks to.
@@ -63,10 +66,35 @@ public final class RoutingAgentHandler implements AgentHandler {
         AgentHandler build(ModelProfile profile, ServeRequest request);
     }
 
-    private final ModelBoundFactory factory;
+    /** Builds the handler of one request from the model and the equipment the request resolved to. */
+    @FunctionalInterface
+    public interface EquippedFactory {
+        /**
+         * Builds a handler for one request. A failure must leave nothing acquired.
+         *
+         * @param profile the model the request was bound to
+         * @param equipment the skills and MCP servers the request was bound to
+         * @param request the request about to be processed
+         * @return a handler that has not been started
+         */
+        AgentHandler build(ModelProfile profile, TurnEquipment equipment, ServeRequest request);
+    }
+
+    /** What the E2A handler decided about an upcoming request. */
+    private record Binding(ModelProfile profile, TurnEquipment equipment, Runnable onPrepared,
+            BooleanSupplier isCancelled) {
+    }
+
+    private final EquippedFactory factory;
     private final Map<String, AgentHandler> active = new ConcurrentHashMap<>();
-    private final Map<String, Thread> runners = new ConcurrentHashMap<>();
-    private final Map<String, ModelProfile> bound = new ConcurrentHashMap<>();
+
+    /**
+     * The thread that builds or runs the agent of a conversation. {@link #interrupt(String)} interrupts it inside an
+     * atomic operation on its entry, so once the entry is removed no interrupt can hit the thread any more; it may
+     * already work for another request then.
+     */
+    private final ConcurrentHashMap<String, Thread> runners = new ConcurrentHashMap<>();
+    private final Map<String, Binding> bound = new ConcurrentHashMap<>();
 
     /**
      * Creates the routing handler.
@@ -74,6 +102,15 @@ public final class RoutingAgentHandler implements AgentHandler {
      * @param factory builds the handler of one request from the bound model
      */
     public RoutingAgentHandler(ModelBoundFactory factory) {
+        this((profile, equipment, request) -> factory.build(profile, request));
+    }
+
+    /**
+     * Creates the routing handler for agents that use skills and MCP servers.
+     *
+     * @param factory builds the handler of one request from the bound model and equipment
+     */
+    public RoutingAgentHandler(EquippedFactory factory) {
         this.factory = factory;
     }
 
@@ -88,23 +125,99 @@ public final class RoutingAgentHandler implements AgentHandler {
      * @param conversationId the conversation of the upcoming request
      */
     public void bind(ModelProfile profile, String conversationId) {
-        bound.put(conversationId, profile);
+        bind(profile, TurnEquipment.NONE, () -> { }, () -> false, conversationId);
     }
 
+    /**
+     * Announces the model and the equipment of the request that is about to be served on a conversation. Like the
+     * model, the equipment is single use.
+     *
+     * @param profile the resolved model
+     * @param equipment the skills and MCP servers of the turn
+     * @param onPrepared runs once the agent of the request is built, which includes that its MCP servers are
+     *                   connected; it does not run when the build fails. A failure of this callback fails the request
+     * @param isCancelled whether the request was cancelled. It must turn true before {@link #interrupt(String)} is
+     *                    called: an interrupt that comes before the build has started finds no thread, and this tells
+     *                    the build not to start
+     * @param conversationId the conversation of the upcoming request
+     */
+    void bind(ModelProfile profile, TurnEquipment equipment, Runnable onPrepared, BooleanSupplier isCancelled,
+            String conversationId) {
+        bound.put(conversationId, new Binding(profile, equipment, onPrepared, isCancelled));
+    }
+
+    /**
+     * Builds the agent of a request. {@link #interrupt(String)} reaches the build, because connecting an MCP server can
+     * take long.
+     *
+     * @param request the request about to be processed
+     * @return the token that releases the agent
+     * @throws CancellationException when the request was cancelled before its agent was ready
+     */
     @Override
     public Optional<Object> prepareTask(ServeRequest request) {
         String conversationId = conversationId(request);
-        ModelProfile profile = bound.remove(conversationId);
-        if (profile == null) {
+        Binding binding = bound.remove(conversationId);
+        if (binding == null) {
             throw new IllegalStateException("No model is bound for conversation: " + conversationId);
         }
-        AgentHandler handler = factory.build(profile, request);
+        AgentHandler handler = build(conversationId, binding, request);
         AgentHandler previous = active.putIfAbsent(conversationId, handler);
         if (previous != null) {
             discardQuietly(handler);
             throw new IllegalStateException("Conversation is already being processed: " + conversationId);
         }
+        boolean prepared = false;
+        try {
+            binding.onPrepared().run();
+            prepared = true;
+        } finally {
+            // Without a token the orchestrator does not call completeTask, so the agent is released here.
+            if (!prepared && active.remove(conversationId, handler)) {
+                discardQuietly(handler);
+            }
+        }
         return Optional.of(conversationId);
+    }
+
+    private AgentHandler build(String conversationId, Binding binding, ServeRequest request) {
+        startRunner(conversationId);
+        AgentHandler handler = null;
+        RuntimeException failure = null;
+        boolean isStopped = false;
+        try {
+            // Checked after the thread is known: a cancel is seen either here or by the interrupt.
+            isStopped = binding.isCancelled().getAsBoolean();
+            if (!isStopped) {
+                handler = factory.build(binding.profile(), binding.equipment(), request);
+            }
+        } catch (RuntimeException error) {
+            failure = error;
+        } finally {
+            runners.remove(conversationId, Thread.currentThread());
+        }
+        // Reading the flag also clears it: what follows on this thread writes files, which an interrupt would break.
+        boolean wasInterrupted = Thread.interrupted();
+        if (isStopped || wasInterrupted || binding.isCancelled().getAsBoolean()) {
+            if (handler != null) {
+                discardQuietly(handler);
+            }
+            CancellationException cancelled = new CancellationException(
+                    "The request was cancelled before its agent was ready");
+            cancelled.initCause(failure);
+            throw cancelled;
+        }
+        if (failure != null) {
+            throw failure;
+        }
+        return handler;
+    }
+
+    private void startRunner(String conversationId) {
+        if (runners.putIfAbsent(conversationId, Thread.currentThread()) != null) {
+            throw new IllegalStateException("Conversation is already being served by another thread: "
+                    + conversationId);
+        }
     }
 
     @Override
@@ -127,13 +240,12 @@ public final class RoutingAgentHandler implements AgentHandler {
     public void streamQuery(ServeRequest request, QueryStreamObserver observer) {
         String conversationId = conversationId(request);
         AgentHandler handler = require(request);
-        Thread previous = runners.putIfAbsent(conversationId, Thread.currentThread());
-        if (previous != null) {
-            throw new IllegalStateException("Conversation is already being served by another thread: "
-                    + conversationId);
-        }
+        startRunner(conversationId);
         try {
-            handler.streamQuery(request, observer);
+            // An interrupt between the build and this point found no thread to stop.
+            if (!observer.isCancelled()) {
+                handler.streamQuery(request, observer);
+            }
         } finally {
             runners.remove(conversationId, Thread.currentThread());
         }
@@ -153,7 +265,8 @@ public final class RoutingAgentHandler implements AgentHandler {
     }
 
     /**
-     * Interrupts the agent that currently serves the conversation, without waiting for the execution to end.
+     * Interrupts the thread that builds or runs the agent of the conversation, without waiting for the execution to
+     * end.
      *
      * <p>Cancelling the stream, which the SDK does before it notifies the interrupt handlers, only stops the
      * frames from reaching the client; the model loop would keep running and spending tokens until it ends on
@@ -162,14 +275,16 @@ public final class RoutingAgentHandler implements AgentHandler {
      * unwound, so resources are released exactly once and never while they are still in use.
      *
      * @param conversationId conversation to interrupt
-     * @return whether an execution was running for the conversation
+     * @return whether an agent was being built or running for the conversation
      */
     public boolean interrupt(String conversationId) {
-        Thread runner = runners.get(conversationId);
-        if (runner == null) {
+        Thread interrupted = runners.computeIfPresent(conversationId, (id, runner) -> {
+            runner.interrupt();
+            return runner;
+        });
+        if (interrupted == null) {
             return false;
         }
-        runner.interrupt();
         log.info("Interrupted the agent of conversation {}", conversationId);
         return true;
     }

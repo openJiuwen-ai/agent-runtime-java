@@ -22,12 +22,15 @@ public final class HandlerResult {
     private final Map<String, Object> result;
     private final String code;
     private final String message;
+    private final Map<String, Object> details;
 
-    private HandlerResult(boolean success, Map<String, Object> result, String code, String message) {
+    private HandlerResult(boolean success, Map<String, Object> result, String code, String message,
+            Map<String, Object> details) {
         this.success = success;
         this.result = result;
         this.code = code;
         this.message = message;
+        this.details = details;
     }
 
     /**
@@ -37,7 +40,7 @@ public final class HandlerResult {
      * @return the outcome
      */
     public static HandlerResult ok(Map<String, Object> result) {
-        return new HandlerResult(true, result == null ? new LinkedHashMap<>() : result, null, null);
+        return new HandlerResult(true, result == null ? new LinkedHashMap<>() : result, null, null, Map.of());
     }
 
     /**
@@ -48,7 +51,20 @@ public final class HandlerResult {
      * @return the outcome
      */
     public static HandlerResult fail(String code, String message) {
-        return new HandlerResult(false, null, code, message);
+        return fail(code, message, Map.of());
+    }
+
+    /**
+     * A failed outcome with a business code and further fields for the caller.
+     *
+     * @param code business code, one of the codes in E2AConstants
+     * @param message human readable text
+     * @param details further fields placed next to the code in {@code body.details}, which the gateway hands to the
+     *                WebUI; {@code code} and {@code error} cannot be overridden
+     * @return the outcome
+     */
+    public static HandlerResult fail(String code, String message, Map<String, Object> details) {
+        return new HandlerResult(false, null, code, message, details == null ? Map.of() : details);
     }
 
     /** True when the handler succeeded. */
@@ -69,5 +85,10 @@ public final class HandlerResult {
     /** The human readable text, null on success. */
     public String getMessage() {
         return message;
+    }
+
+    /** Further fields of a failure, never null. */
+    public Map<String, Object> getDetails() {
+        return details;
     }
 }

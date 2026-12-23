@@ -90,6 +90,8 @@ class DependencyRuleTest {
 
     private static boolean isDeclared(String type) {
         return type.startsWith("java.")
+                // Part of the JDK; the MCP credential store encrypts with it.
+                || type.startsWith("javax.crypto.")
                 || type.startsWith("com.openjiuwen.service.server.")
                 || type.startsWith("com.openjiuwen.service.spec.")
                 || type.startsWith("com.openjiuwen.service.e2a.")

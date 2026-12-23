@@ -7,17 +7,22 @@ package com.openjiuwen.service.adapters.agentcore.harness.agent;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.openjiuwen.core.foundation.tool.Tool;
 import com.openjiuwen.core.foundation.tool.ToolCard;
+import com.openjiuwen.core.runner.Runner;
 import com.openjiuwen.harness.deep_agent.DeepAgent;
 import com.openjiuwen.harness.rails.DeepAgentRail;
 import com.openjiuwen.harness.rails.SysOperationRail;
 import com.openjiuwen.harness.rails.skills.SkillUseRail;
 import com.openjiuwen.harness.rails.security.SecurityRail;
+import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpLease;
+import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpUnavailableException;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.ResponsePromptRail;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.RuntimePromptRail;
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermissionRail;
@@ -150,6 +155,29 @@ class HarnessAgentFactoryTest {
         try (DeepAgent agent = HarnessAgentFactory.build(MODEL, throughLink, options)) {
             assertTrue(agent.getTools().containsKey("bash"), "tools: " + agent.getTools().keySet());
         }
+    }
+
+    @Test
+    void build_attachingTheMcpServersFails_theToolsOfTheUnfinishedAgentAreReleased() {
+        List<String> registered = new ArrayList<>();
+        McpLease failing = new McpLease() {
+            @Override
+            public void attachTo(Object agent) {
+                registered.add(scopedId((DeepAgent) agent));
+                assertNotNull(Runner.resourceMgr().getTool(registered.get(0)));
+                throw new McpUnavailableException(List.of("notes"));
+            }
+
+            @Override
+            public void close() {
+                // The caller owns the lease; the factory must not close it.
+            }
+        };
+
+        assertThrows(McpUnavailableException.class, () -> HarnessAgentFactory.build(MODEL, workspace,
+                HarnessOptions.builder().mcpLease(failing).build()));
+
+        assertNull(Runner.resourceMgr().getTool(registered.get(0)));
     }
 
     private static boolean isWindows() {

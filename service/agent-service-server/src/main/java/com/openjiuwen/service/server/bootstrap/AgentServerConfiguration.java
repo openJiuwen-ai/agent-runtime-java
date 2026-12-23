@@ -6,26 +6,37 @@ package com.openjiuwen.service.server.bootstrap;
 
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessAgentFactory;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessLifecycleConfiguration;
-import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessOptions;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.PooledCoreRunnerLifecycle;
+import com.openjiuwen.service.adapters.agentcore.harness.file.FileDownloadTokens;
+import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpConnections;
+import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpServerSpec;
 import com.openjiuwen.service.adapters.common.llm.LlmModelCatalog;
 import com.openjiuwen.service.e2a.bridge.E2ARequestHandler;
+import com.openjiuwen.service.server.agent.AgentServerExtensions;
 import com.openjiuwen.service.server.agent.AgentServerHandler;
 import com.openjiuwen.service.server.agent.CommandRuntimeRegistry;
-import com.openjiuwen.service.server.agent.CommandScopedAgentHandler;
 import com.openjiuwen.service.server.agent.ConfigRequestHandler;
 import com.openjiuwen.service.server.agent.DotEnv;
+import com.openjiuwen.service.server.agent.EquippedAgentFactory;
 import com.openjiuwen.service.server.agent.LifecycleInterruptHandler;
 import com.openjiuwen.service.server.agent.ModelProfile;
 import com.openjiuwen.service.server.agent.ProjectRequestHandler;
 import com.openjiuwen.service.server.agent.RoutingAgentHandler;
+import com.openjiuwen.service.server.agent.TurnEquipmentResolver;
 import com.openjiuwen.service.server.agent.YamlModelConfigReader;
+import com.openjiuwen.service.server.extension.ExtensionPathResolver;
+import com.openjiuwen.service.server.extension.ExtensionPaths;
+import com.openjiuwen.service.server.extension.SkillStores;
+import com.openjiuwen.service.server.extension.TurnEquipment;
+import com.openjiuwen.service.server.mcp.McpRequestHandler;
+import com.openjiuwen.service.server.mcp.McpServerCatalog;
 import com.openjiuwen.service.server.session.FileProjectStore;
 import com.openjiuwen.service.server.session.FileSessionStore;
 import com.openjiuwen.service.server.session.ProjectStore;
-import com.openjiuwen.service.server.session.SessionMetadata;
 import com.openjiuwen.service.server.session.SessionStore;
-import com.openjiuwen.service.spec.dto.ServeRequest;
+import com.openjiuwen.service.server.skill.BuiltinSkills;
+import com.openjiuwen.service.server.skill.SkillRequestHandler;
+import com.openjiuwen.service.server.skill.SkillStore;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.ServeOrchestrator;
 
@@ -36,17 +47,19 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.function.Function;
 
 /**
  * Assembles the AgentServer instance on top of the service SDK.
  *
  * <p>The SDK's own auto-configurations, reached through the {@code agent-service-app} dependency, provide the
  * orchestrator, the stream registry and the lifecycle management; this class only adds what is specific to the
- * instance: the session store, the model configuration, the registry of the agents' command runtimes, the
- * routing handler and the E2A request handler. The REST ingress of the SDK is switched off by this application's
- * {@code application.yml}, so the only ingress is the E2A protocol layer.
+ * instance: the session store, the model configuration, the registry of the agents' command runtimes, the skills
+ * and the MCP connections, the routing handler and the E2A request handler. The REST ingress of the SDK is switched
+ * off by this application's {@code application.yml}, so the only ingress is the E2A protocol layer.
  *
  * <p>Nothing in this module names an agent-core type (design R7, invariant I7): the agent of each request is
  * built through the harness entry points of the adapter.
@@ -179,49 +192,178 @@ public class AgentServerConfiguration {
     }
 
     /**
+     * Creates the resolver of the directories that hold the skills and MCP servers of a request.
+     *
+     * @param properties startup parameters
+     * @return the resolver
+     */
+    @Bean
+    @ConditionalOnMissingBean(ExtensionPathResolver.class)
+    public ExtensionPathResolver extensionPathResolver(AgentServerProperties properties) {
+        return new ExtensionPathResolver(properties.resolveDataDirectory());
+    }
+
+    /**
+     * Extracts the skills shipped with this server and creates the factory of the skill stores.
+     *
+     * <p>The shipped skills get a directory of their own, because the Python kernel keeps a different skill of the
+     * same name in the shared one. Skills an administrator copied to {@code <data>/skills} stay usable; nothing
+     * writes there.
+     *
+     * <p>A failed extraction, for example on a read-only volume, is reported and does not stop the instance: only the
+     * creation of skills in a conversation needs the shipped skill, and every other function works without it.
+     *
+     * @param paths resolves the managed directory of a request
+     * @param properties startup parameters
+     * @return the factory
+     */
+    @Bean
+    @ConditionalOnMissingBean(SkillStores.class)
+    public SkillStores skillStores(ExtensionPathResolver paths, AgentServerProperties properties) {
+        Path dataDirectory = properties.resolveDataDirectory();
+        Path builtin = dataDirectory.resolve("agent").resolve("skills-java");
+        try {
+            BuiltinSkills.extractTo(builtin);
+        } catch (UncheckedIOException error) {
+            log.warn("Could not extract the builtin skills to {}", builtin, error);
+        }
+        return new SkillStores(paths, builtin, dataDirectory.resolve("skills"));
+    }
+
+    /**
+     * Creates the owner of the MCP connections of every session.
+     *
+     * <p>The turns use the connections through the routing handler, which depends on this bean, so the context closes
+     * the connections after it has stopped the turns.
+     *
+     * @param lifecycle owner of the Runner. It installs the audited MCP clients, and naming it here makes the
+     *     connections close before the Runner stops
+     * @return the owner
+     */
+    @Bean(destroyMethod = "close")
+    @ConditionalOnMissingBean(McpConnections.class)
+    public McpConnections mcpConnections(PooledCoreRunnerLifecycle lifecycle) {
+        lifecycle.installMcpClientProviders();
+        return new McpConnections();
+    }
+
+    /**
+     * Creates the issuer of the tokens the WebUI downloads delivered files with. The secret is shared with the file
+     * server of the Python WebUI through the configuration directory of the data directory.
+     *
+     * @param properties startup parameters
+     * @return the issuer
+     */
+    @Bean
+    @ConditionalOnMissingBean(FileDownloadTokens.class)
+    public FileDownloadTokens fileDownloadTokens(AgentServerProperties properties) {
+        return new FileDownloadTokens(properties.resolveDataDirectory().resolve("config"), System::getenv);
+    }
+
+    /**
+     * Creates the handler of the skill RPCs. The WebUI shows the names of skills as they are answered, so they follow
+     * the language of {@code locale.get_conf}, read at every request.
+     *
+     * @param stores builds the skill store of a request
+     * @param configuration answers the configured language
+     * @param tokens resolves the token of a package the agent delivered
+     * @return the handler
+     */
+    @Bean
+    @ConditionalOnMissingBean(SkillRequestHandler.class)
+    public SkillRequestHandler skillRequestHandler(SkillStores stores, ConfigRequestHandler configuration,
+            FileDownloadTokens tokens) {
+        return new SkillRequestHandler(request -> stores.of(request).inLanguage(String.valueOf(
+                configuration.getLocale(request).getResult().get("preferred_language"))), tokens);
+    }
+
+    /**
+     * Creates the handler of the MCP RPCs.
+     *
+     * @param paths resolves the directories of a request
+     * @param connections owner of the MCP connections
+     * @param properties startup parameters, for the {@code .env} file
+     * @return the handler
+     */
+    @Bean
+    @ConditionalOnMissingBean(McpRequestHandler.class)
+    public McpRequestHandler mcpRequestHandler(ExtensionPathResolver paths, McpConnections connections,
+            AgentServerProperties properties) {
+        return new McpRequestHandler(paths, environment(properties), connections);
+    }
+
+    /**
+     * Creates the resolver of the skills and MCP servers of a turn. It reads the storage of the request's user at every
+     * turn, so a change on the skills or MCP page applies from the next message on.
+     *
+     * @param stores builds the skill store of a request
+     * @param paths resolves the directories of a request
+     * @param properties startup parameters, for the {@code .env} file
+     * @return the resolver
+     */
+    @Bean
+    @ConditionalOnMissingBean(TurnEquipmentResolver.class)
+    public TurnEquipmentResolver turnEquipmentResolver(SkillStores stores, ExtensionPathResolver paths,
+            AgentServerProperties properties) {
+        Function<String, String> environment = environment(properties);
+        return (request, mcpNames) -> {
+            SkillStore skills = stores.of(request);
+            ExtensionPaths own = paths.resolve(request);
+            List<McpServerSpec> servers = mcpNames.isEmpty() ? List.of()
+                    : new McpServerCatalog(own, environment).resolve(mcpNames);
+            return new TurnEquipment(skills.searchDirectories(), skills.disabledNames(), own.scope(), servers);
+        };
+    }
+
+    /**
+     * The environment the definitions of MCP servers refer to: that of the process, then the {@code .env} file of the
+     * gateway, as for the model configuration.
+     */
+    private static Function<String, String> environment(AgentServerProperties properties) {
+        DotEnv dotenv = new DotEnv(properties.resolveConfigFile().getParent().resolve(".env"));
+        return name -> {
+            String value = System.getenv(name);
+            return value != null && !value.isBlank() ? value : dotenv.get(name);
+        };
+    }
+
+    /**
      * Creates the process-wide handler the SDK orchestrator talks to.
      *
-     * <p>Each request gets its own agent, built from the model the request resolved to in the workspace of
-     * its session and stopped when the request ends. The command runtime the agent borrows is released with it.
+     * <p>Each request gets its own agent, built from the model, the skills and the MCP servers the request resolved
+     * to in the workspace of its session and stopped when the request ends. The command runtime the agent borrows and
+     * its use of the MCP connections are released with it.
      *
      * @param lifecycle process owner of the Runner, provided by {@link HarnessLifecycleConfiguration}
      * @param runtimes owner of the command runtimes
-     * @param properties startup parameters, for the skills directory
+     * @param connections owner of the MCP connections
+     * @param properties startup parameters, for the process workspace
      * @return the routing handler
      */
     @Bean
     @ConditionalOnMissingBean(AgentHandler.class)
     public RoutingAgentHandler routingAgentHandler(PooledCoreRunnerLifecycle lifecycle, CommandRuntimeRegistry runtimes,
-            AgentServerProperties properties) {
-        Path fallback = properties.resolveDataDirectory().resolve("workspace");
-        String skillsDirectory = properties.resolveDataDirectory().resolve("skills").toString();
-        return new RoutingAgentHandler((profile, request) -> {
-            Path workspace = workspaceOf(request, fallback);
-            HarnessOptions options = HarnessOptions.builder()
-                    .commandRuntimeFactory(runtimes::acquire)
-                    .addSkillDirectory(skillsDirectory)
-                    // The permission engine asks before a restricted tool runs unless the session chose
-                    // full access; the E2A handler writes the choice of the session into the request.
-                    .permissionPolicy(!SessionMetadata.PermissionSelection.PROFILE_FULL_ACCESS
-                            .equals(permissionProfileOf(request)))
-                    .build();
-            AgentHandler agent = HarnessAgentFactory.buildHandler(toDefinition(profile), workspace, options, lifecycle);
-            return new CommandScopedAgentHandler(agent, runtimes, workspace);
-        });
+            McpConnections connections, AgentServerProperties properties) {
+        return new RoutingAgentHandler(new EquippedAgentFactory(connections::acquire, runtimes,
+                properties.resolveDataDirectory().resolve("workspace"), (profile, workspace, options) ->
+                HarnessAgentFactory.buildHandler(toDefinition(profile), workspace, options, lifecycle)));
     }
 
     /**
-     * Reads the permission profile the E2A handler attached to the request, defaulting to the profile that
-     * applies the built-in policy.
+     * Groups the parts that deal with skills and MCP servers for the E2A request handler.
      *
-     * @param request the request about to be processed
-     * @return the profile name, never {@code null}
+     * @param paths resolves the directories of a request
+     * @param skills handler of the skill RPCs
+     * @param mcp handler of the MCP RPCs
+     * @param equipment resolver of the skills and MCP servers of a turn
+     * @param tokens issuer of the download tokens
+     * @return the parts
      */
-    private static String permissionProfileOf(ServeRequest request) {
-        Object value = request.getMetadata() == null ? null
-                : request.getMetadata().get(SessionMetadata.PermissionSelection.KEY);
-        return value instanceof String text && !text.isBlank() ? text
-                : SessionMetadata.PermissionSelection.PROFILE_DEFAULT;
+    @Bean
+    @ConditionalOnMissingBean(AgentServerExtensions.class)
+    public AgentServerExtensions agentServerExtensions(ExtensionPathResolver paths, SkillRequestHandler skills,
+            McpRequestHandler mcp, TurnEquipmentResolver equipment, FileDownloadTokens tokens) {
+        return new AgentServerExtensions(paths, skills, mcp, equipment, tokens);
     }
 
     /**
@@ -239,29 +381,17 @@ public class AgentServerConfiguration {
      * @param runtimes owner of the command runtimes whose foreground commands the interrupt RPC terminates
      * @param projects project registry a {@code session.create} consults to bind the session
      * @param properties startup parameters
+     * @param extensions skills and MCP servers
      * @return the request handler
      */
     @Bean
     @ConditionalOnMissingBean(E2ARequestHandler.class)
     public AgentServerHandler agentServerHandler(SessionStore store, YamlModelConfigReader models,
             RoutingAgentHandler routing, ServeOrchestrator orchestrator, CommandRuntimeRegistry runtimes,
-            ProjectStore projects, AgentServerProperties properties) {
+            ProjectStore projects, AgentServerProperties properties, AgentServerExtensions extensions) {
         Path agentHome = properties.resolveDataDirectory();
         return new AgentServerHandler(store, models, routing, orchestrator, runtimes,
-                agentHome.resolve("workspace"), agentHome, projects);
-    }
-
-    /**
-     * Returns the workspace the E2A handler attached to the request, or the process workspace when the request
-     * carries none.
-     *
-     * @param request the request about to be processed
-     * @param fallback the process workspace
-     * @return the workspace directory
-     */
-    private static Path workspaceOf(ServeRequest request, Path fallback) {
-        Object directory = request.getMetadata() == null ? null : request.getMetadata().get("workspace_dir");
-        return directory instanceof String text && !text.isBlank() ? Path.of(text) : fallback;
+                agentHome.resolve("workspace"), agentHome, projects, new ConfigRequestHandler(models), extensions);
     }
 
     private static LlmModelCatalog.ModelDefinition toDefinition(ModelProfile profile) {

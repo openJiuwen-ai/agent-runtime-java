@@ -39,7 +39,19 @@ public final class E2AExecutors {
      * @return the pool
      */
     public static ExecutorService fixedPool(String prefix, int size) {
-        return new ThreadPoolExecutor(size, size, 0, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(QUEUE_CAPACITY),
+        return fixedPool(prefix, size, QUEUE_CAPACITY);
+    }
+
+    /**
+     * Create a fixed-size pool with its own queue bound.
+     *
+     * @param prefix thread name prefix
+     * @param size number of threads
+     * @param queueCapacity tasks that may wait before further ones are rejected
+     * @return the pool
+     */
+    public static ExecutorService fixedPool(String prefix, int size, int queueCapacity) {
+        return new ThreadPoolExecutor(size, size, 0, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(queueCapacity),
                 threadFactory(prefix), new ThreadPoolExecutor.AbortPolicy());
     }
 

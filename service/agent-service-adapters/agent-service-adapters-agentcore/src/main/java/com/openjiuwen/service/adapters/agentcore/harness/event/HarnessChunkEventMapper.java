@@ -7,11 +7,20 @@ package com.openjiuwen.service.adapters.agentcore.harness.event;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.core.foundation.llm.schema.ToolCall;
 import com.openjiuwen.core.foundation.llm.schema.UsageMetadata;
+import com.openjiuwen.service.adapters.agentcore.harness.file.FileDownloadTokens;
+import com.openjiuwen.service.adapters.agentcore.harness.file.SkillPackageFiles;
+import com.openjiuwen.service.adapters.agentcore.harness.tools.SendFileToolkit;
 import com.openjiuwen.service.e2a.bridge.ChunkEventMapper;
 import com.openjiuwen.service.spec.dto.QueryChunk;
 
+import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -66,6 +75,8 @@ public final class HarnessChunkEventMapper implements ChunkEventMapper {
 
     private final String deliverySessionId;
 
+    private final FileDownloadTokens fileDownloadTokens;
+
     private int estimatedTokens;
 
     private int lastUsageTokens = -1;
@@ -102,9 +113,23 @@ public final class HarnessChunkEventMapper implements ChunkEventMapper {
      * @param deliverySessionId the gateway session that receives the events
      */
     public HarnessChunkEventMapper(int contextMax, String modelName, String deliverySessionId) {
+        this(contextMax, modelName, deliverySessionId, null);
+    }
+
+    /**
+     * Create a mapper whose file events carry a signed download token, which the WebUI's file server requires.
+     *
+     * @param contextMax the model's context-window size in tokens, {@code 0} when unknown
+     * @param modelName the model name reported in usage events
+     * @param deliverySessionId the gateway session that receives the events
+     * @param fileDownloadTokens issues the tokens, {@code null} for file events without a token
+     */
+    public HarnessChunkEventMapper(int contextMax, String modelName, String deliverySessionId,
+            FileDownloadTokens fileDownloadTokens) {
         this.contextMax = Math.max(0, contextMax);
         this.modelName = modelName == null ? "" : modelName.strip();
         this.deliverySessionId = deliverySessionId == null ? "" : deliverySessionId;
+        this.fileDownloadTokens = fileDownloadTokens;
     }
 
     @Override
@@ -525,6 +550,7 @@ public final class HarnessChunkEventMapper implements ChunkEventMapper {
             file.put("download_url", "/file-api/download?session_id="
                     + URLEncoder.encode(deliverySessionId, StandardCharsets.UTF_8)
                     + "&path=" + URLEncoder.encode(path, StandardCharsets.UTF_8));
+            addDownloadToken(file, path);
             files.add(file);
         }
         Map<String, Object> event = new LinkedHashMap<>();
@@ -533,6 +559,30 @@ public final class HarnessChunkEventMapper implements ChunkEventMapper {
         event.put("timestamp", now());
         event.put("tool_call_id", result.get("tool_call_id"));
         return event;
+    }
+
+    /** Leaves the descriptor as it is when no token can be issued for the file. */
+    private void addDownloadToken(Map<String, Object> descriptor, String path) {
+        if (fileDownloadTokens == null) {
+            return;
+        }
+        Path file;
+        try {
+            file = Path.of(path);
+            // The tool checked the size, but the file may have grown since, and this thread streams the answer.
+            if (Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).size()
+                    > SendFileToolkit.MAX_FILE_BYTES) {
+                return;
+            }
+        } catch (InvalidPathException | IOException unavailable) {
+            return;
+        }
+        fileDownloadTokens.issue(file, deliverySessionId).ifPresent(token -> {
+            descriptor.put("download_url", "/file-api/download?token="
+                    + URLEncoder.encode(token, StandardCharsets.UTF_8));
+            descriptor.put("download_token", token);
+            descriptor.put("is_skill_package", SkillPackageFiles.isSkillPackage(file));
+        });
     }
 
     private void rememberToolEvent(Map<String, Object> event) {

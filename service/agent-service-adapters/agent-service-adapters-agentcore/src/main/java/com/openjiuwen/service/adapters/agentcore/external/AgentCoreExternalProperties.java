@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 /**
  * External service adapter properties for agent-core integrations.
@@ -72,14 +73,23 @@ public class AgentCoreExternalProperties {
     }
 
     /**
-     * Builds the MCP external call policy for a server config.
+     * Builds the MCP external call policy for a server config. A server without an entry in the properties can bring
+     * its own limits in the config; the longer one applies, because the policy has one limit for connecting and
+     * calling.
      *
      * @param config MCP server config
      * @return external call policy for the MCP server
      */
     public McpPolicy policyFor(McpServerConfig config) {
         McpPolicy policy = mcp.copyWithoutServers();
-        mcp.findServer(config).map(McpServer::getTimeoutMs).ifPresent(policy::setTimeoutMs);
+        Optional<McpServer> server = mcp.findServer(config);
+        server.map(McpServer::getTimeoutMs).ifPresent(policy::setTimeoutMs);
+        if (server.isEmpty() && config != null) {
+            Stream.of(config.getConnectTimeoutSeconds(), config.getCallTimeoutSeconds())
+                .filter(seconds -> seconds != null && seconds > 0)
+                .max(Double::compare)
+                .ifPresent(seconds -> policy.setTimeoutMs((int) Math.ceil(seconds * 1000)));
+        }
         return policy;
     }
 

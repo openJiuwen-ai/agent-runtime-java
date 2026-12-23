@@ -24,6 +24,8 @@ class ToolDisplayTest {
         assertEquals("读取 README.md", ToolDisplay.buildToolDisplayName("read_file", map("path", "README.md")));
         assertEquals("联网搜索 \"java 17\"", ToolDisplay.buildToolDisplayName("web_free_search", map("query", "java 17")));
         assertEquals("执行 npm test", ToolDisplay.buildToolDisplayName("bash", map("command", "npm test")));
+        assertEquals("打包技能 my-skill", ToolDisplay.buildToolDisplayName("package_skill",
+                map("skill_dir", "skill-drafts/my-skill")));
         assertEquals("", ToolDisplay.buildToolDisplayName("not-a-known-tool", map("path", "x")));
         assertEquals("", ToolDisplay.buildToolDisplayName(null, map()));
     }

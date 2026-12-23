@@ -51,6 +51,7 @@ class HarnessPermissionRailTest {
         assertEquals("ask", tools.get("bash"));
         assertEquals("allow", tools.get("write_file"));
         assertEquals("allow", tools.get("send_file_to_user"));
+        assertEquals("allow", tools.get("package_skill"));
         assertFalse(tools.containsKey("cron_create_job"));
         assertFalse(tools.containsKey("acp_chat"));
         @SuppressWarnings("unchecked")

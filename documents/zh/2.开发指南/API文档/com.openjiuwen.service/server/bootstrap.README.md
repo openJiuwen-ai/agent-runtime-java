@@ -38,7 +38,9 @@ AgentServer 实例的 Spring Boot 入口、配置属性与装配。
 | `sessionStore` | `FileSessionStore`。创建后立即调用 `resetProcessing()`，清掉上一进程遗留的标志；无法清理的会话 id 记 WARN。 |
 | `modelConfigReader` | `YamlModelConfigReader`，读取 `paths.config-file`，并以它同级的 `.env` 作为环境变量的第二来源。 |
 | `managedCommandRuntime` | `ManagedCommandRuntime`，供 `bash` 工具使用；工作区为 `<data-dir>/workspace`。进程退出时关闭。 |
-| `routingAgentHandler` | `RoutingAgentHandler`，进程级处理方。每个请求构建的 Agent 共享命令运行时，技能目录为 `<data-dir>/skills`。 |
+| `routingAgentHandler` | `RoutingAgentHandler`，进程级处理方。每个请求构建的 Agent 共享命令运行时，技能目录见 [Skills and MCP servers](../../../开发与扩展/skills-and-mcp.md)。 |
+| `skillStores`, `skillRequestHandler` | Skill store of each request and the `skills.*` methods. |
+| `mcpConnections`, `mcpRequestHandler` | Owner of all MCP connections of the process and the `mcp.*` methods. It closes after the turns and before the Runner. |
 | `lifecycleInterruptHandler` | `LifecycleInterruptHandler`，让 SDK 的生命周期关闭与 A2A pause/terminate 能中断正在运行的 Agent。 |
 | `agentServerHandler` | `AgentServerHandler`，注册到协议层。它的存在即开启协议层。 |
 
