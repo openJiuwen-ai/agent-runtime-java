@@ -1287,6 +1287,9 @@ public class JiuwenCoreAgentHandler implements AgentHandler {
      * @return the session id, conversation id, or {@link AgentSessionApi}
      */
     protected Object runnerSession(ServeRequest request) {
+        // Core replaces its checkpointer when a Runner starts: the one that keeps the state of
+        // the sessions of goals in the context of their goal is put back before a session is made.
+        com.openjiuwen.service.adapters.agentcore.middleware.goal.GoalContextCheckpointers.keep();
         String sessionId = resolveSessionId(request);
         if (hasAgentCard(agent) && !useRequestScopedSession(request)) {
             return sessionId;

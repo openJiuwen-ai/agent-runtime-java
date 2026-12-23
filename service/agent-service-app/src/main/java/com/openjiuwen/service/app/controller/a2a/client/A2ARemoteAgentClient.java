@@ -108,6 +108,12 @@ public class A2ARemoteAgentClient implements RemoteAgentCaller {
 
     static final String CALLBACK_ID_METADATA = "runtime.a2a.callbackId";
 
+    /**
+     * The prompt of the outcome the client returns in callback mode when the remote agent took the
+     * work and will deliver the result by calling back. It is not a question of the remote agent.
+     */
+    public static final String CALLBACK_PENDING_PROMPT = "Remote callback pending";
+
     private static final Logger log = LoggerFactory.getLogger(A2ARemoteAgentClient.class);
     private static final int DEFAULT_IO_CONCURRENCY = 16;
     private static final int MAX_RETRY_ATTEMPTS = 3;
@@ -1114,7 +1120,7 @@ public class A2ARemoteAgentClient implements RemoteAgentCaller {
         }
         if (isCallbackMode && !outcome.state().isFinal()) {
             result.complete(new RemoteCallOutcome(outcome.taskId(), TaskState.TASK_STATE_INPUT_REQUIRED,
-                    "INPUT_REQUIRED", null, "Remote callback pending"));
+                    "INPUT_REQUIRED", null, CALLBACK_PENDING_PROMPT));
             return;
         }
         if (outcome.state().isInterrupted()) {
