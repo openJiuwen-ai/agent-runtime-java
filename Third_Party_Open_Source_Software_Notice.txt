@@ -324,7 +324,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-Software: PostgreSQL JDBC Driver 42.7.10
+Software: PostgreSQL JDBC Driver 42.7.12
 
 License: BSD-2-Clause License
 Copyright (c) 1997, PostgreSQL Global Development Group
@@ -538,3 +538,11 @@ Software: Apache Commons (Codec 1.19.0, IO 2.16.1, Lang3 3.19.0, Compress 1.26.2
 License: Apache License Version 2.0
 Copyright (c) 2001-2025 The Apache Software Foundation
 Please see above for the full Apache License Version 2.0 text.
+
+Software: MySQL Connector/J 9.7.0
+
+License: GNU General Public License v2.0 only, with the Universal FOSS Exception 1.0
+Copyright (c) 2015, 2025 Oracle and/or its affiliates
+The full license texts are shipped with the driver distribution (COPYING and
+UNIVERSAL_FOSS_EXCEPTION_1.0.txt) and are reproduced there in full; the driver
+may be redistributed as part of this product under the Universal FOSS Exception.

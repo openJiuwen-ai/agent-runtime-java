@@ -122,4 +122,28 @@ class HarnessOptionsTest {
         assertNull(options.commandRuntime());
         assertThrows(NullPointerException.class, () -> HarnessOptions.builder().commandRuntimeFactory(null));
     }
+
+    @Test
+    void anExternalPermissionPolicyIsCopiedAndReplacesTheBuiltInOne() {
+        Map<String, Object> body = new java.util.LinkedHashMap<>(
+                Map.of("enabled", true, "defaults", Map.of("*", "deny")));
+        HarnessOptions options = HarnessOptions.builder().externalPermissionPolicy(body).build();
+        body.put("enabled", false);
+
+        // The options own their copy: a caller changing the body afterwards changes nothing.
+        assertEquals(Map.of("enabled", true, "defaults", Map.of("*", "deny")), options.permissionPolicyBody());
+        assertNull(HarnessOptions.builder().externalPermissionPolicy(null).build().permissionPolicyBody());
+    }
+
+    @Test
+    void mcpServerEntriesAreBuiltIntoConfigurations() {
+        HarnessOptions options = HarnessOptions.builder()
+                .addMcpServers("enterprise-bot-1", List.of(Map.of("name", "docs", "transport", "sse",
+                        "url", "https://mcp.example.com")))
+                .addMcpServers("enterprise-bot-1", List.of(Map.of("name", "broken", "transport", "carrier-pigeon")))
+                .build();
+
+        assertEquals(1, options.mcps().size());
+        assertEquals("docs", options.mcps().get(0).getServerName());
+    }
 }

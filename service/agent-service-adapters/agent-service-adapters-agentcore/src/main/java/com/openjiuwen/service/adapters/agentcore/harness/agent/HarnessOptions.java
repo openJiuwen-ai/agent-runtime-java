@@ -4,13 +4,16 @@
 
 package com.openjiuwen.service.adapters.agentcore.harness.agent;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
+import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessJson;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.ManagedCommandRuntime;
 
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
 
@@ -36,6 +39,7 @@ public final class HarnessOptions {
     private final ManagedCommandRuntime commandRuntime;
     private final Function<Path, ManagedCommandRuntime> commandRuntimeFactory;
     private final boolean permissionPolicyEnabled;
+    private final Map<String, Object> permissionPolicyBody;
 
     private HarnessOptions(Builder builder) {
         this.additionalRails = List.copyOf(builder.additionalRails);
@@ -47,6 +51,7 @@ public final class HarnessOptions {
         this.commandRuntime = builder.commandRuntime;
         this.commandRuntimeFactory = builder.commandRuntimeFactory;
         this.permissionPolicyEnabled = builder.permissionPolicyEnabled;
+        this.permissionPolicyBody = builder.permissionPolicyBody;
     }
 
     /**
@@ -156,6 +161,16 @@ public final class HarnessOptions {
     }
 
     /**
+     * Returns the permission policy that replaces the built-in one.
+     *
+     * @return the policy body, or {@code null} when the built-in policy applies
+     * @since 2026-12-23
+     */
+    public Map<String, Object> permissionPolicyBody() {
+        return permissionPolicyBody;
+    }
+
+    /**
      * Builder for {@link HarnessOptions}.
      *
      * @since 0.1.0
@@ -170,6 +185,7 @@ public final class HarnessOptions {
         private ManagedCommandRuntime commandRuntime;
         private Function<Path, ManagedCommandRuntime> commandRuntimeFactory;
         private boolean permissionPolicyEnabled = true;
+        private Map<String, Object> permissionPolicyBody;
 
         private Builder() {
         }
@@ -276,18 +292,52 @@ public final class HarnessOptions {
             return this;
         }
 
-        /**
-         * Sets whether the permission engine of the built agent is enabled. When it is disabled, every tool call
-         * runs without asking the user. The default is {@code true}.
-         *
-         * @param enabled whether the permission engine is enabled
-         * @return this builder
-         * @since 2026-12-21
-         */
-        public Builder permissionPolicy(boolean enabled) {
-            this.permissionPolicyEnabled = enabled;
-            return this;
-        }
+    /**
+     * Sets whether the permission engine of the built agent is enabled. When it is disabled, every tool call
+     * runs without asking the user. The default is {@code true}.
+     *
+     * @param enabled whether the permission engine is enabled
+     * @return this builder
+     * @since 2026-12-21
+     */
+    public Builder permissionPolicy(boolean enabled) {
+        this.permissionPolicyEnabled = enabled;
+        return this;
+    }
+
+    /**
+     * Sets the permission policy that replaces the built-in one, such as the policy template an enterprise
+     * instance is bound to. The body has the shape of the built-in {@code harness-permissions.yaml}; an
+     * {@code enabled} key that is not {@code true} switches the engine off. When
+     * {@link #permissionPolicy(boolean)} is set to {@code false} as well, the body is applied with
+     * {@code enabled} set to {@code false}, so a session that chose full access is not asked for an approval
+     * under the external policy either.
+     *
+     * @param body the policy body, or {@code null} to apply the built-in policy
+     * @return this builder
+     * @since 2026-12-23
+     */
+    public Builder externalPermissionPolicy(Map<String, Object> body) {
+        this.permissionPolicyBody = body == null ? null
+                : HarnessJson.MAPPER.convertValue(body, new TypeReference<Map<String, Object>>() { });
+        return this;
+    }
+
+    /**
+     * Adds the MCP servers a configuration source provides as {@code mcp.servers[]} entries, for instance the
+     * MCP templates an enterprise instance is bound to. An entry that cannot be used is skipped with a
+     * warning; the others are registered.
+     *
+     * @param ownerScope what the entries belong to; it separates the server ids of two owners that name a
+     *                   server alike
+     * @param entries the {@code mcp.servers[]} entries
+     * @return this builder
+     * @since 2026-12-23
+     */
+    public Builder addMcpServers(String ownerScope, List<Map<String, Object>> entries) {
+        this.mcps.addAll(new HarnessMcpServers().build(ownerScope, entries));
+        return this;
+    }
 
         /**
          * Builds the options.

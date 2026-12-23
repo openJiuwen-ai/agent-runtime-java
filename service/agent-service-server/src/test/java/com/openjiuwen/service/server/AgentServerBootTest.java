@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.openjiuwen.service.app.lifecycle.AgentLifecycleHooks;
 import com.openjiuwen.service.app.orchestrator.A2AEnabledServeOrchestrator;
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.AgentPool;
 import com.openjiuwen.service.server.agent.AgentServerHandler;
 import com.openjiuwen.service.server.agent.LifecycleInterruptHandler;
 import com.openjiuwen.service.server.agent.RoutingAgentHandler;
@@ -25,6 +26,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Boots the AgentServer instance and checks the assembly that lets it reuse the SDK's orchestration.
@@ -51,6 +54,26 @@ class AgentServerBootTest {
         ServeOrchestrator orchestrator = context.getBean(ServeOrchestrator.class);
         assertThat(orchestrator).isInstanceOf(A2AEnabledServeOrchestrator.class);
         assertThat(context.getBeansOfType(ServeOrchestrator.class)).hasSize(1);
+    }
+
+    @Test
+    void thePersonalEditionKeepsNoAgentBetweenRequests() {
+        // The personal edition has no tenant to keep agents for: its pool lends a fresh agent to every request
+        // and releases it when the request ends, which is what the edition did before the pool existed.
+        assertThat(context.getBean(AgentPool.class)).isSameAs(AgentPool.PER_REQUEST);
+
+        AtomicInteger built = new AtomicInteger();
+        AgentPool.Disposer<String> disposer = agent -> { };
+        AgentPool.Lease<String> first = AgentPool.PER_REQUEST.acquire("", "slot", "variant",
+                () -> "agent-" + built.incrementAndGet(), disposer);
+        AgentPool.PER_REQUEST.release(first, disposer);
+        AgentPool.Lease<String> second = AgentPool.PER_REQUEST.acquire("", "slot", "variant",
+                () -> "agent-" + built.incrementAndGet(), disposer);
+
+        assertThat(first.pooled()).isFalse();
+        assertThat(second.pooled()).isFalse();
+        assertThat(second.agent()).isNotEqualTo(first.agent());
+        AgentPool.PER_REQUEST.release(second, disposer);
     }
 
     @Test

@@ -39,6 +39,19 @@
             <groupId>com.openjiuwen</groupId>
             <artifactId>agent-core-java</artifactId>
         </dependency>
+        <!--
+          The gateway main database is read over JDBC by the enterprise configuration store (design D1).
+          The versions are managed by the root pom; the licences were accepted for this repository (Q13)
+          and are registered in Third_Party_Open_Source_Software_Notice.txt.
+        -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.mysql</groupId>
+            <artifactId>mysql-connector-j</artifactId>
+        </dependency>
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
@@ -81,6 +94,12 @@
         <dependency>
             <groupId>org.testcontainers</groupId>
             <artifactId>testcontainers</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- In-memory engine for the JDBC store tests; the real engines are MySQL and PostgreSQL. -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>

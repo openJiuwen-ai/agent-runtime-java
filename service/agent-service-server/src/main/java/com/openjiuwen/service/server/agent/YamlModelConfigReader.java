@@ -55,9 +55,12 @@ public final class YamlModelConfigReader {
     private static final String PLACEHOLDER_MODEL_NAME = "your-model-name";
     private static final String PLACEHOLDER_API_KEY = "sk-xxxxxxxxx";
     private static final String PLACEHOLDER_API_BASE = "https://example.com/compatible-mode/v1";
-    private static final double DEFAULT_TEMPERATURE = 0.95D;
-    private static final double DEFAULT_TOP_P = 0.1D;
-    private static final long DEFAULT_TIMEOUT_SECONDS = 360L;
+    /** Default sampling temperature; the enterprise model resolution reuses it for its own profiles. */
+    static final double DEFAULT_TEMPERATURE = 0.95D;
+    /** Default nucleus sampling bound. */
+    static final double DEFAULT_TOP_P = 0.1D;
+    /** Default request timeout in seconds. */
+    static final long DEFAULT_TIMEOUT_SECONDS = 360L;
 
     private final Path configFile;
     private final Function<String, String> environment;

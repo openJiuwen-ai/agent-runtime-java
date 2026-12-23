@@ -6,6 +6,10 @@ package com.openjiuwen.service.server.agent;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseAgentOptions;
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseIdentityStore;
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterprisePaths;
+import com.openjiuwen.service.adapters.common.llm.LlmModelCatalog;
 import com.openjiuwen.service.e2a.bridge.E2ARequestContext;
 import com.openjiuwen.service.e2a.bridge.HandlerResult;
 import com.openjiuwen.service.e2a.bridge.ResponseChannel;
@@ -32,10 +36,12 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Covers the business rules of the request handler (requirement R3): parameter checks and error codes of the
@@ -501,6 +507,117 @@ class AgentServerHandlerTest {
 
         assertThat(channel.frames).hasSize(1);
         assertThat(businessCode(channel.frames.get(0))).isEqualTo(E2AConstants.CODE_SESSION_NOT_FOUND);
+    }
+
+    // --- enterprise model selection --------------------------------------------------------------
+
+    /**
+     * A tenant request resolves its model from the templates of its instance before config.yaml, and the
+     * timeout of the template reaches the assembly of the agent (design D7).
+     */
+    @Test
+    void anEnterpriseModelIsBoundBeforeTheConfiguredOnesAndCarriesItsTimeout() {
+        AgentServerHandler enterprise = enterpriseHandler(templateModel(Duration.ofSeconds(900)));
+        E2ARequestContext.TenantIdentity tenant = new E2ARequestContext.TenantIdentity("group-e", "bot-e",
+                "user-e");
+        String sessionId = enterprise.createSession(forTenant(tenant.groupId(), tenant.botId(), tenant.userId(),
+                "session.create", "create_token", "token-e")).getResult().get("session_id").toString();
+
+        enterprise.chat(forTenant(tenant.groupId(), tenant.botId(), tenant.userId(), "chat.send", "session_id",
+                sessionId, "query", "hello"), new RecordingChannel());
+
+        assertThat(orchestrator.requests).hasSize(1);
+        assertThat(orchestrator.requests.get(0).getMetadata())
+                .containsEntry(AgentServerHandler.MODEL_TIMEOUT_SECONDS_KEY, 900L);
+    }
+
+    /**
+     * An instance without a usable model template keeps the model of config.yaml, and that model keeps the
+     * default request time: the personal edition does not change.
+     */
+    @Test
+    void anInstanceWithoutTemplatesKeepsTheConfiguredModelAndTheDefaultRequestTime() {
+        AgentServerHandler enterprise = enterpriseHandler(EnterpriseAgentOptions.EMPTY);
+        E2ARequestContext.TenantIdentity tenant = new E2ARequestContext.TenantIdentity("group-e", "bot-e",
+                "user-e");
+        String sessionId = enterprise.createSession(forTenant(tenant.groupId(), tenant.botId(), tenant.userId(),
+                "session.create", "create_token", "token-e")).getResult().get("session_id").toString();
+
+        enterprise.chat(forTenant(tenant.groupId(), tenant.botId(), tenant.userId(), "chat.send", "session_id",
+                sessionId, "query", "hello"), new RecordingChannel());
+
+        assertThat(orchestrator.requests).hasSize(1);
+        assertThat(orchestrator.requests.get(0).getMetadata())
+                .doesNotContainKey(AgentServerHandler.MODEL_TIMEOUT_SECONDS_KEY);
+    }
+
+    /**
+     * A tenant request tells the assembly of its agent which tenant it belongs to, and notes in the tenant
+     * workspace the Agent the request names (design D5).
+     */
+    @Test
+    void aTenantRequestCarriesItsTenantKeyAndNotesTheAgentItNames() {
+        AgentServerHandler enterprise = enterpriseHandler(EnterpriseAgentOptions.EMPTY);
+        E2ARequestContext.TenantIdentity tenant = new E2ARequestContext.TenantIdentity("group-e", "bot-e",
+                "user-e");
+        String sessionId = enterprise.createSession(forTenant(tenant.groupId(), tenant.botId(), tenant.userId(),
+                "session.create", "create_token", "token-e")).getResult().get("session_id").toString();
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("session_id", sessionId);
+        params.put("query", "hello");
+        E2ARequestContext chat = new E2ARequestContext("chat.send", params, sessionId, "req-identity",
+                tenant.userId(), "web", true,
+                Map.of("agent_identity", Map.of("agent_id", "agent-e", "runtime_template_id", "runtime-1",
+                        "agent_template_id", "template-1")), tenant);
+
+        enterprise.chat(chat, new RecordingChannel());
+
+        String tenantKey = TenantKey.of(tenant.groupId(), tenant.botId(), tenant.userId());
+        assertThat(orchestrator.requests).hasSize(1);
+        assertThat(orchestrator.requests.get(0).getMetadata()).containsEntry(AgentServerHandler.TENANT_KEY_KEY,
+                tenantKey);
+        assertThat(EnterpriseIdentityStore.read(EnterprisePaths.tenantAgentRoot(home, tenantKey))
+                .currentAgentId()).isEqualTo("agent-e");
+    }
+
+    @Test
+    void aPersonalRequestNamesNoTenant() {
+        handler.chat(request("chat.send", "session_id", createSession("t1"), "query", "hello"),
+                new RecordingChannel());
+
+        assertThat(orchestrator.requests).hasSize(1);
+        assertThat(orchestrator.requests.get(0).getMetadata())
+                .doesNotContainKey(AgentServerHandler.TENANT_KEY_KEY);
+    }
+
+    private AgentServerHandler enterpriseHandler(EnterpriseAgentOptions options) {
+        return new AgentServerHandler(store, models, routing, orchestrator, commandRuntimes,
+                home.resolve("workspace"), home, null, new ConfigRequestHandler(models), options, null);
+    }
+
+    private static EnterpriseAgentOptions templateModel(Duration timeout) {
+        return new EnterpriseAgentOptions() {
+            @Override
+            public Optional<EnterpriseModel> resolveModel(String botId, String requestedModel) {
+                return Optional.of(new EnterpriseModel(new LlmModelCatalog.ModelDefinition("openai", "template-key",
+                        "https://template.example.com/v1", "template-model", true), timeout));
+            }
+
+            @Override
+            public List<Map<String, Object>> mcpServers(String botId) {
+                return List.of();
+            }
+
+            @Override
+            public Optional<Map<String, Object>> permissionPolicy(String botId) {
+                return Optional.empty();
+            }
+
+            @Override
+            public boolean hasConfig(String botId) {
+                return true;
+            }
+        };
     }
 
     // --- chat.send ------------------------------------------------------------------------------
