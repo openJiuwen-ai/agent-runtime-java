@@ -12,8 +12,6 @@ import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
 
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -23,14 +21,13 @@ class EventLogTest {
         EventLog log = new EventLog("goal");
         Flux<OutputEvent> events = log.stream(1L);
         log.emit("run", null, EventType.RUN_STATE, "start");
-        List<OutputEvent> first = new ArrayList<>();
-        events.take(1).subscribe(first::add);
+        var first = events.take(1).collectList().toFuture();
         OutputEvent text = log.emit("run", null, EventType.MESSAGE, "chunk");
         OutputEvent answer = log.emit("run", null, EventType.RESULT, "answer");
         log.completeAll();
 
-        assertThat(first).containsExactly(text);
+        assertThat(first.orTimeout(2, java.util.concurrent.TimeUnit.SECONDS).join()).containsExactly(text);
         assertThat(events.collectList().block(Duration.ofSeconds(2))).containsExactly(answer);
-        assertThat(log.streamLive().collectList().block(Duration.ofSeconds(2))).isEmpty();
+        assertThat(log.stream(answer.sequence()).collectList().block(Duration.ofSeconds(2))).isEmpty();
     }
 }

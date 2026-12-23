@@ -9,13 +9,14 @@ package com.openjiuwen.service.spec.engine;
  *
  * @param agentId agent identifier, required
  * @param sessionId session identifier, required
+ * @param messageId caller-assigned correlation identifier
  * @param target object the command is addressed to; must name a goal or a run
  * @param action action to perform
  * @param subject verified identity of the caller
  * @since 0.1.6
  */
-public record ControlCommand(String agentId, String sessionId, Target target, ControlAction action,
-        TrustedSubject subject) {
+public record ControlCommand(String agentId, String sessionId, String messageId, Target target,
+        ControlAction action, TrustedSubject subject) {
 
     public ControlCommand {
         if (agentId == null || agentId.isBlank()) {
@@ -24,7 +25,13 @@ public record ControlCommand(String agentId, String sessionId, Target target, Co
         if (sessionId == null || sessionId.isBlank()) {
             throw new IllegalArgumentException("sessionId is required");
         }
-        if (target == null || target.isEmpty()) {
+        if (messageId == null || messageId.isBlank()) {
+            throw new IllegalArgumentException("messageId is required");
+        }
+        if (target == null || (target.goalId() == null) == (target.runId() == null)
+                || (target.runId() != null && action != ControlAction.CANCEL_RUN)
+                || target.interactionId() != null || target.operationId() != null
+                || (target.goalId() == null ? target.runId() : target.goalId()).isBlank()) {
             throw new IllegalArgumentException("target is required");
         }
         if (action == null) {

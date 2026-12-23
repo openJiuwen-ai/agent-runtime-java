@@ -4,115 +4,141 @@
 
 package com.openjiuwen.service.engine;
 
+import com.openjiuwen.service.spec.engine.EngineRequestException;
 import com.openjiuwen.service.spec.engine.EventType;
 import com.openjiuwen.service.spec.engine.OutputEvent;
-
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.openjiuwen.service.spec.engine.RuntimeError;
+import com.openjiuwen.service.spec.engine.RuntimeErrorCode;
 
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
+import reactor.core.scheduler.Schedulers;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.function.Consumer;
 
 /**
- * The output events of one goal, or of one run that has no goal.
- *
- * <p>Every event gets a sequence number in the order it is emitted. Key events are retained so
- * that a subscriber can catch up after a disconnect; transient events are only delivered live.
- *
- * <p>Events are handed out under a lock so that a subscriber that joins while events are being
- * emitted sees each event exactly once: first the retained events it missed, then the live ones.
- *
- * @since 0.1.6
+ * One in-memory event window per goal or standalone run. Replay and live registration
+ * share a lock. Consumer work (including any transport I/O) runs outside the emit lock.
  */
 final class EventLog {
-
-    private static final Logger log = LoggerFactory.getLogger(EventLog.class);
+    static final int HISTORY_LIMIT = 512;
+    private static final int LIVE_LIMIT = 256;
 
     private final String goalId;
     private boolean closed;
-
-    private final List<OutputEvent> retained = new ArrayList<>();
-    private final List<Sinks.Many<OutputEvent>> subscribers = new CopyOnWriteArrayList<>();
+    private final ArrayDeque<OutputEvent> retained = new ArrayDeque<>();
+    private final List<Sinks.Many<OutputEvent>> subscribers = new ArrayList<>();
+    private Consumer<OutputEvent> projection;
     private long sequence;
+    private long evictedThrough;
 
     EventLog(String goalId) {
         this.goalId = goalId;
     }
 
-    /**
-     * Emits an event.
-     *
-     * @param runId run that produced the event
-     * @param messageId message the event belongs to; may be {@code null}
-     * @param type event type
-     * @param payload event content
-     * @return the emitted event
-     */
-    OutputEvent emit(String runId, String messageId, EventType type, Object payload) {
-        OutputEvent event;
-        synchronized (this) {
-            event = new OutputEvent(goalId, runId, messageId, ++sequence, type, payload);
-            if (event.isRetained()) {
-                retained.add(event);
+    /** One passive projection per bound goal. No worker or subscriber is kept alive between turns. */
+    synchronized void project(Consumer<OutputEvent> receiver) {
+        if (projection == null && !closed) {
+            projection = receiver;
+        }
+    }
+
+    synchronized OutputEvent emit(String runId, String messageId, EventType type, Object payload) {
+        OutputEvent event = new OutputEvent(goalId, runId, messageId, ++sequence, type, payload);
+        if (event.isRetained()) {
+            if (retained.size() == HISTORY_LIMIT) {
+                evictedThrough = retained.removeFirst().sequence();
             }
-            // The subscribers are fed under the same lock: a sink takes one event at a time, and
-            // an event handed over by two threads at once would be lost.
-            for (Sinks.Many<OutputEvent> target : subscribers) {
-                if (target.tryEmitNext(event).isFailure()) {
-                    log.warn("Event was not delivered goalId={} runId={} sequence={} type={}", goalId, runId,
-                            event.sequence(), type);
-                }
+            retained.addLast(event);
+        }
+        if (projection != null && type != EventType.REMOTE_CALL) {
+            try {
+                projection.accept(event);
+            } catch (RuntimeException failure) {
+                projection = null;
             }
         }
-        if (log.isDebugEnabled()) {
-            log.debug("Event emitted goalId={} runId={} sequence={} type={}", goalId, runId, event.sequence(), type);
+        for (Sinks.Many<OutputEvent> target : List.copyOf(subscribers)) {
+            Sinks.EmitResult result = target.tryEmitNext(event);
+            if (result.isFailure()) {
+                subscribers.remove(target);
+                // A full unicast buffer can report ZERO_SUBSCRIBER during initial replay.
+                if (result == Sinks.EmitResult.FAIL_OVERFLOW || result == Sinks.EmitResult.FAIL_ZERO_SUBSCRIBER) {
+                    target.tryEmitError(error(RuntimeErrorCode.OVERLOADED, "observer backlog exceeded"));
+                }
+            }
         }
         return event;
     }
 
-    /**
-     * Returns a stream of the events.
-     *
-     * @param afterSequence position to resume after; {@code null} starts from the beginning
-     * @return the retained events after the position, then the live events; completes when the
-     *     owner is closed and everything was delivered
-     */
+    /** Caller subscribes once. A missing cursor starts at the beginning of the available window. */
     Flux<OutputEvent> stream(Long afterSequence) {
-        return Flux.defer(() -> attach(afterSequence, true));
+        return Flux.defer(() -> attach(afterSequence));
     }
 
-    /** Attach only on subscription. Each observer owns its own replay position and live sink. */
-    private synchronized Flux<OutputEvent> attach(Long afterSequence, boolean replay) {
-        Sinks.Many<OutputEvent> target = Sinks.many().unicast().onBackpressureBuffer();
-        if (replay) {
-            for (OutputEvent event : retained) {
-                if (afterSequence == null || event.sequence() > afterSequence) {
-                    target.tryEmitNext(event);
-                }
-            }
+    private synchronized Flux<OutputEvent> attach(Long afterSequence) {
+        if (afterSequence != null && (afterSequence < evictedThrough || afterSequence > sequence)) {
+            return Flux.error(error(RuntimeErrorCode.EVENT_GAP, "cursor outside retained window"));
         }
+        List<OutputEvent> replay = retained.stream()
+                .filter(event -> afterSequence == null || event.sequence() > afterSequence).toList();
         if (closed) {
-            target.tryEmitComplete();
-        } else {
-            subscribers.add(target);
+            return Flux.fromIterable(replay);
         }
-        return target.asFlux().doOnCancel(() -> subscribers.remove(target));
+        var live = listen();
+        return Flux.fromIterable(replay).concatWith(live.asFlux().publishOn(Schedulers.parallel(), 16))
+                .doFinally(signal -> remove(live));
     }
 
-    Flux<OutputEvent> streamLive() {
-        return Flux.defer(() -> attach(null, false));
+    private Sinks.Many<OutputEvent> listen() {
+        Sinks.Many<OutputEvent> sink = Sinks.many().unicast().onBackpressureBuffer(new ArrayBlockingQueue<>(LIVE_LIMIT));
+        subscribers.add(sink);
+        return sink;
     }
 
-    /** Serialize the terminal signal with emission and registration, including late subscribers. */
+    /** Attach before dispatch so even an immediately completed turn delivers its first event. */
+    synchronized Turn openTurn(String messageId) {
+        return new Turn(messageId);
+    }
+
+    final class Turn implements AutoCloseable {
+        private final Sinks.Many<OutputEvent> sink = listen();
+        private final String messageId;
+
+        private Turn(String messageId) {
+            this.messageId = messageId;
+        }
+
+        Flux<OutputEvent> events() {
+            return sink.asFlux().publishOn(Schedulers.parallel(), 16)
+                    .filter(event -> messageId.equals(event.messageId()));
+        }
+
+        @Override
+        public void close() {
+            remove(sink);
+            sink.tryEmitComplete();
+        }
+    }
+
+    private synchronized void remove(Sinks.Many<OutputEvent> target) {
+        subscribers.remove(target);
+    }
+
     synchronized void completeAll() {
         closed = true;
-        for (Sinks.Many<OutputEvent> target : subscribers) {
+        projection = null;
+        for (Sinks.Many<OutputEvent> target : List.copyOf(subscribers)) {
             target.tryEmitComplete();
         }
         subscribers.clear();
+    }
+
+    private static EngineRequestException error(String code, String detail) {
+        return new EngineRequestException(RuntimeError.of(code, detail));
     }
 }
