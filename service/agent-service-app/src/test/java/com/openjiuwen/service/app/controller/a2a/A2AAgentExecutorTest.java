@@ -39,6 +39,7 @@ import org.a2aproject.sdk.server.events.EventQueue;
 import org.a2aproject.sdk.server.events.EventQueueClosedException;
 import org.a2aproject.sdk.server.events.EventQueueItem;
 import org.a2aproject.sdk.server.events.MainEventBus;
+import org.a2aproject.sdk.server.events.QueueClosedEvent;
 import org.a2aproject.sdk.server.tasks.AgentEmitter;
 import org.a2aproject.sdk.server.tasks.InMemoryTaskStore;
 import org.a2aproject.sdk.server.tasks.TaskManager;
@@ -648,6 +649,19 @@ class A2AAgentExecutorTest {
         executor.execute(context, emitter);
 
         assertThat(queue.sizeCalls.get()).isPositive();
+    }
+
+    @Test
+    void failedLocalSignalDoesNotReplaceAcceptedOutcome() {
+        EventQueue queue = mock(EventQueue.class);
+        doThrow(new IllegalStateException("close failed")).when(queue).close(false, false);
+        doThrow(new IllegalStateException("signal failed")).when(queue).enqueueEventLocalOnly(any());
+
+        A2AAgentExecutor.closeWhenDrained(queue, "task-1", 1000L);
+
+        verify(queue, times(2)).close(false, false);
+        verify(queue).enqueueEventLocalOnly(any(QueueClosedEvent.class));
+        verify(queue, never()).enqueueEvent(any());
     }
 
     @Test

@@ -21,6 +21,7 @@ import com.openjiuwen.service.spec.spi.ServeRootState;
 
 import org.a2aproject.sdk.server.agentexecution.AgentExecutor;
 import org.a2aproject.sdk.server.agentexecution.RequestContext;
+import org.a2aproject.sdk.server.events.QueueClosedEvent;
 import org.a2aproject.sdk.server.tasks.AgentEmitter;
 import org.a2aproject.sdk.spec.A2AError;
 import org.a2aproject.sdk.spec.A2AErrorCodes;
@@ -1138,6 +1139,18 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
             queue.close(false, false);
         } catch (RuntimeException | AssertionError failure) {
             log.warn("A2A graceful queue close retry failed taskId={}", taskId, failure);
+            signalConsumerClose(queue, taskId);
+        }
+    }
+
+    private static void signalConsumerClose(org.a2aproject.sdk.server.events.EventQueue queue, String taskId) {
+        try {
+            if (!queue.isClosed()) {
+                // The SDK consumes this marker locally without publishing a new task status.
+                queue.enqueueEventLocalOnly(new QueueClosedEvent(taskId));
+            }
+        } catch (RuntimeException | AssertionError failure) {
+            log.warn("A2A local queue close signal failed taskId={}", taskId, failure);
         }
     }
 
