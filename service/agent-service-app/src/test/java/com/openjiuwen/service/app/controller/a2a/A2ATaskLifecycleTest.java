@@ -431,7 +431,9 @@ class A2ATaskLifecycleTest {
     private void failFirstStreamClose() {
         // Fail only the first stream's transport close, not the resumed request.
         doAnswer(call -> {
-            EventQueue child = (EventQueue) call.callRealMethod();
+            if (!(call.callRealMethod() instanceof EventQueue child)) {
+                throw new AssertionError("Expected child event queue");
+            }
             EventQueue queue = spy(child);
             doThrow(new IllegalStateException("transport close failed")).when(queue).close(false, false);
             // The parent tracks the original child by identity. Let the SDK consumer remove that child.
