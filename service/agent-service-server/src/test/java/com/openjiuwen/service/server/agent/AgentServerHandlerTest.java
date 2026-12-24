@@ -296,6 +296,52 @@ class AgentServerHandlerTest {
         assertThat(store.get(sessionId)).isPresent();
     }
 
+    // --- session.delete and the runtime state of the session -------------------------------------
+
+    @Test
+    void deleteSessionReleasesTheRuntimeStateOfTheSession() {
+        List<String> released = new ArrayList<>();
+        handler = handlerWithSessionReleaser(released::add);
+        String sessionId = createSession("t1");
+
+        HandlerResult result = handler.deleteSession(request("session.delete", "session_id", sessionId));
+
+        assertThat(result.isSuccess()).as("the deletion succeeds").isTrue();
+        assertThat(released).containsExactly(sessionId);
+        assertThat(store.get(sessionId)).isEmpty();
+    }
+
+    @Test
+    void deleteSessionSucceedsEvenWhenTheRuntimeCannotReleaseTheSession() {
+        handler = handlerWithSessionReleaser(sessionId -> {
+            throw new IllegalStateException("checkpoints unreachable");
+        });
+        String sessionId = createSession("t1");
+
+        HandlerResult result = handler.deleteSession(request("session.delete", "session_id", sessionId));
+
+        // The checkpoints expire on their own; a session must not stay only because the runtime is down.
+        assertThat(result.isSuccess()).as("the deletion does not depend on the runtime").isTrue();
+        assertThat(result.getResult().get("session_id")).isEqualTo(sessionId);
+        assertThat(store.get(sessionId)).isEmpty();
+    }
+
+    @Test
+    void deletingAMissingSessionReleasesNothing() {
+        List<String> released = new ArrayList<>();
+        handler = handlerWithSessionReleaser(released::add);
+
+        handler.deleteSession(request("session.delete", "session_id", "session-missing"));
+
+        assertThat(released).isEmpty();
+    }
+
+    /** Rebuilds the handler under test so that a deletion reports the session to the given releaser. */
+    private AgentServerHandler handlerWithSessionReleaser(java.util.function.Consumer<String> releaser) {
+        return new AgentServerHandler(store, models, routing, orchestrator, commandRuntimes,
+                home.resolve("workspace"), home, null, new ConfigRequestHandler(models), releaser);
+    }
+
     // --- tenant resolution (design D11, section 5.15) --------------------------------------------
 
     /**

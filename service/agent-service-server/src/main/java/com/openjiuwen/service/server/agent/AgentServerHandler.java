@@ -47,6 +47,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 /**
  * Implements the RPCs of phase one on top of the session store, the model configuration and the harness agent:
@@ -119,6 +120,11 @@ public final class AgentServerHandler implements E2ARequestHandler {
 
     /** Handlers of the configuration and project RPCs this class delegates to; may be {@code null}. */
     private final ConfigRequestHandler configHandler;
+    /**
+     * Drops what the agent runtime keeps for a session outside the session files, called when a session is
+     * deleted; {@code null} when the runtime has nothing to drop, so the deletion then only removes the files.
+     */
+    private final Consumer<String> sessionResourcesReleaser;
 
     /**
      * Creates the handler.
@@ -165,6 +171,22 @@ public final class AgentServerHandler implements E2ARequestHandler {
     public AgentServerHandler(SessionStore store, YamlModelConfigReader models, RoutingAgentHandler routing,
             ServeOrchestrator orchestrator, CommandRuntimeRegistry commandRuntimes, Path workspaceRoot,
             Path agentHome, ProjectStore projects, ConfigRequestHandler configHandler) {
+        this(store, models, routing, orchestrator, commandRuntimes, workspaceRoot, agentHome, projects,
+                configHandler, null);
+    }
+
+    /**
+     * Creates the handler that answers every phase-one RPC and drops the runtime state of a deleted session.
+     * All other parameters are those of the nine-argument constructor.
+     *
+     * @param sessionResourcesReleaser called with the session identifier when a session is deleted, to drop
+     *                                what the agent runtime keeps outside the session files (the checkpoints
+     *                                of the session); {@code null} when the runtime has nothing to drop
+     */
+    public AgentServerHandler(SessionStore store, YamlModelConfigReader models, RoutingAgentHandler routing,
+            ServeOrchestrator orchestrator, CommandRuntimeRegistry commandRuntimes, Path workspaceRoot,
+            Path agentHome, ProjectStore projects, ConfigRequestHandler configHandler,
+            Consumer<String> sessionResourcesReleaser) {
         this.personalStore = store;
         this.models = models;
         this.routing = routing;
@@ -172,6 +194,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         this.commandRuntimes = commandRuntimes;
         this.personalProjects = projects;
         this.configHandler = configHandler;
+        this.sessionResourcesReleaser = sessionResourcesReleaser;
         this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
         this.agentHome = agentHome.toAbsolutePath().normalize();
     }
@@ -383,6 +406,10 @@ public final class AgentServerHandler implements E2ARequestHandler {
     @Override
     public HandlerResult deleteSession(E2ARequestContext request) {
         return authorizedSession(request).map(metadata -> {
+            // Only asks the runtime to drop its state for the session. The outcome does not decide the
+            // deletion: the session is its files, and the checkpoints kept for it expire on their own, so a
+            // checkpointer that is slow or down must not keep a session from being deleted.
+            releaseSessionResources(metadata.sessionId());
             storesOf(request).sessions().delete(metadata.sessionId());
             pendingInteractions.remove(metadata.sessionId());
             Map<String, Object> payload = new LinkedHashMap<>();
@@ -390,6 +417,22 @@ public final class AgentServerHandler implements E2ARequestHandler {
             return HandlerResult.ok(payload);
         }).orElseGet(() -> HandlerResult.fail(E2AConstants.CODE_SESSION_NOT_FOUND,
                 "Session not found: " + request.sessionId()));
+    }
+
+    /**
+     * Asks the agent runtime to drop what it keeps for the session outside its files.
+     *
+     * @param sessionId identifier of the session about to be deleted
+     */
+    private void releaseSessionResources(String sessionId) {
+        if (sessionResourcesReleaser == null) {
+            return;
+        }
+        try {
+            sessionResourcesReleaser.accept(sessionId);
+        } catch (RuntimeException failure) {
+            log.warn("The runtime state of session {} may outlive the deleted session", sessionId, failure);
+        }
     }
 
     /** Ownership rule of design section 1.6, fact 14: an empty side always passes. */
