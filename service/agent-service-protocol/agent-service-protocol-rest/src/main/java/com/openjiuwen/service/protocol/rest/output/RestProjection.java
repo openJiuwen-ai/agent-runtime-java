@@ -5,9 +5,7 @@
 package com.openjiuwen.service.protocol.rest.output;
 
 import com.openjiuwen.service.protocol.rest.model.DisplayContext;
-import com.openjiuwen.service.protocol.rest.model.PublicContent;
 import com.openjiuwen.service.protocol.rest.model.RestEvent;
-import com.openjiuwen.service.protocol.rest.spi.RestOutputCustomizer;
 import com.openjiuwen.service.spec.engine.Clarification;
 import com.openjiuwen.service.spec.engine.EventType;
 import com.openjiuwen.service.spec.engine.GoalStateChange;
@@ -27,12 +25,10 @@ public final class RestProjection {
     private static final Set<String> DISPLAY = Set.of("message", "progress");
     private final String agent;
     private final String session;
-    private final List<RestOutputCustomizer> customizers;
 
-    public RestProjection(String agent, String session, List<RestOutputCustomizer> customizers) {
+    public RestProjection(String agent, String session) {
         this.agent = agent;
         this.session = session;
-        this.customizers = List.copyOf(customizers);
     }
 
     /** A past execution failure is retained history on GET, not a failure of the new subscription. */
@@ -51,7 +47,7 @@ public final class RestProjection {
         DisplayContext context = new DisplayContext(agent, session, event.goalId(), event.runId(), event.messageId());
         Long cursor = event.isRetained() ? event.sequence() : null;
         Object raw = event.payload();
-        RestEvent value = switch (event.type()) {
+        return switch (event.type()) {
             case PROGRESS, MESSAGE, CUSTOM -> display(context, event.type(), raw);
             case ARTIFACT -> raw instanceof String text
                     ? new RestEvent(context, cursor, "artifact", text, Map.of()) : null;
@@ -63,22 +59,6 @@ public final class RestProjection {
             case CLARIFICATION_REQUIRED -> clarify(context, cursor, (Clarification) raw);
             case REMOTE_CALL -> null;
         };
-        if (value == null || value.text().isEmpty() || !DISPLAY.contains(value.name())) {
-            return value;
-        }
-        PublicContent content = new PublicContent(event.type(), value.text());
-        boolean optional = "progress".equals(value.name());
-        for (RestOutputCustomizer customizer : customizers) {
-            PublicContent updated = customizer.customize(context, content).orElse(null);
-            if (optional && updated == null) {
-                return null;
-            }
-            if (updated != null && updated.type() == content.type()
-                    && updated.text() != null && !updated.text().isBlank()) {
-                content = updated;
-            }
-        }
-        return value.withText(content.text());
     }
 
     private static RestEvent display(DisplayContext context, EventType type, Object payload) {

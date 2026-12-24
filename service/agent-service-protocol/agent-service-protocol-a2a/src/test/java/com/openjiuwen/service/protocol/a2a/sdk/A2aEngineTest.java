@@ -79,7 +79,7 @@ class A2aEngineTest {
             id -> new GoalAgentRegistration("plain".equals(id) ? null : context -> decision,
                     () -> handler), null, goals, 2, java.time.Clock.systemUTC(), 1, policy);
     private final InMemoryTaskStore store = new InMemoryTaskStore();
-    private final A2aAgent agent = new A2aAgent("travel", store, engine, policy);
+    private final A2aAgent agent = new A2aAgent("travel", store, engine, policy, null);
 
     @AfterEach
     void close() {
@@ -179,7 +179,7 @@ class A2aEngineTest {
             goal.complete(observer.context().goalId());
             closeGoal(observer.context().goalId());
         };
-        try (A2aAgent isolated = new A2aAgent("travel", broken, engine, null)) {
+        try (A2aAgent isolated = new A2aAgent("travel", broken, engine, null, null)) {
             assertThatThrownBy(() -> isolated.send(input(null, "m"), USER).block(TIMEOUT))
                     .isInstanceOf(IllegalStateException.class);
             var read = new TaskQueryParams(goal.orTimeout(5, TimeUnit.SECONDS).join());
@@ -197,7 +197,7 @@ class A2aEngineTest {
 
     @Test
     void standaloneRunKeepsAQueryableProtocolIdentityWithoutInventingAGoal() {
-        try (A2aAgent plain = new A2aAgent("plain", store, engine, null)) {
+        try (A2aAgent plain = new A2aAgent("plain", store, engine, null, null)) {
             Task result = plain.send(input(null, "single"), USER).block(TIMEOUT);
             assertThat(result.id()).isNotBlank();
             assertThat(A2aTaskMapper.binding(result)).isEqualTo(Target.none());

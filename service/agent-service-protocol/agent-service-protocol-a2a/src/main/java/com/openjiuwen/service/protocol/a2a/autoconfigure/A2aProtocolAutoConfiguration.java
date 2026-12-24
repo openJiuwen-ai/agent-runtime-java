@@ -5,6 +5,7 @@
 package com.openjiuwen.service.protocol.a2a.autoconfigure;
 
 import com.openjiuwen.service.protocol.a2a.sdk.A2aAgent;
+import com.openjiuwen.service.protocol.a2a.spi.A2aMessageCustomizer;
 import com.openjiuwen.service.protocol.a2a.spi.A2aTaskStoreProvider;
 import com.openjiuwen.service.protocol.a2a.spi.TaskStoreContext;
 import com.openjiuwen.service.protocol.a2a.storage.MemoryTaskStoreProvider;
@@ -56,7 +57,8 @@ public class A2aProtocolAutoConfiguration {
 
     @Bean(destroyMethod = "close")
     A2aEndpoint engineA2aEndpoint(RuntimeEngine engine, Environment env,
-            List<A2aTaskStoreProvider> providers, ObjectProvider<FineGrainedAuthorizer> policies) {
+            List<A2aTaskStoreProvider> providers, ObjectProvider<FineGrainedAuthorizer> policies,
+            ObjectProvider<A2aMessageCustomizer> customizers) {
         String base = env.getProperty(PREFIX + "base-path", "/engine/a2a");
         if (!base.matches("(/[A-Za-z0-9_-]+)+") || base.equals(A2AServicePaths.HOSTED_AGENTS)) {
             throw new IllegalArgumentException("Invalid or conflicting A2A base path");
@@ -72,6 +74,7 @@ public class A2aProtocolAutoConfiguration {
         A2aTaskStoreProvider provider = select(type, providers);
         String application = env.getProperty("spring.application.name", "openjiuwen");
         FineGrainedAuthorizer policy = EntryAccess.policy(policies.getIfAvailable(), env::getProperty);
+        A2aMessageCustomizer customizer = customizers.getIfAvailable();
         Map<String, A2aAgent> servers = new LinkedHashMap<>();
         Set<TaskStore> stores = Collections.newSetFromMap(new IdentityHashMap<>());
         Deque<Runnable> releases = new ArrayDeque<>();
@@ -82,11 +85,11 @@ public class A2aProtocolAutoConfiguration {
                 if (!stores.add(raw)) {
                     throw new IllegalArgumentException("A2A agents cannot share one unscoped store");
                 }
-                A2aAgent server = new A2aAgent(agent, raw, engine, policy);
+                A2aAgent server = new A2aAgent(agent, raw, engine, policy, customizer);
                 releases.push(server::close);
                 servers.put(agent, server);
             }
-            return new A2aEndpoint(servers, advertised, publicUrl, () -> cleanup(releases));
+            return new A2aEndpoint(servers, advertised, publicUrl, customizer, () -> cleanup(releases));
         } catch (RuntimeException | Error failure) {
             cleanup(releases);
             throw failure;

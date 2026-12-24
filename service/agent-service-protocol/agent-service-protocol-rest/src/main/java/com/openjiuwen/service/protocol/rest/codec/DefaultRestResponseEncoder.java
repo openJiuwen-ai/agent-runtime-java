@@ -6,42 +6,26 @@ package com.openjiuwen.service.protocol.rest.codec;
 
 import com.openjiuwen.service.protocol.rest.model.CallResult;
 import com.openjiuwen.service.protocol.rest.model.DisplayContext;
-import com.openjiuwen.service.protocol.rest.model.OutboundFrame;
-import com.openjiuwen.service.protocol.rest.model.OutboundResponse;
 import com.openjiuwen.service.protocol.rest.model.RestEvent;
-import com.openjiuwen.service.protocol.rest.output.RestErrors;
-import com.openjiuwen.service.protocol.rest.spi.RestResponseEncoder;
-import com.openjiuwen.service.spec.engine.RuntimeError;
 
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 
 /** Default REST envelope for both JSON and SSE. */
-public final class DefaultRestResponseEncoder implements RestResponseEncoder {
-    @Override
-    public OutboundResponse encodeResult(CallResult result) {
+public final class DefaultRestResponseEncoder {
+    private DefaultRestResponseEncoder() {
+    }
+
+    public static Map<String, Object> encodeResult(CallResult result) {
         RestEvent event = result.event();
         Map<String, Object> value = envelope(event);
         if (!result.recommendations().isEmpty()) {
             value.put("recommendations", result.recommendations());
         }
-        return OutboundResponse.of(result.status(), value);
+        return value;
     }
 
-    @Override
-    public List<OutboundFrame> encodeEvent(RestEvent event) {
-        return List.of(new OutboundFrame(event.name(), envelope(event)));
-    }
-
-    @Override
-    public OutboundResponse encodeError(RuntimeError error) {
-        return OutboundResponse.of(RestErrors.status(error), envelope(new RestEvent(
-                new DisplayContext("", "", null, null, null), null, "error", error.message(),
-                Map.of("code", error.code()))));
-    }
-
-    private static Map<String, Object> envelope(RestEvent event) {
+    public static Map<String, Object> envelope(RestEvent event) {
         Map<String, Object> custom = new LinkedHashMap<>(event.fields());
         custom.put("event", event.name());
         if (!"result".equals(event.name()) && event.text() != null && !event.text().isEmpty()) {

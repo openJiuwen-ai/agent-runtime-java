@@ -45,7 +45,7 @@ public final class RestEventController {
             TrustedSubject subject = call.authenticate(binding);
             call.authorize("subscribe", Map.of("agentId", agentId, "goalId", goalId), true);
             SubscriptionRequest subscription = new SubscriptionRequest(agentId, goalId, null, after(request), subject);
-            RestProjection projection = new RestProjection(agentId, null, binding.customizers());
+            RestProjection projection = new RestProjection(agentId, null);
             AnswerBuffer buffer = new AnswerBuffer();
             return call.stream(engine.subscribe(subscription)
                     .mapNotNull(projection::observation).map(buffer::stream));

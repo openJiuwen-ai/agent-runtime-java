@@ -68,7 +68,7 @@ class A2aProtocolIntegrationTest {
     private final AtomicBoolean canObserve = new AtomicBoolean(true);
     private final A2aAgent agent = new A2aAgent("travel", raw, engine,
             request -> canObserve.get() || !"subscribe".equals(request.action())
-                    ? AuthorizationResult.allow() : AuthorizationResult.deny("revoked"));
+                    ? AuthorizationResult.allow() : AuthorizationResult.deny("revoked"), null);
 
     @AfterEach
     void close() {

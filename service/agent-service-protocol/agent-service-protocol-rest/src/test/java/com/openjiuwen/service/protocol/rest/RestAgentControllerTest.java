@@ -6,18 +6,11 @@ package com.openjiuwen.service.protocol.rest;
 
 import com.openjiuwen.service.protocol.rest.autoconfigure.RestBindings;
 import com.openjiuwen.service.protocol.rest.autoconfigure.RestProtocolAutoConfiguration;
-import com.openjiuwen.service.protocol.rest.codec.DefaultRestResponseEncoder;
 import com.openjiuwen.service.protocol.rest.controller.RestAgentController;
 import com.openjiuwen.service.protocol.rest.controller.RestEventController;
-import com.openjiuwen.service.protocol.rest.model.CallResult;
-import com.openjiuwen.service.protocol.rest.model.DecodedInput;
-import com.openjiuwen.service.protocol.rest.model.PublicContent;
-import com.openjiuwen.service.protocol.rest.model.OutboundFrame;
-import com.openjiuwen.service.protocol.rest.model.OutboundResponse;
-import com.openjiuwen.service.protocol.rest.model.RestEvent;
-import com.openjiuwen.service.protocol.rest.spi.RestOutputCustomizer;
-import com.openjiuwen.service.protocol.rest.spi.RestRequestDecoder;
-import com.openjiuwen.service.protocol.rest.spi.RestResponseEncoder;
+import com.openjiuwen.service.protocol.rest.model.DisplayContext;
+import com.openjiuwen.service.protocol.rest.model.InboundRequest;
+import com.openjiuwen.service.protocol.rest.spi.RestMessageCustomizer;
 import com.openjiuwen.service.protocol.rest.transport.RestExchange;
 import com.openjiuwen.service.spec.engine.Clarification;
 import com.openjiuwen.service.spec.engine.ControlAction;
@@ -37,6 +30,8 @@ import com.openjiuwen.service.spec.engine.TrustedSubject;
 import com.openjiuwen.service.spec.goal.GoalWaitReason;
 import com.openjiuwen.service.spec.security.AuthorizationResult;
 import com.openjiuwen.service.spec.security.EntryAccess;
+
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -61,7 +56,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -89,31 +83,14 @@ class RestAgentControllerTest {
     private final DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
     private RestExchange exchange = new RestExchange(null, Duration.ofMillis(700));
 
-    private void configure(RestResponseEncoder encoder) {
-        beans.registerSingleton("encoder", encoder);
-        properties.setProperty(ENTRY + "encoder", "encoder");
-        properties.setProperty(ENTRY + "protocol", "rest");
-        properties.setProperty(ENTRY + "agent-id", "travel");
-        properties.setProperty(ENTRY + "output-customizers[0]", "display");
-        beans.registerSingleton("display", (RestOutputCustomizer) (context, content) -> {
-            if (content.type() == EventType.PROGRESS) {
-                return "hide".equals(content.text()) ? Optional.empty()
-                        : Optional.of(content.withText("human readable"));
-            }
-            return Optional.of("text".equals(content.text()) ? new PublicContent(EventType.RESULT, "fake")
-                    : content.withText("display only"));
-        });
-    }
-
     @ParameterizedTest
     @ValueSource(strings = {"", ",\"stream\":true", ",\"stream\":false"})
     void oneStreamAndOneAnswerForEachMode(String mode) throws Exception {
-        configure(new DefaultRestResponseEncoder());
         String body = QUERY.replace("M1\"", "M1\"" + mode + ",\"user_id\":\"forged\",\"agent_id\":\"other\"");
         MockHttpServletResponse response = send(body);
         assertThat(response.getStatus()).isEqualTo(200);
         assertThat(response.getContentType()).contains(mode.contains("false") ? "application/json" : "text/event-stream");
-        assertThat(text(response)).contains("G1", "M1", "C1", "travel").doesNotContain("forged", "other", "display only");
+        assertThat(text(response)).contains("G1", "M1", "C1", "travel").doesNotContain("forged", "other");
         if (mode.contains("false")) {
             assertThat(text(response)).contains("\"output\":\"go now\"").containsOnlyOnce("go now");
         } else {
@@ -309,54 +286,70 @@ class RestAgentControllerTest {
             assertThat(engine.sent).isEmpty();
         }
 
+        private void customize(RestMessageCustomizer customizer) {
+            beans.registerSingleton("messages", customizer);
+            properties.setProperty(ENTRY + "customizer", "messages");
+            properties.setProperty(ENTRY + "protocol", "rest");
+            properties.setProperty(ENTRY + "agent-id", "travel");
+        }
+
         @Test
-        void namedExtensionHandlesPostAndEventsButOnlyDecodesPost() throws Exception {
+        void customizePostAndReplayWithoutChangingFramingOrExposingPrivateFields() throws Exception {
             AtomicInteger posts = new AtomicInteger();
-            configure(new SplitEncoder(false));
-            beans.registerSingleton("decoder", (RestRequestDecoder) request -> {
-                posts.incrementAndGet();
-                assertThat(request.agentId()).isEqualTo("travel");
-                assertThat(request.subject()).isEqualTo(OWNER);
-                return DecodedInput.message("C1", "M1", request.body().length == 2, "customized")
-                        .withBodyFields(Map.of("reference", "A1"));
+            AtomicInteger responses = new AtomicInteger();
+            customize(new RestMessageCustomizer() {
+                @Override
+                public ObjectNode onRequest(InboundRequest request, ObjectNode body, Map<String, String> fields) {
+                    posts.incrementAndGet();
+                    assertThat(request.subject()).isEqualTo(OWNER);
+                    fields.put("reference", "A1");
+                    body.putObject("input").put("query", "customized");
+                    return body;
+                }
+
+                @Override
+                public ObjectNode onResponse(DisplayContext context, ObjectNode body) {
+                    responses.incrementAndGet();
+                    assertThat(body.toString()).doesNotContain("secret");
+                    return body.objectNode().set("company_answer", body);
+                }
             });
-            properties.setProperty(ENTRY + "decoder", "decoder");
-            engine.events = Flux.just(event(101, EventType.PROGRESS, "flight_search"),
-                    event(102, EventType.RESULT, "ok"));
-            assertThat(text(send("{}"))).contains("human readable", "event: extra");
-            assertThat(text(send(QUERY))).contains("company_answer", "ok");
-            var response = perform(observe().param("after", "100"));
-            assertThat(text(response)).containsOnlyOnce("id: 102").doesNotContain("id: 101")
-                    .contains("human readable", "event: extra\nid: 102");
+            engine.events = Flux.just(event(101, EventType.MESSAGE, Map.of("event", "message", "content", "ok",
+                    "private", "secret")), event(102, EventType.RESULT, "done"));
+            assertThat(text(send("{\"conversation_id\":\"C1\"}"))).contains("event: message", "company_answer");
+            assertThat(text(send(SYNC))).startsWith("{\"company_answer\":").contains("done");
+            String replay = text(perform(observe().param("after", "100")));
+            assertThat(replay).containsOnlyOnce("id: 102").doesNotContain("id: 101").contains("company_answer");
             assertThat(posts).hasValue(2);
+            assertThat(responses).hasValue(5);
             assertThat(engine.sent).allMatch(input -> input.text().equals("customized")
                     && input.metadata().equals(Map.of("body", Map.of("reference", "A1"))));
         }
 
         @Test
-        void wrongFieldOrWrongFrameCannotBeRepairedByRepeatingAValueElsewhere() throws Exception {
-            configure(new SplitEncoder(true));
-            engine.events = Flux.just(event(1, EventType.RESULT, "done"));
-            for (String body : List.of(QUERY, SYNC)) {
-                assertThat(text(send(body))).contains("UNCONFIRMED").doesNotContain("other", "done");
-            }
-            var response = perform(observe());
-            assertThat(text(response)).contains("UNCONFIRMED").doesNotContain("other", "id: 1");
-        }
+        void authorizeFinalTargetAndNeverRetryAfterDeliveryFailure() throws Exception {
+            exchange = new RestExchange(request -> "G2".equals(request.extensions().get("goalId"))
+                    ? AuthorizationResult.deny("wrong goal") : AuthorizationResult.allow(), exchange.timeout());
+            customize(new RestMessageCustomizer() {
+                @Override
+                public ObjectNode onRequest(InboundRequest request, ObjectNode body, Map<String, String> fields) {
+                    return body.has("stream") ? body : body.put("goal_id", "G2");
+                }
 
-        @Test
-        void presentationCannotRewriteQuestionsOrExposePrivateFields() throws Exception {
-            configure(new DefaultRestResponseEncoder());
-            engine.events = Flux.just(event(1, EventType.PROGRESS, "hide"),
-                    event(2, EventType.MESSAGE, Map.of("event", "message", "content", "text", "key", "secret")),
-                    event(3, EventType.INTERACTION_REQUIRED, Map.of("interactionId", "I7", "question", "Confirm?",
-                            "token", "secret")));
-            assertThat(text(send(QUERY))).contains("text", "I7", "Confirm?").doesNotContain("hide", "secret", "fake");
+                @Override
+                public ObjectNode onResponse(DisplayContext context, ObjectNode body) {
+                    throw new IllegalStateException("private");
+                }
+            });
+            assertThat(send(QUERY).getStatus()).isEqualTo(403);
+            assertThat(engine.sent).isEmpty();
+            assertThat(text(send(SYNC))).contains("EXECUTION_FAILED").doesNotContain("private");
+            assertThat(engine.sent).hasSize(1);
         }
 
         @Test
         void disabledEventsDoNotSubscribe() throws Exception {
-            configure(new DefaultRestResponseEncoder());
+            customize(new RestMessageCustomizer() { });
             properties.setProperty(ENTRY + "events.enabled", "false");
             assertThat(perform(observe()).getStatus()).isEqualTo(404);
             assertThat(engine.subscriptions).isEmpty();
@@ -384,8 +377,11 @@ class RestAgentControllerTest {
                 equipped.withPropertyValues(property).run(ctx -> assertThat(ctx)
                         .doesNotHaveBean(RestAgentController.class).doesNotHaveBean(RestEventController.class));
             }
-            equipped.withPropertyValues(ENTRY + "protocol=rest", ENTRY + "agent-id=travel", ENTRY + "encoder=missing")
-                    .run(ctx -> assertThat(ctx).hasFailed());
+            for (String key : List.of("customizer", "encoder", "decoder", "output-customizers[0]")) {
+                equipped.withPropertyValues(ENTRY + "protocol=rest", ENTRY + "agent-id=travel",
+                                ENTRY + key + "=missing")
+                        .run(ctx -> assertThat(ctx).hasFailed());
+            }
             equipped.withPropertyValues(ENTRY + "protocol=rest", ENTRY + "agent-id=travel",
                     "openjiuwen.service.entries.conflict.protocol=rest", "openjiuwen.service.entries.conflict.agent-id=travel")
                     .run(ctx -> assertThat(ctx).hasFailed());
@@ -393,34 +389,6 @@ class RestAgentControllerTest {
 
         private static MockHttpServletRequestBuilder observe() {
             return get(EVENTS).requestAttr(EntryAccess.SUBJECT, OWNER);
-        }
-
-        private record SplitEncoder(boolean corruptGoal) implements RestResponseEncoder {
-            private static final DefaultRestResponseEncoder DEFAULT = new DefaultRestResponseEncoder();
-            private static final Map<String, String> WRONG = Map.of("goal_id", "other", "note", "G1", "output", "done");
-
-            @Override
-            public String fieldPath(String pointer, boolean streaming) {
-                return streaming ? pointer : "/company_answer" + pointer;
-            }
-
-            @Override
-            public OutboundResponse encodeResult(CallResult result) {
-                var body = corruptGoal ? WRONG : DEFAULT.encodeResult(result).body();
-                return OutboundResponse.of(200, Map.of("company_answer", body));
-            }
-
-            @Override
-            public List<OutboundFrame> encodeEvent(RestEvent event) {
-                var original = DEFAULT.encodeEvent(event).get(0);
-                return corruptGoal ? List.of(new OutboundFrame("result", WRONG), original)
-                        : List.of(original, new OutboundFrame("extra", Map.of("done", true)));
-            }
-
-            @Override
-            public OutboundResponse encodeError(RuntimeError error) {
-                return DEFAULT.encodeError(error);
-            }
         }
     }
 

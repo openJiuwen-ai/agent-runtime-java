@@ -4,6 +4,7 @@
 
 package com.openjiuwen.service.protocol.a2a.sdk;
 
+import com.openjiuwen.service.protocol.a2a.spi.A2aMessageCustomizer;
 import com.openjiuwen.service.spec.engine.EngineRequestException;
 import com.openjiuwen.service.spec.engine.InboundMessage;
 import com.openjiuwen.service.spec.engine.OutputEvent;
@@ -51,15 +52,18 @@ public final class A2aAgent implements AutoCloseable {
     private final TaskStore store;
     private final RuntimeEngine engine;
     private final FineGrainedAuthorizer policy;
+    private final A2aMessageCustomizer customizer;
     private final Map<String, A2aTaskUpdates> active = new ConcurrentHashMap<>();
     private final Map<String, TrustedSubject> retired = new LinkedHashMap<>();
     private final Disposable.Composite sources = Disposables.composite();
 
-    public A2aAgent(String agent, TaskStore store, RuntimeEngine engine, FineGrainedAuthorizer policy) {
+    public A2aAgent(String agent, TaskStore store, RuntimeEngine engine, FineGrainedAuthorizer policy,
+            A2aMessageCustomizer customizer) {
         this.agent = agent;
         this.store = store;
         this.engine = engine;
         this.policy = policy;
+        this.customizer = customizer;
     }
 
     public void check(TrustedSubject owner, String action) {
@@ -124,7 +128,8 @@ public final class A2aAgent implements AutoCloseable {
     private Flux<StreamingEventKind> invoke(MessageSendParams params, TrustedSubject subject, boolean streaming) {
         return Flux.defer(() -> {
             check(subject, "send");
-            return new Call(params, subject, streaming).start();
+            MessageSendParams input = customizer == null ? params : customizer.onRequest(agent, subject, params);
+            return new Call(input, subject, streaming).start();
         });
     }
 
