@@ -232,7 +232,7 @@ public class E2AHttpController {
      *  @param botId bot id header for the tenant key
      *  @param channelId channel id header
      *  @return the interrupt result */
-    @PostMapping("/sessions/{session_id}/actions/interrupt")
+    @PostMapping("/chat/{session_id}/actions/interrupt")
     public ResponseEntity<Map<String, Object>> interrupt(@PathVariable(SESSION_ID) String sessionId,
         @RequestHeader(value = "X-Request-Id", required = false) String requestId,
         @RequestHeader(value = "X-User-Id", required = false) String userId,
