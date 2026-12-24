@@ -92,6 +92,17 @@ public final class E2ADispatcher {
                 case "project.pin" -> unary(channel, request, handler.pinProject(request));
                 case "project.remove" -> unary(channel, request, handler.removeProject(request));
                 case "project.restore" -> unary(channel, request, handler.restoreProject(request));
+                case "workspace.tree" -> unary(channel, request, handler.workspaceTree(request));
+                case "agent_templates.list" -> unary(channel, request, handler.listAgentTemplates(request));
+                case "agent_templates.show" -> unary(channel, request, handler.showAgentTemplate(request));
+                case "agent_templates.file.list" -> unary(channel, request, handler.listAgentTemplateFiles(request));
+                case "agent_templates.file.read" -> unary(channel, request, handler.readAgentTemplateFile(request));
+                case "agent_templates.install" -> unary(channel, request, handler.installAgentTemplate(request));
+                case "agent_templates.uninstall" -> unary(channel, request, handler.uninstallAgentTemplate(request));
+                case "workspace.usage" -> unary(channel, request, handler.workspaceUsage(request));
+                case "workspace.preview" -> unary(channel, request, handler.workspacePreview(request));
+                case "workspace.entries.delete" -> unary(channel, request, handler.deleteWorkspaceEntries(request));
+                case "workspace.download" -> unary(channel, request, handler.downloadWorkspaceEntry(request));
                 case "chat.send" -> chat(request, channel, connectionId);
                 default -> fail(channel, request, E2AConstants.CODE_METHOD_NOT_FOUND,
                         "Method is not implemented: " + method);

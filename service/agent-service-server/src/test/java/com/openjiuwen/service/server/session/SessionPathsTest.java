@@ -74,5 +74,23 @@ class SessionPathsTest {
 
         assertThat(first.sessionsRoot()).isNotEqualTo(second.sessionsRoot());
         assertThat(first.projectsFile()).isNotEqualTo(second.projectsFile());
+        assertThat(first.workspaceRoot()).isNotEqualTo(second.workspaceRoot());
+    }
+
+    @Test
+    void personal_workspaceRootFollowsThePythonLayout() {
+        SessionPaths paths = SessionPaths.personal(dataRoot);
+
+        assertThat(paths.workspaceRoot()).isEqualTo(dataRoot.resolve("profile").resolve("agent").resolve("workspace"));
+    }
+
+    @Test
+    void enterprise_workspaceRootLivesBesideTheSessions() {
+        String tenantKey = "1f737a68127c94c22853e48c699c3a3a";
+        SessionPaths paths = SessionPaths.enterprise(dataRoot, tenantKey);
+        Path tenantAgentRoot = dataRoot.resolve("profile").resolve("profile_" + tenantKey).resolve("agent");
+
+        assertThat(paths.workspaceRoot()).isEqualTo(tenantAgentRoot.resolve("workspace"));
+        assertThat(paths.workspaceRoot().normalize().startsWith(dataRoot.resolve("profile"))).isTrue();
     }
 }

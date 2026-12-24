@@ -10,4 +10,10 @@ This register is reserved for service decisions and proposals with a traceable s
 | `active/` | A selected design with evidence of the decision and work in progress. |
 | `archive/` | A completed, withdrawn or superseded design with its outcome. |
 
+## Notes
+
+| Status | Note | Question it answers |
+| --- | --- | --- |
+| Proposal | [Enterprise capability migration](proposals/enterprise-migration/design.md) | How `jiuwenswarm/enterprise` moves into `agent-service-adapters-agentcore`, and how the gateway and runtime links behave on Java. |
+
 Use the [authoring guide](README.md) and [template](../../skills/jw-design/assets/templates/design.md). Link a real issue or pull request when one exists.
