@@ -193,7 +193,7 @@ class WorkspaceZonesServiceTest {
         Map<String, Object> result = service.deleteEntries(List.of("agent/workspace/uploads/link.txt"));
 
         List<Map<String, Object>> linkResults = typed(result.get("results"));
-        assertThat(linkResults.get(0)).containsEntry("ok", true).containsEntry("freed_bytes", 0);
+        assertThat(linkResults.get(0)).containsEntry("ok", true).containsEntry("freed_bytes", 0L);
         assertThat(link).doesNotExist();
         assertThat(target).exists();
     }
