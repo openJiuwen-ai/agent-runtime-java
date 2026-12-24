@@ -237,7 +237,7 @@ def main() -> int:
     record(rebound.get("ok") is True and str(rebound_raw.get("action") or "") == "rebound",
            "rebind moved the routing key to the real session id", json.dumps(rebound, ensure_ascii=False)[:200])
 
-    pinned = call(manager, "/api/session/route", envelope("route", "ee-local-route-pin", created_id or "x"))
+    pinned = call(manager, "/api/session/route", envelope("route", f"ee-local-route-pin-{run}", created_id or "x"))
     record((pinned.get("rawdata") or {}).get("pod_id") == pod_a, "the real session id is pinned to the pod that created it",
            f"pod={(pinned.get('rawdata') or {}).get('pod_id')}")
 

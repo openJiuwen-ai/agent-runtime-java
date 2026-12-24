@@ -7,8 +7,9 @@ Each pod gets its own ``JIUWENSWARM_DATA_DIR``, so the sessions and the projects
 pods never mix. This script:
 
 1. writes ``<data dir>/config/config.yaml`` pointing at the mock model (``EE_MOCK_MODEL_BASE``),
-2. starts the Java jar with ``--server.port=<AGENT_HTTP_PORT>`` (Spring Boot command-line override,
-   the Java server does not read ``AGENT_HTTP_PORT`` itself),
+2. starts the Java jar with ``--server.port=<AGENT_HTTP_PORT> --server.address=127.0.0.1``
+   (Spring Boot command-line overrides; the Java server does not read ``AGENT_HTTP_PORT`` itself,
+   and without the address it would listen on every network interface),
 3. blocks until the Java process exits and returns its exit code, so the manager's
    ``taskkill /T`` ends the server together with this launcher.
 
@@ -114,10 +115,11 @@ def main() -> int:
         "-jar",
         str(jar),
         f"--server.port={http_port}",
+        "--server.address=127.0.0.1",
     ]
     log(f"data dir   : {pod_data_dir}")
     log(f"config     : {config_file}")
-    log(f"http port  : {http_port} (ws port argument ignored: {args.port})")
+    log(f"http port  : {http_port} on 127.0.0.1 (ws port argument ignored: {args.port})")
     log(f"model      : {MODEL_NAME} @ {mock_base}")
     sys.stdout.flush()
     return subprocess.call(command)
