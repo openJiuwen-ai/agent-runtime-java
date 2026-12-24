@@ -12,9 +12,4 @@ package com.openjiuwen.service.protocol.rest.model;
  * @since 0.1.6
  */
 public record OutboundFrame(String eventName, Object data) {
-
-    /** A frame without an event name. */
-    public static OutboundFrame of(Object data) {
-        return new OutboundFrame(null, data);
-    }
 }

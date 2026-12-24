@@ -71,12 +71,12 @@ class A2aEngineTest {
             throw new UnsupportedOperationException();
         }
     };
-    private boolean denyGoalSubscription;
-    private final FineGrainedAuthorizer policy = request -> denyGoalSubscription
-            && "goal".equals(request.resource()) && "subscribe".equals(request.action())
-            ? AuthorizationResult.deny("no observation") : AuthorizationResult.allow();
+    private String denied;
+    private InputDecision decision = InputDecision.newGoal();
+    private final FineGrainedAuthorizer policy = request -> (request.resource() + "." + request.action()).equals(denied)
+            ? AuthorizationResult.deny("revoked") : AuthorizationResult.allow();
     private final DefaultRuntimeEngine engine = new DefaultRuntimeEngine(
-            id -> new GoalAgentRegistration("plain".equals(id) ? null : context -> InputDecision.newGoal(),
+            id -> new GoalAgentRegistration("plain".equals(id) ? null : context -> decision,
                     () -> handler), null, goals, 2, java.time.Clock.systemUTC(), 1, policy);
     private final InMemoryTaskStore store = new InMemoryTaskStore();
     private final A2aAgent agent = new A2aAgent("travel", store, engine, policy);
@@ -87,9 +87,10 @@ class A2aEngineTest {
         engine.close();
     }
 
-    @Test
-    void resultAloneLeavesGoalOpenAndCloseDuringNextTurnKeepsTheLastArtifact() {
-        denyGoalSubscription = true;
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void continuationChecksReplyPermissionBeforeAdmissionAndKeepsBothArtifacts(boolean explicit) {
+        denied = "goal.subscribe";
         Task first = agent.send(input(null, "M1"), USER).block(TIMEOUT);
         String goal = A2aTaskMapper.binding(first).goalId();
         assertThatThrownBy(() -> agent.subscribe(new TaskIdParams(goal), USER).blockFirst(TIMEOUT))
@@ -97,8 +98,17 @@ class A2aEngineTest {
         assertThat(first.status().state()).isEqualTo(TaskState.TASK_STATE_WORKING);
         assertThat(first.id()).isEqualTo(goal);
         assertThat(first.artifacts().get(0).parts()).containsExactly(new TextPart("booked"));
+        decision = InputDecision.continueGoal(goal);
+        var continuation = input(explicit ? goal : null, "M2");
+        denied = "task.reply";
+        assertThatThrownBy(() -> agent.send(continuation, USER).block(TIMEOUT)).isInstanceOf(TaskNotFoundError.class);
+        assertThat(calls).hasValue(1);
+        assertThat(agent.get(new TaskQueryParams(goal), USER)).isEqualTo(first);
+
+        // A refused input must not consume the message ID or the right to continue.
+        denied = null;
         action = observer -> closeGoal(observer.context().goalId());
-        var reply = agent.stream(input(goal, "M2"), USER).collectList().block(TIMEOUT);
+        var reply = agent.stream(continuation, USER).collectList().block(TIMEOUT);
         assertThat(reply.get(reply.size() - 2)).isInstanceOf(TaskArtifactUpdateEvent.class);
         assertThat(reply.get(reply.size() - 1)).isInstanceOfSatisfying(TaskStatusUpdateEvent.class,
                 status -> assertThat(status.status().state()).isEqualTo(TaskState.TASK_STATE_COMPLETED));

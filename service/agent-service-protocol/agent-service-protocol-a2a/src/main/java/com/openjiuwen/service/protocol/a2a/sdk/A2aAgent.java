@@ -70,15 +70,13 @@ public final class A2aAgent implements AutoCloseable {
 
     public Task authorize(TrustedSubject subject, String id, String action) {
         A2aTaskUpdates task;
-        Task snapshot = null;
+        Task snapshot;
         synchronized (retired) {
             task = active.get(id);
             if (!subject.equals(task == null ? retired.get(id) : task.owner)) {
                 throw new TaskNotFoundError();
             }
-            if (task == null) {
-                snapshot = store.get(id);
-            }
+            snapshot = task == null ? store.get(id) : null;
         }
         if (task != null) {
             snapshot = task.snapshot();
@@ -126,10 +124,7 @@ public final class A2aAgent implements AutoCloseable {
     private Flux<StreamingEventKind> invoke(MessageSendParams params, TrustedSubject subject, boolean streaming) {
         return Flux.defer(() -> {
             check(subject, "send");
-            String id = params.message().taskId();
-            Task original = id == null ? null : authorize(subject, id, "reply");
-            InboundMessage input = A2aTaskMapper.inbound(agent, subject, params, original);
-            return new Call(params, input, original, streaming).start();
+            return new Call(params, subject, streaming).start();
         });
     }
 
@@ -174,42 +169,58 @@ public final class A2aAgent implements AutoCloseable {
     private final class Call {
         private final MessageSendParams params;
         private final InboundMessage input;
-        private final Task original;
+        private Task original;
         private final boolean streaming;
         private final Sinks.Many<StreamingEventKind> response = A2aTaskUpdates.channel();
         private A2aTaskUpdates task;
         private Receipt admission;
         private boolean stopped;
-        private boolean claimed;
         private boolean disconnected;
 
-        private Call(MessageSendParams params, InboundMessage input, Task original, boolean streaming) {
+        private Call(MessageSendParams params, TrustedSubject subject, boolean streaming) {
             this.params = params;
-            this.input = input;
-            this.original = original;
             this.streaming = streaming;
+            String id = params.message().taskId();
+            Task previous = id == null ? null : authorize(subject, id, "reply");
+            input = A2aTaskMapper.inbound(agent, subject, params, previous);
+            if (previous != null) {
+                reserve(previous);
+            }
+        }
+
+        private void reserve(Task current) {
+            A2aTaskUpdates existing = active.get(current.id());
+            if (existing == null || !existing.session.equals(input.sessionId())) {
+                throw new InvalidParamsError();
+            }
+            existing.reserve(current);
+            original = current;
+            task = existing;
+        }
+
+        private synchronized void beforeAdmission(String goal) {
+            if (stopped || original != null && !original.id().equals(goal)) {
+                throw new InvalidParamsError();
+            }
+            // Classification can resolve an existing task even without a taskId on the wire.
+            if (original == null && (active.containsKey(goal) || store.get(goal) != null)) {
+                reserve(authorize(input.subject(), goal, "reply"));
+            }
         }
 
         private Flux<StreamingEventKind> start() {
-            if (original != null) {
-                task = active.get(original.id());
-                if (task == null) {
-                    throw new InvalidParamsError();
-                }
-                task.reserve(original);
-                claimed = true;
-            }
             Disposable.Swap source = Disposables.swap();
             if (!sources.add(source)) {
                 release();
                 throw new IllegalStateException("Agent closed");
             }
-            var binding = new StreamBinding(this::admitted, A2aAgent.this::project);
+            var binding = new StreamBinding(this::beforeAdmission, this::admitted, A2aAgent.this::project);
             source.update(Flux.defer(() -> engine.stream(input))
                     .contextWrite(context -> context.put(StreamBinding.class, binding))
                     .timeout(Duration.ofMinutes(5))
+                    .doOnComplete(this::finish)
                     .doFinally(signal -> sources.remove(source))
-                    .subscribe(this::next, this::error, this::finish));
+                    .subscribe(this::next, this::error));
             return response.asFlux().publishOn(Schedulers.parallel(), 1)
                     .doOnNext(event -> authorize(input.subject(), task.id, "read"))
                     .map(event -> event instanceof Task snapshot && params.configuration() != null
@@ -228,48 +239,28 @@ public final class A2aAgent implements AutoCloseable {
             try {
                 begin(receipt);
             } catch (RuntimeException failure) {
-                error(failure);
+                error(new IllegalStateException("A2A admission result unconfirmed", failure));
             }
         }
 
         private synchronized void begin(Receipt receipt) {
-            if (!input.messageId().equals(receipt.messageId()) || receipt.status() != ReceiptStatus.ACCEPTED) {
+            if (stopped || !input.messageId().equals(receipt.messageId()) || receipt.status() != ReceiptStatus.ACCEPTED) {
                 throw new IllegalStateException("Invalid A2A admission receipt");
             }
             String goal = receipt.goalId();
             String id = goal == null ? UUID.randomUUID().toString() : goal;
-            if (task != null && !task.id.equals(id)) {
-                throw new InvalidParamsError();
-            }
             if (task == null) {
                 synchronized (retired) {
-                    task = active.get(id);
-                    if (task == null) {
-                        if (store.get(id) != null) {
-                            throw new InvalidParamsError("Task unavailable");
-                        }
-                        task = new A2aTaskUpdates(id, input.sessionId(), input.subject(), goal, store, A2aAgent.this::retire);
-                        active.put(id, task);
-                        claimed = true;
+                    if (active.containsKey(id) || store.get(id) != null) {
+                        throw new IllegalStateException("Task not reserved before admission");
                     }
+                    task = new A2aTaskUpdates(id, input.sessionId(), input.subject(), goal, store, A2aAgent.this::retire);
+                    active.put(id, task);
                 }
-                if (!claimed) {
-                    Task current = authorize(input.subject(), id, "reply");
-                    if (!task.session.equals(input.sessionId())) {
-                        throw new TaskNotFoundError();
-                    }
-                    task.reserve(current);
-                    claimed = true;
-                }
+            } else if (!task.id.equals(id)) {
+                throw new IllegalStateException("Mismatched admission target");
             }
-            try {
-                task.begin(params.message(), original, streaming ? response : null);
-            } catch (RuntimeException failure) {
-                if (!task.initialized()) {
-                    active.remove(task.id, task);
-                }
-                throw failure;
-            }
+            task.begin(params.message(), original, streaming ? response : null);
             admission = receipt;
             if (!disconnected) {
                 task.retain();
@@ -300,31 +291,32 @@ public final class A2aAgent implements AutoCloseable {
             if (stopped) {
                 return;
             }
-            try {
-                if (admission == null) {
-                    throw new IllegalStateException("No admission evidence");
-                }
-                Task current = task.finish();
-                release();
-                if (streaming) {
-                    response.tryEmitComplete();
-                } else if (!immediate()) {
-                    respond(current);
-                }
-            } catch (RuntimeException failure) {
-                error(failure);
+            if (admission == null) {
+                throw new IllegalStateException("No admission evidence");
+            }
+            Task current = task.finish();
+            task.release();
+            if (streaming) {
+                response.tryEmitComplete();
+            } else if (!immediate()) {
+                respond(current);
             }
         }
 
         private void release() {
-            if (claimed) {
-                claimed = false;
+            if (task != null) {
                 task.release();
             }
         }
 
-        private void error(Throwable failure) {
+        private synchronized void error(Throwable failure) {
+            if (stopped) {
+                return;
+            }
             stopped = true;
+            if (task != null && original == null && admission == null) {
+                active.remove(task.id, task);
+            }
             try {
                 if (admission == null && original != null && failure instanceof EngineRequestException
                         && original.equals(task.snapshot()) && original.status().message() != null) {

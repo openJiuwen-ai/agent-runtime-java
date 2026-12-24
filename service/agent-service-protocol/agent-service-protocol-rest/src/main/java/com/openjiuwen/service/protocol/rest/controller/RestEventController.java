@@ -48,7 +48,7 @@ public final class RestEventController {
             RestProjection projection = new RestProjection(agentId, null, binding.customizers());
             AnswerBuffer buffer = new AnswerBuffer();
             return call.stream(engine.subscribe(subscription)
-                    .mapNotNull(event -> projection.observation(event).orElse(null)).map(buffer::stream));
+                    .mapNotNull(projection::observation).map(buffer::stream));
         });
     }
 

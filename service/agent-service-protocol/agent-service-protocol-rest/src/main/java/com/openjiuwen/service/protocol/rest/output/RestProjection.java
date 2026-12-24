@@ -20,7 +20,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 
 /** Select public fields before invoking extensions. Unrecognized agent envelopes are private. */
@@ -37,18 +36,18 @@ public final class RestProjection {
     }
 
     /** A past execution failure is retained history on GET, not a failure of the new subscription. */
-    public Optional<RestEvent> observation(OutputEvent event) {
+    public RestEvent observation(OutputEvent event) {
         if (event.type() == EventType.ERROR || event.type() == EventType.RUN_STATE && event.payload() == RunState.FAILED) {
             DisplayContext context = new DisplayContext(agent, session, event.goalId(), event.runId(), event.messageId());
             var error = RestErrors.safe(RuntimeErrorCode.EXECUTION_FAILED);
-            return Optional.of(new RestEvent(context, event.sequence(), "error", error.message(),
-                    Map.of("code", error.code())));
+            return new RestEvent(context, event.sequence(), "error", error.message(),
+                    Map.of("code", error.code()));
         }
         return project(event);
     }
 
-    /** Returns only a safe representation. Mandatory interactions must be renderable. */
-    public Optional<RestEvent> project(OutputEvent event) {
+    /** Returns null for hidden events. Mandatory interactions must be renderable. */
+    public RestEvent project(OutputEvent event) {
         DisplayContext context = new DisplayContext(agent, session, event.goalId(), event.runId(), event.messageId());
         Long cursor = event.isRetained() ? event.sequence() : null;
         Object raw = event.payload();
@@ -65,21 +64,21 @@ public final class RestProjection {
             case REMOTE_CALL -> null;
         };
         if (value == null || value.text().isEmpty() || !DISPLAY.contains(value.name())) {
-            return Optional.ofNullable(value);
+            return value;
         }
         PublicContent content = new PublicContent(event.type(), value.text());
         boolean optional = "progress".equals(value.name());
         for (RestOutputCustomizer customizer : customizers) {
-            Optional<PublicContent> updated = customizer.customize(context, content);
-            if (optional && updated.isEmpty()) {
-                return Optional.empty();
+            PublicContent updated = customizer.customize(context, content).orElse(null);
+            if (optional && updated == null) {
+                return null;
             }
-            if (updated.isPresent() && updated.get().type() == content.type()
-                    && updated.get().text() != null && !updated.get().text().isBlank()) {
-                content = updated.get();
+            if (updated != null && updated.type() == content.type()
+                    && updated.text() != null && !updated.text().isBlank()) {
+                content = updated;
             }
         }
-        return Optional.of(value.withText(content.text()));
+        return value.withText(content.text());
     }
 
     private static RestEvent display(DisplayContext context, EventType type, Object payload) {

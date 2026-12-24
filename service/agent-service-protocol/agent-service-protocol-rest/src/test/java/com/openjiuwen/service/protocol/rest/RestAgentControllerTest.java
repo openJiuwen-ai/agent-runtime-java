@@ -35,6 +35,7 @@ import com.openjiuwen.service.spec.engine.SubscriptionRequest;
 import com.openjiuwen.service.spec.engine.Target;
 import com.openjiuwen.service.spec.engine.TrustedSubject;
 import com.openjiuwen.service.spec.goal.GoalWaitReason;
+import com.openjiuwen.service.spec.security.AuthorizationResult;
 import com.openjiuwen.service.spec.security.EntryAccess;
 
 import org.junit.jupiter.api.Nested;
@@ -82,29 +83,42 @@ class RestAgentControllerTest {
             {"conversation_id":"C1","message_id":"M3","edp.control":{"goal_id":"G2","action":"pause"},"stream":false}""";
     private static final TrustedSubject OWNER = new TrustedSubject("trusted", "user", "space", "p");
 
+    private MockMvc mvc;
     private final Script engine = new Script();
     private final MockEnvironment properties = new MockEnvironment();
     private final DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
-    private final RestExchange exchange = new RestExchange(null, Duration.ofMillis(700));
+    private RestExchange exchange = new RestExchange(null, Duration.ofMillis(700));
 
-    private MockMvc mvc() {
-        RestBindings bindings = new RestBindings(properties, beans);
-        return MockMvcBuilders.standaloneSetup(new RestAgentController(engine, bindings, exchange),
-                new RestEventController(engine, bindings, exchange)).build();
+    private void configure(RestResponseEncoder encoder) {
+        beans.registerSingleton("encoder", encoder);
+        properties.setProperty(ENTRY + "encoder", "encoder");
+        properties.setProperty(ENTRY + "protocol", "rest");
+        properties.setProperty(ENTRY + "agent-id", "travel");
+        properties.setProperty(ENTRY + "output-customizers[0]", "display");
+        beans.registerSingleton("display", (RestOutputCustomizer) (context, content) -> {
+            if (content.type() == EventType.PROGRESS) {
+                return "hide".equals(content.text()) ? Optional.empty()
+                        : Optional.of(content.withText("human readable"));
+            }
+            return Optional.of("text".equals(content.text()) ? new PublicContent(EventType.RESULT, "fake")
+                    : content.withText("display only"));
+        });
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"", ",\"stream\":true", ",\"stream\":false"})
     void oneStreamAndOneAnswerForEachMode(String mode) throws Exception {
+        configure(new DefaultRestResponseEncoder());
         String body = QUERY.replace("M1\"", "M1\"" + mode + ",\"user_id\":\"forged\",\"agent_id\":\"other\"");
         MockHttpServletResponse response = send(body);
         assertThat(response.getStatus()).isEqualTo(200);
         assertThat(response.getContentType()).contains(mode.contains("false") ? "application/json" : "text/event-stream");
-        assertThat(text(response)).contains("G1", "M1", "C1", "travel").doesNotContain("forged", "other");
+        assertThat(text(response)).contains("G1", "M1", "C1", "travel").doesNotContain("forged", "other", "display only");
         if (mode.contains("false")) {
-            assertThat(text(response)).contains("\"output\":\"hello\"").containsOnlyOnce("hello");
+            assertThat(text(response)).contains("\"output\":\"go now\"").containsOnlyOnce("go now");
         } else {
-            assertThat(text(response)).contains("event: final_answer_chunk").doesNotContain("\"hello\"");
+            assertThat(text(response)).contains("event: final_answer_chunk", "\"go\"", "\" \"", "\"now\"")
+                    .doesNotContain("go now");
         }
         assertThat(engine.sent).singleElement().satisfies(input -> {
             assertThat(input.target()).isEqualTo(Target.none());
@@ -123,13 +137,13 @@ class RestAgentControllerTest {
             "{\"conversation_id\":\"c\",\"input\":{\"query\":\"x\"},\"stream\":\"false\"}",
             "{\"conversation_id\":\"c\",\"input\":{\"query\":\"x\"},\"goal_id\":\"\"}"})
     void invalidInputNeverReachesEngine(String body) throws Exception {
-        assertThat(perform(mvc(), request(body).param("conversation_id", "c")).getStatus()).isEqualTo(400);
+        assertThat(perform(request(body).param("conversation_id", "c")).getStatus()).isEqualTo(400);
         assertThat(engine.sent).isEmpty();
     }
 
     @Test
     void untrustedHeadersCannotIdentifyACaller() throws Exception {
-        assertThat(perform(mvc(), post(PATH).contentType(MediaType.APPLICATION_JSON)
+        assertThat(perform(post(PATH).contentType(MediaType.APPLICATION_JSON)
                 .header("X-User-Id", "forged").content(QUERY)).getStatus()).isEqualTo(401);
         assertThat(engine.sent).isEmpty();
     }
@@ -145,6 +159,9 @@ class RestAgentControllerTest {
 
     @Test
     void onlyStructuredControlsProduceReceipts() throws Exception {
+        exchange = new RestExchange(request -> "G2".equals(request.extensions().get("goalId"))
+                && "p".equals(request.extensions().get("projectId"))
+                ? AuthorizationResult.allow() : AuthorizationResult.deny("wrong scope"), exchange.timeout());
         for (String invalid : List.of(CONTROL.replace("\"message_id\":\"M3\",", ""),
                 CONTROL.replace("\"goal_id\":\"G2\",", ""), CONTROL.replace("pause", "abort"),
                 CONTROL.replace("\"stream\"", "\"input\":{\"query\":\"change\"},\"stream\""),
@@ -155,14 +172,13 @@ class RestAgentControllerTest {
         MockHttpServletResponse receipt = send(CONTROL);
         assertThat(receipt.getStatus()).isEqualTo(202);
         assertThat(text(receipt)).contains("pause_requested", "ACCEPTED", "M3", "G2").doesNotContain("paused");
-        assertThat(engine.controls.get(0).action()).isEqualTo(ControlAction.PAUSE_GOAL);
         String cancel = CONTROL.replace("pause", "cancel").replace("false", "true");
         assertThat(text(send(cancel))).containsOnlyOnce("event: cancel_requested");
-        assertThat(engine.controls.get(1).action()).isEqualTo(ControlAction.CANCEL_GOAL);
         MockHttpServletResponse resume = send(CONTROL.replace("pause", "resume"));
         assertThat(resume.getStatus()).isEqualTo(202);
         assertThat(text(resume)).contains("resume_requested").doesNotContain("goal_resumed");
-        assertThat(engine.controls.get(2).action()).isEqualTo(ControlAction.RESUME_GOAL);
+        assertThat(engine.controls).extracting(ControlCommand::action)
+                .containsExactly(ControlAction.PAUSE_GOAL, ControlAction.CANCEL_GOAL, ControlAction.RESUME_GOAL);
         engine.control = Mono.just(Receipt.rejected("M3", "sensitive"));
         assertThat(text(send(cancel))).contains("REJECTED", "M3").doesNotContain("cancel_requested", "sensitive");
         engine.control = Mono.never();
@@ -271,14 +287,13 @@ class RestAgentControllerTest {
     class EventsAndExtensions {
         @Test
         void cursorMustBeUnambiguousAndExpiredHistoryReturnsConflict() throws Exception {
-            var mvc = mvc();
-            assertThat(perform(mvc, get(EVENTS)).getStatus()).isEqualTo(401);
-            assertThat(perform(mvc, observe().param("after", "1").header("Last-Event-ID", "2")).getStatus())
+            assertThat(perform(get(EVENTS)).getStatus()).isEqualTo(401);
+            assertThat(perform(observe().param("after", "1").header("Last-Event-ID", "2")).getStatus())
                     .isEqualTo(400);
-            assertThat(perform(mvc, observe().param("after", "-1")).getStatus()).isEqualTo(400);
+            assertThat(perform(observe().param("after", "-1")).getStatus()).isEqualTo(400);
             assertThat(engine.subscriptions).isEmpty();
             engine.events = Flux.error(new EngineRequestException(RuntimeError.of(RuntimeErrorCode.EVENT_GAP, "gap")));
-            assertThat(perform(mvc, observe().header("Last-Event-ID", "100")).getStatus()).isEqualTo(409);
+            assertThat(perform(observe().header("Last-Event-ID", "100")).getStatus()).isEqualTo(409);
             assertThat(engine.subscriptions)
                     .containsExactly(new SubscriptionRequest("travel", "G1", null, 100L, OWNER));
             assertThat(engine.sent).isEmpty();
@@ -288,7 +303,7 @@ class RestAgentControllerTest {
         @Test
         void retainedFailureIsAnObservableEventWithACursorAndDoesNotPoisonReconnect() throws Exception {
             engine.events = Flux.just(event(102, EventType.ERROR, "secret"), event(103, EventType.RESULT, "recovered"));
-            var response = perform(mvc(), observe().param("after", "101"));
+            var response = perform(observe().param("after", "101"));
             assertThat(text(response)).contains("event: error", "id: 102", "EXECUTION_FAILED", "id: 103", "recovered")
                     .doesNotContain("secret");
             assertThat(engine.sent).isEmpty();
@@ -310,7 +325,7 @@ class RestAgentControllerTest {
                     event(102, EventType.RESULT, "ok"));
             assertThat(text(send("{}"))).contains("human readable", "event: extra");
             assertThat(text(send(QUERY))).contains("company_answer", "ok");
-            var response = perform(mvc(), observe().param("after", "100"));
+            var response = perform(observe().param("after", "100"));
             assertThat(text(response)).containsOnlyOnce("id: 102").doesNotContain("id: 101")
                     .contains("human readable", "event: extra\nid: 102");
             assertThat(posts).hasValue(2);
@@ -325,25 +340,25 @@ class RestAgentControllerTest {
             for (String body : List.of(QUERY, SYNC)) {
                 assertThat(text(send(body))).contains("UNCONFIRMED").doesNotContain("other", "done");
             }
-            var response = perform(mvc(), observe());
+            var response = perform(observe());
             assertThat(text(response)).contains("UNCONFIRMED").doesNotContain("other", "id: 1");
         }
 
         @Test
-        void presentationPreservesQuestionsAndFormalAnswers() throws Exception {
+        void presentationCannotRewriteQuestionsOrExposePrivateFields() throws Exception {
             configure(new DefaultRestResponseEncoder());
             engine.events = Flux.just(event(1, EventType.PROGRESS, "hide"),
                     event(2, EventType.MESSAGE, Map.of("event", "message", "content", "text", "key", "secret")),
                     event(3, EventType.INTERACTION_REQUIRED, Map.of("interactionId", "I7", "question", "Confirm?",
                             "token", "secret")));
             assertThat(text(send(QUERY))).contains("text", "I7", "Confirm?").doesNotContain("hide", "secret", "fake");
-            engine.events = Flux.just(event(1, EventType.MESSAGE, "go"),
-                    event(2, EventType.MESSAGE, Map.of("event", "final_answer_chunk", "content", " ")),
-                    event(3, EventType.MESSAGE, "now"), event(4, EventType.RESULT, "go now"));
-            assertThat(text(send(QUERY))).contains("\"go\"", "\" \"", "\"now\"").doesNotContain("display only", "go now");
-            assertThat(text(send(SYNC))).contains("\"output\":\"go now\"").doesNotContain("display only");
+        }
+
+        @Test
+        void disabledEventsDoNotSubscribe() throws Exception {
+            configure(new DefaultRestResponseEncoder());
             properties.setProperty(ENTRY + "events.enabled", "false");
-            assertThat(perform(mvc(), observe()).getStatus()).isEqualTo(404);
+            assertThat(perform(observe()).getStatus()).isEqualTo(404);
             assertThat(engine.subscriptions).isEmpty();
         }
 
@@ -354,6 +369,8 @@ class RestAgentControllerTest {
             context.run(ctx -> assertThat(ctx).doesNotHaveBean(RestAgentController.class)
                     .doesNotHaveBean(RestEventController.class));
             var equipped = context.withBean(RuntimeEngine.class, () -> engine);
+            equipped.withPropertyValues("openjiuwen.service.security.enabled=true",
+                    "openjiuwen.service.security.auth.enabled=true").run(ctx -> assertThat(ctx).hasFailed());
             for (String property : List.of("openjiuwen.service.custom-rest.query-path=/legacy",
                     "openjiuwen.service.engine.rest.post.enabled=false")) {
                 equipped.withPropertyValues(property).run(ctx ->
@@ -376,22 +393,6 @@ class RestAgentControllerTest {
 
         private static MockHttpServletRequestBuilder observe() {
             return get(EVENTS).requestAttr(EntryAccess.SUBJECT, OWNER);
-        }
-
-        private void configure(RestResponseEncoder encoder) {
-            beans.registerSingleton("encoder", encoder);
-            properties.setProperty(ENTRY + "encoder", "encoder");
-            properties.setProperty(ENTRY + "protocol", "rest");
-            properties.setProperty(ENTRY + "agent-id", "travel");
-            properties.setProperty(ENTRY + "output-customizers[0]", "display");
-            beans.registerSingleton("display", (RestOutputCustomizer) (context, content) -> {
-                if (content.type() == EventType.PROGRESS) {
-                    return "hide".equals(content.text()) ? Optional.empty()
-                            : Optional.of(content.withText("human readable"));
-                }
-                return Optional.of("text".equals(content.text()) ? new PublicContent(EventType.RESULT, "fake")
-                        : content.withText("display only"));
-            });
         }
 
         private record SplitEncoder(boolean corruptGoal) implements RestResponseEncoder {
@@ -424,14 +425,19 @@ class RestAgentControllerTest {
     }
 
     private MockHttpServletResponse send(String body) throws Exception {
-        return perform(mvc(), request(body));
+        return perform(request(body));
     }
 
     private static MockHttpServletRequestBuilder request(String body) {
         return post(PATH).contentType(MediaType.APPLICATION_JSON).requestAttr(EntryAccess.SUBJECT, OWNER).content(body);
     }
 
-    private static MockHttpServletResponse perform(MockMvc mvc, MockHttpServletRequestBuilder request) throws Exception {
+    private MockHttpServletResponse perform(MockHttpServletRequestBuilder request) throws Exception {
+        if (mvc == null) {
+            RestBindings bindings = new RestBindings(properties, beans);
+            mvc = MockMvcBuilders.standaloneSetup(new RestAgentController(engine, bindings, exchange),
+                    new RestEventController(engine, bindings, exchange)).build();
+        }
         var result = mvc.perform(request).andReturn();
         result.getAsyncResult(4000);
         return mvc.perform(asyncDispatch(result)).andReturn().getResponse();
@@ -449,8 +455,9 @@ class RestAgentControllerTest {
         final List<InboundMessage> sent = new CopyOnWriteArrayList<>();
         final List<ControlCommand> controls = new CopyOnWriteArrayList<>();
         final List<SubscriptionRequest> subscriptions = new CopyOnWriteArrayList<>();
-        Flux<OutputEvent> events = Flux.just(event(1, EventType.MESSAGE, "hel"),
-                event(2, EventType.MESSAGE, "lo"), event(3, EventType.RESULT, "hello"));
+        Flux<OutputEvent> events = Flux.just(event(1, EventType.MESSAGE, "go"),
+                event(2, EventType.MESSAGE, Map.of("event", "final_answer_chunk", "content", " ")),
+                event(3, EventType.MESSAGE, "now"), event(4, EventType.RESULT, "go now"));
         Mono<Receipt> control = Mono.just(Receipt.forGoal("M3", "G2"));
 
         @Override

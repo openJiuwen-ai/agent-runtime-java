@@ -62,7 +62,6 @@ final class A2aTaskUpdates {
     private String run;
     private long last = -1;
     private boolean external;
-    private boolean idle;
     private boolean failed;
     private boolean terminal;
     private TaskState closing;
@@ -93,10 +92,6 @@ final class A2aTaskUpdates {
         }
     }
 
-    synchronized boolean initialized() {
-        return messageId != null;
-    }
-
     synchronized Task snapshot() {
         Task current = store.get(id);
         if (current == null || !session.equals(current.contextId())) {
@@ -124,11 +119,8 @@ final class A2aTaskUpdates {
     }
 
     synchronized void reserve(Task expected) {
-        if (reserved || terminal || failed || !snapshot().equals(expected)) {
+        if (reserved || closing != null || external || terminal || failed || !snapshot().equals(expected)) {
             throw new InvalidParamsError("Task has changed. Read GetTask");
-        }
-        if (run != null || !idle && expected.status().state() != TASK_STATE_INPUT_REQUIRED) {
-            throw new UnsupportedOperationError(null, "Task is not ready for input. Read GetTask", null);
         }
         reserved = true;
     }
@@ -157,13 +149,11 @@ final class A2aTaskUpdates {
     /** Called only after admission. No question or history is mutated on a rejected input. */
     synchronized void begin(Message message, Task previous, Sinks.Many<StreamingEventKind> stream) {
         Task current = store.get(id);
-        if (failed || terminal || (previous != null && !previous.equals(current))
-                || current != null && (!session.equals(current.contextId()) || current.status().state().isFinal())) {
+        if (failed || terminal || !Objects.equals(previous, current)) {
             throw new InvalidParamsError("Task has changed. Read GetTask");
         }
         reserved = true;
         sender = stream;
-        idle = false;
         external = false;
         chunks = null;
         if (current == null) {
@@ -191,13 +181,21 @@ final class A2aTaskUpdates {
         if (failed) {
             throw new IllegalStateException("Task update unconfirmed");
         }
-        if (!terminal && closing != null) {
-            throw new IllegalStateException("Run output not confirmed");
+        try {
+            if (!terminal && closing != null) {
+                throw new IllegalStateException("Run output not confirmed");
+            }
+            Task current = snapshot();
+            // Short turns may skip RUNNING. Let a following close win over an intermediate update.
+            if (last >= 0 && current.status().state() == TASK_STATE_SUBMITTED) {
+                status(TASK_STATE_WORKING, null);
+                return snapshot();
+            }
+            return current;
+        } catch (RuntimeException failure) {
+            fail(failure);
+            throw failure;
         }
-        if (idle && snapshot().status().state() == TASK_STATE_SUBMITTED) {
-            status(TASK_STATE_WORKING, null);
-        }
-        return snapshot();
     }
 
     synchronized void accept(OutputEvent event) {
@@ -246,7 +244,6 @@ final class A2aTaskUpdates {
                     status(TASK_STATE_FAILED, "Execution failed");
                 } else if (value instanceof RuntimeError error && RuntimeErrorCode.EXECUTION_FAILED.equals(error.code())
                         && run == null && !external) {
-                    idle = true;
                     status(TASK_STATE_WORKING, "Last execution failed");
                 }
             }
@@ -259,7 +256,6 @@ final class A2aTaskUpdates {
     private void run(OutputEvent event, RunState state) {
         if (state == RunState.RUNNING) {
             run = event.runId();
-            idle = false;
             external = false;
             chunks = null;
             if (snapshot().status().state() != TASK_STATE_WORKING) {
@@ -275,7 +271,6 @@ final class A2aTaskUpdates {
             status(closing, null);
         } else if (state == RunState.FAILED || state == RunState.CANCELLED) {
             // A stopped run can be followed by a pause/control on the still-open goal.
-            idle = true;
             boolean canceled = state == RunState.CANCELLED;
             if (target.goalId() == null) {
                 status(canceled ? TASK_STATE_CANCELED : TASK_STATE_FAILED, canceled ? null : "Execution failed");
@@ -308,11 +303,9 @@ final class A2aTaskUpdates {
     }
 
     private void display(Object value) {
-        if (value instanceof Map<?, ?> fields && "message".equals(fields.get("event"))) {
-            String message = A2aTaskMapper.text(fields, "content");
-            if (message != null) {
-                artifact("message", message);
-            }
+        if (value instanceof Map<?, ?> fields && "message".equals(fields.get("event"))
+                && fields.get("content") instanceof String message && !message.isBlank()) {
+            artifact("message", message);
             return;
         }
         String text = OutputEvent.answerChunk(value);
@@ -340,8 +333,6 @@ final class A2aTaskUpdates {
         external = false;
         if (target.goalId() == null) {
             status(TASK_STATE_COMPLETED, null);
-        } else if (closing == null) {
-            idle = true;
         }
     }
 

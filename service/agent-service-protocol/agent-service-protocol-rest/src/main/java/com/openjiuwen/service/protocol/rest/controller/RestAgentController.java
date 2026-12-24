@@ -69,13 +69,12 @@ public final class RestAgentController {
             validate(input);
             String session = input.conversationId();
             String action = input.control() == null ? "send" : input.control().name();
-            call.authorize(action, Map.of("agentId", agentId, "sessionId", session), input.stream());
+            String goal = input.target().goalId();
+            call.authorize(action, goal == null ? Map.of("agentId", agentId, "sessionId", session)
+                    : Map.of("agentId", agentId, "sessionId", session, "goalId", goal), input.stream());
             if (input.control() != null) {
                 return control(call, new ControlCommand(agentId, session, input.messageId(), input.target(),
                         input.control(), subject), input.stream());
-            }
-            if (input.purpose() != null) {
-                throw RestErrors.failure(RuntimeErrorCode.UNSUPPORTED);
             }
             String id = input.messageId() == null ? UUID.randomUUID().toString() : input.messageId();
             InboundMessage message = new InboundMessage(agentId, session, id, subject,
@@ -89,7 +88,7 @@ public final class RestAgentController {
         RestProjection projection = new RestProjection(message.agentId(), message.sessionId(), binding.customizers());
         AnswerBuffer buffer = new AnswerBuffer();
         Flux<RestEvent> events = engine.stream(message)
-                .mapNotNull(event -> projection.project(event).orElse(null))
+                .mapNotNull(projection::project)
                 .switchIfEmpty(Flux.error(RestErrors.failure("UNCONFIRMED")))
                 .takeUntil(event -> "task_input_required".equals(event.name())
                         || "goal_clarification".equals(event.name()) || "cancelled".equals(event.name()));
@@ -160,6 +159,8 @@ public final class RestAgentController {
                 || target.operationId() != null) && (!"reply".equals(input.purpose()) || blank(target.goalId())
                 || blank(target.interactionId()) || target.operationId() != null && blank(target.operationId()))) {
             throw new ProtocolDecodeException("invalid message or reply");
+        } else if (input.purpose() != null) {
+            throw RestErrors.failure(RuntimeErrorCode.UNSUPPORTED);
         }
     }
 

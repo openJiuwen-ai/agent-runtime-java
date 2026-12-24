@@ -237,6 +237,8 @@ class A2aProtocolIntegrationTest {
         assertThatThrownBy(() -> send(null, "M1"))
                 .isInstanceOf(IllegalStateException.class);
         assertThat(get("G1").status().state()).isEqualTo(TaskState.TASK_STATE_WORKING);
+        assertThatThrownBy(() -> agent.subscribe(new TaskIdParams("G1"), USER).blockFirst(TIMEOUT))
+                .isInstanceOf(UnsupportedOperationError.class);
     }
 
     @Test
@@ -316,6 +318,9 @@ class A2aProtocolIntegrationTest {
                 inputs.add(message);
                 Flux<OutputEvent> output = events.apply(message);
                 StreamBinding binding = context.get(StreamBinding.class);
+                if (!standalone) {
+                    binding.beforeAdmission().accept("G1");
+                }
                 binding.accepted().accept(standalone ? Receipt.forRun(message.messageId(), message.messageId())
                         : Receipt.forGoal(message.messageId(), "G1"));
                 projection = binding.projection();
