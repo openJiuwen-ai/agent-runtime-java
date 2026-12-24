@@ -156,6 +156,20 @@ public interface SessionStore {
     }
 
     /**
+     * Replaces the model a session uses for its next chat turn. The model name is the one the client selected
+     * through {@code session.selection.set}; the next {@code chat} resolves it through the same template /
+     * config.yaml chain a {@code model_name} parameter would use.
+     *
+     * @param sessionId session identifier
+     * @param model the model name the session should use, never blank
+     * @return the metadata after the write, or an empty optional when the session does not exist
+     * @since 2026-12-24
+     */
+    default Optional<SessionMetadata> updateModel(String sessionId, String model) {
+        throw new UnsupportedOperationException("model selection is not supported by this store");
+    }
+
+    /**
      * Signals that the revision sent with a permission change is not the revision the session currently has.
      *
      * @since 2026-12-21

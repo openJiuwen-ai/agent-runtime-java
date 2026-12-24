@@ -148,6 +148,17 @@ final class HttpFrames {
             return body.get(E2AResponse.BODY_RESULT);
         }
         if (body.containsKey(E2AResponse.BODY_DELTA)) {
+            Object deltaKind = body.get(E2AResponse.BODY_DELTA_KIND);
+            if (E2AResponse.DELTA_KIND_TEXT.equals(deltaKind)
+                    || E2AResponse.DELTA_KIND_REASONING.equals(deltaKind)) {
+                // HTTP carries the visible event, not the bare text used by the E2A WebSocket body.
+                // The gateway reads payload.event_type and payload.content from every streamed record.
+                Map<String, Object> event = new LinkedHashMap<>(body);
+                event.remove(E2AResponse.BODY_DELTA);
+                event.remove(E2AResponse.BODY_DELTA_KIND);
+                event.put("content", body.get(E2AResponse.BODY_DELTA));
+                return event;
+            }
             return body.get(E2AResponse.BODY_DELTA);
         }
         return body.get(E2AResponse.BODY_DETAILS) == null ? body : body.get(E2AResponse.BODY_DETAILS);

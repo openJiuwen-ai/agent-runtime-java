@@ -76,6 +76,7 @@ public final class E2ADispatcher {
                 case "chat.interrupt" -> interrupt(request, channel);
                 case "session.permission.get" -> unary(channel, request, handler.getSessionPermission(request));
                 case "session.permission.set" -> unary(channel, request, handler.setSessionPermission(request));
+                case "session.selection.set" -> unary(channel, request, handler.setSessionSelection(request));
                 case "config.get" -> unary(channel, request, handler.getConfig(request));
                 case "locale.get_conf" -> unary(channel, request, handler.getLocale(request));
                 case "models.list" -> unary(channel, request, handler.listModels(request));
@@ -104,6 +105,10 @@ public final class E2ADispatcher {
                 case "workspace.entries.delete" -> unary(channel, request, handler.deleteWorkspaceEntries(request));
                 case "workspace.download" -> unary(channel, request, handler.downloadWorkspaceEntry(request));
                 case "chat.send" -> chat(request, channel, connectionId);
+                // chat.user_answer / chat.resume continue a paused execution, which is exactly what chat()
+                // does when the request carries the approval answers (isApprovalAnswer -> resume). Routing
+                // them to the same flow keeps the HTTP ingress working without a second implementation.
+                case "chat.user_answer", "chat.resume" -> chat(request, channel, connectionId);
                 default -> fail(channel, request, E2AConstants.CODE_METHOD_NOT_FOUND,
                         "Method is not implemented: " + method);
             }

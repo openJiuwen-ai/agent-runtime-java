@@ -111,6 +111,30 @@ class GatewayDbSettingsTest {
         assertThatThrownBy(settings::jdbcUrl).isInstanceOf(IllegalStateException.class);
     }
 
+    @Test
+    void sqliteUsesTheSharedLiteFileWithoutNetworkCredentials() {
+        String file = java.nio.file.Paths.get(System.getProperty("java.io.tmpdir"), "gateway.db")
+                .toAbsolutePath().toString();
+        Map<String, String> env = Map.of(GatewayDbSettings.TYPE_ENVIRONMENT, "sqlite",
+                GatewayDbSettings.SQLITE_PATH_ENVIRONMENT, file);
+        GatewayDbSettings settings = GatewayDbSettings.fromEnvironment(env::get);
+
+        assertThat(settings.isUsable()).isTrue();
+        assertThat(settings.isSqlite()).isTrue();
+        assertThat(settings.host()).isEmpty();
+        assertThat(settings.name()).isEmpty();
+        assertThat(settings.jdbcUrl()).isEqualTo("jdbc:sqlite:" + settings.sqlitePath());
+        assertThat(settings.toString()).doesNotContain(file.replace("gateway.db", "secret"));
+    }
+
+    @Test
+    void sqliteRejectsMissingOrInMemoryFiles() {
+        assertThat(GatewayDbSettings.fromEnvironment(environmentOf("sqlite")::get).isUsable()).isFalse();
+        Map<String, String> env = Map.of(GatewayDbSettings.TYPE_ENVIRONMENT, "sqlite",
+                GatewayDbSettings.SQLITE_PATH_ENVIRONMENT, ":memory:");
+        assertThat(GatewayDbSettings.fromEnvironment(env::get).isUsable()).isFalse();
+    }
+
     private static Map<String, String> environmentOf(String type) {
         Map<String, String> env = new HashMap<>();
         env.put(GatewayDbSettings.TYPE_ENVIRONMENT, type);

@@ -552,6 +552,24 @@ class AgentServerHandlerTest {
     }
 
     /**
+     * The browser's HTTP session.create carries model_name (e.g. mock-model) that exists only in the
+     * instance's model_template, not in config.yaml. The create path must resolve it from the enterprise
+     * templates instead of failing MODEL_NOT_CONFIGURED (regression: web create 500).
+     */
+    @Test
+    void anEnterpriseCreateSessionResolvesTheRequestedModelFromTemplates() {
+        AgentServerHandler enterprise = enterpriseHandler(templateModel(Duration.ofSeconds(900)));
+        E2ARequestContext.TenantIdentity tenant = new E2ARequestContext.TenantIdentity("group-e", "bot-e",
+                "user-e");
+
+        HandlerResult result = enterprise.createSession(forTenant(tenant.groupId(), tenant.botId(),
+                tenant.userId(), "session.create", "create_token", "token-web", "model_name", "mock-model"));
+
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(result.getResult().get("model").toString()).isEqualTo("template-model");
+    }
+
+    /**
      * A tenant request tells the assembly of its agent which tenant it belongs to, and notes in the tenant
      * workspace the Agent the request names (design D5).
      */
@@ -643,6 +661,35 @@ class AgentServerHandlerTest {
 
         assertThat(channel.frames).hasSize(1);
         assertThat(businessCode(channel.frames.get(0))).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+    }
+
+    @Test
+    void chatReadsTheCurrentUserMessageFromTheEnterpriseHttpMessagesArray() {
+        String sessionId = createSession("t1");
+        Map<String, Object> oldAssistant = Map.of("role", "assistant", "content", "not current input");
+        Map<String, Object> currentUser = Map.of("role", "user", "content", "message from gateway");
+
+        handler.chat(request("chat.send", "session_id", sessionId, "messages", List.of(oldAssistant, currentUser)),
+                new RecordingChannel());
+
+        assertThat(orchestrator.requests).hasSize(1);
+        assertThat(orchestrator.requests.get(0).getMessages()).containsExactly(
+                Map.of("role", "user", "content", "message from gateway"));
+        assertThat(store.recentHistory(sessionId, 10).get(0).content()).isEqualTo("message from gateway");
+    }
+
+    @Test
+    void chatReadsTextBlocksFromTheEnterpriseHttpMessagesArray() {
+        String sessionId = createSession("t1");
+        Map<String, Object> user = Map.of("role", "user", "content", List.of(
+                Map.of("type", "text", "text", "first"),
+                Map.of("type", "text", "text", "second")));
+
+        handler.chat(request("chat.send", "session_id", sessionId, "messages", List.of(user)),
+                new RecordingChannel());
+
+        assertThat(orchestrator.requests).hasSize(1);
+        assertThat(orchestrator.requests.get(0).getMessages().get(0).get("content")).isEqualTo("first\nsecond");
     }
 
     @Test
@@ -931,6 +978,63 @@ class AgentServerHandlerTest {
                 "profile", "yolo", "revision", null));
 
         assertThat(result.getCode()).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+    }
+
+    // --- session.selection.set --------------------------------------------------------------
+
+    @Test
+    void selectionSetStoresTheModelTheNextChatResolves() {
+        String sessionId = createSession("t1");
+
+        HandlerResult result = handler.setSessionSelection(permission("session.selection.set", sessionId,
+                "model_selection", Map.of("type", "model", "id", "model-a")));
+
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(result.getResult().get("model")).isEqualTo("model-a");
+        assertThat(result.getResult().get("model_selection"))
+                .isEqualTo(Map.of("type", "model", "id", "model-a"));
+        assertThat(store.get(sessionId).orElseThrow().model()).isEqualTo("model-a");
+    }
+
+    @Test
+    void selectionSetRefusesAnUnconfiguredModel() {
+        String sessionId = createSession("t1");
+
+        HandlerResult result = handler.setSessionSelection(permission("session.selection.set", sessionId,
+                "model_selection", Map.of("type", "model", "id", "no-such-model")));
+
+        assertThat(result.getCode()).isEqualTo("MODEL_NOT_CONFIGURED");
+        // The refused pick leaves the session's model untouched.
+        assertThat(store.get(sessionId).orElseThrow().model()).isEqualTo("model-a");
+    }
+
+    @Test
+    void selectionSetRefusesAModelGroupAndAMissingSession() {
+        String sessionId = createSession("t1");
+
+        HandlerResult group = handler.setSessionSelection(permission("session.selection.set", sessionId,
+                "model_selection", Map.of("type", "model_group", "id", "some-group")));
+        HandlerResult missing = handler.setSessionSelection(permission("session.selection.set", "session-missing",
+                "model_selection", Map.of("type", "model", "id", "model-a")));
+
+        assertThat(group.getCode()).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+        assertThat(missing.getCode()).isEqualTo(E2AConstants.CODE_NOT_FOUND);
+    }
+
+    @Test
+    void anEnterpriseSelectionSetResolvesTheModelFromTemplates() {
+        AgentServerHandler enterprise = enterpriseHandler(templateModel(Duration.ofSeconds(900)));
+        E2ARequestContext.TenantIdentity tenant = new E2ARequestContext.TenantIdentity("group-e", "bot-e",
+                "user-e");
+        String sessionId = enterprise.createSession(forTenant(tenant.groupId(), tenant.botId(), tenant.userId(),
+                "session.create", "create_token", "token-e")).getResult().get("session_id").toString();
+
+        HandlerResult result = enterprise.setSessionSelection(forTenant(tenant.groupId(), tenant.botId(),
+                tenant.userId(), "session.selection.set", "session_id", sessionId,
+                "model_selection", Map.of("type", "model", "id", "mock-model")));
+
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(result.getResult().get("model")).isEqualTo("template-model");
     }
 
     @Test

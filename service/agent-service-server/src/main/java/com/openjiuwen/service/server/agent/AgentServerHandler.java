@@ -266,6 +266,19 @@ public final class AgentServerHandler implements E2ARequestHandler {
         }
         String requestedModel = text(request.params().get("model_name"), "");
         String resolvedModel;
+        // Resolve enterprise requests from the bound model templates first, as selectModel does for chat.
+        // An HTTP session.create request may name a model that exists only in model_template, not in the
+        // personal edition's config.yaml. Checking config.yaml first would reject it as MODEL_NOT_CONFIGURED.
+        // Fall back to config.yaml when no template matches, preserving the personal edition behavior.
+        E2ARequestContext.TenantIdentity createIdentity = request.tenantIdentity();
+        if (createIdentity != null) {
+            Optional<EnterpriseAgentOptions.EnterpriseModel> enterpriseModel =
+                    enterpriseOptionsOf(request).resolveModel(createIdentity.botId(), requestedModel);
+            if (enterpriseModel.isPresent()) {
+                resolvedModel = enterpriseModel.get().definition().modelName();
+                return createResolvedSession(request, createToken, mode, workMode, resolvedModel);
+            }
+        }
         try {
             if (requestedModel.isBlank()) {
                 resolvedModel = models.active().map(ModelProfile::modelName).orElse("");
@@ -280,6 +293,12 @@ public final class AgentServerHandler implements E2ARequestHandler {
         } catch (ModelConfigException error) {
             return HandlerResult.fail(E2AConstants.CODE_AGENT_EXECUTION_ERROR, error.getMessage());
         }
+        return createResolvedSession(request, createToken, mode, workMode, resolvedModel);
+    }
+
+    /** Writes the session once the model has been resolved from either the enterprise templates or config.yaml. */
+    private HandlerResult createResolvedSession(E2ARequestContext request, String createToken, String mode,
+            String workMode, String resolvedModel) {
         SessionCreateRequest createRequest;
         RequestStores stores = storesOf(request);
         try {
@@ -691,6 +710,82 @@ public final class AgentServerHandler implements E2ARequestHandler {
                     "Session not found: " + request.sessionId());
         }
         return HandlerResult.ok(permissionAnswer(updated.permissionSelection()));
+    }
+
+    @Override
+    public HandlerResult setSessionSelection(E2ARequestContext request) {
+        Optional<SessionMetadata> existing = storesOf(request).sessions().get(request.sessionId());
+        if (existing.isEmpty()) {
+            return HandlerResult.fail(E2AConstants.CODE_NOT_FOUND,
+                    "Session not found: " + request.sessionId());
+        }
+        SessionMetadata metadata = existing.get();
+        // The selection arrives as {type: "model"|"model_group", id: ...}; only a single model maps onto the
+        // session's model field the chat chain resolves. A model group has no agent-core equivalent here.
+        Object raw = request.params().get("model_selection");
+        if (!(raw instanceof Map<?, ?> selection)) {
+            return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, "model_selection is required");
+        }
+        String type = text(selection.get("type"), "model");
+        if (!"model".equals(type)) {
+            return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST,
+                    "only a single model selection is supported, got: " + type);
+        }
+        String model = text(selection.get("id"), "");
+        if (model.isBlank()) {
+            return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, "model_selection.id is required");
+        }
+        // Resolve to the real model name before storing, with the same template-first chain session.create and
+        // chat use: an enterprise tenant stores the template's model name, a personal session the config.yaml
+        // one. A model that resolves to nothing is refused here rather than on the next chat turn.
+        String resolvedModel;
+        E2ARequestContext.TenantIdentity identity = request.tenantIdentity();
+        if (identity != null) {
+            Optional<EnterpriseAgentOptions.EnterpriseModel> enterpriseModel =
+                    enterpriseOptionsOf(request).resolveModel(identity.botId(), model);
+            if (enterpriseModel.isPresent()) {
+                resolvedModel = enterpriseModel.get().definition().modelName();
+            } else {
+                Optional<ModelProfile> profile = resolveConfigModel(model);
+                if (profile.isEmpty()) {
+                    return HandlerResult.fail(CODE_MODEL_NOT_CONFIGURED,
+                            "Requested model is not configured: " + model);
+                }
+                resolvedModel = profile.get().modelName();
+            }
+        } else {
+            Optional<ModelProfile> profile = resolveConfigModel(model);
+            if (profile.isEmpty()) {
+                return HandlerResult.fail(CODE_MODEL_NOT_CONFIGURED,
+                        "Requested model is not configured: " + model);
+            }
+            resolvedModel = profile.get().modelName();
+        }
+        // A model picked mid-turn would split the turn across two models; refuse it like a permission change.
+        if (metadata.processing() || pendingInteractions.containsKey(metadata.sessionId())) {
+            return HandlerResult.fail(E2AConstants.CODE_SESSION_BUSY,
+                    "Session is processing a request or waiting for an approval");
+        }
+        SessionMetadata stored = storesOf(request).sessions().updateModel(metadata.sessionId(), resolvedModel)
+                .orElse(null);
+        if (stored == null) {
+            return HandlerResult.fail(E2AConstants.CODE_NOT_FOUND,
+                    "Session not found: " + request.sessionId());
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("model_selection", Map.of("type", "model", "id", model));
+        payload.put("model", resolvedModel);
+        return HandlerResult.ok(payload);
+    }
+
+    /** Resolves a model name against config.yaml, answering empty when it is unknown or unreadable. */
+    private Optional<ModelProfile> resolveConfigModel(String model) {
+        try {
+            return models.resolve(model);
+        } catch (ModelConfigException error) {
+            log.warn("model configuration unreadable: {}", error.getMessage());
+            return Optional.empty();
+        }
     }
 
     /**
@@ -1228,7 +1323,36 @@ public final class AgentServerHandler implements E2ARequestHandler {
         if (value == null) {
             value = request.params().get("content");
         }
-        return value == null ? "" : String.valueOf(value);
+        String query = value == null ? "" : String.valueOf(value);
+        if (!query.isBlank()) {
+            return query;
+        }
+        // The enterprise HTTP gateway sends an OpenAI-style messages array rather than a query field. Its
+        // messages carry the current user turn; stored history is still loaded by this handler, not resent.
+        Object messages = request.params().get("messages");
+        if (!(messages instanceof List<?> entries)) {
+            return query;
+        }
+        String latest = "";
+        for (Object entry : entries) {
+            if (entry instanceof Map<?, ?> message && "user".equals(text(message.get("role"), ""))) {
+                latest = messageContentText(message.get("content"));
+            }
+        }
+        return latest;
+    }
+
+    private static String messageContentText(Object content) {
+        if (content instanceof List<?> blocks) {
+            List<String> texts = new ArrayList<>();
+            for (Object block : blocks) {
+                if (block instanceof Map<?, ?> item && "text".equals(text(item.get("type"), ""))) {
+                    texts.add(text(item.get("text"), ""));
+                }
+            }
+            return String.join("\n", texts);
+        }
+        return content == null ? "" : String.valueOf(content);
     }
 
     private static String channel(E2ARequestContext request) {

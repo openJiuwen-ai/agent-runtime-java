@@ -6,7 +6,9 @@ package com.openjiuwen.service.adapters.agentcore.enterprise.config.store;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Duration;
 import java.util.Objects;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -70,11 +72,30 @@ public final class GatewayConnectionPool implements AutoCloseable {
         Objects.requireNonNull(settings, "settings is required");
         return () -> {
             try {
-                return DriverManager.getConnection(settings.jdbcUrl(), settings.user(), settings.password());
+                Connection connection = DriverManager.getConnection(settings.jdbcUrl(), settings.user(),
+                        settings.password());
+                if (settings.isSqlite()) {
+                    configureSqlite(connection);
+                }
+                return connection;
             } catch (SQLException error) {
                 throw new SQLException("gateway database connection failed: " + settings.jdbcUrl(), error);
             }
         };
+    }
+
+    /** SQLite readers share the gateway's file with Python and other pods: bounded lock waits, no long writes. */
+    private static void configureSqlite(Connection connection) throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("PRAGMA busy_timeout=5000");
+            statement.execute("PRAGMA foreign_keys=ON");
+            statement.execute("PRAGMA synchronous=NORMAL");
+            try (ResultSet result = statement.executeQuery("PRAGMA journal_mode=WAL")) {
+                if (result.next() && !"wal".equalsIgnoreCase(result.getString(1))) {
+                    throw new SQLException("gateway SQLite database could not enable WAL");
+                }
+            }
+        }
     }
 
     /**

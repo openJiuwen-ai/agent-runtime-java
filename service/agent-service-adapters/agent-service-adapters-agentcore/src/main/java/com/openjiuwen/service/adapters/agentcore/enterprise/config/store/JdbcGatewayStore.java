@@ -13,6 +13,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -64,10 +65,21 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
             Map.entry("a2a_access_policy_template", Set.of("member_template_ids", "data")));
 
     private final GatewayConnectionPool pool;
+    private final boolean sqlite;
 
     /** Wraps a pool; closing the store closes the pool, so the two share one lifecycle. */
     public JdbcGatewayStore(GatewayConnectionPool pool) {
+        this(pool, false);
+    }
+
+    /** SQLite writes ISO timestamps just as the Python/SQLAlchemy gateway does. */
+    private JdbcGatewayStore(GatewayConnectionPool pool, boolean sqlite) {
         this.pool = java.util.Objects.requireNonNull(pool, "pool is required");
+        this.sqlite = sqlite;
+    }
+
+    public static JdbcGatewayStore sqlite(GatewayConnectionPool pool) {
+        return new JdbcGatewayStore(pool, true);
     }
 
     @Override
@@ -193,9 +205,9 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
                     statement.setString(2, groupId);
                     statement.setString(3, botId);
                     statement.setLong(4, Math.max(0, usedBytes));
-                    statement.setObject(5, reportedAt);
-                    statement.setObject(6, reportedAt);
-                    statement.setObject(7, reportedAt);
+                    statement.setString(5, timestamp(reportedAt));
+                    statement.setString(6, timestamp(reportedAt));
+                    statement.setString(7, timestamp(reportedAt));
                 });
     }
 
@@ -205,8 +217,8 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
         update("UPDATE workspace_quota_usage SET used_bytes = ?, reported_at = ?, updated_at = ? "
                 + "WHERE user_id = ? AND group_id = ? AND bot_id = ?", statement -> {
                     statement.setLong(1, Math.max(0, usedBytes));
-                    statement.setObject(2, reportedAt);
-                    statement.setObject(3, reportedAt);
+                    statement.setString(2, timestamp(reportedAt));
+                    statement.setString(3, timestamp(reportedAt));
                     statement.setString(4, userId);
                     statement.setString(5, groupId);
                     statement.setString(6, botId);
@@ -276,6 +288,11 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
         T run(Connection connection) throws SQLException;
     }
 
+    private String timestamp(LocalDateTime value) {
+        return sqlite ? value.toString().replace('T', ' ') + (value.getSecond() == 0 && value.getNano() == 0
+                ? ":00" : "") : value.toString();
+    }
+
     private Map<String, Object> row(ResultSet resultSet, Set<String> jsonColumns) throws SQLException {
         ResultSetMetaData meta = resultSet.getMetaData();
         Map<String, Object> row = new LinkedHashMap<>();
@@ -286,10 +303,18 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
             // A JSON column is read as text: the engines hand it back as different Java types (String on
             // MySQL, PGobject on PostgreSQL, byte[] on H2) while getString answers the document on all.
             Object value = jsonColumns.contains(name) ? decodeJson(resultSet.getString(column))
-                    : resultSet.getObject(column);
+                    : columnValue(resultSet, column, meta.getColumnType(column));
             row.put(name, value);
         }
         return row;
+    }
+
+    private Object columnValue(ResultSet resultSet, int column, int sqlType) throws SQLException {
+        if (sqlite && (sqlType == Types.BOOLEAN || sqlType == Types.BIT)) {
+            boolean value = resultSet.getBoolean(column);
+            return resultSet.wasNull() ? null : value;
+        }
+        return resultSet.getObject(column);
     }
 
     private static Object decodeJson(String text) {

@@ -4,60 +4,50 @@
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.config.store;
 
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Locale;
 import java.util.function.Function;
 
 /**
- * The connection settings of the gateway main database, read from the environment the deployment template
- * injects (design D1).
+ * The connection settings of the gateway database.
  *
- * <p>The variables are the gateway's own: {@code GATEWAY_DB_TYPE}, {@code GATEWAY_DB_HOST},
- * {@code GATEWAY_DB_PORT}, {@code GATEWAY_DB_USER}, {@code GATEWAY_DB_PASSWORD}, {@code GATEWAY_DB_NAME} and
- * {@code GATEWAY_DB_PG_SCHEMA}. Supported types are MySQL (including MariaDB) and PostgreSQL; SQLite is a
- * personal-edition local engine and never reaches this class. An unusable setting fails the enterprise
- * startup instead of falling back to anything else.
+ * <p>Network databases use the gateway's host, port and credentials. Lite uses the same SQLite file as the
+ * Python gateway, addressed by {@code GATEWAY_SQLITE_PATH}; it never requires a host, user or database name.
+ * An unusable enterprise setting fails startup instead of silently falling back to another configuration.
  *
- * @param type the normalized database type: {@code mysql}, {@code postgresql}, or the raw value when neither
- * @param host the database host, blank when unset
- * @param port the database port, resolved per type; 0 for an unknown type
- * @param user the database user, resolved per type
- * @param password the database password, blank when unset
- * @param name the database name, blank when unset
- * @param schema the PostgreSQL schema, defaulting to {@code public}
+ * @param type the normalized database type
+ * @param host the database host, blank for SQLite
+ * @param port the database port, zero for SQLite
+ * @param user the database user, blank for SQLite
+ * @param password the database password, blank for SQLite
+ * @param name the database name, blank for SQLite
+ * @param schema the PostgreSQL schema
+ * @param sqlitePath the absolute SQLite file, null for network databases
  * @since 2026-12-22
  */
 public record GatewayDbSettings(String type, String host, int port, String user, String password, String name,
-        String schema) {
+        String schema, Path sqlitePath) {
 
-    /** Environment variable naming the database type. */
     public static final String TYPE_ENVIRONMENT = "GATEWAY_DB_TYPE";
-    /** Environment variable naming the database host. */
     public static final String HOST_ENVIRONMENT = "GATEWAY_DB_HOST";
-    /** Environment variable naming the database port. */
     public static final String PORT_ENVIRONMENT = "GATEWAY_DB_PORT";
-    /** Environment variable naming the database user. */
     public static final String USER_ENVIRONMENT = "GATEWAY_DB_USER";
-    /** Environment variable naming the database password. */
     public static final String PASSWORD_ENVIRONMENT = "GATEWAY_DB_PASSWORD";
-    /** Environment variable naming the database name. */
     public static final String NAME_ENVIRONMENT = "GATEWAY_DB_NAME";
-    /** Environment variable naming the PostgreSQL schema. */
     public static final String SCHEMA_ENVIRONMENT = "GATEWAY_DB_PG_SCHEMA";
+    public static final String SQLITE_PATH_ENVIRONMENT = "GATEWAY_SQLITE_PATH";
 
     private static final int DEFAULT_MYSQL_PORT = 3306;
     private static final int DEFAULT_POSTGRESQL_PORT = 5432;
 
-    /**
-     * Reads the settings from a caller-supplied environment lookup.
-     *
-     * @param environment environment lookup, never null
-     * @return the settings; unknown types are kept verbatim and make {@link #isUsable()} answer false
-     */
+    /** Reads the settings without resolving an absent SQLite file relative to an unrelated process directory. */
     public static GatewayDbSettings fromEnvironment(Function<String, String> environment) {
         String rawType = text(environment.apply(TYPE_ENVIRONMENT));
         String type = rawType.toLowerCase(Locale.ROOT);
         boolean mysql = "mysql".equals(type) || "mariadb".equals(type);
         boolean postgresql = "postgresql".equals(type) || "postgres".equals(type) || "pg".equals(type);
+        boolean sqlite = "sqlite".equals(type);
         String host = text(environment.apply(HOST_ENVIRONMENT));
         String name = text(environment.apply(NAME_ENVIRONMENT));
         int port = mysql ? portOf(environment, DEFAULT_MYSQL_PORT)
@@ -71,26 +61,27 @@ public record GatewayDbSettings(String type, String host, int port, String user,
         if (schema.isEmpty() && postgresql) {
             schema = "public";
         }
-        return new GatewayDbSettings(mysql ? "mysql" : postgresql ? "postgresql" : type, host, port, user, password,
-                name, schema);
+        Path sqlitePath = sqlite ? absoluteSqlitePath(environment.apply(SQLITE_PATH_ENVIRONMENT)) : null;
+        String normalizedType = mysql ? "mysql" : postgresql ? "postgresql" : sqlite ? "sqlite" : type;
+        return new GatewayDbSettings(normalizedType, host, port, user, password, name, schema, sqlitePath);
     }
 
-    /**
-     * Whether the settings can open a connection.
-     *
-     * @return true for a known type with a host and a database name
-     */
+    public boolean isSqlite() {
+        return "sqlite".equals(type);
+    }
+
+    /** A Lite path must be absolute and must not select an in-memory/private database. */
     public boolean isUsable() {
+        if (isSqlite()) {
+            return sqlitePath != null && sqlitePath.isAbsolute();
+        }
         return ("mysql".equals(type) || "postgresql".equals(type)) && !host.isEmpty() && !name.isEmpty();
     }
 
-    /**
-     * The JDBC URL of the database.
-     *
-     * @return the URL; for PostgreSQL it pins the configured schema
-     * @throws IllegalStateException when the type is unknown
-     */
     public String jdbcUrl() {
+        if (isSqlite() && isUsable()) {
+            return "jdbc:sqlite:" + sqlitePath.toAbsolutePath().normalize();
+        }
         if ("mysql".equals(type)) {
             return "jdbc:mysql://" + host + ":" + port + "/" + name;
         }
@@ -98,6 +89,27 @@ public record GatewayDbSettings(String type, String host, int port, String user,
             return "jdbc:postgresql://" + host + ":" + port + "/" + name + "?currentSchema=" + schema;
         }
         throw new IllegalStateException("unsupported gateway database type: '" + type + "'");
+    }
+
+    @Override
+    public String toString() {
+        if (isSqlite()) {
+            return "GatewayDbSettings[type=sqlite, sqlitePath=" + sqlitePath + "]";
+        }
+        return "GatewayDbSettings[type=" + type + ", host=" + host + ", port=" + port + ", name=" + name
+                + ", schema=" + schema + "]";
+    }
+
+    private static Path absoluteSqlitePath(String raw) {
+        String value = text(raw);
+        if (value.isEmpty() || ":memory:".equals(value)) {
+            return null;
+        }
+        try {
+            return Paths.get(value).toAbsolutePath().normalize();
+        } catch (RuntimeException invalidPath) {
+            return null;
+        }
     }
 
     private static int portOf(Function<String, String> environment, int fallback) {

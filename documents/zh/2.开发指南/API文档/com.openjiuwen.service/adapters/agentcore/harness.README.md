@@ -11,6 +11,7 @@
 | [`tools`](harness/tools.README.md) | 六组一方工具、工具注册表与沙箱命令运行时。 |
 | [`rails`](harness/rails.README.md) | 流式事件、权限、多模态图片三个 rail，以及审批恢复桥接。 |
 | [`agent`](harness/agent.README.md) | 装配入口 `HarnessAgentFactory`、带历史恢复的处理方、池化 Runner 生命周期。 |
+| [`enterprise`](harness/enterprise.README.md) | 版本开关、企业能力装配、租户工作区与 gateway 数据访问接口。 |
 
 ## 装配链路
 

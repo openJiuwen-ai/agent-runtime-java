@@ -1,0 +1,9 @@
+# 放行 .env.custom 文件
+!.env.custom
+
+# 运行产物层(三仓克隆/数据/日志/pid,整体可删可重建)
+run/
+
+# Python 字节码缓存
+__pycache__/
+*.pyc

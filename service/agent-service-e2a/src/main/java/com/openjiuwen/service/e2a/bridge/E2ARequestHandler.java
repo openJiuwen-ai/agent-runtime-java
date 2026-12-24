@@ -133,6 +133,22 @@ public interface E2ARequestHandler {
     }
 
     /**
+     * Handle {@code session.selection.set}. Persists the model the user picked for the session, so the next
+     * {@code chat} turn resolves it instead of the session's previous model.
+     *
+     * <p>The default answer is {@code METHOD_NOT_FOUND}, the same answer the dispatcher gave before the method
+     * existed, so a handler that does not override it keeps its previous behaviour.
+     *
+     * @param request the request, whose {@code model_selection} names the model
+     * @return {@code model_selection} with the stored selection, or a failure
+     * @since 2026-12-24
+     */
+    default HandlerResult setSessionSelection(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
      * Handle {@code config.get}. Returns the flat configuration table the settings page reads.
      *
      * <p>Reaches the AgentServer only on the WebSocket transport of the personal edition. The default answer is
