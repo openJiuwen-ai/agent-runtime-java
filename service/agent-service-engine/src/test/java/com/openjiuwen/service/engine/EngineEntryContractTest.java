@@ -261,6 +261,23 @@ class EngineEntryContractTest {
     }
 
     @Test
+    void publicJsonChunksStayLiteralInTheResultAndReplay() {
+        String json = "{\"name\":\"Paris\"}";
+        handler.onCall = observer -> {
+            observer.onNext(new QueryChunk(QueryChunk.TYPE_CHUNK, "{\"name\":"));
+            observer.onNext(new QueryChunk(QueryChunk.TYPE_CHUNK, "\"Paris\"}"));
+        };
+        handler.answer = null;
+        assertAnswer("chunks", json);
+        handler.answer = json;
+        assertAnswer("repeated", json);
+        handler.answer = Map.of("output", json, "token", "secret");
+        assertAnswer("wrapped", json);
+        handler.answer = Map.of("output", "corrected");
+        assertAnswer("corrected", "corrected");
+    }
+
+    @Test
     void onlyKnownAnswerContainersReachThePublicResultAndReplay() {
         handler.answer = Map.of("payload", Map.of("output", "{\"payload\":{\"output\":\"done\"}}", "token", "secret"));
         assertAnswer("nested", "done");

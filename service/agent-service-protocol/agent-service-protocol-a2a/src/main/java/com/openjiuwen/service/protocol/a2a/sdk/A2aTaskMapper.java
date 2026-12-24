@@ -92,7 +92,7 @@ public final class A2aTaskMapper {
                 Trigger.USER_INPUT, Map.of());
     }
 
-    public static Target binding(Task task) {
+    static Target binding(Task task) {
         if (task != null && task.metadata() != null && task.metadata().get(RUNTIME) instanceof Map<?, ?> fields) {
             return new Target(text(fields, "goalId"), null, text(fields, "interactionId"), text(fields, "operationId"));
         }

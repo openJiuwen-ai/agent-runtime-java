@@ -89,11 +89,11 @@ final class AgentRunner {
      * @param outcome how the call ended
      * @param interrupts the requests for the user to answer that the agent emitted
      * @param remoteCalls the remote calls the agent asked for
-     * @param result what the agent returned
+     * @param result public answer for a completed call
      * @param error description of a failure
      */
     record Round(Outcome outcome, List<Map<String, Object>> interrupts, List<RemoteCallRequest> remoteCalls,
-            Object result, RuntimeError error) {
+            String result, RuntimeError error) {
 
         Round {
             interrupts = List.copyOf(interrupts);
@@ -170,7 +170,7 @@ final class AgentRunner {
         if (answer.overflow) {
             errors.add(RuntimeError.of(RuntimeErrorCode.EXECUTION_FAILED, "Answer limit exceeded"));
         }
-        return outcomeOf(goal, interrupts, remoteCalls, errors, answer.value());
+        return outcomeOf(goal, interrupts, remoteCalls, errors, answer);
     }
 
     private static void collect(QueryChunk chunk, List<Map<String, Object>> interrupts,
@@ -214,20 +214,20 @@ final class AgentRunner {
     }
 
     private static Round outcomeOf(GoalRecord goal, List<Map<String, Object>> interrupts,
-            List<RemoteCallRequest> remoteCalls, List<RuntimeError> errors, Object result) {
+            List<RemoteCallRequest> remoteCalls, List<RuntimeError> errors, Answer answer) {
         if (goal.isCancelled()) {
-            return new Round(Outcome.CANCELLED, interrupts, remoteCalls, result, null);
+            return new Round(Outcome.CANCELLED, interrupts, remoteCalls, null, null);
         }
         if (!errors.isEmpty()) {
-            return new Round(Outcome.FAILED, interrupts, remoteCalls, result, errors.get(errors.size() - 1));
+            return new Round(Outcome.FAILED, interrupts, remoteCalls, null, errors.get(errors.size() - 1));
         }
         if (!remoteCalls.isEmpty()) {
-            return new Round(Outcome.WAITING_FOR_REMOTE, interrupts, remoteCalls, result, null);
+            return new Round(Outcome.WAITING_FOR_REMOTE, interrupts, remoteCalls, null, null);
         }
         if (!interrupts.isEmpty()) {
-            return new Round(Outcome.WAITING_FOR_USER, interrupts, remoteCalls, result, null);
+            return new Round(Outcome.WAITING_FOR_USER, interrupts, remoteCalls, null, null);
         }
-        return new Round(Outcome.ENDED, interrupts, remoteCalls, result, null);
+        return new Round(Outcome.ENDED, interrupts, remoteCalls, answer.value(), null);
     }
 
     /** Reads what the run is about from the request the engine built. */
@@ -258,13 +258,13 @@ final class AgentRunner {
         return value == null ? null : String.valueOf(value);
     }
 
-    /** Expose only the answer. The original handler result stays with the round, outside the event window. */
-    static String publicAnswer(Object value) {
+    /** Unwrap known handler envelopes without interpreting already published text as another envelope. */
+    private static String publicAnswer(Object value, StringBuilder chunks) {
         for (int depth = 0; depth < 8; depth++) {
             if (value instanceof Map<?, ?> fields) {
                 value = fields.containsKey("output") ? fields.get("output") : fields.get("payload");
             } else if (value instanceof String text) {
-                if (!text.stripLeading().startsWith("{")) {
+                if (!text.stripLeading().startsWith("{") || text.contentEquals(chunks)) {
                     return text;
                 }
                 try {
@@ -299,11 +299,8 @@ final class AgentRunner {
             chunks.append(text);
         }
 
-        Object value() {
-            if (result != null && !"".equals(result)) {
-                return result;
-            }
-            return chunks.isEmpty() ? result : chunks.toString();
+        String value() {
+            return result == null || "".equals(result) ? chunks.toString() : publicAnswer(result, chunks);
         }
     }
 

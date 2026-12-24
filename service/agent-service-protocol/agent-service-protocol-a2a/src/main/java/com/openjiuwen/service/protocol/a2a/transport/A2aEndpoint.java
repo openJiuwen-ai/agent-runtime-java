@@ -135,8 +135,10 @@ public final class A2aEndpoint implements AutoCloseable {
                 .doOnNext(value -> write(response, value, call.streaming()))
                 .doOnError(error -> {
                     if (!(error instanceof UncheckedIOException)) {
+                        String message = A2AMethods.GET_TASK_METHOD.equals(call.method())
+                                ? "Task snapshot unconfirmed" : "Request unconfirmed. Read GetTask if available";
                         A2AError publicError = error instanceof A2AError known && !(error instanceof InternalError)
-                                ? known : new InternalError("Request unconfirmed. Read GetTask if available");
+                                ? known : new InternalError(message);
                         write(response, new A2AErrorResponse(call.id(), publicError), response.isCommitted());
                     }
                 }).subscribe(ignored -> { }, error -> done.setResult(null), () -> done.setResult(null)));

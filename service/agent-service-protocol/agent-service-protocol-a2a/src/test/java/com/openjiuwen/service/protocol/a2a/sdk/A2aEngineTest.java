@@ -179,7 +179,7 @@ class A2aEngineTest {
             goal.complete(observer.context().goalId());
             closeGoal(observer.context().goalId());
         };
-        try (A2aAgent isolated = new A2aAgent("travel", broken, engine, null, null)) {
+        try (A2aAgent isolated = new A2aAgent("travel", broken, engine, policy, null)) {
             assertThatThrownBy(() -> isolated.send(input(null, "m"), USER).block(TIMEOUT))
                     .isInstanceOf(IllegalStateException.class);
             var read = new TaskQueryParams(goal.orTimeout(5, TimeUnit.SECONDS).join());
@@ -187,9 +187,17 @@ class A2aEngineTest {
                 assertThat(writes).hasValue(1);
                 assertThatThrownBy(() -> isolated.get(read, USER)).isInstanceOf(TaskNotFoundError.class);
             } else {
-                Task retained = isolated.get(read, USER);
-                assertThat(retained.status().state().isFinal()).isFalse();
-                assertThat(retained.artifacts()).isEmpty();
+                // Storage still has the last good write, but it no longer represents current progress.
+                assertThat(broken.get(read.id()).status().state().isFinal()).isFalse();
+                assertThat(broken.get(read.id()).artifacts()).isEmpty();
+                assertThatThrownBy(() -> isolated.get(read, USER))
+                        .isInstanceOf(IllegalStateException.class).hasMessageContaining("unconfirmed");
+                assertThatThrownBy(() -> isolated.subscribe(new TaskIdParams(read.id()), USER).blockFirst(TIMEOUT))
+                        .isInstanceOf(IllegalStateException.class);
+                assertThatThrownBy(() -> isolated.send(input(read.id(), "retry"), USER).block(TIMEOUT))
+                        .isInstanceOf(IllegalStateException.class);
+                denied = "task.read";
+                assertThatThrownBy(() -> isolated.get(read, USER)).isInstanceOf(TaskNotFoundError.class);
             }
             assertThat(calls).hasValue(1);
         }
