@@ -236,9 +236,11 @@ class A2aProtocolIntegrationTest {
         engine.events = msg -> Flux.just(event(msg, 1, EventType.RUN_STATE, RunState.RUNNING), closed(msg, 2));
         assertThatThrownBy(() -> send(null, "M1"))
                 .isInstanceOf(IllegalStateException.class);
-        assertThat(get("G1").status().state()).isEqualTo(TaskState.TASK_STATE_WORKING);
+        assertThat(raw.get("G1").status().state()).isEqualTo(TaskState.TASK_STATE_WORKING);
+        assertThatThrownBy(() -> get("G1"))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("unconfirmed");
         assertThatThrownBy(() -> agent.subscribe(new TaskIdParams("G1"), USER).blockFirst(TIMEOUT))
-                .isInstanceOf(UnsupportedOperationError.class);
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("unconfirmed");
     }
 
     @Test

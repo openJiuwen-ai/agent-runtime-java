@@ -54,7 +54,7 @@ public final class A2aAgent implements AutoCloseable {
     private final FineGrainedAuthorizer policy;
     private final A2aMessageCustomizer customizer;
     private final Map<String, A2aTaskUpdates> active = new ConcurrentHashMap<>();
-    private final Map<String, TrustedSubject> retired = new LinkedHashMap<>();
+    private final Map<String, Retired> retired = new LinkedHashMap<>();
     private final Disposable.Composite sources = Disposables.composite();
 
     public A2aAgent(String agent, TaskStore store, RuntimeEngine engine, FineGrainedAuthorizer policy,
@@ -72,12 +72,21 @@ public final class A2aAgent implements AutoCloseable {
         }
     }
 
+    // Keep failure evidence in the same bounded window as ownership, never in the failed store.
+    private record Retired(TrustedSubject owner, boolean failed) {
+    }
+
     public Task authorize(TrustedSubject subject, String id, String action) {
         A2aTaskUpdates task;
+        Retired previous;
         Task snapshot;
         synchronized (retired) {
             task = active.get(id);
-            if (!subject.equals(task == null ? retired.get(id) : task.owner)) {
+            previous = task == null ? retired.get(id) : null;
+            if (task == null && previous == null) {
+                throw new TaskNotFoundError();
+            }
+            if (!subject.equals(task == null ? previous.owner() : task.owner)) {
                 throw new TaskNotFoundError();
             }
             snapshot = task == null ? store.get(id) : null;
@@ -89,13 +98,17 @@ public final class A2aAgent implements AutoCloseable {
                 Map.of("agentId", agent, "taskId", id, "sessionId", snapshot.contextId()))) {
             throw new TaskNotFoundError();
         }
+        if (task == null ? previous.failed() : task.failed()) {
+            throw new IllegalStateException("Task update unconfirmed");
+        }
         return snapshot;
     }
 
     private void retire(A2aTaskUpdates task) {
+        Retired entry = new Retired(task.owner, task.failed());
         synchronized (retired) {
             if (active.remove(task.id, task)) {
-                retired.put(task.id, task.owner);
+                retired.put(task.id, entry);
             }
             while (retired.size() > RETIRED_TASK_LIMIT) {
                 String oldest = retired.keySet().iterator().next();

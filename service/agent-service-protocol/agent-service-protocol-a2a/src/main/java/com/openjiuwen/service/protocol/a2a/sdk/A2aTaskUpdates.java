@@ -92,6 +92,10 @@ final class A2aTaskUpdates {
         }
     }
 
+    synchronized boolean failed() {
+        return failed;
+    }
+
     synchronized Task snapshot() {
         Task current = store.get(id);
         if (current == null || !session.equals(current.contextId())) {

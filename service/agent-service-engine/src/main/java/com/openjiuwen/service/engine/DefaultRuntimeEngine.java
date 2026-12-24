@@ -745,7 +745,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                 transitions.sync(record, GoalStatus.WAITING, GoalWaitReason.EXTERNAL_RESULT);
                 break;
             case ENDED:
-                String answer = AgentRunner.publicAnswer(round.result());
+                String answer = round.result();
                 record.events().emit(record.currentRunId(), input.messageId(), EventType.RESULT, answer);
                 synchronized (record) {
                     registry.remember(session, record.subject(), record.goalId(), false, answer);

@@ -47,7 +47,8 @@ public final class EntryAccess {
 
     /**
      * Applies the host policy after mandatory scope checks. Host exceptions or missing decisions
-     * must never turn into permission. Without a policy only the built-in owner rules apply.
+     * must never turn into permission. Without a policy, authenticated callers have no additional
+     * agent-level restriction. The caller of this method still enforces task and goal ownership.
      */
     public static boolean allowed(FineGrainedAuthorizer policy, TrustedSubject subject, String resource, String action,
             Map<String, Object> scope) {

@@ -22,7 +22,8 @@ import java.util.function.Consumer;
 
 /**
  * One in-memory event window per goal or standalone run. Replay and live registration
- * share a lock. Consumer work (including any transport I/O) runs outside the emit lock.
+ * share a lock. The passive projection runs under that lock in sequence order, so it must
+ * not wait for clients. A throwing projection is detached until a later binding installs one.
  */
 final class EventLog {
     static final int HISTORY_LIMIT = 512;
