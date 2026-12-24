@@ -390,19 +390,22 @@ public class AgentServerConfiguration {
      * @param runtimes owner of the command runtimes whose foreground commands the interrupt RPC terminates
      * @param projects project registry a {@code session.create} consults to bind the session
      * @param properties startup parameters
+     * @param lifecycle process owner of the Runner; drops the checkpoints of a deleted session
      * @param enterpriseOptions the enterprise configuration source, absent for the personal edition
+     * @param workspace the workspace interface the {@code workspace.*} methods run on
      * @return the request handler
      */
     @Bean
     @ConditionalOnMissingBean(E2ARequestHandler.class)
     public AgentServerHandler agentServerHandler(SessionStore store, YamlModelConfigReader models,
             RoutingAgentHandler routing, ServeOrchestrator orchestrator, CommandRuntimeRegistry runtimes,
-            ProjectStore projects, AgentServerProperties properties,
+            ProjectStore projects, AgentServerProperties properties, PooledCoreRunnerLifecycle lifecycle,
             ObjectProvider<EnterpriseAgentOptions> enterpriseOptions, EnterpriseWorkspace workspace) {
         Path agentHome = properties.resolveDataDirectory();
+        // A deleted session also drops its Core checkpoints, which Core keeps after a run ends.
         return new AgentServerHandler(store, models, routing, orchestrator, runtimes,
                 agentHome.resolve("workspace"), agentHome, projects, new ConfigRequestHandler(models),
-                enterpriseOptions.getIfAvailable(), workspace);
+                lifecycle::releaseSession, enterpriseOptions.getIfAvailable(), workspace);
     }
 
     /**

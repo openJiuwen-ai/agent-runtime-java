@@ -89,7 +89,7 @@ class E2AEnterpriseFlowTest {
                 GatewayAccess.NONE, name -> null);
         AgentServerHandler handler = new AgentServerHandler(store, models, routing, orchestrator,
                 commandRuntimes, home.resolve("workspace"), home, null, new ConfigRequestHandler(models),
-                templateModel(), workspace);
+                null, templateModel(), workspace);
         Executor executor = Executors.newSingleThreadExecutor();
         E2ADispatcher dispatcher = new E2ADispatcher(handler, executor::execute);
         E2AHttpController controller = new E2AHttpController(dispatcher,
