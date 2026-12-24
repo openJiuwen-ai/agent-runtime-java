@@ -4,7 +4,6 @@
 
 package com.openjiuwen.service.protocol.rest.model;
 
-import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -18,7 +17,7 @@ import java.util.Map;
 public record OutboundResponse(int status, Map<String, String> headers, Object body) {
 
     public OutboundResponse {
-        headers = headers == null ? Map.of() : Map.copyOf(new LinkedHashMap<>(headers));
+        headers = headers == null ? Map.of() : Map.copyOf(headers);
     }
 
     /** Creates a response with the given status and body. */

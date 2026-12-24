@@ -4,6 +4,7 @@
 
 package com.openjiuwen.service.protocol.rest.transport;
 
+import com.openjiuwen.service.protocol.rest.codec.DefaultRestResponseEncoder;
 import com.openjiuwen.service.protocol.rest.model.OutboundFrame;
 import com.openjiuwen.service.protocol.rest.model.OutboundResponse;
 import com.openjiuwen.service.protocol.rest.model.RestEvent;
@@ -46,32 +47,20 @@ final class RestWriter {
         if (encoded == null || encoded.status() != status || encoded.body() == null) {
             throw RestErrors.failure("UNCONFIRMED");
         }
-        try {
-            JsonNode value = tree(encoded.body());
-            validate(encoder, event, value, false, true);
-            byte[] body = JSON.writeValueAsBytes(value);
-            checkSize(body.length);
-            String contentType = MediaType.APPLICATION_JSON_VALUE;
-            for (Map.Entry<String, String> header : encoded.headers().entrySet()) {
-                if (header.getKey().equalsIgnoreCase("Content-Type")) {
-                    MediaType type = MediaType.parseMediaType(header.getValue());
-                    if (!type.isConcrete() || !"application".equals(type.getType())
-                            || !("json".equals(type.getSubtype()) || type.getSubtype().endsWith("+json"))) {
-                        throw RestErrors.failure("UNCONFIRMED");
-                    }
-                    contentType = type.toString();
-                } else if (header.getKey().equalsIgnoreCase("Retry-After") && header.getValue().matches("[0-9]+")) {
-                    response.setHeader("Retry-After", header.getValue());
+        String type = MediaType.APPLICATION_JSON_VALUE;
+        for (var header : encoded.headers().entrySet()) {
+            if ("Content-Type".equalsIgnoreCase(header.getKey())) {
+                MediaType media = MediaType.parseMediaType(header.getValue());
+                if (!media.isConcrete() || !"application".equals(media.getType())
+                        || !("json".equals(media.getSubtype()) || media.getSubtype().endsWith("+json"))) {
+                    throw RestErrors.failure("UNCONFIRMED");
                 }
+                type = media.toString();
+            } else if ("Retry-After".equalsIgnoreCase(header.getKey()) && header.getValue().matches("[0-9]+")) {
+                response.setHeader("Retry-After", header.getValue());
             }
-            response.setStatus(status);
-            response.setContentType(contentType);
-            response.setHeader("Cache-Control", "no-store");
-            response.getOutputStream().write(body);
-            response.flushBuffer();
-        } catch (IOException failure) {
-            throw new UncheckedIOException(failure);
         }
+        write(status, type, encode(encoder, event, encoded.body(), false, true));
     }
 
     void frames(RestResponseEncoder encoder, RestEvent event, boolean observing) {
@@ -79,54 +68,39 @@ final class RestWriter {
         if (frames == null || frames.isEmpty() || frames.size() > 64) {
             throw RestErrors.failure("UNCONFIRMED");
         }
+        StringBuilder wire = new StringBuilder();
+        for (int i = 0; i < frames.size(); i++) {
+            OutboundFrame frame = frames.get(i);
+            if (frame.eventName() != null) {
+                if (!frame.eventName().matches("[A-Za-z0-9_.-]{1,100}")) {
+                    throw RestErrors.failure("UNCONFIRMED");
+                }
+                wire.append("event: ").append(frame.eventName()).append('\n');
+            }
+            if (observing && i == frames.size() - 1 && event.sequence() != null) {
+                wire.append("id: ").append(event.sequence()).append('\n');
+            }
+            wire.append("data: ").append(encode(encoder, event, frame.data(), true, i == 0)).append("\n\n");
+            checkSize(wire.length());
+        }
+        write(HttpServletResponse.SC_OK, MediaType.TEXT_EVENT_STREAM_VALUE, wire.toString());
+    }
+
+    private void write(int status, String type, String text) {
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        checkSize(bytes.length);
+        if (!committed()) {
+            response.setStatus(status);
+            response.setContentType(type);
+            response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+            response.setHeader("Cache-Control", "no-store");
+        }
         try {
-            StringBuilder wire = new StringBuilder();
-            for (int i = 0; i < frames.size(); i++) {
-                OutboundFrame frame = frames.get(i);
-                if (frame.eventName() != null) {
-                    if (!frame.eventName().matches("[A-Za-z0-9_.-]{1,100}")) {
-                        throw RestErrors.failure("UNCONFIRMED");
-                    }
-                    wire.append("event: ").append(frame.eventName()).append('\n');
-                }
-                if (observing && i == frames.size() - 1 && event.sequence() != null) {
-                    wire.append("id: ").append(event.sequence()).append('\n');
-                }
-                JsonNode body = tree(frame.data());
-                validate(encoder, event, body, true, i == 0);
-                wire.append("data: ").append(JSON.writeValueAsString(body)).append("\n\n");
-                checkSize(wire.length());
-            }
-            byte[] bytes = wire.toString().getBytes(StandardCharsets.UTF_8);
-            checkSize(bytes.length);
-            if (!committed()) {
-                response.setContentType(MediaType.TEXT_EVENT_STREAM_VALUE);
-                response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-                response.setHeader("Cache-Control", "no-store");
-            }
             response.getOutputStream().write(bytes);
             response.flushBuffer();
         } catch (IOException failure) {
             throw new UncheckedIOException(failure);
         }
-    }
-
-    private static JsonNode tree(Object value) {
-        if (value == null) {
-            throw RestErrors.failure("UNCONFIRMED");
-        }
-        if (value instanceof String json) {
-            try {
-                JsonNode parsed = JSON.readTree(json);
-                if (parsed == null || parsed.isMissingNode()) {
-                    throw RestErrors.failure("UNCONFIRMED");
-                }
-                return parsed;
-            } catch (IOException invalid) {
-                throw RestErrors.failure("UNCONFIRMED");
-            }
-        }
-        return JSON.valueToTree(value);
     }
 
     private static void checkSize(int size) {
@@ -135,12 +109,26 @@ final class RestWriter {
         }
     }
 
+    private static String encode(RestResponseEncoder encoder, RestEvent event, Object value, boolean stream,
+            boolean primary) {
+        try {
+            if (encoder instanceof DefaultRestResponseEncoder || event == null) {
+                return JSON.writeValueAsString(value);
+            }
+            JsonNode body = value instanceof String json ? JSON.readTree(json) : JSON.valueToTree(value);
+            if (body == null || body.isMissingNode() || body.isNull()) {
+                throw RestErrors.failure("UNCONFIRMED");
+            }
+            validate(encoder, event, body, stream, primary);
+            return JSON.writeValueAsString(body);
+        } catch (IOException invalid) {
+            throw RestErrors.failure("UNCONFIRMED");
+        }
+    }
+
     /** Compare at the declared location, never by searching unrelated strings or frames. */
     private static void validate(RestResponseEncoder encoder, RestEvent event, JsonNode body, boolean streaming,
             boolean primary) {
-        if (event == null) {
-            return; // Framework-generated fallback error.
-        }
         Map<String, Object> expected = new LinkedHashMap<>();
         expected.put("/goal_id", event.context().goalId());
         expected.put("/run_id", event.context().runId());

@@ -30,13 +30,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 /** All A2A transformations are stateless. Task metadata is the sole persisted goal binding. */
 public final class A2aTaskMapper {
     public static final String RUNTIME = "openjiuwen.runtime";
-    private static final Set<String> REPLY_KEYS = Set.of("purpose", "interactionId", "operationId");
     private static final List<String> MODES = List.of("text/plain");
 
     private A2aTaskMapper() {
@@ -81,16 +79,12 @@ public final class A2aTaskMapper {
         }
         String session = previous == null ? message.contextId() : previous.contextId();
         Target linked = binding(previous);
-        Map<String, Object> meta = message.metadata() == null ? Map.of() : message.metadata();
-        if (!REPLY_KEYS.containsAll(meta.keySet())) {
-            throw new InvalidParamsError("Unsupported message metadata");
-        }
         if (previous != null && (previous.status().state().isFinal()
                 || message.contextId() != null && !message.contextId().equals(previous.contextId())
                 || !previous.id().equals(message.taskId()) || linked.goalId() == null)) {
             throw new InvalidParamsError("Task cannot accept this input");
         }
-        if (!meta.isEmpty()) {
+        if (message.metadata() != null && !message.metadata().isEmpty()) {
             throw new UnsupportedOperationError();
         }
         return new InboundMessage(agent, session == null ? UUID.randomUUID().toString() : session,

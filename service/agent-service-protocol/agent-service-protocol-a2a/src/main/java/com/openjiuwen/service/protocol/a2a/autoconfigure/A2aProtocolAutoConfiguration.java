@@ -11,6 +11,7 @@ import com.openjiuwen.service.protocol.a2a.storage.MemoryTaskStoreProvider;
 import com.openjiuwen.service.protocol.a2a.transport.A2aEndpoint;
 import com.openjiuwen.service.spec.engine.RuntimeEngine;
 import com.openjiuwen.service.spec.paths.A2AServicePaths;
+import com.openjiuwen.service.spec.security.EntryAccess;
 import com.openjiuwen.service.spec.security.FineGrainedAuthorizer;
 
 import org.a2aproject.sdk.server.tasks.TaskStore;
@@ -70,7 +71,7 @@ public class A2aProtocolAutoConfiguration {
         String type = env.getProperty(PREFIX + "task-store.type", "memory");
         A2aTaskStoreProvider provider = select(type, providers);
         String application = env.getProperty("spring.application.name", "openjiuwen");
-        FineGrainedAuthorizer policy = policies.getIfAvailable();
+        FineGrainedAuthorizer policy = EntryAccess.policy(policies.getIfAvailable(), env::getProperty);
         Map<String, A2aAgent> servers = new LinkedHashMap<>();
         Set<TaskStore> stores = Collections.newSetFromMap(new IdentityHashMap<>());
         Deque<Runnable> releases = new ArrayDeque<>();

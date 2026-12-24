@@ -8,6 +8,7 @@ import com.openjiuwen.service.protocol.rest.controller.RestAgentController;
 import com.openjiuwen.service.protocol.rest.controller.RestEventController;
 import com.openjiuwen.service.protocol.rest.transport.RestExchange;
 import com.openjiuwen.service.spec.engine.RuntimeEngine;
+import com.openjiuwen.service.spec.security.EntryAccess;
 import com.openjiuwen.service.spec.security.FineGrainedAuthorizer;
 
 import org.springframework.beans.factory.BeanFactory;
@@ -40,7 +41,7 @@ public class RestProtocolAutoConfiguration {
 
     @Bean
     RestExchange restExchange(ObjectProvider<FineGrainedAuthorizer> policy, Environment env) {
-        return new RestExchange(policy.getIfAvailable(),
+        return new RestExchange(EntryAccess.policy(policy.getIfAvailable(), env::getProperty),
                 env.getProperty(PREFIX + "timeout", Duration.class, Duration.ofSeconds(60)));
     }
 

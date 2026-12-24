@@ -336,7 +336,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                 return seen.control() == null ? replay(message, seen.receipt())
                         : rejected(message, RuntimeError.of(RuntimeErrorCode.DUPLICATE_INPUT, "id used by a control"));
             }
-            Accepted accepted = place(message, stream);
+            Accepted accepted = place(message, stream, binding);
             if (accepted.record() != null) {
                 remember(key, new Recorded(accepted.receipt(), null));
                 try {
@@ -385,7 +385,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         return new Accepted(null, Receipt.rejected(message.messageId(), error.message()), error, false, null);
     }
 
-    private Accepted place(InboundMessage message, boolean stream) {
+    private Accepted place(InboundMessage message, boolean stream, StreamBinding binding) {
         EventLog.Turn turn = null;
         GoalRecord record = null;
         try {
@@ -401,6 +401,9 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                     throw failure(RuntimeErrorCode.OVERLOADED, "another turn is active");
                 }
                 turn = record.events().openTurn(message.messageId());
+            }
+            if (binding != null && record.hasGoal()) {
+                binding.beforeAdmission().accept(record.goalId());
             }
             boolean idle = record.offer(routed.message());
             Registry.Session session = registry.session(record.agentId(), record.sessionId());

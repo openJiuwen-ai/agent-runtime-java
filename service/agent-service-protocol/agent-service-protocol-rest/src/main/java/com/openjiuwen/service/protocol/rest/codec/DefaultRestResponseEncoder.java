@@ -52,22 +52,20 @@ public final class DefaultRestResponseEncoder implements RestResponseEncoder {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("success", success);
         body.put("agent_id", context.agentId());
-        if (context.conversationId() != null) {
-            body.put("conversation_id", context.conversationId());
-        }
-        if (context.goalId() != null) {
-            body.put("goal_id", context.goalId());
-        }
-        if (context.runId() != null) {
-            body.put("run_id", context.runId());
-        }
-        if (context.messageId() != null) {
-            custom.put("message_id", context.messageId());
-        }
+        put(body, "conversation_id", context.conversationId());
+        put(body, "goal_id", context.goalId());
+        put(body, "run_id", context.runId());
+        put(custom, "message_id", context.messageId());
         body.put("output", "result".equals(event.name()) ? event.text() : "");
         body.put("error", success ? "" : event.text());
         body.put("execution_time", "");
         body.put("custom_rsp_data", custom);
         return body;
+    }
+
+    private static void put(Map<String, Object> fields, String key, String value) {
+        if (value != null) {
+            fields.put(key, value);
+        }
     }
 }

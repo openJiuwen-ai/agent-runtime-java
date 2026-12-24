@@ -10,6 +10,7 @@ import java.security.Principal;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 
 /**
  * Host identity and optional action policy shared by the new entry points. The attribute is
@@ -22,6 +23,15 @@ public final class EntryAccess {
     public static final String SUBJECT = TrustedSubject.class.getName();
 
     private EntryAccess() {
+    }
+
+    /** Standalone entries must honor the same authorization switches as the app host. */
+    public static FineGrainedAuthorizer policy(FineGrainedAuthorizer policy, Function<String, String> property) {
+        if (policy == null && Boolean.parseBoolean(property.apply("openjiuwen.service.security.enabled"))
+                && Boolean.parseBoolean(property.apply("openjiuwen.service.security.auth.enabled"))) {
+            throw new IllegalStateException("Authorization enabled without a FineGrainedAuthorizer");
+        }
+        return policy;
     }
 
     /** Resolves a trusted attribute or a container-authenticated principal. Never reads headers. */
