@@ -6,6 +6,7 @@ package com.openjiuwen.service.protocol.a2a.transport;
 
 import com.openjiuwen.service.protocol.a2a.sdk.A2aAgent;
 import com.openjiuwen.service.protocol.a2a.sdk.A2aTaskMapper;
+import com.openjiuwen.service.protocol.a2a.spi.A2aMessageCustomizer;
 import com.openjiuwen.service.spec.engine.TrustedSubject;
 import com.openjiuwen.service.spec.security.EntryAccess;
 
@@ -33,6 +34,8 @@ import org.a2aproject.sdk.spec.JSONParseError;
 import org.a2aproject.sdk.spec.MessageSendParams;
 import org.a2aproject.sdk.spec.MethodNotFoundError;
 import org.a2aproject.sdk.spec.PushNotificationNotSupportedError;
+import org.a2aproject.sdk.spec.StreamingEventKind;
+import org.a2aproject.sdk.spec.Task;
 import org.a2aproject.sdk.spec.TaskIdParams;
 import org.a2aproject.sdk.spec.TaskNotCancelableError;
 import org.a2aproject.sdk.spec.TaskQueryParams;
@@ -57,6 +60,7 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -71,13 +75,16 @@ public final class A2aEndpoint implements AutoCloseable {
     private final Map<String, A2aAgent> agents;
     private final Set<String> advertised;
     private final String publicUrl;
+    private final A2aMessageCustomizer customizer;
     private final Runnable cleanup;
     private final AtomicBoolean closed = new AtomicBoolean();
 
-    public A2aEndpoint(Map<String, A2aAgent> agents, Set<String> advertised, String publicUrl, Runnable cleanup) {
+    public A2aEndpoint(Map<String, A2aAgent> agents, Set<String> advertised, String publicUrl,
+            A2aMessageCustomizer customizer, Runnable cleanup) {
         this.agents = Map.copyOf(agents);
         this.advertised = Set.copyOf(advertised);
         this.publicUrl = publicUrl;
+        this.customizer = customizer;
         this.cleanup = cleanup;
     }
 
@@ -122,7 +129,7 @@ public final class A2aEndpoint implements AutoCloseable {
             done.setResult(null);
             return done;
         }
-        connection.update(Flux.defer(() -> dispatch(agent, subject, call))
+        connection.update(Flux.defer(() -> dispatch(agentId, agent, subject, call))
                 .subscribeOn(Schedulers.boundedElastic())
                 .publishOn(Schedulers.boundedElastic(), 1)
                 .doOnNext(value -> write(response, value, call.streaming()))
@@ -136,7 +143,7 @@ public final class A2aEndpoint implements AutoCloseable {
         return done;
     }
 
-    private static Flux<?> dispatch(A2aAgent agent, TrustedSubject subject, Rpc call) {
+    private Flux<?> dispatch(String agentId, A2aAgent agent, TrustedSubject subject, Rpc call) {
         JsonNode params = call.params();
         if (!params.isObject() || params.findValue(A2aTaskMapper.RUNTIME) != null) {
             throw new InvalidParamsError();
@@ -149,14 +156,16 @@ public final class A2aEndpoint implements AutoCloseable {
         }
         Object id = call.id();
         return switch (call.method()) {
-            case A2AMethods.SEND_MESSAGE_METHOD ->
-                    agent.send(message(params), subject).map(task -> new SendMessageResponse(id, task)).flux();
+            case A2AMethods.SEND_MESSAGE_METHOD -> agent.send(message(params), subject)
+                    .map(task -> new SendMessageResponse(id, (Task) outbound(agentId, subject, task))).flux();
             case A2AMethods.SEND_STREAMING_MESSAGE_METHOD -> agent.stream(message(params), subject)
-                    .map(event -> new SendStreamingMessageResponse(id, event));
-            case A2AMethods.GET_TASK_METHOD -> Flux.just(new GetTaskResponse(id,
-                    agent.get(decode(params, TaskQueryParams.class), subject)));
+                    .map(event -> new SendStreamingMessageResponse(id, outbound(agentId, subject, event)));
+            case A2AMethods.GET_TASK_METHOD -> {
+                Task task = agent.get(decode(params, TaskQueryParams.class), subject);
+                yield Flux.just(new GetTaskResponse(id, (Task) outbound(agentId, subject, task)));
+            }
             case A2AMethods.SUBSCRIBE_TO_TASK_METHOD -> agent.subscribe(decode(params, TaskIdParams.class), subject)
-                    .map(event -> new SendStreamingMessageResponse(id, event));
+                    .map(event -> new SendStreamingMessageResponse(id, outbound(agentId, subject, event)));
             case A2AMethods.CANCEL_TASK_METHOD -> {
                 CancelTaskParams cancel = decode(params, CancelTaskParams.class);
                 agent.authorize(subject, cancel.id(), "cancel");
@@ -165,6 +174,19 @@ public final class A2aEndpoint implements AutoCloseable {
             }
             default -> throw new MethodNotFoundError();
         };
+    }
+
+    private StreamingEventKind outbound(String agentId, TrustedSubject subject, StreamingEventKind event) {
+        if (customizer == null) {
+            return event;
+        }
+        // SDK builders share nested metadata with the stored task and other subscribers.
+        try {
+            StreamingEventKind copy = JsonUtil.fromJson(JsonUtil.toJson(event), StreamingEventKind.class);
+            return Objects.requireNonNull(customizer.onResponse(agentId, subject, copy));
+        } catch (JsonProcessingException failure) {
+            throw new InternalError("Unable to copy SDK response");
+        }
     }
 
     private static void omitEmptyString(JsonNode parent, String name) {

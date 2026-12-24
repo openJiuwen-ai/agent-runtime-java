@@ -18,19 +18,4 @@ public record DecodedInput(String conversationId, String messageId, boolean stre
     public DecodedInput {
         bodyFields = bodyFields == null ? Map.of() : Map.copyOf(bodyFields);
     }
-
-    public DecodedInput(String conversationId, String messageId, boolean stream, String query,
-            Target target, String purpose, ControlAction control) {
-        this(conversationId, messageId, stream, query, target, purpose, control, Map.of());
-    }
-
-    /** Only the named decoder selects business values for metadata.body. Never copy the request body. */
-    public DecodedInput withBodyFields(Map<String, String> fields) {
-        return new DecodedInput(conversationId, messageId, stream, query, target, purpose, control, fields);
-    }
-
-    /** Input without an explicit target. */
-    public static DecodedInput message(String conversationId, String messageId, boolean stream, String query) {
-        return new DecodedInput(conversationId, messageId, stream, query, Target.none(), null, null);
-    }
 }

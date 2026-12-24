@@ -6,6 +6,7 @@ package com.openjiuwen.service.protocol.rest.controller;
 
 import com.openjiuwen.service.protocol.rest.autoconfigure.RestBindings;
 import com.openjiuwen.service.protocol.rest.autoconfigure.RestBindings.Binding;
+import com.openjiuwen.service.protocol.rest.codec.DefaultRestRequestDecoder;
 import com.openjiuwen.service.protocol.rest.codec.ProtocolDecodeException;
 import com.openjiuwen.service.protocol.rest.model.CallResult;
 import com.openjiuwen.service.protocol.rest.model.DecodedInput;
@@ -49,6 +50,7 @@ import java.util.concurrent.TimeoutException;
 /** Ordinary messages use exactly one engine stream. Explicit controls use only control. */
 @RestController
 public final class RestAgentController {
+    private final DefaultRestRequestDecoder decoder = new DefaultRestRequestDecoder();
     private final RuntimeEngine engine;
     private final RestBindings bindings;
     private final RestExchange exchange;
@@ -65,7 +67,7 @@ public final class RestAgentController {
         return exchange.execute(request, response, agentId, false, call -> {
             Binding binding = bindings.get(agentId, false);
             TrustedSubject subject = call.authenticate(binding);
-            DecodedInput input = binding.decoder().decode(inbound(request, agentId, subject));
+            DecodedInput input = decoder.decode(inbound(request, agentId, subject), binding.customizer());
             validate(input);
             String session = input.conversationId();
             String action = input.control() == null ? "send" : input.control().name();
@@ -80,12 +82,12 @@ public final class RestAgentController {
             InboundMessage message = new InboundMessage(agentId, session, id, subject,
                     List.of(ContentPart.text(input.query())), input.target(), Trigger.USER_INPUT,
                     input.bodyFields().isEmpty() ? Map.of() : Map.of("body", input.bodyFields()));
-            return answer(call, binding, message, input.stream());
+            return answer(call, message, input.stream());
         });
     }
 
-    private Mono<Void> answer(RestExchange.Call call, Binding binding, InboundMessage message, boolean streaming) {
-        RestProjection projection = new RestProjection(message.agentId(), message.sessionId(), binding.customizers());
+    private Mono<Void> answer(RestExchange.Call call, InboundMessage message, boolean streaming) {
+        RestProjection projection = new RestProjection(message.agentId(), message.sessionId());
         AnswerBuffer buffer = new AnswerBuffer();
         Flux<RestEvent> events = engine.stream(message)
                 .mapNotNull(projection::project)
@@ -139,7 +141,7 @@ public final class RestAgentController {
         }
     }
 
-    /** Also applies to user-supplied decoders. No implicit fallback to a new goal. */
+    /** No implicit fallback to a new goal. */
     private static void validate(DecodedInput input) {
         if (input == null || blank(input.conversationId()) || input.target() == null
                 || input.messageId() != null && blank(input.messageId())) {

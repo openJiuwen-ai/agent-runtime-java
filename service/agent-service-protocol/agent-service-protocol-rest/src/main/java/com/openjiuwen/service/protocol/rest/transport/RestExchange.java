@@ -10,7 +10,7 @@ import com.openjiuwen.service.protocol.rest.model.CallResult;
 import com.openjiuwen.service.protocol.rest.model.DisplayContext;
 import com.openjiuwen.service.protocol.rest.model.RestEvent;
 import com.openjiuwen.service.protocol.rest.output.RestErrors;
-import com.openjiuwen.service.protocol.rest.spi.RestResponseEncoder;
+import com.openjiuwen.service.protocol.rest.spi.RestMessageCustomizer;
 import com.openjiuwen.service.spec.engine.RuntimeError;
 import com.openjiuwen.service.spec.engine.RuntimeErrorCode;
 import com.openjiuwen.service.spec.engine.TrustedSubject;
@@ -79,7 +79,7 @@ public final class RestExchange {
         private final RestWriter writer;
         private final String agent;
         private final boolean observing;
-        private RestResponseEncoder encoder = new DefaultRestResponseEncoder();
+        private RestMessageCustomizer customizer;
         private TrustedSubject subject;
         private String action;
         private Map<String, Object> scope;
@@ -92,7 +92,7 @@ public final class RestExchange {
         }
 
         public TrustedSubject authenticate(Binding binding) {
-            encoder = binding.encoder();
+            customizer = binding.customizer();
             subject = EntryAccess.subject(request.getAttribute(EntryAccess.SUBJECT), request.getUserPrincipal())
                     .orElseThrow(() -> RestErrors.failure("UNAUTHENTICATED"));
             return subject;
@@ -126,14 +126,14 @@ public final class RestExchange {
             Flux<RestEvent> source = observing ? events : events.timeout(timeout);
             return source.publishOn(Schedulers.boundedElastic(), 1).doOnNext(event -> {
                 check();
-                writer.frames(encoder, event, observing);
+                writer.frame(event, observing, customizer);
             }).then();
         }
 
         public Mono<Void> json(Mono<CallResult> result) {
             return result.publishOn(Schedulers.boundedElastic()).doOnNext(value -> {
                 check();
-                writer.json(encoder, encoder.encodeResult(value), value.status(), value.event());
+                writer.json(value.status(), value.event(), DefaultRestResponseEncoder.encodeResult(value), customizer);
             }).then();
         }
 
@@ -142,22 +142,18 @@ public final class RestExchange {
                 return; // A disconnected peer cannot receive an error frame.
             }
             RuntimeError error = RestErrors.safe(failure);
-            RestEvent event = new RestEvent(new DisplayContext(agent, null, null, null, null), null,
-                    "error", error.message(), Map.of("code", error.code()));
+            boolean streaming = writer.committed();
+            DisplayContext context = streaming ? new DisplayContext(agent, null, null, null, null)
+                    : new DisplayContext("", "", null, null, null);
+            RestEvent event = new RestEvent(context, null, "error", error.message(), Map.of("code", error.code()));
             try {
-                if (writer.committed()) {
-                    writer.frames(encoder, event, false);
+                if (streaming) {
+                    writer.frame(event, false, null);
                 } else {
-                    writer.json(encoder, encoder.encodeError(error), RestErrors.status(error), event);
+                    writer.json(RestErrors.status(error), event, DefaultRestResponseEncoder.envelope(event), null);
                 }
             } catch (UncheckedIOException disconnected) {
-                // Dispose just this observation.
-            } catch (RuntimeException invalidEncoding) {
-                if (!writer.committed()) {
-                    RuntimeError fallback = RestErrors.safe("UNCONFIRMED");
-                    writer.json(encoder, new DefaultRestResponseEncoder().encodeError(fallback),
-                            RestErrors.status(fallback), null);
-                }
+                // The peer left while the error was being sent.
             }
         }
     }

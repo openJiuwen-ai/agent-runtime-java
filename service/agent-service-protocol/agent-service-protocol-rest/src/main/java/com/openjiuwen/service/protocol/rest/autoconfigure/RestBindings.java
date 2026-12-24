@@ -4,13 +4,9 @@
 
 package com.openjiuwen.service.protocol.rest.autoconfigure;
 
-import com.openjiuwen.service.protocol.rest.codec.DefaultRestRequestDecoder;
-import com.openjiuwen.service.protocol.rest.codec.DefaultRestResponseEncoder;
-import com.openjiuwen.service.protocol.rest.spi.RestOutputCustomizer;
-import com.openjiuwen.service.protocol.rest.spi.RestRequestDecoder;
-import com.openjiuwen.service.protocol.rest.spi.RestResponseEncoder;
-import com.openjiuwen.service.spec.engine.RuntimeErrorCode;
 import com.openjiuwen.service.protocol.rest.output.RestErrors;
+import com.openjiuwen.service.protocol.rest.spi.RestMessageCustomizer;
+import com.openjiuwen.service.spec.engine.RuntimeErrorCode;
 
 import org.springframework.beans.factory.BeanFactory;
 import org.springframework.boot.context.properties.bind.Bindable;
@@ -22,10 +18,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Resolve named enterprise codecs once at startup. No runtime bean selection from client input. */
+/** Resolve named message customizers once at startup. No runtime bean selection from client input. */
 public final class RestBindings {
-    private final Binding defaults = new Binding(new DefaultRestRequestDecoder(), new DefaultRestResponseEncoder(),
-            List.of(), true);
+    private static final Binding DEFAULT = new Binding(null, true);
     private final Map<String, Binding> byAgent;
 
     public RestBindings(Environment env, BeanFactory beans) {
@@ -38,21 +33,20 @@ public final class RestBindings {
                     if (!StringUtils.hasText(entry.agentId()) || result.containsKey(entry.agentId())) {
                         throw new IllegalArgumentException("Missing or repeated REST agent binding: " + name);
                     }
-                    RestRequestDecoder decoder = entry.decoder() == null ? defaults.decoder()
-                            : beans.getBean(entry.decoder(), RestRequestDecoder.class);
-                    RestResponseEncoder encoder = entry.encoder() == null ? defaults.encoder()
-                            : beans.getBean(entry.encoder(), RestResponseEncoder.class);
-                    List<RestOutputCustomizer> customizers = entry.outputCustomizers() == null ? List.of()
-                            : entry.outputCustomizers().stream().map(id ->
-                                    beans.getBean(id, RestOutputCustomizer.class)).toList();
+                    if (entry.decoder() != null || entry.encoder() != null || entry.outputCustomizers() != null) {
+                        throw new IllegalArgumentException("Replace decoder, encoder and output-customizers with "
+                                + "customizer for REST entry " + name);
+                    }
+                    RestMessageCustomizer customizer = entry.customizer() == null ? null
+                            : beans.getBean(entry.customizer(), RestMessageCustomizer.class);
                     boolean events = entry.events() == null || !Boolean.FALSE.equals(entry.events().enabled());
-                    result.put(entry.agentId(), new Binding(decoder, encoder, customizers, events));
+                    result.put(entry.agentId(), new Binding(customizer, events));
                 });
         this.byAgent = Map.copyOf(result);
     }
 
     public Binding get(String agent, boolean events) {
-        Binding binding = byAgent.getOrDefault(agent, defaults);
+        Binding binding = byAgent.getOrDefault(agent, DEFAULT);
         if (events && !binding.events()) {
             throw RestErrors.failure(RuntimeErrorCode.UNKNOWN_AGENT);
         }
@@ -60,12 +54,11 @@ public final class RestBindings {
     }
 
     /** Immutable configuration used for the entire response. */
-    public record Binding(RestRequestDecoder decoder, RestResponseEncoder encoder,
-            List<RestOutputCustomizer> customizers, boolean events) {
+    public record Binding(RestMessageCustomizer customizer, boolean events) {
     }
 
-    record Entry(String protocol, String agentId, String decoder, String encoder,
-            List<String> outputCustomizers, Events events) {
+    record Entry(String protocol, String agentId, String customizer, Events events,
+            String decoder, String encoder, List<String> outputCustomizers) {
     }
 
     record Events(Boolean enabled) {

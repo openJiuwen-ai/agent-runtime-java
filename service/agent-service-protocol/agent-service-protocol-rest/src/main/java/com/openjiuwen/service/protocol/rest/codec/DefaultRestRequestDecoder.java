@@ -6,32 +6,41 @@ package com.openjiuwen.service.protocol.rest.codec;
 
 import com.openjiuwen.service.protocol.rest.model.DecodedInput;
 import com.openjiuwen.service.protocol.rest.model.InboundRequest;
-import com.openjiuwen.service.protocol.rest.spi.RestRequestDecoder;
+import com.openjiuwen.service.protocol.rest.spi.RestMessageCustomizer;
 import com.openjiuwen.service.spec.engine.ControlAction;
 import com.openjiuwen.service.spec.engine.Target;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /** Strict JSON decoder for messages. Deliberately does not copy arbitrary body fields into metadata. */
-public final class DefaultRestRequestDecoder implements RestRequestDecoder {
+public final class DefaultRestRequestDecoder {
     private final ObjectMapper mapper = new ObjectMapper()
             .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
-    @Override
-    public DecodedInput decode(InboundRequest request) {
+    public DecodedInput decode(InboundRequest request, RestMessageCustomizer customizer) {
         JsonNode body;
         try {
             body = mapper.readTree(request.body());
         } catch (IOException failure) {
             throw new ProtocolDecodeException("invalid JSON", failure);
         }
-        if (!body.isObject() || (body.has("stream") && !body.get("stream").isBoolean())) {
+        if (!(body instanceof ObjectNode object)) {
+            throw new ProtocolDecodeException("expected JSON object");
+        }
+        Map<String, String> fields = customizer == null ? Map.of() : new HashMap<>();
+        if (customizer != null) {
+            body = customizer.onRequest(request, object, fields);
+        }
+        if (body == null || body.has("stream") && !body.get("stream").isBoolean()) {
             throw new ProtocolDecodeException("invalid message");
         }
         boolean stream = body.path("stream").asBoolean(true);
@@ -50,7 +59,8 @@ public final class DefaultRestRequestDecoder implements RestRequestDecoder {
                 case "cancel" -> ControlAction.CANCEL_GOAL;
                 default -> throw new ProtocolDecodeException("unsupported control");
             };
-            return new DecodedInput(session, id, stream, null, Target.goal(required(command, "goal_id")), null, action);
+            return new DecodedInput(session, id, stream, null, Target.goal(required(command, "goal_id")), null,
+                    action, fields);
         }
         if (body.has("run_id")) {
             throw new ProtocolDecodeException("messages only address goals");
@@ -58,7 +68,7 @@ public final class DefaultRestRequestDecoder implements RestRequestDecoder {
         Target target = new Target(optional(body, "goal_id"), null, optional(body, "interaction_id"),
                 optional(body, "operation_id"));
         return new DecodedInput(session, id, stream, required(body.path("input"), "query"), target,
-                optional(body, "purpose"), null);
+                optional(body, "purpose"), null, fields);
     }
 
     private static String optional(JsonNode parent, String name) {

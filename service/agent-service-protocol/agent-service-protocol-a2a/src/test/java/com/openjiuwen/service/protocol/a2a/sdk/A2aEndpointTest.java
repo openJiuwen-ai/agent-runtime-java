@@ -5,6 +5,7 @@
 package com.openjiuwen.service.protocol.a2a.sdk;
 
 import com.openjiuwen.service.protocol.a2a.autoconfigure.A2aProtocolAutoConfiguration;
+import com.openjiuwen.service.protocol.a2a.spi.A2aMessageCustomizer;
 import com.openjiuwen.service.spec.engine.EventType;
 import com.openjiuwen.service.spec.engine.RuntimeEngine;
 import com.openjiuwen.service.spec.engine.TrustedSubject;
@@ -20,6 +21,7 @@ import org.a2aproject.sdk.jsonrpc.common.wrappers.SendStreamingMessageResponse;
 import org.a2aproject.sdk.spec.AgentCard;
 import org.a2aproject.sdk.spec.Message;
 import org.a2aproject.sdk.spec.MessageSendParams;
+import org.a2aproject.sdk.spec.StreamingEventKind;
 import org.a2aproject.sdk.spec.Task;
 import org.a2aproject.sdk.spec.TaskArtifactUpdateEvent;
 import org.a2aproject.sdk.spec.TaskQueryParams;
@@ -27,6 +29,8 @@ import org.a2aproject.sdk.spec.TaskState;
 import org.a2aproject.sdk.spec.TaskStatusUpdateEvent;
 import org.a2aproject.sdk.spec.TextPart;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
@@ -41,6 +45,8 @@ import reactor.core.publisher.Flux;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
@@ -109,11 +115,70 @@ class A2aEndpointTest {
     }
 
     @Test
-    void actualSseUsesSdkEnvelopesWithArtifactBeforeTerminal() {
+    void customizeEachDeliveryWithoutChangingStoredBindingOrReplayingInput() {
+        AtomicInteger requests = new AtomicInteger();
+        AtomicInteger deliveries = new AtomicInteger();
+        A2aMessageCustomizer plugin = new A2aMessageCustomizer() {
+            @Override
+            public MessageSendParams onRequest(String agent, TrustedSubject caller, MessageSendParams params) {
+                assertThat(agent).isEqualTo("travel");
+                assertThat(caller).isEqualTo(USER);
+                requests.incrementAndGet();
+                Message message = Message.builder(params.message()).parts(new TextPart("custom")).build();
+                return new MessageSendParams(message, params.configuration(), params.metadata());
+            }
+
+            @Override
+            public StreamingEventKind onResponse(String agent, TrustedSubject caller, StreamingEventKind event) {
+                int turn = deliveries.incrementAndGet();
+                if (turn == 1 && event instanceof Task task) {
+                    ((Map<?, ?>) task.metadata().get(A2aTaskMapper.RUNTIME)).clear();
+                    return Task.builder(task).metadata(Map.of("customer", "travel")).build();
+                }
+                if (turn == 3) {
+                    engine.projection.accept(A2aProtocolIntegrationTest.closed(engine.inputs.get(0), 3));
+                }
+                return event;
+            }
+        };
+        runner.withBean(A2aMessageCustomizer.class, () -> plugin).run(context -> {
+            MockMvc mvc = MockMvcBuilders.webAppContextSetup(context).build();
+            Task sent = (Task) JSONRPCUtils.parseResponseBody(rpc(mvc, POST), "SendMessage").getResult();
+            assertThat(sent.metadata()).containsEntry("customer", "travel");
+            String query = QUERY.formatted(sent.id());
+            Task stored = (Task) JSONRPCUtils.parseResponseBody(rpc(mvc, query), "GetTask").getResult();
+            assertThat(stored.metadata()).doesNotContainKey("customer");
+            assertThat(A2aTaskMapper.binding(stored).goalId()).isEqualTo("G1");
+            String replay = rpc(mvc, query.replace("GetTask", "SubscribeToTask"));
+            assertThat(replay).contains("TASK_STATE_INPUT_REQUIRED", "TASK_STATE_COMPLETED");
+            assertThat(requests).hasValue(1);
+            assertThat(deliveries).hasValue(4);
+            assertThat(engine.inputs).singleElement().satisfies(input -> assertThat(input.text()).isEqualTo("custom"));
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void actualSseUsesSdkEnvelopesWithArtifactBeforeTerminal(boolean customized) {
         engine.events = input -> Flux.just(A2aProtocolIntegrationTest.event(input, 1, EventType.MESSAGE, "answer"),
                 A2aProtocolIntegrationTest.event(input, 2, EventType.RESULT, "answer"),
                 A2aProtocolIntegrationTest.closed(input, 3));
-        runner.run(context -> {
+        AtomicInteger requests = new AtomicInteger();
+        AtomicInteger deliveries = new AtomicInteger();
+        var config = customized ? runner.withBean(A2aMessageCustomizer.class, () -> new A2aMessageCustomizer() {
+            @Override
+            public MessageSendParams onRequest(String agent, TrustedSubject caller, MessageSendParams params) {
+                requests.incrementAndGet();
+                return params;
+            }
+
+            @Override
+            public StreamingEventKind onResponse(String agent, TrustedSubject caller, StreamingEventKind event) {
+                deliveries.incrementAndGet();
+                return event;
+            }
+        }) : runner;
+        config.run(context -> {
             MockMvc mvc = MockMvcBuilders.webAppContextSetup(context).build();
             String wire = rpc(mvc, POST.replace("SendMessage", "SendStreamingMessage"));
             List<Object> events = new ArrayList<>();
@@ -122,10 +187,32 @@ class A2aEndpointTest {
                     events.add(JsonUtil.fromJson(line.substring(6), SendStreamingMessageResponse.class).getResult());
                 }
             }
+            assertThat(requests).hasValue(customized ? 1 : 0);
+            assertThat(deliveries).hasValue(customized ? 3 : 0);
             assertThat(events).hasSize(3);
             assertThat(events.get(0)).isInstanceOf(Task.class);
             assertThat(events.get(1)).isInstanceOf(TaskArtifactUpdateEvent.class);
             assertThat(((TaskStatusUpdateEvent) events.get(2)).status().state()).isEqualTo(TaskState.TASK_STATE_COMPLETED);
+        });
+    }
+
+    @Test
+    void deliveryFailureDoesNotRetryTheSendOrFailTheTask() {
+        AtomicInteger calls = new AtomicInteger();
+        runner.withBean(A2aMessageCustomizer.class, () -> new A2aMessageCustomizer() {
+            @Override
+            public StreamingEventKind onResponse(String agent, TrustedSubject caller, StreamingEventKind event) {
+                if (calls.incrementAndGet() == 1) {
+                    throw new IllegalStateException("private");
+                }
+                return event;
+            }
+        }).run(context -> {
+            MockMvc mvc = MockMvcBuilders.webAppContextSetup(context).build();
+            assertThat(rpc(mvc, POST)).contains("error").doesNotContain("private");
+            assertThat(rpc(mvc, QUERY.formatted("G1"))).contains("TASK_STATE_INPUT_REQUIRED");
+            assertThat(engine.inputs).hasSize(1);
+            assertThat(calls).hasValue(2);
         });
     }
 
