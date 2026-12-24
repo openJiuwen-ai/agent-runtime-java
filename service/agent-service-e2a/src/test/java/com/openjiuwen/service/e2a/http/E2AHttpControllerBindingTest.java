@@ -237,6 +237,23 @@ class E2AHttpControllerBindingTest {
     }
 
     @Test
+    void interruptIsBoundToTheGatewayContractPath() throws Exception {
+        // The gateway south-bound route table maps chat.interrupt to POST /chat/{session_id}/actions/interrupt
+        // (agent-gateway rest_map.py and the phase-one protocol design §5.9). An earlier revision mapped this
+        // controller under /sessions/{session_id}/actions/interrupt instead, which the enterprise edition
+        // answered with 404; both directions are asserted here so the two paths cannot drift apart again.
+        RecordingHandler recorder = new RecordingHandler();
+        MockMvc mvc = mvc(recorder);
+
+        mvc.perform(post(PREFIX + "/chat/s-1/actions/interrupt")).andExpect(status().isOk());
+
+        assertThat(recorder.context.get().method()).isEqualTo("chat.interrupt");
+        assertThat(recorder.context.get().sessionId()).isEqualTo("s-1");
+
+        mvc.perform(post(PREFIX + "/sessions/s-1/actions/interrupt")).andExpect(status().isNotFound());
+    }
+
+    @Test
     void workspacePathsBindTheirQueryParameters() throws Exception {
         RecordingHandler recorder = new RecordingHandler();
         MockMvc mvc = enterpriseMvc(recorder);
