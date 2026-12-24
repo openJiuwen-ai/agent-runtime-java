@@ -79,6 +79,7 @@ public final class HostedRuntimeAssembler {
     }
 
     HostedAgentRuntime assemble(String applicationName, HostedAgentDefinitions.Entry entry) {
+        validateDelegationMode(dependencies.properties());
         RuntimeRedisClient scoped = dependencies.redisClient() == null
                 ? null
                 : new ScopedRuntimeRedisClient(dependencies.redisClient(),
@@ -114,6 +115,20 @@ public final class HostedRuntimeAssembler {
             cleanup(assembly.cleanup);
             throw failure;
         }
+    }
+
+    static void validateDelegationMode(A2AProperties properties) {
+        String mode = properties == null || properties.getDelegation() == null ? "sync"
+                : properties.getDelegation().getMode();
+        String normalized = mode == null ? "sync" : mode.trim();
+        if ("sync".equals(normalized)) {
+            return;
+        }
+        if ("async".equals(normalized)) {
+            throw new IllegalStateException(
+                    "Hosted mode does not support openjiuwen.service.a2a.delegation.mode=async");
+        }
+        throw new IllegalStateException("Unsupported openjiuwen.service.a2a.delegation.mode: " + mode);
     }
 
     private void buildExecution(Assembly assembly) {

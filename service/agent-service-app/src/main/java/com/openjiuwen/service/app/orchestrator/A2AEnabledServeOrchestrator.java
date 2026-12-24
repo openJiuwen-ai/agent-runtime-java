@@ -10,6 +10,13 @@ import com.openjiuwen.service.app.controller.a2a.A2aPushNotificationCallbackHand
 import com.openjiuwen.service.app.controller.a2a.client.RemoteAgentCaller;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteProjectionHook;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteTaskResultHook;
+import com.openjiuwen.service.app.orchestrator.RemoteAsyncDelegationSink.AsyncAccepted;
+import com.openjiuwen.service.app.orchestrator.RemoteAsyncDelegationSink.AsyncDelegationReceipt;
+import com.openjiuwen.service.app.orchestrator.RemoteAsyncDelegationSink.AsyncFailure;
+import com.openjiuwen.service.app.orchestrator.RemoteAsyncDelegationSink.AsyncInputRequired;
+import com.openjiuwen.service.app.orchestrator.RemoteAsyncDelegationSink.AsyncParentGate;
+import com.openjiuwen.service.app.orchestrator.RemoteAsyncDelegationSink.AsyncRoundSnapshot;
+import com.openjiuwen.service.app.orchestrator.RemoteAsyncDelegationSink.AsyncTerminalTask;
 import com.openjiuwen.service.app.lifecycle.ActiveStreamRegistry;
 import com.openjiuwen.service.app.lifecycle.StreamCancellationHandle;
 import com.openjiuwen.service.spec.dto.QueryChunk;
@@ -21,6 +28,8 @@ import com.openjiuwen.service.spec.spi.ServeOrchestrator;
 
 import org.a2aproject.sdk.server.tasks.TaskPersistenceException;
 import org.a2aproject.sdk.server.tasks.TaskStore;
+import org.a2aproject.sdk.server.tasks.TaskStoreException;
+import org.a2aproject.sdk.spec.A2AError;
 import org.a2aproject.sdk.spec.ListTasksParams;
 import org.a2aproject.sdk.spec.Task;
 import org.slf4j.Logger;
@@ -54,9 +63,23 @@ import java.util.concurrent.atomic.AtomicReference;
  * {@code prepareTask} is reused across all loop iterations and released only
  * after the final iteration ends.
  *
+ * <p>{@code maxConcurrency} bounds only the number of remote call attempts that
+ * execute concurrently in this Runtime process (the local dispatcher running
+ * limit). After an async delegation receives a pending outcome, the local
+ * attempt slot is released while the remote task may keep running; the total
+ * number of remote tasks still pending after a pending outcome is not bounded by
+ * {@code maxConcurrency}, matching the HTTP callback delegation mode.
+ *
+ * <p>Recovery reliability (process restart, coordinator rebuild, cross-instance
+ * correlation lookup, compound-failure retries of an in-flight advance) is out of
+ * scope for iteration 1; this instance owns the in-memory correlation index and
+ * resume claims and relies on the persisted batch shadow in the shared task
+ * store.
+ *
  * @since 0.1.0
  */
-public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNotificationCallbackHandler {
+public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNotificationCallbackHandler,
+        RemoteAsyncDelegationSink, RemoteAsyncDelegationSink.AsyncRuntimeHooks {
     private static final Logger log = LoggerFactory.getLogger(A2AEnabledServeOrchestrator.class);
 
     /**
@@ -97,6 +120,10 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
 
     private final RemoteInvocationBatchCoordinator batchCoordinator;
 
+    private final A2ATaskContinuation continuation;
+
+    private volatile boolean isAsyncDelegationEnabled;
+
     /**
      * Constructs the orchestrator with explicit remote invocation limits.
      *
@@ -111,7 +138,8 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
      * @param agentId
      *            this agent's identity for shadow task key namespacing
      * @param maxConcurrency
-     *            global remote invocation concurrency
+     *            maximum remote call attempts running concurrently in this Runtime process; does not
+     *            limit remote tasks still pending after an async outcome
      * @param maxQueueSize
      *            global pending invocation capacity
      * @param queueTimeoutSeconds
@@ -138,9 +166,14 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
         this.agentHandler = agentHandler;
         this.taskStore = taskStore;
         this.streamRegistry = streamRegistry;
+        this.continuation = continuation;
         this.batchCoordinator = new RemoteInvocationBatchCoordinator(taskStore, remoteAgentCaller, agentId,
             maxConcurrency, maxQueueSize, queueTimeoutSeconds,
-            continuation == null ? request -> { } : continuation::submit, projectionHook, taskResultHook);
+            continuation == null ? request -> { } : continuation::submit, projectionHook, taskResultHook,
+            continuation == null ? null : continuation::publishParentInputRequired);
+        if (continuation != null) {
+            continuation.setAsyncHooks(this);
+        }
     }
 
     /**
@@ -167,8 +200,13 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
         this.agentHandler = agentHandler;
         this.taskStore = taskStore;
         this.streamRegistry = streamRegistry;
+        this.continuation = continuation;
         this.batchCoordinator = new RemoteInvocationBatchCoordinator(taskStore, remoteAgentCaller, agentId,
-                dispatcher, continuation::submit, projectionHook, taskResultHook);
+                dispatcher, continuation::submit, projectionHook, taskResultHook,
+                continuation == null ? null : continuation::publishParentInputRequired);
+        if (continuation != null) {
+            continuation.setAsyncHooks(this);
+        }
     }
 
     /**
@@ -182,9 +220,9 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
     public QueryResponse query(ServeRequest request) {
         log.info("Orchestrator query START conversationId={}", request.getConversationId());
         Optional<Object> taskToken = Optional.empty();
+        ServeRequest current = request;
         try {
             taskToken = agentHandler.prepareTask(request);
-            ServeRequest current = request;
             while (true) {
                 QueryResumeResult resumeResult = syncResumePending(current, NOOP_OBSERVER);
                 if (resumeResult.response() != null) {
@@ -216,15 +254,105 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
                 current = interruptResult.get();
             }
         } finally {
-            // Empty token means prepareTask acquired nothing (e.g. busy
-            // rejection) — completeTask must not disturb the other task.
-            agentHandler.completeTask(taskToken);
+            try {
+                // Empty token means prepareTask acquired nothing (e.g. busy
+                // rejection) — completeTask must not disturb the other task.
+                agentHandler.completeTask(taskToken);
+            } finally {
+                releaseUnfinishedDirectDelivery(current);
+            }
         }
     }
 
     @Override
     public boolean onAccepted(A2aPushNotificationCallback callback) {
         return callback != null && batchCoordinator.recoverCallback(callback.task());
+    }
+
+    @Override
+    public AsyncDelegationReceipt onAccepted(AsyncAccepted accepted) {
+        return batchCoordinator.onAccepted(accepted);
+    }
+
+    @Override
+    public AsyncDelegationReceipt onInputRequired(AsyncInputRequired input) {
+        return batchCoordinator.onInputRequired(input);
+    }
+
+    @Override
+    public AsyncDelegationReceipt onTerminalTask(AsyncTerminalTask terminal) {
+        return batchCoordinator.onTerminalTask(terminal);
+    }
+
+    @Override
+    public AsyncDelegationReceipt onRejectedOrFailed(AsyncFailure failure) {
+        return batchCoordinator.onRejectedOrFailed(failure);
+    }
+
+    RemoteInvocationBatchCoordinator batchCoordinator() {
+        return batchCoordinator;
+    }
+
+    /**
+     * Enables or disables asynchronous bus delegation for this orchestrator.
+     *
+     * @param isEnabled whether async delegation is enabled
+     */
+    public void enableAsyncDelegation(boolean isEnabled) {
+        this.isAsyncDelegationEnabled = isEnabled;
+        batchCoordinator.enableAsyncDelegation(isEnabled);
+        if (continuation != null) {
+            continuation.configureAsyncDelegation(isEnabled, null);
+        }
+    }
+
+    /**
+     * Reports whether asynchronous bus delegation is enabled.
+     *
+     * @return whether async delegation is enabled
+     */
+    public boolean isAsyncDelegationEnabled() {
+        return isAsyncDelegationEnabled;
+    }
+
+    @Override
+    public AsyncParentGate parentGate() {
+        return batchCoordinator.parentGate();
+    }
+
+    @Override
+    public Optional<AsyncRoundSnapshot> roundSnapshot(String parentTaskId) {
+        return batchCoordinator.roundSnapshot(parentTaskId);
+    }
+
+    @Override
+    public Optional<String> beginExecutionRound(String parentTaskId, String batchId) {
+        return batchCoordinator.beginExecutionRound(parentTaskId, batchId);
+    }
+
+    @Override
+    public boolean markWaitingPersisted(String parentTaskId, String batchId, String roundToken) {
+        return batchCoordinator.markWaitingPersisted(parentTaskId, batchId, roundToken);
+    }
+
+    @Override
+    public boolean markRoundExited(String parentTaskId, String batchId, String roundToken) {
+        return batchCoordinator.markRoundExited(parentTaskId, batchId, roundToken);
+    }
+
+    @Override
+    public boolean releasePreClaimedResume(String parentTaskId, String batchId, String roundToken) {
+        return batchCoordinator.releasePreClaimedResume(parentTaskId, batchId, roundToken);
+    }
+
+    @Override
+    public boolean isPreClaimedResume(ServeRequest request, String batchId) {
+        return batchCoordinator.isPreClaimedResume(request, batchId);
+    }
+
+    @Override
+    public void tryAdvance(String parentTaskId, String batchId, String roundToken) {
+        batchCoordinator.tryAdvance(parentTaskId, batchId, roundToken);
     }
 
     @Override
@@ -263,9 +391,34 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
                 try {
                     batchCoordinator.abortResume(current);
                 } finally {
-                    streamRegistry.unregister(request.getConversationId(), handle);
+                    try {
+                        releaseUnfinishedDirectDelivery(current);
+                    } finally {
+                        streamRegistry.unregister(request.getConversationId(), handle);
+                    }
                 }
             }
+        }
+    }
+
+    private void releaseUnfinishedDirectDelivery(ServeRequest current) {
+        if (current == null || current.getMetadata() == null) {
+            return;
+        }
+        Object marker = current.getMetadata().get(RemoteInvocationBatchCoordinator.PRE_CLAIMED_METADATA_KEY);
+        String batchId = marker == null ? "" : String.valueOf(marker);
+        if (batchId.isBlank()) {
+            Object remoteBatchId = current.getMetadata().get("runtime.remoteBatchId");
+            batchId = remoteBatchId == null ? "" : String.valueOf(remoteBatchId);
+        }
+        if (batchId.isBlank() || !batchCoordinator.isPreClaimedResume(current, batchId)) {
+            return;
+        }
+        try {
+            batchCoordinator.releaseDirectDeliveryForRetry(current, batchId);
+        } catch (A2AError | IllegalStateException | IllegalArgumentException | UnsupportedOperationException
+                | TaskStoreException ex) {
+            log.warn("Direct delivery retry release failed batchId={}", batchId, ex);
         }
     }
 
@@ -477,6 +630,7 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
         Set<String> taskIds = collectResetTaskIds(conversationId);
         for (String taskId : taskIds) {
             taskStore.delete(taskId);
+            batchCoordinator.clearPendingInputNotification(taskId);
         }
         log.info("Reset {}: {} A2A tasks cleaned", conversationId, taskIds.size());
     }
@@ -742,24 +896,55 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
     private Optional<ServeRequest> streamDirectBatchResponse(ServeRequest current,
             RemoteInvocationBatchCoordinator.BatchResolution resolution, QueryStreamObserver observer) {
         if (observer.isCancelled()) {
+            releaseDirectDeliveryForRetryQuietly(current, resolution.batchId());
             return Optional.empty();
         }
         String answer = joinRemoteAnswers(resolution);
-        observer.onNext(new QueryChunk(QueryChunk.TYPE_CHUNK, answer));
         Map<String, Object> metadata = directResponseMetadata(resolution);
-        if (metadata.isEmpty()) {
-            observer.onComplete();
-        } else {
-            observer.onComplete(new QueryResponse(Map.of("role", "assistant", "content", answer),
-                    current.getConversationId(), metadata));
+        Runnable onDelivered = () -> batchCoordinator.completeDirectDelivery(current, resolution.batchId());
+        Runnable onFailed = () -> releaseDirectDeliveryForRetryQuietly(current, resolution.batchId());
+        TerminalQueryStreamObserver terminalObserver = observer instanceof TerminalQueryStreamObserver terminal
+                ? terminal : null;
+        try {
+            observer.onNext(new QueryChunk(QueryChunk.TYPE_CHUNK, answer));
+            if (terminalObserver != null) {
+                // Terminal callbacks are deferred until task-scoped resources are released; the direct
+                // delivery cleanup runs only after the downstream terminal callback actually succeeds.
+                terminalObserver.setDirectDeliveryHooks(onDelivered, onFailed);
+            }
+            if (metadata.isEmpty()) {
+                observer.onComplete();
+            } else {
+                observer.onComplete(new QueryResponse(Map.of("role", "assistant", "content", answer),
+                        current.getConversationId(), metadata));
+            }
+            if (terminalObserver == null) {
+                onDelivered.run();
+            }
+            return Optional.empty();
+        } catch (RuntimeException | Error ex) {
+            if (terminalObserver != null) {
+                terminalObserver.clearDirectDeliveryHooks();
+            }
+            onFailed.run();
+            throw ex;
         }
-        return Optional.empty();
+    }
+
+    private void releaseDirectDeliveryForRetryQuietly(ServeRequest current, String batchId) {
+        try {
+            batchCoordinator.releaseDirectDeliveryForRetry(current, batchId);
+        } catch (A2AError | IllegalStateException | IllegalArgumentException | UnsupportedOperationException
+                | TaskStoreException ex) {
+            log.warn("Direct delivery retry release failed batchId={}", batchId, ex);
+        }
     }
 
     private Optional<ServeRequest> claimBatchResume(ServeRequest current,
             RemoteInvocationBatchCoordinator.BatchResolution resolution, QueryStreamObserver observer) {
         ServeRequest resume = buildBatchResumeRequest(current, resolution);
-        if (!batchCoordinator.claimCoreResume(resume, resolution.batchId())) {
+        boolean isPreClaimed = batchCoordinator.isPreClaimedResume(current, resolution.batchId());
+        if (!isPreClaimed && !batchCoordinator.claimCoreResume(resume, resolution.batchId())) {
             observer.onError(new IllegalStateException(CORE_RESUME_IN_FLIGHT + ": " + resolution.batchId()));
             return Optional.empty();
         }
@@ -773,11 +958,14 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
                 Map<String, Object> result = new LinkedHashMap<>();
                 result.put("role", "assistant");
                 result.put("content", joinRemoteAnswers(resolution));
-                return QueryResumeResult.respond(new QueryResponse(result, current.getConversationId(),
-                        directResponseMetadata(resolution)));
+                QueryResponse direct = new QueryResponse(result, current.getConversationId(),
+                        directResponseMetadata(resolution));
+                batchCoordinator.completeDirectDelivery(current, resolution.batchId());
+                return QueryResumeResult.respond(direct);
             }
             ServeRequest resume = buildBatchResumeRequest(current, resolution);
-            if (!batchCoordinator.claimCoreResume(resume, resolution.batchId())) {
+            boolean isPreClaimed = batchCoordinator.isPreClaimedResume(current, resolution.batchId());
+            if (!isPreClaimed && !batchCoordinator.claimCoreResume(resume, resolution.batchId())) {
                 throw new IllegalStateException(CORE_RESUME_IN_FLIGHT + ": " + resolution.batchId());
             }
             return QueryResumeResult.continueWith(resume);
@@ -841,10 +1029,13 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
         // Direct remote replies use the latest ingress metadata; local continuation restores its own metadata.
         Map<String, Object> metadata = RemoteInvocationBatchMapper.cleanRequestMetadata(
                 resolution.parentParamsMetadata());
-        copyRuntimeMetadata(original, metadata, "runtime.parentTaskId");
-        copyRuntimeMetadata(original, metadata, "_interrupt");
+        Object parentTaskId = original.getMetadata().containsKey("runtime.parentTaskId")
+                ? original.getMetadata().get("runtime.parentTaskId") : null;
+        Object interrupt = original.getMetadata().containsKey("_interrupt")
+                ? original.getMetadata().get("_interrupt") : null;
+        RemoteInvocationBatchMapper.putResumeMetadata(metadata, parentTaskId, resolution.batchId(), interrupt);
+        copyRuntimeMetadata(original, metadata, "runtime.a2a.executionRoundId");
         metadata.put("runtime.remoteToolResults", new LinkedHashMap<>(resolution.results()));
-        metadata.put("runtime.remoteBatchId", resolution.batchId());
         resume.setMetadata(metadata);
         resume.setRemoteResponseMetadata(new LinkedHashMap<>(resolution.responseMetadata()));
         return resume;
@@ -940,8 +1131,22 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
 
         private final AtomicBoolean released = new AtomicBoolean();
 
+        private Runnable directDeliveryOnSuccess;
+
+        private Runnable directDeliveryOnFailure;
+
         private TerminalQueryStreamObserver(QueryStreamObserver delegate) {
             this.delegate = delegate;
+        }
+
+        private void setDirectDeliveryHooks(Runnable onSuccess, Runnable onFailure) {
+            this.directDeliveryOnSuccess = onSuccess;
+            this.directDeliveryOnFailure = onFailure;
+        }
+
+        private void clearDirectDeliveryHooks() {
+            this.directDeliveryOnSuccess = null;
+            this.directDeliveryOnFailure = null;
         }
 
         @Override
@@ -994,10 +1199,44 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
             }
             Throwable failure = releaseFailure.get();
             if (failure != null && !callback.isError()) {
+                Runnable failureHook = takeDirectDeliveryFailureHook();
+                directDeliveryOnSuccess = null;
+                runDirectDeliveryHook(failureHook);
                 delegate.onError(failure);
                 return;
             }
-            callback.action().run();
+            Runnable successHook = takeDirectDeliverySuccessHook();
+            Runnable failureHook = takeDirectDeliveryFailureHook();
+            try {
+                callback.action().run();
+            } catch (RuntimeException | Error ex) {
+                runDirectDeliveryHook(failureHook);
+                throw ex;
+            }
+            runDirectDeliveryHook(successHook);
+        }
+
+        private Runnable takeDirectDeliverySuccessHook() {
+            Runnable hook = directDeliveryOnSuccess;
+            directDeliveryOnSuccess = null;
+            return hook;
+        }
+
+        private Runnable takeDirectDeliveryFailureHook() {
+            Runnable hook = directDeliveryOnFailure;
+            directDeliveryOnFailure = null;
+            return hook;
+        }
+
+        private static void runDirectDeliveryHook(Runnable hook) {
+            if (hook == null) {
+                return;
+            }
+            try {
+                hook.run();
+            } catch (RuntimeException | Error ex) {
+                log.warn("Direct delivery cleanup hook failed", ex);
+            }
         }
 
         private record TerminalCallback(Runnable action, boolean isError) {

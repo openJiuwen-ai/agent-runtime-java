@@ -23,6 +23,7 @@ import org.a2aproject.sdk.spec.TextPart;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -46,13 +47,34 @@ import java.util.concurrent.TimeoutException;
  * @since 0.1.0
  */
 final class RemoteInvocationBatchMapper {
+    static final String RESULT_CATEGORY_DELEGATION_PENDING = "DELEGATION_PENDING";
+
+    static final String DEADLINE_METADATA_KEY = "runtime.deadlineMillisEpoch";
+
+    static final String RUNTIME_A2A_PREFIX = "runtime.a2a.";
+
+    private static final String LEGACY_RESULT_CATEGORY_BUS_PENDING = "BUS_PENDING";
+
+    private static final String LEGACY_MEMBER_STATE_BUS_PENDING = "BUS_PENDING";
+
     private static final Set<String> RESERVED_RESUME_METADATA = Set.of(
             "model_name",
             "_interrupt",
             "runtime.parentTaskId",
             "runtime.remoteToolInputs",
             "runtime.remoteBatchId",
-            "runtime.remoteToolResults");
+            "runtime.remoteToolResults",
+            DEADLINE_METADATA_KEY);
+
+    private static final Set<String> STRIPPED_CREDENTIAL_KEYS = Set.of("authorization", "x-authorization",
+            "x-origin-authorization", "proxy-authorization", "x-api-key", "cookie", "x-user-id", "x-tenant-id",
+            "x-space-id", "x-trace-id", "x-source-service-id");
+
+    private static final Set<String> MEMBER_INTERRUPT_CONTROL_KEYS = Set.of("_interrupt_kind", "agentName", "resume",
+            "parts");
+
+    private static final Set<String> PRESERVED_CALLBACK_METADATA = Set.of("runtime.a2a.callbackUrl",
+            "runtime.a2a.callbackToken", "runtime.a2a.callbackId");
 
     private final RemoteTaskResultHook taskResultHook;
 
@@ -104,32 +126,7 @@ final class RemoteInvocationBatchMapper {
 
     RemoteInvocationBatch restore(Map<?, ?> rawBatch, ServeRequest request, String parentTaskId,
             SerialQueryStreamObserver observer) {
-        Object rawMembers = rawBatch.get("members");
-        if (!(rawMembers instanceof List<?> values)) {
-            throw new IllegalStateException("REMOTE_BATCH_SNAPSHOT_INVALID");
-        }
-        List<Member> members = new ArrayList<>();
-        for (Object value : values) {
-            if (!(value instanceof Map<?, ?> rawMember)) {
-                throw new IllegalStateException("REMOTE_BATCH_MEMBER_INVALID");
-            }
-            int index = rawMember.get("index") instanceof Number number ? number.intValue() : members.size();
-            Member member = new Member(index, stringValue(rawMember.get("toolCallId")),
-                    stringValue(rawMember.get("toolName")), stringValue(rawMember.get("agentName")), "",
-                    rawMember.get("requestMetadata") instanceof Map<?, ?> metadata
-                            ? contextMetadata(copyMap(metadata)) : Map.of());
-            member.parts = normalizedParts(rawMember.get("parts"));
-            member.state = MemberState.valueOf(stringValue(rawMember.get("state")));
-            member.remoteTaskId = stringValue(rawMember.get("remoteTaskId"));
-            member.resultCategory = optionalNonBlank(stringValue(rawMember.get("resultCategory"))).orElse(null);
-            member.result = rawMember.get("result");
-            Object rawResponseMetadata = rawMember.get("responseMetadata");
-            member.responseMetadata = completedState(member.state) && rawResponseMetadata instanceof Map<?, ?> metadata
-                    ? copyMap(metadata) : Map.of();
-            restoreFailure(member);
-            member.inputPrompt = optionalNonBlank(stringValue(rawMember.get("inputPrompt"))).orElse(null);
-            members.add(member);
-        }
+        List<Member> members = restoreMembers(rawBatch);
         members.sort(Comparator.comparingInt(member -> member.index));
         String batchId = stringValue(rawBatch.get("batchId"));
         boolean shouldResume = !(rawBatch.get("resume") instanceof Boolean isResumeFlag) || isResumeFlag;
@@ -139,11 +136,75 @@ final class RemoteInvocationBatchMapper {
                         : cleanRequestMetadata(request.getMetadata());
         // Client requests select afresh; callback requests already carry the saved selection.
         // Preserve the current messages and tool inputs, while restoring the parent business metadata.
-        return new RemoteInvocationBatch(batchId, parentTaskId, request, parentMetadata,
+        RemoteInvocationBatch batch = new RemoteInvocationBatch(batchId, parentTaskId, request, parentMetadata,
                 observer, members, shouldResume);
+        batch.executionRoundId = stringValue(rawBatch.get("executionRoundId"));
+        batch.isResultReady = booleanValue(rawBatch.get("resultReady"));
+        batch.isRoundExited = booleanValue(rawBatch.get("roundExited"));
+        batch.isInputProjectionPending = booleanValue(rawBatch.get("inputProjectionPending"));
+        batch.isWaitingPersisted = booleanValue(rawBatch.get("waitingPersisted"));
+        batch.isResuming = booleanValue(rawBatch.get("resuming"));
+        batch.isAsyncDelegation = booleanValue(rawBatch.get("asyncDelegation"))
+                || RemoteInvocationBatchCoordinator.isAsyncSnapshot(rawBatch);
+        return batch;
+    }
+
+    private List<Member> restoreMembers(Map<?, ?> rawBatch) {
+        Object rawMembers = rawBatch.get("members");
+        if (!(rawMembers instanceof List<?> values)) {
+            throw new IllegalStateException("REMOTE_BATCH_SNAPSHOT_INVALID");
+        }
+        List<Member> members = new ArrayList<>();
+        for (Object value : values) {
+            if (!(value instanceof Map<?, ?> rawMember)) {
+                throw new IllegalStateException("REMOTE_BATCH_MEMBER_INVALID");
+            }
+            members.add(restoreMember(rawMember, members.size()));
+        }
+        return members;
+    }
+
+    private Member restoreMember(Map<?, ?> rawMember, int defaultIndex) {
+        int index = rawMember.get("index") instanceof Number number ? number.intValue() : defaultIndex;
+        Member member = new Member(index, stringValue(rawMember.get("toolCallId")),
+                stringValue(rawMember.get("toolName")), stringValue(rawMember.get("agentName")), "",
+                rawMember.get("requestMetadata") instanceof Map<?, ?> metadata
+                        ? contextMetadata(copyMap(metadata)) : Map.of());
+        member.parts = normalizedParts(rawMember.get("parts"));
+        member.state = memberStateValue(rawMember.get("state"));
+        member.remoteTaskId = stringValue(rawMember.get("remoteTaskId"));
+        member.correlationId = stringValue(rawMember.get("correlationId"));
+        member.previousCorrelationId = stringValue(rawMember.get("previousCorrelationId"));
+        // Legacy snapshots predate the explicit flag: keep their remoteTaskId-based inference.
+        member.isCurrentInvocationAccepted = rawMember.containsKey("currentInvocationAccepted")
+                ? booleanValue(rawMember.get("currentInvocationAccepted"))
+                : hasText(member.remoteTaskId) && member.state != MemberState.QUEUED;
+        member.invocationId = stringValue(rawMember.get("invocationId"));
+        member.childInvocationId = stringValue(rawMember.get("childInvocationId"));
+        member.deadlineMillisEpoch = longValue(rawMember.get("deadlineMillisEpoch"));
+        member.bodyState = bodyStateValue(rawMember.get("bodyState"));
+        member.terminalFact = rawMember.get("terminalFact") instanceof Map<?, ?> fact ? copyMap(fact) : Map.of();
+        member.isInputProjectionPending = booleanValue(rawMember.get("inputProjectionPending"));
+        String resultCategory = normalizeResultCategory(stringValue(rawMember.get("resultCategory")));
+        member.resultCategory = optionalNonBlank(resultCategory).orElse(null);
+        member.result = rawMember.get("result");
+        Object rawResponseMetadata = rawMember.get("responseMetadata");
+        member.responseMetadata = completedState(member.state) && rawResponseMetadata instanceof Map<?, ?> metadata
+                ? cleanResponseMetadata(metadata) : Map.of();
+        restoreFailure(member);
+        member.inputPrompt = optionalNonBlank(stringValue(rawMember.get("inputPrompt"))).orElse(null);
+        return member;
     }
 
     void applyOutcome(Member member, RemoteCallOutcome outcome, Throwable error) {
+        applyOutcome(member, outcome, error, false);
+    }
+
+    void applyOutcome(Member member, RemoteCallOutcome outcome, Throwable error, boolean isAsyncDelegation) {
+        if (error == null && isAsyncDelegation && isPendingOutcome(outcome)) {
+            applyPendingOutcome(member, outcome);
+            return;
+        }
         member.completedAt = Instant.now();
         if (error != null) {
             Throwable cause = unwrap(error);
@@ -179,7 +240,7 @@ final class RemoteInvocationBatchMapper {
             member.state = MemberState.COMPLETED;
             member.result = outcome.result() == null ? "" : outcome.result();
             member.responseMetadata = outcome.responseMetadata() == null
-                    ? Map.of() : copyMap(outcome.responseMetadata());
+                    ? Map.of() : cleanResponseMetadata(outcome.responseMetadata());
         } else {
             member.responseMetadata = Map.of();
             String message = outcome.result() == null || outcome.result().isBlank()
@@ -188,6 +249,47 @@ final class RemoteInvocationBatchMapper {
             member.fail(MemberState.FAILED, outcome.resultCategory(), message);
             member.remoteFailure = outcome.remoteFailure();
         }
+    }
+
+    /**
+     * Returns whether an outcome represents the generic delegation-pending wait
+     * rather than a terminal result or failure. Only the canonical
+     * {@code DELEGATION_PENDING} category is accepted; legacy {@code BUS_PENDING}
+     * outcomes are no longer treated as pending.
+     *
+     * @param outcome remote call outcome
+     * @return true for delegation pending outcomes
+     */
+    static boolean isPendingOutcome(RemoteCallOutcome outcome) {
+        return outcome != null
+                && outcome.remoteState() == TaskState.TASK_STATE_SUBMITTED
+                && RESULT_CATEGORY_DELEGATION_PENDING.equals(outcome.resultCategory());
+    }
+
+    private static void applyPendingOutcome(Member member, RemoteCallOutcome outcome) {
+        if ((member.remoteTaskId == null || member.remoteTaskId.isBlank())
+                && outcome.remoteTaskId() != null && !outcome.remoteTaskId().isBlank()) {
+            member.remoteTaskId = outcome.remoteTaskId();
+        }
+        member.state = MemberState.DELEGATION_PENDING;
+        member.result = null;
+        member.responseMetadata = Map.of();
+        member.resultCategory = outcome.resultCategory();
+        member.completedAt = null;
+        member.errorMessage = null;
+        member.remoteFailure = null;
+    }
+
+    private static MemberState memberStateValue(Object rawState) {
+        String state = stringValue(rawState);
+        if (LEGACY_MEMBER_STATE_BUS_PENDING.equals(state)) {
+            return MemberState.DELEGATION_PENDING;
+        }
+        return MemberState.valueOf(state);
+    }
+
+    private static String normalizeResultCategory(String category) {
+        return LEGACY_RESULT_CATEGORY_BUS_PENDING.equals(category) ? RESULT_CATEGORY_DELEGATION_PENDING : category;
     }
 
     RemoteCallOutcome callbackOutcome(Task task) {
@@ -211,42 +313,328 @@ final class RemoteInvocationBatchMapper {
                 state == TaskState.TASK_STATE_COMPLETED ? A2aPartContent.extractTaskResponseMetadata(task) : Map.of());
     }
 
+    /**
+     * Binds an accepted remote task id to a member without using the RUNNING-only
+     * callback capture path.
+     *
+     * @param member member to bind
+     * @param accepted accepted fact
+     */
+    void applyAccepted(Member member, RemoteAsyncDelegationSink.AsyncAccepted accepted) {
+        if (accepted == null) {
+            throw new IllegalArgumentException("accepted is required");
+        }
+        requireCorrelationMatch(member, accepted.correlationId());
+        member.correlationId = accepted.correlationId();
+        if (member.remoteTaskId == null || member.remoteTaskId.isBlank()) {
+            member.remoteTaskId = accepted.remoteTaskId();
+        } else if (!member.remoteTaskId.equals(accepted.remoteTaskId())) {
+            throw new IllegalArgumentException("REMOTE_BATCH_REMOTE_TASK_MISMATCH");
+        } else {
+            member.remoteTaskId = accepted.remoteTaskId();
+        }
+        if (member.state == MemberState.QUEUED || member.state == MemberState.RUNNING) {
+            member.state = MemberState.DELEGATION_PENDING;
+        }
+    }
+
+    /**
+     * Maps a terminal sink fact into a member. Complete bodies become terminal
+     * results; facts-only terminal facts are delivered directly using whatever
+     * result content is available, without waiting for a separate query.
+     *
+     * @param member member to update
+     * @param terminal terminal fact
+     */
+    void applyTerminalFacts(Member member, RemoteAsyncDelegationSink.AsyncTerminalTask terminal) {
+        if (terminal == null) {
+            throw new IllegalArgumentException("terminal is required");
+        }
+        requireCorrelationMatch(member, terminal.correlationId());
+        member.correlationId = terminal.correlationId();
+        member.remoteTaskId = terminal.remoteTaskId();
+        member.terminalFact = terminalFact(terminal);
+        if (terminal.deadlineMillisEpoch() > 0) {
+            member.deadlineMillisEpoch = terminal.deadlineMillisEpoch();
+        }
+        if (terminal.bodyState() == RemoteAsyncDelegationSink.BodyState.COMPLETE) {
+            applyCallbackOutcome(member, terminal.task());
+            member.bodyState = RemoteInvocationBatch.BodyState.COMPLETE;
+            return;
+        }
+        member.bodyState = RemoteInvocationBatch.BodyState.TERMINAL_FACT;
+        if (terminal.terminalState() == TaskState.TASK_STATE_COMPLETED) {
+            if (terminal.task() == null) {
+                RemoteCallOutcome outcome = new RemoteCallOutcome(terminal.remoteTaskId(),
+                        TaskState.TASK_STATE_COMPLETED, resultCategory(TaskState.TASK_STATE_COMPLETED), "", null);
+                applyOutcome(member, outcome, null);
+            } else {
+                applyCallbackOutcome(member, terminal.task());
+            }
+            return;
+        }
+        String message = terminalMessage(terminal);
+        member.fail(MemberState.FAILED, resultCategory(terminal.terminalState()), message);
+    }
+
+    /**
+     * Maps an input-required sink fact into a member. Conflict and idempotency
+     * checks remain the coordinator's responsibility.
+     *
+     * @param member member to update
+     * @param input input-required fact
+     */
+    void applyInputRequired(Member member, RemoteAsyncDelegationSink.AsyncInputRequired input) {
+        if (input == null) {
+            throw new IllegalArgumentException("input is required");
+        }
+        requireCorrelationMatch(member, input.correlationId());
+        member.correlationId = input.correlationId();
+        try {
+            applyOutcome(member, callbackOutcome(input.task()), null);
+        } catch (A2aPartContent.ResultHookException error) {
+            applyOutcome(member, null, error);
+            member.result = null;
+            member.isInputProjectionPending = false;
+            member.bodyState = RemoteInvocationBatch.BodyState.TERMINAL_FACT;
+            return;
+        }
+        member.result = null;
+        member.isInputProjectionPending = true;
+        member.bodyState = RemoteInvocationBatch.BodyState.NONE;
+    }
+
+    /**
+     * Maps a rejected/failed sink fact into a member. Conflict and idempotency
+     * checks remain the coordinator's responsibility.
+     *
+     * @param member member to update
+     * @param failure failure fact
+     */
+    void applyFailure(Member member, RemoteAsyncDelegationSink.AsyncFailure failure) {
+        if (failure == null) {
+            throw new IllegalArgumentException("failure is required");
+        }
+        requireCorrelationMatch(member, failure.correlationId());
+        String category = failure.code() != null ? failure.code() : failure.category().name();
+        RemoteCallOutcome outcome = new RemoteCallOutcome(failure.remoteTaskId(), TaskState.TASK_STATE_FAILED,
+                category, failureMessage(failure), null);
+        applyOutcome(member, outcome, null);
+        member.terminalFact = failureFactMap(failure);
+        member.bodyState = RemoteInvocationBatch.BodyState.TERMINAL_FACT;
+        member.isInputProjectionPending = false;
+    }
+
+    /**
+     * Upgrades a facts-only completed member to the full terminal body when the complete
+     * terminal fact arrives later for the same remote task.
+     *
+     * @param member already-terminal member
+     * @param terminal incoming complete terminal fact
+     * @return true when the member body was upgraded
+     */
+    boolean upgradeTerminalBody(Member member, RemoteAsyncDelegationSink.AsyncTerminalTask terminal) {
+        if (member == null || terminal == null || !isCompleteTerminalUpgrade(member, terminal)) {
+            return false;
+        }
+        if (member.remoteTaskId == null || member.remoteTaskId.isBlank()
+                || !member.remoteTaskId.equals(terminal.remoteTaskId())) {
+            return false;
+        }
+        try {
+            applyTerminalFacts(member, terminal);
+            return true;
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+    }
+
+    private static boolean isCompleteTerminalUpgrade(Member member,
+            RemoteAsyncDelegationSink.AsyncTerminalTask terminal) {
+        return member.bodyState == RemoteInvocationBatch.BodyState.TERMINAL_FACT
+                && terminal.bodyState() == RemoteAsyncDelegationSink.BodyState.COMPLETE
+                && terminal.terminalState() == TaskState.TASK_STATE_COMPLETED
+                && member.state == MemberState.COMPLETED
+                && terminal.task() != null;
+    }
+
+    /**
+     * Compares an already-terminal member with an incoming terminal fact.
+     *
+     * @param member terminal member
+     * @param terminal incoming terminal fact
+     * @return true when both represent the same terminal outcome
+     */
+    boolean sameTerminalTask(Member member, RemoteAsyncDelegationSink.AsyncTerminalTask terminal) {
+        if (member.remoteTaskId == null || member.remoteTaskId.isBlank()
+                || !member.remoteTaskId.equals(terminal.remoteTaskId())) {
+            return false;
+        }
+        if (!memberTerminalStateMatches(member, terminal.terminalState())) {
+            return false;
+        }
+        if (terminal.bodyState() == RemoteAsyncDelegationSink.BodyState.COMPLETE
+                && member.bodyState == RemoteInvocationBatch.BodyState.COMPLETE) {
+            return sameTerminalResult(member, terminal.task());
+        }
+        if (terminal.bodyState() == RemoteAsyncDelegationSink.BodyState.FACTS_ONLY
+                && member.bodyState == RemoteInvocationBatch.BodyState.TERMINAL_FACT
+                && terminal.terminalState() == TaskState.TASK_STATE_COMPLETED && terminal.task() != null) {
+            return sameTerminalResult(member, terminal.task());
+        }
+        return true;
+    }
+
+    private boolean sameTerminalResult(Member member, Task task) {
+        if (task == null) {
+            return false;
+        }
+        RemoteCallOutcome outcome;
+        try {
+            outcome = callbackOutcome(task);
+        } catch (A2aPartContent.ResultHookException error) {
+            return false;
+        }
+        Object expected = outcome.result() == null ? "" : outcome.result();
+        return java.util.Objects.equals(member.result, expected);
+    }
+
+    private void applyCallbackOutcome(Member member, Task task) {
+        try {
+            applyOutcome(member, callbackOutcome(task), null);
+        } catch (A2aPartContent.ResultHookException error) {
+            applyOutcome(member, null, error);
+        }
+    }
+
+    private static boolean memberTerminalStateMatches(Member member, TaskState terminalState) {
+        if (terminalState == null) {
+            return false;
+        }
+        return switch (terminalState) {
+            case TASK_STATE_COMPLETED -> member.state == MemberState.COMPLETED;
+            case TASK_STATE_FAILED, TASK_STATE_CANCELED, TASK_STATE_REJECTED -> member.state == MemberState.FAILED;
+            default -> false;
+        };
+    }
+
+    static String failureMessage(RemoteAsyncDelegationSink.AsyncFailure failure) {
+        return failure.reason();
+    }
+
+    private static Map<String, Object> failureFactMap(RemoteAsyncDelegationSink.AsyncFailure failure) {
+        Map<String, Object> fact = new LinkedHashMap<>();
+        fact.put("factType", "FAILURE");
+        fact.put("category", failure.category().name());
+        fact.put("reason", failure.reason());
+        if (failure.remoteTaskId() != null) {
+            fact.put("remoteTaskId", failure.remoteTaskId());
+        }
+        if (failure.code() != null) {
+            fact.put("code", failure.code());
+        }
+        return fact;
+    }
+
+    private static void requireCorrelationMatch(Member member, String correlationId) {
+        if (member.correlationId != null && !member.correlationId.isBlank()
+                && !member.correlationId.equals(correlationId)) {
+            throw new IllegalArgumentException("REMOTE_BATCH_CORRELATION_MISMATCH");
+        }
+    }
+
+    private static Map<String, Object> terminalFact(RemoteAsyncDelegationSink.AsyncTerminalTask terminal) {
+        Map<String, Object> fact = new LinkedHashMap<>();
+        fact.put("bodyState", terminal.bodyState().name());
+        fact.put("terminalState", terminal.terminalState().name());
+        fact.put("remoteTaskId", terminal.remoteTaskId());
+        if (terminal.deadlineMillisEpoch() > 0) {
+            fact.put("deadlineMillisEpoch", terminal.deadlineMillisEpoch());
+        }
+        return fact;
+    }
+
+    private static String terminalMessage(RemoteAsyncDelegationSink.AsyncTerminalTask terminal) {
+        if (terminal.task() != null && terminal.task().status() != null
+                && terminal.task().status().message() != null) {
+            String text = extractText(terminal.task().status().message().parts());
+            if (!text.isBlank()) {
+                return text;
+            }
+        }
+        return "Remote task ended with state " + terminal.terminalState().name();
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    private static boolean isResultBearingState(MemberState state) {
+        return state == MemberState.COMPLETED || state == MemberState.FAILED || state == MemberState.TIMED_OUT;
+    }
+
     Map<String, Object> snapshot(RemoteInvocationBatch batch, String state) {
         Map<String, Object> snapshot = new LinkedHashMap<>();
         snapshot.put("batchId", batch.batchId);
         snapshot.put("parentTaskId", batch.parentTaskId);
         snapshot.put("resume", batch.shouldResume);
         snapshot.put("state", state);
+        putIfNotBlank(snapshot, "executionRoundId", batch.executionRoundId);
+        putIfTrue(snapshot, "resultReady", batch.isResultReady);
+        putIfTrue(snapshot, "roundExited", batch.isRoundExited);
+        putIfTrue(snapshot, "inputProjectionPending", batch.isInputProjectionPending);
+        putIfTrue(snapshot, "waitingPersisted", batch.isWaitingPersisted);
+        putIfTrue(snapshot, "resuming", batch.isResuming);
+        putIfTrue(snapshot, "asyncDelegation", batch.isAsyncDelegation);
         snapshot.put("request", requestSnapshot(batch.request, batch.parentModelName, batch.parentParamsMetadata));
         List<Map<String, Object>> members = new ArrayList<>();
         for (Member member : batch.members) {
-            Map<String, Object> value = new LinkedHashMap<>();
-            value.put("index", member.index);
-            value.put("toolCallId", member.toolCallId);
-            value.put("toolName", member.toolName);
-            value.put("agentName", member.agentName);
-            value.put("state", member.state.name());
-            if (!member.requestMetadata.isEmpty()) {
-                value.put("requestMetadata", member.requestMetadata);
-            }
-            putIfNotBlank(value, "remoteTaskId", member.remoteTaskId);
-            if (!member.parts.isEmpty()) {
-                value.put("parts", member.parts);
-            }
-            putIfNotBlank(value, "resultCategory", member.resultCategory);
-            if (member.state != MemberState.INPUT_REQUIRED) {
-                Object result = member.state == MemberState.COMPLETED && member.result != null ? member.result
-                        : toolResult(member);
-                value.put("result", result);
-            }
-            if (member.state == MemberState.COMPLETED && !member.responseMetadata.isEmpty()) {
-                value.put("responseMetadata", copyMap(member.responseMetadata));
-            }
-            putIfNotBlank(value, "inputPrompt", member.inputPrompt);
-            members.add(value);
+            members.add(snapshotMember(member, batch.isAsyncDelegation));
         }
         snapshot.put("members", members);
         return snapshot;
+    }
+
+    private static Map<String, Object> snapshotMember(Member member, boolean isAsync) {
+        Map<String, Object> value = new LinkedHashMap<>();
+        value.put("index", member.index);
+        value.put("toolCallId", member.toolCallId);
+        value.put("toolName", member.toolName);
+        value.put("agentName", member.agentName);
+        value.put("state", member.state.name());
+        if (!member.requestMetadata.isEmpty()) {
+            value.put("requestMetadata", cleanMemberRequestMetadata(member.requestMetadata));
+        }
+        putIfNotBlank(value, "remoteTaskId", member.remoteTaskId);
+        putIfNotBlank(value, "correlationId", member.correlationId);
+        putIfNotBlank(value, "previousCorrelationId", member.previousCorrelationId);
+        if (isAsync || member.isCurrentInvocationAccepted) {
+            value.put("currentInvocationAccepted", member.isCurrentInvocationAccepted);
+        }
+        putIfNotBlank(value, "invocationId", member.invocationId);
+        putIfNotBlank(value, "childInvocationId", member.childInvocationId);
+        putIfPositive(value, "deadlineMillisEpoch", member.deadlineMillisEpoch);
+        if (member.bodyState != null && member.bodyState != RemoteInvocationBatch.BodyState.NONE) {
+            value.put("bodyState", member.bodyState.name());
+        }
+        if (member.terminalFact != null && !member.terminalFact.isEmpty()) {
+            value.put("terminalFact", copyMap(member.terminalFact));
+        }
+        putIfTrue(value, "inputProjectionPending", member.isInputProjectionPending);
+        if (!member.parts.isEmpty()) {
+            value.put("parts", member.parts);
+        }
+        putIfNotBlank(value, "resultCategory", member.resultCategory);
+        if (member.state != MemberState.INPUT_REQUIRED && isResultBearingState(member.state)) {
+            Object result = member.state == MemberState.COMPLETED && member.result != null ? member.result
+                    : toolResult(member);
+            value.put("result", result);
+        }
+        if (member.state == MemberState.COMPLETED && !member.responseMetadata.isEmpty()) {
+            value.put("responseMetadata", cleanResponseMetadata(member.responseMetadata));
+        }
+        putIfNotBlank(value, "inputPrompt", member.inputPrompt);
+        return value;
     }
 
     ServeRequest continuationRequest(Map<?, ?> rawBatch, ServeRequest fallback) {
@@ -264,7 +652,7 @@ final class RemoteInvocationBatchMapper {
             List<Map<String, Object>> copiedMessages = new ArrayList<>();
             for (Object message : messages) {
                 if (message instanceof Map<?, ?> map) {
-                    copiedMessages.add(copyMap(map));
+                    copiedMessages.add(cleanMessage(map));
                 }
             }
             request.setMessages(copiedMessages);
@@ -278,15 +666,33 @@ final class RemoteInvocationBatchMapper {
     String shadowState(RemoteInvocationBatch batch) {
         boolean hasWaitingMember = batch.members.stream()
                 .anyMatch(member -> member.state == MemberState.INPUT_REQUIRED);
-        return hasWaitingMember ? "WAITING_INPUT" : "READY_TO_RESUME";
+        if (hasWaitingMember) {
+            return "WAITING_INPUT";
+        }
+        boolean hasRemotePending = batch.members.stream()
+                .anyMatch(member -> member.state == MemberState.DELEGATION_PENDING);
+        if (hasRemotePending) {
+            return RemoteInvocationBatch.SHADOW_STATE_WAITING_REMOTE;
+        }
+        if (batch.isResuming) {
+            return RemoteInvocationBatch.SHADOW_STATE_RESUMING;
+        }
+        return "READY_TO_RESUME";
     }
 
     RemoteInvocationBatchCoordinator.BatchResolution resolution(RemoteInvocationBatch batch) {
         boolean hasWaitingMember = batch.members.stream()
                 .anyMatch(member -> member.state == MemberState.INPUT_REQUIRED);
         if (hasWaitingMember) {
+            clearNonCompletedResponseMetadata(batch);
             return new RemoteInvocationBatchCoordinator.BatchResolution(batch.batchId, false, Map.of(),
                     publicInterrupt(batch), batch.shouldResume, batch.parentParamsMetadata, Map.of(),
+                    batch.parentModelName);
+        }
+        if (hasRemotePending(batch)) {
+            clearNonCompletedResponseMetadata(batch);
+            return new RemoteInvocationBatchCoordinator.BatchResolution(batch.batchId, false, Map.of(),
+                    publicWaitingInterrupt(batch), batch.shouldResume, batch.parentParamsMetadata, Map.of(),
                     batch.parentModelName);
         }
         Map<String, Object> results = new LinkedHashMap<>();
@@ -294,9 +700,38 @@ final class RemoteInvocationBatchMapper {
         batch.members.forEach(member -> results.put(member.toolCallId, toolResult(member)));
         batch.members.stream().filter(member -> member.state == MemberState.COMPLETED)
                 .filter(member -> !member.responseMetadata.isEmpty())
-                .forEach(member -> responseMetadata.put(member.toolCallId, copyMetadataValue(member.responseMetadata)));
+                .forEach(member -> responseMetadata.put(member.toolCallId,
+                        copyMetadataValue(cleanResponseMetadata(member.responseMetadata))));
         return new RemoteInvocationBatchCoordinator.BatchResolution(batch.batchId, true, results, Map.of(),
                 batch.shouldResume, batch.parentParamsMetadata, responseMetadata, batch.parentModelName);
+    }
+
+    /**
+     * Builds a non-ready waiting resolution used by the first asynchronous round even
+     * when a remote result arrived early; the result is resumed only through
+     * {@code tryAdvance} after the current round exits.
+     *
+     * @param batch batch whose result must not fast-feedback
+     * @return waiting resolution with the internal batch outcome summary
+     */
+    RemoteInvocationBatchCoordinator.BatchResolution earlyWaitingResolution(RemoteInvocationBatch batch) {
+        clearNonCompletedResponseMetadata(batch);
+        Map<String, Object> interrupt = publicWaitingInterrupt(batch);
+        return new RemoteInvocationBatchCoordinator.BatchResolution(batch.batchId, false, Map.of(), interrupt,
+                batch.shouldResume, batch.parentParamsMetadata, Map.of(), batch.parentModelName);
+    }
+
+    private static boolean hasRemotePending(RemoteInvocationBatch batch) {
+        return batch.members.stream().anyMatch(member -> member.state == MemberState.DELEGATION_PENDING
+                || member.state == MemberState.QUEUED || member.state == MemberState.RUNNING);
+    }
+
+    private static void clearNonCompletedResponseMetadata(RemoteInvocationBatch batch) {
+        for (Member member : batch.members) {
+            if (member.state != MemberState.COMPLETED) {
+                member.responseMetadata = Map.of();
+            }
+        }
     }
 
     private static void restoreFailure(Member member) {
@@ -305,7 +740,8 @@ final class RemoteInvocationBatchMapper {
         }
         member.errorMessage = optionalNonBlank(stringValue(error.get("message"))).orElse(null);
         if (member.resultCategory == null) {
-            member.resultCategory = optionalNonBlank(stringValue(error.get("code"))).orElse(null);
+            member.resultCategory = optionalNonBlank(normalizeResultCategory(stringValue(error.get("code"))))
+                    .orElse(null);
         }
         member.remoteFailure = A2aErrorMetadata.decodeValue(error.get("remoteError")).orElse(null);
     }
@@ -329,21 +765,37 @@ final class RemoteInvocationBatchMapper {
     }
 
     private static Map<String, Object> contextMetadata(Map<String, Object> context) {
+        return cleanMemberRequestMetadata(context);
+    }
+
+    static Map<String, Object> cleanMemberRequestMetadata(Map<?, ?> source) {
         Map<String, Object> metadata = new LinkedHashMap<>();
-        context.forEach((key, value) -> {
-            if (!isInterruptControlKey(key)) {
-                metadata.put(key, copyMetadataValue(value));
-            }
-        });
-        return metadata;
+        if (source != null) {
+            source.forEach((key, value) -> {
+                String name = String.valueOf(key);
+                if (!MEMBER_INTERRUPT_CONTROL_KEYS.contains(name) && !isInternalOrCredentialKey(name)) {
+                    metadata.put(name, copyMetadataValue(value));
+                }
+            });
+        }
+        return Collections.unmodifiableMap(metadata);
     }
 
-    private static boolean isInterruptControlKey(String key) {
-        return "_interrupt_kind".equals(key) || "agentName".equals(key) || "resume".equals(key)
-                || "parts".equals(key);
+    private static boolean isInternalOrCredentialKey(String key) {
+        String name = key == null ? "" : key;
+        if (PRESERVED_CALLBACK_METADATA.contains(name)) {
+            return false;
+        }
+        if (RESERVED_RESUME_METADATA.contains(name)) {
+            return true;
+        }
+        if (name.startsWith(RUNTIME_A2A_PREFIX)) {
+            return true;
+        }
+        return STRIPPED_CREDENTIAL_KEYS.contains(name.toLowerCase(Locale.ROOT));
     }
 
-    private static Map<String, Object> publicInterrupt(RemoteInvocationBatch batch) {
+    static Map<String, Object> publicInterrupt(RemoteInvocationBatch batch) {
         List<Map<String, Object>> items = new ArrayList<>();
         for (Member member : batch.members) {
             if (member.state != MemberState.INPUT_REQUIRED) {
@@ -352,16 +804,53 @@ final class RemoteInvocationBatchMapper {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("toolCallId", member.toolCallId);
             putIfNotBlank(item, "toolName", member.toolName);
-            item.put("message", member.inputPrompt == null ? "Remote agent requires input" : member.inputPrompt);
+            putIfNotBlank(item, "correlationId", member.correlationId);
+            item.put("message", member.inputPrompt == null || member.inputPrompt.isBlank()
+                    ? "Remote agent requires input" : member.inputPrompt);
             items.add(item);
         }
         Map<String, Object> interrupt = new LinkedHashMap<>();
         interrupt.put("type", "__interaction__");
         interrupt.put("state", "input_required");
+        interrupt.put("batchId", batch.batchId);
         interrupt.put("message",
                 items.size() == 1 ? items.get(0).get("message") : "Multiple remote agents require input");
         interrupt.put("items", items);
         return interrupt;
+    }
+
+    private static Map<String, Object> publicWaitingInterrupt(RemoteInvocationBatch batch) {
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (Member member : batch.members) {
+            if (member.state == MemberState.DELEGATION_PENDING) {
+                items.add(waitingInterruptItem(member));
+            }
+        }
+        boolean hasActiveMember = batch.members.stream()
+                .anyMatch(member -> member.state == MemberState.DELEGATION_PENDING
+                        || member.state == MemberState.QUEUED || member.state == MemberState.RUNNING);
+        if (items.isEmpty() && !hasActiveMember) {
+            for (Member member : batch.members) {
+                items.add(waitingInterruptItem(member));
+            }
+        }
+        Map<String, Object> interrupt = new LinkedHashMap<>();
+        interrupt.put("type", "__interaction__");
+        interrupt.put("state", "waiting_remote");
+        interrupt.put("batchId", batch.batchId);
+        interrupt.put("message",
+                items.size() == 1 ? "Remote agent is still running" : "Remote agents are still running");
+        interrupt.put("items", items);
+        return interrupt;
+    }
+
+    private static Map<String, Object> waitingInterruptItem(Member member) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("toolCallId", member.toolCallId);
+        putIfNotBlank(item, "toolName", member.toolName);
+        putIfNotBlank(item, "correlationId", member.correlationId);
+        item.put("message", "Remote agent is still running");
+        return item;
     }
 
     private static Object toolResult(Member member) {
@@ -397,7 +886,7 @@ final class RemoteInvocationBatchMapper {
         putIfNotBlank(snapshot, "tenantId", request.getTenantId());
         List<Map<String, Object>> messages = new ArrayList<>();
         if (request.getMessages() != null) {
-            request.getMessages().forEach(message -> messages.add(new LinkedHashMap<>(message)));
+            request.getMessages().forEach(message -> messages.add(cleanMessage(message)));
         }
         snapshot.put("messages", messages);
         snapshot.put("metadata", cleanRequestMetadata(parentMetadata));
@@ -408,12 +897,39 @@ final class RemoteInvocationBatchMapper {
         Map<String, Object> metadata = new LinkedHashMap<>();
         if (source != null) {
             source.forEach((key, value) -> {
-                if (!RESERVED_RESUME_METADATA.contains(String.valueOf(key))) {
-                    metadata.put(String.valueOf(key), copyMetadataValue(value));
+                String name = String.valueOf(key);
+                if (!isInternalOrCredentialKey(name)) {
+                    metadata.put(name, copyMetadataValue(value));
                 }
             });
         }
         return metadata;
+    }
+
+    static Map<String, Object> cleanResponseMetadata(Map<?, ?> source) {
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        if (source != null) {
+            source.forEach((key, value) -> {
+                String name = String.valueOf(key);
+                if (!isInternalOrCredentialKey(name)) {
+                    metadata.put(name, copyMetadataValue(value));
+                }
+            });
+        }
+        return metadata;
+    }
+
+    private static Map<String, Object> cleanMessage(Map<?, ?> message) {
+        Map<String, Object> copy = new LinkedHashMap<>();
+        message.forEach((key, value) -> {
+            String name = String.valueOf(key);
+            if ("metadata".equals(name) && value instanceof Map<?, ?> metadata) {
+                copy.put(name, cleanRequestMetadata(metadata));
+            } else {
+                copy.put(name, copyMetadataValue(value));
+            }
+        });
+        return copy;
     }
 
     private static Object copyMetadataValue(Object value) {
@@ -536,8 +1052,72 @@ final class RemoteInvocationBatchMapper {
         return value == null || value.isBlank() ? Optional.empty() : Optional.of(value);
     }
 
+    private static boolean booleanValue(Object raw) {
+        return raw instanceof Boolean isTrue && isTrue;
+    }
+
+    private static long longValue(Object raw) {
+        if (raw instanceof Number number) {
+            return number.longValue();
+        }
+        if (raw instanceof String text && !text.isBlank()) {
+            try {
+                return Long.parseLong(text.trim());
+            } catch (NumberFormatException ignored) {
+                return 0L;
+            }
+        }
+        return 0L;
+    }
+
+    private static RemoteInvocationBatch.BodyState bodyStateValue(Object raw) {
+        String value = optionalNonBlank(stringValue(raw)).orElse(null);
+        if (value == null) {
+            return RemoteInvocationBatch.BodyState.NONE;
+        }
+        try {
+            return RemoteInvocationBatch.BodyState.valueOf(value);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalStateException("REMOTE_BATCH_SNAPSHOT_INVALID", ex);
+        }
+    }
+
+    /**
+     * Writes common resume metadata keys into a request metadata map.
+     *
+     * @param metadata target metadata map
+     * @param parentTaskId parent task id when present
+     * @param batchId remote batch id when present
+     * @param interrupt interrupt payload to copy when present
+     */
+    static void putResumeMetadata(Map<String, Object> metadata, Object parentTaskId, String batchId,
+            Object interrupt) {
+        if (parentTaskId != null) {
+            metadata.put("runtime.parentTaskId", parentTaskId);
+        }
+        if (batchId != null) {
+            metadata.put("runtime.remoteBatchId", batchId);
+        }
+        if (interrupt == null) {
+            return;
+        }
+        metadata.put("_interrupt", interrupt instanceof Map<?, ?> map ? copyMap(map) : interrupt);
+    }
+
     private static void putIfNotBlank(Map<String, Object> map, String key, String value) {
         if (value != null && !value.isBlank()) {
+            map.put(key, value);
+        }
+    }
+
+    private static void putIfTrue(Map<String, Object> map, String key, boolean isTrue) {
+        if (isTrue) {
+            map.put(key, true);
+        }
+    }
+
+    private static void putIfPositive(Map<String, Object> map, String key, long value) {
+        if (value > 0) {
             map.put(key, value);
         }
     }

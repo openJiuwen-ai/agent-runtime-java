@@ -12,6 +12,10 @@ import com.openjiuwen.service.app.a2a.catalog.RemoteAgentCatalogChangedEvent;
 import com.openjiuwen.service.app.a2a.catalog.RemoteAgentEntry;
 import com.openjiuwen.service.app.config.SpringEnvironmentConfigProvider;
 import com.openjiuwen.service.app.controller.a2a.client.A2ARemoteAgentClient;
+import com.openjiuwen.service.app.controller.a2a.client.AsyncDelegationCapability;
+import com.openjiuwen.service.app.controller.a2a.client.RemoteAgentCaller;
+import com.openjiuwen.service.app.controller.a2a.client.RemoteCall;
+import com.openjiuwen.service.app.controller.a2a.client.RemoteCallOutcome;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteProjectionHook;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteTaskResultHook;
 import com.openjiuwen.service.app.lifecycle.ActiveStreamRegistry;
@@ -27,13 +31,17 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.NoUniqueBeanDefinitionException;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.PayloadApplicationEvent;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 
 /**
@@ -82,6 +90,99 @@ class A2AAutoConfigurationTest {
             assertThat(context).hasNotFailed();
             assertThat(context).hasSingleBean(A2AEnabledServeOrchestrator.class);
         });
+    }
+
+    @Test
+    void rejectsUnknownDelegationMode() {
+        orchestratorRunner.withPropertyValues("openjiuwen.service.a2a.delegation.mode=bogus").run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).hasRootCauseInstanceOf(IllegalStateException.class)
+                    .hasStackTraceContaining("Unsupported openjiuwen.service.a2a.delegation.mode");
+        });
+    }
+
+    @Test
+    void rejectsAsyncDelegationWithDefaultHttpCaller() {
+        orchestratorRunner.withPropertyValues("openjiuwen.service.a2a.delegation.mode=async").run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure())
+                    .hasStackTraceContaining("default HTTP caller is unsupported");
+        });
+    }
+
+    @Test
+    void rejectsAsyncDelegationWithCustomCallerWithoutCapabilityBean() {
+        orchestratorRunner.withBean(RemoteAgentCaller.class, () -> mock(RemoteAgentCaller.class))
+                .withPropertyValues("openjiuwen.service.a2a.delegation.mode=async").run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .hasStackTraceContaining("no AsyncDelegationCapability bean is registered");
+                });
+    }
+
+    @Test
+    void rejectsAsyncDelegationWhenCapabilityTargetsDefaultHttpCaller() {
+        A2ARemoteAgentClient defaultCaller = mock(A2ARemoteAgentClient.class);
+        orchestratorRunner.withBean(RemoteAgentCaller.class, () -> defaultCaller)
+                .withBean(AsyncDelegationCapability.class, () -> new AsyncDelegationCapability(defaultCaller))
+                .withPropertyValues("openjiuwen.service.a2a.delegation.mode=async").run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .hasStackTraceContaining("default HTTP caller is unsupported");
+                });
+    }
+
+    @Test
+    void rejectsAsyncDelegationWhenCapabilityIsBoundToDifferentCaller() {
+        RemoteAgentCaller caller = mock(RemoteAgentCaller.class);
+        RemoteAgentCaller other = mock(RemoteAgentCaller.class);
+        orchestratorRunner.withBean(RemoteAgentCaller.class, () -> caller)
+                .withBean(AsyncDelegationCapability.class, () -> new AsyncDelegationCapability(other))
+                .withPropertyValues("openjiuwen.service.a2a.delegation.mode=async").run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .hasStackTraceContaining("not bound to the selected RemoteAgentCaller");
+                });
+    }
+
+    @Test
+    void rejectsAsyncDelegationWithMultipleCapabilityBeansEvenWithPrimary() {
+        RemoteAgentCaller caller = mock(RemoteAgentCaller.class);
+        orchestratorRunner.withBean(RemoteAgentCaller.class, () -> caller)
+                .withBean("primaryCapability", AsyncDelegationCapability.class,
+                        () -> new AsyncDelegationCapability(caller), definition -> definition.setPrimary(true))
+                .withBean("secondaryCapability", AsyncDelegationCapability.class,
+                        () -> new AsyncDelegationCapability(caller))
+                .withPropertyValues("openjiuwen.service.a2a.delegation.mode=async").run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .hasRootCauseInstanceOf(NoUniqueBeanDefinitionException.class)
+                            .hasStackTraceContaining(AsyncDelegationCapability.class.getName());
+                });
+    }
+
+    @Test
+    void allowsAsyncDelegationWithCapabilityBoundToSelectedCaller() {
+        RemoteAgentCaller caller = mock(RemoteAgentCaller.class);
+        orchestratorRunner.withBean(RemoteAgentCaller.class, () -> caller)
+                .withBean(AsyncDelegationCapability.class, () -> new AsyncDelegationCapability(caller))
+                .withPropertyValues("openjiuwen.service.a2a.delegation.mode=async").run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context.getBean(A2AEnabledServeOrchestrator.class).isAsyncDelegationEnabled()).isTrue();
+                });
+    }
+
+    @Test
+    void allowsAsyncDelegationWithCapabilityBoundToWrappedCaller() {
+        orchestratorRunner.withUserConfiguration(WrappedCallerCapabilityConfiguration.class)
+                .withBean(RemoteAgentCaller.class, () -> mock(RemoteAgentCaller.class))
+                .withPropertyValues("openjiuwen.service.a2a.delegation.mode=async").run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context.getBean(A2AEnabledServeOrchestrator.class).isAsyncDelegationEnabled()).isTrue();
+                    RemoteAgentCaller selected = context.getBean(RemoteAgentCaller.class);
+                    assertThat(selected).isInstanceOf(WrappedCaller.class);
+                    assertThat(context.getBean(AsyncDelegationCapability.class).matches(selected)).isTrue();
+                });
     }
 
     @Test
@@ -173,5 +274,39 @@ class A2AAutoConfigurationTest {
                 assertThat(event.snapshot().entries()).extracting(RemoteAgentEntry::name).containsExactly("balance");
             });
         });
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class WrappedCallerCapabilityConfiguration {
+        @Bean
+        static BeanPostProcessor wrappingCallerPostProcessor() {
+            return new BeanPostProcessor() {
+                @Override
+                public Object postProcessAfterInitialization(Object bean, String beanName) {
+                    if (bean instanceof RemoteAgentCaller caller && !(bean instanceof WrappedCaller)) {
+                        return new WrappedCaller(caller);
+                    }
+                    return bean;
+                }
+            };
+        }
+
+        @Bean
+        AsyncDelegationCapability asyncDelegationCapability(RemoteAgentCaller caller) {
+            return new AsyncDelegationCapability(caller);
+        }
+    }
+
+    private static final class WrappedCaller implements RemoteAgentCaller {
+        private final RemoteAgentCaller delegate;
+
+        private WrappedCaller(RemoteAgentCaller delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public CompletableFuture<RemoteCallOutcome> callOutcome(RemoteCall call, EventObserver eventObserver) {
+            return delegate.callOutcome(call, eventObserver);
+        }
     }
 }

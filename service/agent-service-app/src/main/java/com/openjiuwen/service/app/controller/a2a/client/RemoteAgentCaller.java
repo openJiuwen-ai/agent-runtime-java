@@ -42,6 +42,13 @@ public interface RemoteAgentCaller {
      * <p>The future MUST be cancelable — the coordinator cancels it when the
      * caller cancels the batch.
      *
+     * <p>When the deployment registers an {@link AsyncDelegationCapability}
+     * bean, the async-capable caller MAY complete this future normally with a
+     * submitted/pending {@link RemoteCallOutcome} when the call carries trusted
+     * async delegation metadata; later facts are delivered through the Runtime
+     * async sink. Synchronous callers keep the terminal or input-required
+     * future contract described above.
+     *
      * @param call the remote call coordinates
      * @param eventObserver observer for remote A2A streaming events; non-streaming
      *                      Task snapshots are returned only through the outcome

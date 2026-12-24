@@ -22,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * A2A Message → ServeRequest inbound adapter. Outbound (QueryChunk → A2A Part)
@@ -45,7 +46,43 @@ public class A2AProtocolAdapter {
      * cannot forge server-produced facts by naming a key the same way.
      */
     private static final List<String> RESERVED_METADATA_KEYS = List.of(PARENT_TASK_ID, REMOTE_TOOL_INPUTS,
-            "runtime.remoteBatchId", "runtime.remoteToolResults");
+            "runtime.remoteBatchId", "runtime.remoteToolResults", "runtime.deadlineMillisEpoch");
+
+    private static final String RUNTIME_A2A_PREFIX = "runtime.a2a.";
+
+    /**
+     * Existing sync HTTP push-notification negotiation metadata. It predates the async control
+     * namespace and keeps its behavior only when push notifications are explicitly enabled;
+     * otherwise every {@code runtime.a2a.*} key is stripped from client input.
+     */
+    private static final Set<String> LEGACY_PUSH_METADATA_KEYS = Set.of("runtime.a2a.callbackUrl",
+            "runtime.a2a.callbackId", "runtime.a2a.callbackToken");
+
+    private static final Set<String> FORGED_HEADER_KEYS = Set.of("authorization", "x-authorization",
+            "x-origin-authorization", "proxy-authorization", "x-api-key", "cookie", "set-cookie", "x-user-id",
+            "x-tenant-id", "x-space-id", "x-trace-id", "x-source-service-id");
+
+    private static final Set<String> FORGED_IDENTITY_KEYS = Set.of("userid", "tenantid", "spaceid", "agentid");
+
+    private final boolean isLegacyPushMetadataPreserved;
+
+    /**
+     * Creates an adapter that strips every {@code runtime.a2a.*} key from client input.
+     */
+    public A2AProtocolAdapter() {
+        this(false);
+    }
+
+    /**
+     * Creates an adapter with explicit control over the existing push-notification metadata
+     * negotiation keys.
+     *
+     * @param isLegacyPushMetadataPreserved whether push notifications are enabled and the legacy
+     *        callback negotiation keys keep their existing sync behavior
+     */
+    public A2AProtocolAdapter(boolean isLegacyPushMetadataPreserved) {
+        this.isLegacyPushMetadataPreserved = isLegacyPushMetadataPreserved;
+    }
 
     /**
      * Converts an A2A message context into an internal {@link ServeRequest}.
@@ -84,7 +121,7 @@ public class A2AProtocolAdapter {
             userMsg.put("parts", normalizedParts);
         }
         if (msg.metadata() != null) {
-            userMsg.put("metadata", new LinkedHashMap<>(msg.metadata()));
+            userMsg.put("metadata", filterMessageMetadata(msg.metadata()));
         }
         req.setMessages(List.of(userMsg));
 
@@ -101,7 +138,7 @@ public class A2AProtocolAdapter {
      * @param parts the inbound SDK message parts in wire order
      * @return the normalized part maps; unsupported part types are skipped
      */
-    private static List<Map<String, Object>> extractParts(List<Part<?>> parts) {
+    private List<Map<String, Object>> extractParts(List<Part<?>> parts) {
         List<Map<String, Object>> normalized = new ArrayList<>(parts.size());
         for (Part<?> part : parts) {
             Map<String, Object> entry = null;
@@ -154,9 +191,12 @@ public class A2AProtocolAdapter {
         }
     }
 
-    private static void copyMetadata(Map<String, Object> entry, Map<String, Object> metadata) {
+    private void copyMetadata(Map<String, Object> entry, Map<String, Object> metadata) {
         if (metadata != null && !metadata.isEmpty()) {
-            entry.put("metadata", new LinkedHashMap<>(metadata));
+            Map<String, Object> filtered = filterMessageMetadata(metadata);
+            if (!filtered.isEmpty()) {
+                entry.put("metadata", filtered);
+            }
         }
     }
 
@@ -188,12 +228,15 @@ public class A2AProtocolAdapter {
         return new TextExtraction(rawText.toString(), targetedInputs);
     }
 
-    private static Map<String, Object> trustedMetadata(A2AMessageContext ctx, Map<String, String> targetedInputs) {
+    private Map<String, Object> trustedMetadata(A2AMessageContext ctx, Map<String, String> targetedInputs) {
         Map<String, Object> metadata = new LinkedHashMap<>();
         if (ctx.getMetadata() != null) {
-            metadata.putAll(ctx.getMetadata());
+            ctx.getMetadata().forEach((key, value) -> {
+                if (!isClientForbiddenMetadataKey(key, true)) {
+                    metadata.put(key, value);
+                }
+            });
         }
-        RESERVED_METADATA_KEYS.forEach(metadata::remove);
         // Consumed into ServeRequest.modelName; selection belongs only to this local invocation.
         metadata.remove("model_name");
         if (ctx.getTaskId() != null && !ctx.getTaskId().isBlank()) {
@@ -203,6 +246,34 @@ public class A2AProtocolAdapter {
             metadata.put(REMOTE_TOOL_INPUTS, targetedInputs);
         }
         return metadata;
+    }
+
+    private Map<String, Object> filterMessageMetadata(Map<String, Object> metadata) {
+        Map<String, Object> filtered = new LinkedHashMap<>();
+        metadata.forEach((key, value) -> {
+            if (!isClientForbiddenMetadataKey(key, false)) {
+                filtered.put(key, value);
+            }
+        });
+        return filtered;
+    }
+
+    private boolean isClientForbiddenMetadataKey(String key, boolean isStripIdentityAliases) {
+        if (key == null) {
+            return false;
+        }
+        if (RESERVED_METADATA_KEYS.contains(key)) {
+            return true;
+        }
+        if (key.startsWith(RUNTIME_A2A_PREFIX)
+                && !(isLegacyPushMetadataPreserved && LEGACY_PUSH_METADATA_KEYS.contains(key))) {
+            return true;
+        }
+        String lower = key.toLowerCase(Locale.ROOT);
+        if (FORGED_HEADER_KEYS.contains(lower)) {
+            return true;
+        }
+        return isStripIdentityAliases && FORGED_IDENTITY_KEYS.contains(lower);
     }
 
     static String normalizeRole(String raw) {

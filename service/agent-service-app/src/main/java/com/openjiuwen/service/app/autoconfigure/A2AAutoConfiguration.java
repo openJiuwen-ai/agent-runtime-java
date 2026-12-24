@@ -32,6 +32,7 @@ import com.openjiuwen.service.app.controller.a2a.StandardAgentCardFactory;
 import com.openjiuwen.service.app.controller.a2a.WriteThrottlingTaskStore;
 import com.openjiuwen.service.app.controller.a2a.client.A2AAgentCardDiscovery;
 import com.openjiuwen.service.app.controller.a2a.client.A2ARemoteAgentClient;
+import com.openjiuwen.service.app.controller.a2a.client.AsyncDelegationCapability;
 import com.openjiuwen.service.app.controller.a2a.client.CandidateSelector;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteAgentCaller;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteAgentCardResolver;
@@ -72,6 +73,7 @@ import org.a2aproject.sdk.server.tasks.InMemoryPushNotificationConfigStore;
 import org.a2aproject.sdk.server.tasks.InMemoryTaskStore;
 import org.a2aproject.sdk.server.tasks.PushNotificationConfigStore;
 import org.a2aproject.sdk.server.tasks.PushNotificationSender;
+import org.a2aproject.sdk.server.tasks.TaskPersistenceException;
 import org.a2aproject.sdk.server.tasks.TaskStateProvider;
 import org.a2aproject.sdk.server.tasks.TaskStore;
 import org.a2aproject.sdk.spec.Event;
@@ -139,12 +141,27 @@ public class A2AAutoConfiguration {
     private ObjectProvider<A2ATaskContinuation> continuationProvider;
 
     /**
+     * Lazy agent executor provider used by the main event bus processor callback.
+     * Field-injected so the {@code a2aMainEventBusProcessor} bean method stays
+     * within five parameters.
+     */
+    @Autowired
+    private ObjectProvider<A2AAgentExecutor> agentExecutorProvider;
+
+    /**
      * Remote caller provider. Field-injected so the
      * {@code a2aEnabledServeOrchestrator} bean method stays within five
      * parameters.
      */
     @Autowired
     private ObjectProvider<RemoteAgentCaller> remoteCallerProvider;
+
+    /**
+     * Capability declaration bound to the selected caller bean. Checked once
+     * when the orchestrator is created; never consulted per call.
+     */
+    @Autowired
+    private ObjectProvider<AsyncDelegationCapability> asyncDelegationCapabilityProvider;
 
     @Autowired
     private ObjectProvider<RemoteProjectionHook> remoteProjectionHookProvider;
@@ -418,7 +435,8 @@ public class A2AAutoConfiguration {
     public MainEventBusProcessor a2aMainEventBusProcessor(MainEventBus mainEventBus, TaskStore taskStore,
             PushNotificationSender pushSender, QueueManager queueManager,
             AdmissionReleaseCoordinator admissionReleaseCoordinator) {
-        return createEventProcessor(mainEventBus, taskStore, pushSender, queueManager, admissionReleaseCoordinator);
+        return createEventProcessor(mainEventBus, taskStore, pushSender, queueManager,
+                new EventProcessorOptions(admissionReleaseCoordinator, agentExecutorProvider));
     }
 
     /**
@@ -442,18 +460,38 @@ public class A2AAutoConfiguration {
     public static MainEventBusProcessor createEventProcessor(MainEventBus mainEventBus, TaskStore taskStore,
             PushNotificationSender pushSender, QueueManager queueManager,
             AdmissionReleaseCoordinator admissionReleaseCoordinator) {
+        return createEventProcessor(mainEventBus, taskStore, pushSender, queueManager,
+                new EventProcessorOptions(admissionReleaseCoordinator, null));
+    }
+
+    private static MainEventBusProcessor createEventProcessor(MainEventBus mainEventBus, TaskStore taskStore,
+            PushNotificationSender pushSender, QueueManager queueManager, EventProcessorOptions options) {
+        AdmissionReleaseCoordinator admissionReleaseCoordinator = options.admissionReleaseCoordinator();
+        ObjectProvider<A2AAgentExecutor> agentExecutorProvider = options.agentExecutorProvider();
         ResilientMainEventBusProcessor processor = new ResilientMainEventBusProcessor(mainEventBus, taskStore,
                 pushSender, queueManager);
         processor.setCallback(new MainEventBusProcessorCallback() {
             @Override
             public void onEventProcessed(String taskId, Event event) {
-                if (admissionReleaseCoordinator == null) {
-                    return;
+                if (admissionReleaseCoordinator != null) {
+                    admissionReleaseCoordinator.heartbeat();
+                    if (event instanceof TaskStatusUpdateEvent statusUpdate && statusUpdate.isFinalOrInterrupted()
+                            && !statusUpdate.isFinal()) {
+                        admissionReleaseCoordinator.consequenceLanded(taskId);
+                    }
                 }
-                admissionReleaseCoordinator.heartbeat();
-                if (event instanceof TaskStatusUpdateEvent statusUpdate && statusUpdate.isFinalOrInterrupted()
-                        && !statusUpdate.isFinal()) {
-                    admissionReleaseCoordinator.consequenceLanded(taskId);
+                if (agentExecutorProvider != null && event instanceof TaskStatusUpdateEvent statusUpdate
+                        && statusUpdate.status() != null
+                        && statusUpdate.status().state()
+                                == org.a2aproject.sdk.spec.TaskState.TASK_STATE_INPUT_REQUIRED) {
+                    A2AAgentExecutor executor = agentExecutorProvider.getIfAvailable();
+                    if (executor != null) {
+                        try {
+                            executor.onWaitingEventProcessed(taskId, statusUpdate);
+                        } catch (TaskPersistenceException | IllegalStateException | IllegalArgumentException ex) {
+                            log.warn("Waiting event processed callback failed taskId={}", taskId, ex);
+                        }
+                    }
                 }
             }
 
@@ -490,12 +528,13 @@ public class A2AAutoConfiguration {
     /**
      * Creates the A2A protocol adapter bean.
      *
+     * @param properties the A2A runtime properties
      * @return the A2A protocol adapter
      */
     @Bean
     @ConditionalOnMissingBean
-    public A2AProtocolAdapter a2aProtocolAdapter() {
-        return new A2AProtocolAdapter();
+    public A2AProtocolAdapter a2aProtocolAdapter(A2AProperties properties) {
+        return new A2AProtocolAdapter(properties != null && properties.isPushNotifications());
     }
 
     /**
@@ -521,6 +560,10 @@ public class A2AAutoConfiguration {
         // Resolve only on dispatch: the orchestrator itself depends on the continuation.
         executor.setDeferredTaskStore(taskStore);
         executor.setDeferredDispatch(request -> continuationProvider.getObject().submitInput(request));
+        if (orchestrator instanceof A2AEnabledServeOrchestrator a2aOrchestrator) {
+            executor.setAsyncHooks(a2aOrchestrator);
+            executor.setAsyncDelegationEnabled(a2aOrchestrator.isAsyncDelegationEnabled());
+        }
         return executor;
     }
 
@@ -545,14 +588,18 @@ public class A2AAutoConfiguration {
      * @param queueManager the SDK queue manager
      * @param agentExecutorProvider lazy agent executor provider to avoid a bean cycle
      * @param executionResources the internal A2A execution resources
+     * @param properties the A2A properties used to resolve the delegation mode
      * @return the task continuation adapter
      */
     @Bean
     @ConditionalOnMissingBean({A2ATaskContinuation.class, HostedAgentDefinitions.class})
     public A2ATaskContinuation a2aTaskContinuation(TaskStore taskStore, QueueManager queueManager,
-            ObjectProvider<A2AAgentExecutor> agentExecutorProvider, A2AExecutionResources executionResources) {
-        return new A2ATaskContinuation(taskStore, queueManager, agentExecutorProvider,
+            ObjectProvider<A2AAgentExecutor> agentExecutorProvider, A2AExecutionResources executionResources,
+            A2AProperties properties) {
+        A2ATaskContinuation continuation = new A2ATaskContinuation(taskStore, queueManager, agentExecutorProvider,
                 executionResources.agentExecutor());
+        continuation.configureAsyncDelegation(asyncDelegationMode(properties), executionResources.agentExecutor());
+        return continuation;
     }
 
     /**
@@ -713,11 +760,58 @@ public class A2AAutoConfiguration {
             @Value("${spring.application.name:agent}") String agentId, A2AProperties props,
             A2ATaskContinuation continuation) {
         A2AProperties.RemoteInvocationProperties limits = props.getRemoteInvocation();
-        return new A2AEnabledServeOrchestrator(agentHandler, taskStore, remoteCallerProvider.getObject(),
-                streamRegistryProvider.getObject(), agentId, limits.getMaxConcurrency(), limits.getMaxQueueSize(),
-                limits.getQueueTimeoutSeconds(), continuation,
+        boolean isAsyncDelegation = asyncDelegationMode(props);
+        RemoteAgentCaller remoteCaller = remoteCallerProvider.getObject();
+        if (isAsyncDelegation) {
+            validateAsyncDelegationCaller(remoteCaller);
+        }
+        A2AEnabledServeOrchestrator orchestrator = new A2AEnabledServeOrchestrator(agentHandler, taskStore,
+                remoteCaller, streamRegistryProvider.getObject(), agentId,
+                limits.getMaxConcurrency(), limits.getMaxQueueSize(), limits.getQueueTimeoutSeconds(), continuation,
                 resolveResponseHook(remoteProjectionHookProvider, RemoteProjectionHook.class).orElse(null),
                 resolveResponseHook(remoteTaskResultHookProvider, RemoteTaskResultHook.class).orElse(null));
+        orchestrator.enableAsyncDelegation(isAsyncDelegation);
+        return orchestrator;
+    }
+
+    private void validateAsyncDelegationCaller(RemoteAgentCaller remoteCaller) {
+        if (remoteCaller instanceof A2ARemoteAgentClient) {
+            throw new IllegalStateException("openjiuwen.service.a2a.delegation.mode=async requires an "
+                    + "async-capable RemoteAgentCaller: the default HTTP caller is unsupported");
+        }
+        List<AsyncDelegationCapability> capabilities = asyncDelegationCapabilityProvider.stream().toList();
+        if (capabilities.isEmpty()) {
+            throw new IllegalStateException("openjiuwen.service.a2a.delegation.mode=async requires an "
+                    + "async-capable RemoteAgentCaller: no AsyncDelegationCapability bean is registered");
+        }
+        if (capabilities.size() > 1) {
+            throw new NoUniqueBeanDefinitionException(AsyncDelegationCapability.class, capabilities.size(),
+                    "At most one AsyncDelegationCapability bean is allowed");
+        }
+        if (!capabilities.get(0).matches(remoteCaller)) {
+            throw new IllegalStateException("openjiuwen.service.a2a.delegation.mode=async requires an "
+                    + "async-capable RemoteAgentCaller: AsyncDelegationCapability bean is not bound to the "
+                    + "selected RemoteAgentCaller");
+        }
+    }
+
+    /**
+     * Resolves the delegation mode and rejects values other than {@code sync} and {@code async}.
+     *
+     * @param properties A2A runtime properties
+     * @return true when explicit async delegation is enabled
+     */
+    static boolean asyncDelegationMode(A2AProperties properties) {
+        String mode = properties == null || properties.getDelegation() == null ? "sync"
+                : properties.getDelegation().getMode();
+        String normalized = mode == null ? "sync" : mode.trim();
+        if ("sync".equals(normalized)) {
+            return false;
+        }
+        if ("async".equals(normalized)) {
+            return true;
+        }
+        throw new IllegalStateException("Unsupported openjiuwen.service.a2a.delegation.mode: " + mode);
     }
 
     /**
@@ -766,6 +860,10 @@ public class A2AAutoConfiguration {
                             + "held by queued (not running) tasks.",
                     limit, capacity));
         }
+    }
+
+    private record EventProcessorOptions(AdmissionReleaseCoordinator admissionReleaseCoordinator,
+            ObjectProvider<A2AAgentExecutor> agentExecutorProvider) {
     }
 
     /**

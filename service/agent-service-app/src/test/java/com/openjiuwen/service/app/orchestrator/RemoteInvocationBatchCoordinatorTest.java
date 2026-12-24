@@ -23,12 +23,15 @@ import com.openjiuwen.service.app.controller.a2a.client.RemoteAgentCaller.EventO
 import com.openjiuwen.service.app.controller.a2a.client.RemoteCall;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteCallOutcome;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteProjectionHook;
+import com.openjiuwen.service.app.orchestrator.RemoteAsyncDelegationSink.AsyncAccepted;
+import com.openjiuwen.service.app.orchestrator.RemoteAsyncDelegationSink.AsyncDelegationReceipt;
 import com.openjiuwen.service.spec.dto.QueryChunk;
 import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
 
 import org.a2aproject.sdk.server.tasks.InMemoryTaskStore;
 import org.a2aproject.sdk.server.tasks.TaskStore;
+import org.a2aproject.sdk.spec.A2AClientException;
 import org.a2aproject.sdk.spec.ListTasksParams;
 import org.a2aproject.sdk.spec.Task;
 import org.a2aproject.sdk.spec.Artifact;
@@ -45,6 +48,7 @@ import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -103,6 +107,45 @@ class RemoteInvocationBatchCoordinatorTest {
 
         assertThat(resolution.isReadyToResume()).isFalse();
         assertThat(store.get("shadow:agent:parent-fallback")).isNotNull();
+    }
+
+    @Test
+    void syncCallerCanonicalPendingFailsInsteadOfWaitingRemote() {
+        A2ARemoteAgentClient client = mock(A2ARemoteAgentClient.class);
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("runtime.deadlineMillisEpoch", System.currentTimeMillis() + 60_000L);
+        metadata.put("runtime.a2a.correlationId", "spoofed-correlation");
+        when(client.callOutcome(any(), any())).thenReturn(CompletableFuture.completedFuture(
+                new RemoteCallOutcome(null, TaskState.TASK_STATE_SUBMITTED,
+                        RemoteCallOutcome.DELEGATION_PENDING_CATEGORY, null, null, null, metadata)));
+        RemoteInvocationBatchCoordinator coordinator = coordinator(client, 1);
+
+        RemoteInvocationBatchCoordinator.BatchResolution resolution = coordinator.execute(
+                batch("batch-sync-pending", "call-a"), request("parent-sync-pending", Map.of()),
+                mock(QueryStreamObserver.class)).join();
+
+        assertThat(resolution.isReadyToResume()).isTrue();
+        assertThat(resolution.interrupt()).isEmpty();
+        assertThat(resolution.results()).containsEntry("call-a", Map.of(
+                "ok", false, "code", "DELEGATION_PENDING", "message", "Remote task did not complete",
+                "remoteAgentId", "agent-call-a"));
+    }
+
+    @Test
+    void syncCallerLegacyBusPendingCategoryIsNoLongerTreatedAsPending() {
+        A2ARemoteAgentClient client = mock(A2ARemoteAgentClient.class);
+        when(client.callOutcome(any(), any())).thenReturn(CompletableFuture.completedFuture(
+                new RemoteCallOutcome(null, TaskState.TASK_STATE_SUBMITTED, "BUS_PENDING", null, null, null,
+                        Map.of())));
+        RemoteInvocationBatchCoordinator coordinator = coordinator(client, 1);
+
+        RemoteInvocationBatchCoordinator.BatchResolution resolution = coordinator.execute(
+                batch("batch-legacy-pending", "call-a"), request("parent-legacy-pending", Map.of()),
+                mock(QueryStreamObserver.class)).join();
+
+        assertThat(resolution.isReadyToResume()).isTrue();
+        assertThat(resolution.results().get("call-a").toString()).contains("BUS_PENDING")
+                .contains("Remote task did not complete");
     }
 
     @Test
@@ -664,6 +707,46 @@ class RemoteInvocationBatchCoordinatorTest {
     }
 
     @Test
+    void synchronousClientExceptionReleasesSlotAndAllowsNextBatchToStart() throws Exception {
+        A2ARemoteAgentClient client = mock(A2ARemoteAgentClient.class);
+        AtomicInteger calls = new AtomicInteger();
+        when(client.callOutcome(any(), any())).thenAnswer(invocation -> {
+            if (calls.incrementAndGet() == 1) {
+                throw new A2AClientException("No compatible transport found");
+            }
+            return CompletableFuture.completedFuture(completed("remote-b", "result-b"));
+        });
+        RemoteInvocationDispatcher dispatcher = new RemoteInvocationDispatcher(1, 0, Duration.ofSeconds(30));
+        RemoteInvocationBatchCoordinator coordinator = new RemoteInvocationBatchCoordinator(new InMemoryTaskStore(),
+                client, "test-agent", dispatcher, request -> { }, null, null);
+
+        RemoteInvocationBatchCoordinator.BatchResolution first = coordinator.execute(
+                batch("batch-sync-client-exception", "call-a"), request("parent-sync-client-exception", Map.of()),
+                mock(QueryStreamObserver.class)).join();
+
+        assertThat(first.isReadyToResume()).isTrue();
+        assertThat(first.results().get("call-a")).isInstanceOfSatisfying(Map.class, result -> assertThat(result)
+                .containsEntry("ok", false)
+                .containsEntry("code", "REMOTE_UNAVAILABLE"));
+        assertThat(runningInvocations(dispatcher)).isZero();
+
+        RemoteInvocationBatchCoordinator.BatchResolution second = coordinator.execute(
+                batch("batch-after-sync-exception", "call-b"), request("parent-after-sync-exception", Map.of()),
+                mock(QueryStreamObserver.class)).join();
+
+        assertThat(second.isReadyToResume()).isTrue();
+        assertThat(second.results()).containsEntry("call-b", "result-b");
+        verify(client, times(2)).callOutcome(any(), any());
+        assertThat(runningInvocations(dispatcher)).isZero();
+    }
+
+    private static int runningInvocations(RemoteInvocationDispatcher dispatcher) throws Exception {
+        java.lang.reflect.Field running = RemoteInvocationDispatcher.class.getDeclaredField("running");
+        running.setAccessible(true);
+        return ((java.util.Set<?>) running.get(dispatcher)).size();
+    }
+
+    @Test
     void coordinatorGeneratesBatchId() {
         A2ARemoteAgentClient client = mock(A2ARemoteAgentClient.class);
         when(client.callOutcome(any(), any()))
@@ -1041,6 +1124,72 @@ class RemoteInvocationBatchCoordinatorTest {
         assertThat(resumed.join().results()).containsExactly(
                 Map.entry("call-a", "result-a"), Map.entry("call-b", "result-b"));
         assertThat(continuations).hasValue(0);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void httpCallbackOnAsyncShadowIsIgnoredWithoutMutation() {
+        InMemoryTaskStore store = new InMemoryTaskStore();
+        RemoteAgentCaller client = (call, observer) -> CompletableFuture.completedFuture(
+                new RemoteCallOutcome(null, TaskState.TASK_STATE_SUBMITTED, "DELEGATION_PENDING", null, null, null,
+                        Map.of()));
+        AtomicInteger continuations = new AtomicInteger();
+        RemoteInvocationBatchCoordinator coordinator = new RemoteInvocationBatchCoordinator(store, client,
+                "test-agent", 1, 10, 30, request -> continuations.incrementAndGet(), null, null);
+        coordinator.enableAsyncDelegation(true);
+        String parentTaskId = "parent-async-http-callback";
+        coordinator.execute(batch("batch-async-http", "call-a"), request(parentTaskId, Map.of()),
+                mock(QueryStreamObserver.class)).join();
+        Map<String, Object> initial = (Map<String, Object>) store.get("shadow:test-agent:" + parentTaskId)
+                .metadata().get("_remote_batch");
+        List<Map<String, Object>> members = (List<Map<String, Object>>) initial.get("members");
+        String correlationId = String.valueOf(members.get(0).get("correlationId"));
+        assertThat(coordinator.onAccepted(new AsyncAccepted(correlationId, "remote-a")))
+                .isEqualTo(AsyncDelegationReceipt.PERSISTED);
+        Task shadowBefore = store.get("shadow:test-agent:" + parentTaskId);
+
+        boolean isRecovered = coordinator.recoverCallback(completedTask("remote-a", "callback result"));
+
+        assertThat(isRecovered).isFalse();
+        Task shadowAfter = store.get("shadow:test-agent:" + parentTaskId);
+        assertThat(shadowAfter.metadata()).isEqualTo(shadowBefore.metadata());
+        Map<String, Object> snapshot = (Map<String, Object>) shadowAfter.metadata().get("_remote_batch");
+        assertThat(snapshot).containsEntry("state", "WAITING_REMOTE").doesNotContainKey("resultReady");
+        List<Map<String, Object>> savedMembers = (List<Map<String, Object>>) snapshot.get("members");
+        assertThat(savedMembers.get(0)).containsEntry("state", "DELEGATION_PENDING")
+                .containsEntry("remoteTaskId", "remote-a")
+                .containsEntry("resultCategory", "DELEGATION_PENDING")
+                .doesNotContainKey("result");
+        assertThat(continuations).hasValue(0);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void syncShadowCallbackStillRecoversAndIsIdempotent() {
+        InMemoryTaskStore store = new InMemoryTaskStore();
+        RemoteAgentCaller client = (call, observer) -> CompletableFuture.completedFuture(
+                inputRequired("remote-a", "pending input"));
+        AtomicInteger continuations = new AtomicInteger();
+        RemoteInvocationBatchCoordinator coordinator = new RemoteInvocationBatchCoordinator(store, client,
+                "test-agent", 1, 10, 30, request -> continuations.incrementAndGet(), null, null);
+        String parentTaskId = "parent-sync-http-callback";
+        coordinator.execute(batch("batch-sync-http", "call-a"), request(parentTaskId, Map.of()),
+                mock(QueryStreamObserver.class)).join();
+        Task callback = completedTask("remote-a", "callback result");
+
+        assertThat(coordinator.recoverCallback(callback)).isTrue();
+        assertThat(coordinator.recoverCallback(callback)).isTrue();
+
+        Task shadow = store.get("shadow:test-agent:" + parentTaskId);
+        Map<String, Object> snapshot = (Map<String, Object>) shadow.metadata().get("_remote_batch");
+        assertThat(snapshot).containsEntry("state", "READY_TO_RESUME");
+        List<Map<String, Object>> members = (List<Map<String, Object>>) snapshot.get("members");
+        assertThat(members).singleElement().satisfies(member -> assertThat(member)
+                .containsEntry("state", "COMPLETED")
+                .containsEntry("remoteTaskId", "remote-a")
+                .containsEntry("resultCategory", "COMPLETED")
+                .containsEntry("result", "callback result"));
+        assertThat(continuations).hasValue(1);
     }
 
     private static void resumeCallbackRounds(RemoteInvocationBatchCoordinator coordinator, InMemoryTaskStore store,

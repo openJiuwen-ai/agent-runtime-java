@@ -129,14 +129,40 @@ public class A2AProperties {
 
     private RemoteInvocationProperties remoteInvocation = new RemoteInvocationProperties();
 
-    /** Runtime-level bounded remote invocation configuration. */
+    private DelegationProperties delegation = new DelegationProperties();
+
+    /**
+     * Runtime-level bounded remote invocation configuration.
+     *
+     * <p>{@code maxConcurrency} bounds only the number of remote call attempts
+     * executing concurrently in this Runtime process (the local dispatcher
+     * running limit). When an async delegation receives a pending outcome, the
+     * local attempt slot is released while the remote task may keep running;
+     * {@code maxConcurrency} does not limit the total number of remote tasks
+     * still pending after a pending outcome, consistent with the HTTP callback
+     * delegation mode. Recovery reliability (process restart, coordinator
+     * rebuild, cross-instance correlation lookup) is out of scope for iteration 1
+     * and relies on the persisted batch shadow in the shared task store.</p>
+     */
     @Data
     public static class RemoteInvocationProperties {
+        /**
+         * Maximum remote call attempts running concurrently in this Runtime process.
+         * Does not bound remote tasks still running after an async pending outcome.
+         */
         private int maxConcurrency = 16;
 
+        /** Maximum queued remote call attempts waiting for a local concurrency slot. */
         private int maxQueueSize = 256;
 
+        /** Maximum wait in seconds for a queued remote call attempt to acquire a slot. */
         private long queueTimeoutSeconds = 30L;
+    }
+
+    /** Delegation mode configuration; {@code sync} keeps the existing behavior. */
+    @Data
+    public static class DelegationProperties {
+        private String mode = "sync";
     }
 
     /** Per-target Card fields and remote agents; shared infrastructure remains process-wide. */

@@ -140,6 +140,10 @@ final class RemoteInvocationCoordinatorState {
         return true;
     }
 
+    synchronized boolean hasCoreResumeClaim(String parentTaskId, String batchId) {
+        return batchId != null && batchId.equals(coreResumeClaims.get(parentTaskId));
+    }
+
     synchronized void releaseCoreResumeClaim(String parentTaskId, String batchId) {
         coreResumeClaims.remove(parentTaskId, batchId);
     }
