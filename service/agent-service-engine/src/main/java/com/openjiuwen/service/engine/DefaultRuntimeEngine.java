@@ -360,12 +360,8 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         try {
             binding.accepted().accept(accepted.receipt());
             if (record.hasGoal()) {
-                var projection = binding.projection();
-                record.events().project(event -> {
-                    if (permitted(record, record.agentId(), record.subject(), "subscribe")) {
-                        projection.accept(event);
-                    }
-                });
+                // Maintain the protocol snapshot independently of permission to subscribe to it.
+                record.events().project(binding.projection());
             }
         } catch (RuntimeException error) {
             // The input is already accepted. A protocol failure cannot cancel or repeat it.

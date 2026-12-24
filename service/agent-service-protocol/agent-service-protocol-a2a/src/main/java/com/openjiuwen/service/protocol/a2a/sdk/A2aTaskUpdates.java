@@ -149,7 +149,7 @@ final class A2aTaskUpdates {
     }
 
     private void releaseIfIdle() {
-        if (terminal && observers.isEmpty() && readers == 0 && !reserved) {
+        if ((terminal || failed) && observers.isEmpty() && readers == 0 && !reserved) {
             retire.accept(this);
         }
     }
@@ -176,7 +176,12 @@ final class A2aTaskUpdates {
             Task working = Task.builder(current)
                     .status(new TaskStatus(TASK_STATE_WORKING, current.status().message(), null))
                     .metadata(resumed.metadata()).build();
-            new TaskManager(id, session, store, null).updateWithMessage(message, working);
+            try {
+                new TaskManager(id, session, store, null).updateWithMessage(message, working);
+            } catch (RuntimeException failure) {
+                fail(failure);
+                throw failure;
+            }
             publish(resumed);
         }
         messageId = message.messageId();
@@ -204,6 +209,8 @@ final class A2aTaskUpdates {
         replying = messageId.equals(event.messageId());
         try {
             apply(event);
+        } catch (RuntimeException failure) {
+            fail(failure);
         } finally {
             replying = true;
         }
@@ -301,12 +308,15 @@ final class A2aTaskUpdates {
     }
 
     private void display(Object value) {
-        String text = A2aTaskMapper.displayText(value);
-        if (text == null || text.isEmpty()) {
+        if (value instanceof Map<?, ?> fields && "message".equals(fields.get("event"))) {
+            String message = A2aTaskMapper.text(fields, "content");
+            if (message != null) {
+                artifact("message", message);
+            }
             return;
         }
-        if (value instanceof Map<?, ?> fields && "message".equals(fields.get("event"))) {
-            artifact("message", text);
+        String text = OutputEvent.answerChunk(value);
+        if (text == null || text.isEmpty()) {
             return;
         }
         if (chunks == null) {
@@ -387,5 +397,6 @@ final class A2aTaskUpdates {
             sender.tryEmitError(failure);
         }
         List.copyOf(observers).forEach(observer -> observer.tryEmitError(failure));
+        releaseIfIdle();
     }
 }

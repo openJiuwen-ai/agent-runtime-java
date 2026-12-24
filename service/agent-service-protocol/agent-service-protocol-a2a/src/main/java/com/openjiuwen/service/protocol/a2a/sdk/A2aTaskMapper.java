@@ -128,17 +128,6 @@ public final class A2aTaskMapper {
         return new TaskArtifactUpdateEvent(id, artifact, session, false, true, null);
     }
 
-    static String displayText(Object payload) {
-        if (payload instanceof String value) {
-            return value;
-        }
-        if (payload instanceof Map<?, ?> map && ("message".equals(map.get("event"))
-                || "final_answer_chunk".equals(map.get("event")))) {
-            return text(map, "content");
-        }
-        return null;
-    }
-
     static String text(Map<?, ?> fields, String... keys) {
         for (String key : keys) {
             if (fields.get(key) instanceof String value && !value.isBlank()) {

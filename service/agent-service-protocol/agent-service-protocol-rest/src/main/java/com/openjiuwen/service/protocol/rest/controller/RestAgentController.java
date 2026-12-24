@@ -134,8 +134,7 @@ public final class RestAgentController {
             if (bytes.length > AnswerBuffer.LIMIT) {
                 throw new ProtocolDecodeException("request too large");
             }
-            return new InboundRequest("POST", request.getRequestURI(), Map.of(), Map.of("agentId", agent),
-                    Map.of(), bytes, agent, subject);
+            return new InboundRequest(bytes, agent, subject);
         } catch (IOException error) {
             throw new ProtocolDecodeException("unreadable message", error);
         }

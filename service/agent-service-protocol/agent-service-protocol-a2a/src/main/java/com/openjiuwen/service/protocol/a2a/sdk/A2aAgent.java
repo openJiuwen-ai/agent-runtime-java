@@ -45,14 +45,14 @@ import java.util.concurrent.ConcurrentHashMap;
 /** One protocol store per agent. Engine executions are independent of HTTP clients. */
 public final class A2aAgent implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(A2aAgent.class);
-    private static final int COMPLETED_TASK_LIMIT = 128;
+    private static final int RETIRED_TASK_LIMIT = 128;
 
     private final String agent;
     private final TaskStore store;
     private final RuntimeEngine engine;
     private final FineGrainedAuthorizer policy;
     private final Map<String, A2aTaskUpdates> active = new ConcurrentHashMap<>();
-    private final Map<String, TrustedSubject> completed = new LinkedHashMap<>();
+    private final Map<String, TrustedSubject> retired = new LinkedHashMap<>();
     private final Disposable.Composite sources = Disposables.composite();
 
     public A2aAgent(String agent, TaskStore store, RuntimeEngine engine, FineGrainedAuthorizer policy) {
@@ -71,9 +71,9 @@ public final class A2aAgent implements AutoCloseable {
     public Task authorize(TrustedSubject subject, String id, String action) {
         A2aTaskUpdates task;
         Task snapshot = null;
-        synchronized (completed) {
+        synchronized (retired) {
             task = active.get(id);
-            if (!subject.equals(task == null ? completed.get(id) : task.owner)) {
+            if (!subject.equals(task == null ? retired.get(id) : task.owner)) {
                 throw new TaskNotFoundError();
             }
             if (task == null) {
@@ -91,14 +91,14 @@ public final class A2aAgent implements AutoCloseable {
     }
 
     private void retire(A2aTaskUpdates task) {
-        synchronized (completed) {
+        synchronized (retired) {
             if (active.remove(task.id, task)) {
-                completed.put(task.id, task.owner);
+                retired.put(task.id, task.owner);
             }
-            while (completed.size() > COMPLETED_TASK_LIMIT) {
-                String oldest = completed.keySet().iterator().next();
+            while (retired.size() > RETIRED_TASK_LIMIT) {
+                String oldest = retired.keySet().iterator().next();
                 store.delete(oldest);
-                completed.remove(oldest);
+                retired.remove(oldest);
             }
         }
     }
@@ -135,24 +135,29 @@ public final class A2aAgent implements AutoCloseable {
 
     public Flux<StreamingEventKind> subscribe(TaskIdParams params, TrustedSubject subject) {
         return Flux.defer(() -> {
-            authorize(subject, params.id(), "subscribe");
+            checkSubscription(subject, params.id());
             A2aTaskUpdates task = active.get(params.id());
             if (task == null) {
                 throw new UnsupportedOperationError();
             }
-            return task.observe().doOnNext(event -> authorize(subject, params.id(), "subscribe"));
+            return task.observe().doOnNext(event -> checkSubscription(subject, params.id()));
         });
+    }
+
+    private void checkSubscription(TrustedSubject subject, String id) {
+        Task task = authorize(subject, id, "subscribe");
+        String goal = A2aTaskMapper.binding(task).goalId();
+        if (goal != null && !EntryAccess.allowed(policy, subject, "goal", "subscribe",
+                Map.of("agentId", agent, "sessionId", task.contextId(), "goalId", goal))) {
+            throw new TaskNotFoundError();
+        }
     }
 
     /** The same bound goal may progress through a different entry while every HTTP client is offline. */
     private void project(OutputEvent event) {
         A2aTaskUpdates task = active.get(event.goalId());
         if (task != null) {
-            try {
-                task.accept(event);
-            } catch (RuntimeException failure) {
-                task.fail(failure);
-            }
+            task.accept(event);
         }
     }
 
@@ -161,8 +166,8 @@ public final class A2aAgent implements AutoCloseable {
         sources.dispose();
         active.values().forEach(task -> task.fail(new IllegalStateException("Agent closed")));
         active.clear();
-        synchronized (completed) {
-            completed.clear();
+        synchronized (retired) {
+            retired.clear();
         }
     }
 
@@ -237,7 +242,7 @@ public final class A2aAgent implements AutoCloseable {
                 throw new InvalidParamsError();
             }
             if (task == null) {
-                synchronized (completed) {
+                synchronized (retired) {
                     task = active.get(id);
                     if (task == null) {
                         if (store.get(id) != null) {

@@ -10,6 +10,7 @@ import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.engine.ControlAction;
 import com.openjiuwen.service.spec.engine.EventType;
 import com.openjiuwen.service.spec.engine.InputKind;
+import com.openjiuwen.service.spec.engine.OutputEvent;
 import com.openjiuwen.service.spec.engine.RunContext;
 import com.openjiuwen.service.spec.engine.Trigger;
 import com.openjiuwen.service.spec.engine.RuntimeError;
@@ -286,15 +287,10 @@ final class AgentRunner {
         private boolean overflow;
 
         void chunk(Object data) {
-            if (data instanceof String text) {
-                append(text);
-            } else if (data instanceof Map<?, ?> map && "final_answer_chunk".equals(map.get("event"))
-                    && map.get("content") instanceof String text) {
-                append(text);
+            String text = OutputEvent.answerChunk(data);
+            if (text == null) {
+                return;
             }
-        }
-
-        private void append(String text) {
             if (overflow || text.length() > MAX_ANSWER_BYTES - bytes
                     || (bytes += text.getBytes(StandardCharsets.UTF_8).length) > MAX_ANSWER_BYTES) {
                 overflow = true;

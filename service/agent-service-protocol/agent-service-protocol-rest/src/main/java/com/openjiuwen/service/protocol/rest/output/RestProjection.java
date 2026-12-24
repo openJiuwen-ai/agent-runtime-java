@@ -25,7 +25,7 @@ import java.util.Set;
 
 /** Select public fields before invoking extensions. Unrecognized agent envelopes are private. */
 public final class RestProjection {
-    private static final Set<String> DISPLAY = Set.of("message", "progress", "final_answer_chunk");
+    private static final Set<String> DISPLAY = Set.of("message", "progress");
     private final String agent;
     private final String session;
     private final List<RestOutputCustomizer> customizers;
@@ -83,9 +83,13 @@ public final class RestProjection {
     }
 
     private static RestEvent display(DisplayContext context, EventType type, Object payload) {
-        if (payload instanceof String text && type != EventType.CUSTOM) {
-            return new RestEvent(context, null, type == EventType.PROGRESS ? "progress" : "final_answer_chunk",
-                    text, Map.of());
+        if (type == EventType.MESSAGE) {
+            String chunk = OutputEvent.answerChunk(payload);
+            if (chunk != null) {
+                return new RestEvent(context, null, "final_answer_chunk", chunk, Map.of());
+            }
+        } else if (type == EventType.PROGRESS && payload instanceof String text) {
+            return new RestEvent(context, null, "progress", text, Map.of());
         }
         if (!(payload instanceof Map<?, ?> outer)) {
             return null;
@@ -106,7 +110,7 @@ public final class RestProjection {
             return items.isEmpty() ? null : new RestEvent(context, null, "service_lead_out", "",
                     Map.of("items", items));
         }
-        if (!DISPLAY.contains(name)) {
+        if (!DISPLAY.contains(name) && !"final_answer_chunk".equals(name)) {
             return null;
         }
         return new RestEvent(context, null, name, Objects.toString(text, ""), Map.of());

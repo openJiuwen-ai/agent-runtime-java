@@ -11,9 +11,9 @@ import com.openjiuwen.service.protocol.rest.controller.RestAgentController;
 import com.openjiuwen.service.protocol.rest.controller.RestEventController;
 import com.openjiuwen.service.protocol.rest.model.CallResult;
 import com.openjiuwen.service.protocol.rest.model.DecodedInput;
+import com.openjiuwen.service.protocol.rest.model.PublicContent;
 import com.openjiuwen.service.protocol.rest.model.OutboundFrame;
 import com.openjiuwen.service.protocol.rest.model.OutboundResponse;
-import com.openjiuwen.service.protocol.rest.model.PublicContent;
 import com.openjiuwen.service.protocol.rest.model.RestEvent;
 import com.openjiuwen.service.protocol.rest.spi.RestOutputCustomizer;
 import com.openjiuwen.service.protocol.rest.spi.RestRequestDecoder;
@@ -300,7 +300,8 @@ class RestAgentControllerTest {
             configure(new SplitEncoder(false));
             beans.registerSingleton("decoder", (RestRequestDecoder) request -> {
                 posts.incrementAndGet();
-                assertThat(request.headers()).isEmpty();
+                assertThat(request.agentId()).isEqualTo("travel");
+                assertThat(request.subject()).isEqualTo(OWNER);
                 return DecodedInput.message("C1", "M1", request.body().length == 2, "customized")
                         .withBodyFields(Map.of("reference", "A1"));
             });
@@ -329,13 +330,18 @@ class RestAgentControllerTest {
         }
 
         @Test
-        void presentationCannotChangeStatusOrHideAQuestion() throws Exception {
+        void presentationPreservesQuestionsAndFormalAnswers() throws Exception {
             configure(new DefaultRestResponseEncoder());
             engine.events = Flux.just(event(1, EventType.PROGRESS, "hide"),
                     event(2, EventType.MESSAGE, Map.of("event", "message", "content", "text", "key", "secret")),
                     event(3, EventType.INTERACTION_REQUIRED, Map.of("interactionId", "I7", "question", "Confirm?",
                             "token", "secret")));
             assertThat(text(send(QUERY))).contains("text", "I7", "Confirm?").doesNotContain("hide", "secret", "fake");
+            engine.events = Flux.just(event(1, EventType.MESSAGE, "go"),
+                    event(2, EventType.MESSAGE, Map.of("event", "final_answer_chunk", "content", " ")),
+                    event(3, EventType.MESSAGE, "now"), event(4, EventType.RESULT, "go now"));
+            assertThat(text(send(QUERY))).contains("\"go\"", "\" \"", "\"now\"").doesNotContain("display only", "go now");
+            assertThat(text(send(SYNC))).contains("\"output\":\"go now\"").doesNotContain("display only");
             properties.setProperty(ENTRY + "events.enabled", "false");
             assertThat(perform(mvc(), observe()).getStatus()).isEqualTo(404);
             assertThat(engine.subscriptions).isEmpty();
@@ -383,7 +389,8 @@ class RestAgentControllerTest {
                     return "hide".equals(content.text()) ? Optional.empty()
                             : Optional.of(content.withText("human readable"));
                 }
-                return Optional.of(new PublicContent(EventType.RESULT, "fake"));
+                return Optional.of("text".equals(content.text()) ? new PublicContent(EventType.RESULT, "fake")
+                        : content.withText("display only"));
             });
         }
 
