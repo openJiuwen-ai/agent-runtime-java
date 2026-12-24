@@ -9,7 +9,7 @@ import com.openjiuwen.service.protocol.rest.model.PublicContent;
 
 import java.util.Optional;
 
-/** Presentation hook. Only optional display events may be omitted. */
+/** Customizes messages and progress only. Only progress may be omitted. Formal answers stay intact. */
 @FunctionalInterface
 public interface RestOutputCustomizer {
     Optional<PublicContent> customize(DisplayContext context, PublicContent content);

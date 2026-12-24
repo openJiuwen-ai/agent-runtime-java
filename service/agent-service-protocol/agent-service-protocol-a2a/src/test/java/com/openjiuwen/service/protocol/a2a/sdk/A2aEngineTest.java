@@ -16,6 +16,8 @@ import com.openjiuwen.service.spec.engine.TrustedSubject;
 import com.openjiuwen.service.spec.goal.GoalCloseReason;
 import com.openjiuwen.service.spec.goal.GoalOutcome;
 import com.openjiuwen.service.spec.goal.GoalStatus;
+import com.openjiuwen.service.spec.security.AuthorizationResult;
+import com.openjiuwen.service.spec.security.FineGrainedAuthorizer;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
 
@@ -69,11 +71,15 @@ class A2aEngineTest {
             throw new UnsupportedOperationException();
         }
     };
+    private boolean denyGoalSubscription;
+    private final FineGrainedAuthorizer policy = request -> denyGoalSubscription
+            && "goal".equals(request.resource()) && "subscribe".equals(request.action())
+            ? AuthorizationResult.deny("no observation") : AuthorizationResult.allow();
     private final DefaultRuntimeEngine engine = new DefaultRuntimeEngine(
             id -> new GoalAgentRegistration("plain".equals(id) ? null : context -> InputDecision.newGoal(),
-                    () -> handler), null, goals, 2, java.time.Clock.systemUTC(), 1);
+                    () -> handler), null, goals, 2, java.time.Clock.systemUTC(), 1, policy);
     private final InMemoryTaskStore store = new InMemoryTaskStore();
-    private final A2aAgent agent = new A2aAgent("travel", store, engine, null);
+    private final A2aAgent agent = new A2aAgent("travel", store, engine, policy);
 
     @AfterEach
     void close() {
@@ -83,8 +89,11 @@ class A2aEngineTest {
 
     @Test
     void resultAloneLeavesGoalOpenAndCloseDuringNextTurnKeepsTheLastArtifact() {
+        denyGoalSubscription = true;
         Task first = agent.send(input(null, "M1"), USER).block(TIMEOUT);
         String goal = A2aTaskMapper.binding(first).goalId();
+        assertThatThrownBy(() -> agent.subscribe(new TaskIdParams(goal), USER).blockFirst(TIMEOUT))
+                .isInstanceOf(TaskNotFoundError.class);
         assertThat(first.status().state()).isEqualTo(TaskState.TASK_STATE_WORKING);
         assertThat(first.id()).isEqualTo(goal);
         assertThat(first.artifacts().get(0).parts()).containsExactly(new TextPart("booked"));
