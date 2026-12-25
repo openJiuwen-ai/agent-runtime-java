@@ -15,9 +15,13 @@ import com.openjiuwen.core.sysop.cwd.CwdContext;
 import com.openjiuwen.harness.rails.interrupt.BaseInterruptRail;
 import com.openjiuwen.harness.rails.interrupt.InterruptDecision;
 import com.openjiuwen.harness.rails.interrupt.RejectResult;
+import com.openjiuwen.harness.rails.skills.SkillAuthorizationRail;
+import com.openjiuwen.harness.rails.skills.SkillLifecycleEvents;
 import com.openjiuwen.harness.security.PermissionEngine;
 import com.openjiuwen.harness.security.PermissionLevel;
 import com.openjiuwen.harness.security.PermissionResult;
+import com.openjiuwen.harness.security.skillauthorization.SkillPermissionComposer;
+import com.openjiuwen.harness.security.skillauthorization.SkillPermissionSchema;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessOptions.RememberedPermission;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.CommandRiskClassifier;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessJson;
@@ -39,6 +43,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -130,6 +135,7 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
     private final Function<AgentCallbackContext, Map<String, Object>> permissionsSupplier;
     private final Path workspaceRoot;
     private final Consumer<RememberedPermission> decisionSink;
+    private final SkillAuthorizationRail skillGate;
 
     /**
      * Create a rail with an explicit policy snapshot. A key whose value is {@code null} is left out of the
@@ -139,7 +145,20 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
      * @param workspaceRoot directory the agent works in
      */
     public HarnessPermissionRail(Map<String, Object> permissions, Path workspaceRoot) {
-        this(FixedPolicy.of(permissions), permissions, workspaceRoot, null);
+        this(permissions, workspaceRoot, null, List.of());
+    }
+
+    /**
+     * Create a rail that projects the overlay of the active skill of a session into the policy.
+     *
+     * @param permissions the policy body, in the shape of the built-in {@code harness-permissions.yaml}
+     * @param workspaceRoot directory the agent works in
+     * @param skillGate the skill gate of the agent, whose session scope the overlay is read for
+     * @param registeredTools names of every tool the agent offers; the overlay of a skill can only name those
+     */
+    public HarnessPermissionRail(Map<String, Object> permissions, Path workspaceRoot, SkillAuthorizationRail skillGate,
+            Collection<String> registeredTools) {
+        this(FixedPolicy.of(permissions), permissions, workspaceRoot, null, skillGate, registeredTools);
     }
 
     /**
@@ -178,19 +197,39 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
      */
     public HarnessPermissionRail(Function<String, Map<String, Object>> policyProvider, Path workspaceRoot,
             Consumer<RememberedPermission> decisionSink) {
-        super(interceptedTools(policyProvider == null ? null : policyProvider.apply(null)));
+        this(policyProvider, workspaceRoot, decisionSink, null, List.of());
+    }
+
+    /**
+     * Create a rail that asks a provider for the policy, reports remembered decisions to a sink, and projects
+     * the overlay of the active skill of a session into the policy the provider answers with.
+     *
+     * @param policyProvider gives the effective policy of a conversation
+     * @param workspaceRoot directory the agent works in
+     * @param decisionSink receives the remembered decisions, {@code null} for none
+     * @param skillGate the skill gate of the agent, whose session scope the overlay is read for, {@code null}
+     *                  for no skill bridge
+     * @param registeredTools names of every tool the agent offers; the overlay of a skill can only name those
+     */
+    public HarnessPermissionRail(Function<String, Map<String, Object>> policyProvider, Path workspaceRoot,
+            Consumer<RememberedPermission> decisionSink, SkillAuthorizationRail skillGate,
+            Collection<String> registeredTools) {
+        super(interceptedTools(policyProvider == null ? null : policyProvider.apply(null), registeredTools));
         this.permissionsSupplier = context -> policyProvider == null ? Map.of()
                 : normalize(policyProvider.apply(sessionIdOf(context)));
         this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
         this.decisionSink = decisionSink;
+        this.skillGate = skillGate;
     }
 
     private HarnessPermissionRail(Function<AgentCallbackContext, Map<String, Object>> supplier,
-            Map<String, Object> interceptedFrom, Path workspaceRoot, Consumer<RememberedPermission> decisionSink) {
-        super(interceptedTools(interceptedFrom));
+            Map<String, Object> interceptedFrom, Path workspaceRoot, Consumer<RememberedPermission> decisionSink,
+            SkillAuthorizationRail skillGate, Collection<String> registeredTools) {
+        super(interceptedTools(interceptedFrom, registeredTools));
         this.permissionsSupplier = supplier;
         this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
         this.decisionSink = decisionSink;
+        this.skillGate = skillGate;
     }
 
     /**
@@ -287,6 +326,10 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
         if (REJECT.equals(action)) {
             return reject("Rejected by user");
         }
+        if (skillGate != null && gateHandled(context, toolCall)) {
+            // The skill gate settled this call; a second evaluation would ask for the skill tool itself.
+            return approve();
+        }
         String prohibited = prohibitedReason(toolCall);
         if (!prohibited.isEmpty()) {
             // The hard refusal is checked before the policy, so it does not depend on the policy being enabled.
@@ -303,7 +346,7 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
             }
             return approve();
         }
-        Map<String, Object> permissions = permissionsSupplier.apply(context);
+        Map<String, Object> permissions = effectivePermissions(context);
         if (!Boolean.TRUE.equals(permissions.get("enabled"))) {
             // The full_access profile: the policy is off, so no tool call is stopped for an approval.
             return approve();
@@ -511,6 +554,53 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
         return text.replaceAll("[\\s_\\-]+", "_");
     }
 
+    /**
+     * Reports whether the skill gate settled the call, read from the marker the gate leaves on the call.
+     *
+     * @param context the callback context of the call
+     * @param toolCall the tool call being evaluated
+     * @return {@code true} when the skill gate settled the call
+     */
+    private static boolean gateHandled(AgentCallbackContext context, ToolCall toolCall) {
+        Map<String, Object> extra = context == null ? null : context.getExtra();
+        if (extra == null) {
+            return false;
+        }
+        String name = toolCall.getName() == null ? "" : toolCall.getName();
+        if (!SkillLifecycleEvents.SKILL_TOOL_NAME.equals(name)
+                && !SkillLifecycleEvents.SKILL_COMPLETE_TOOL_NAME.equals(name)) {
+            return false;
+        }
+        Object marker = extra.get(SkillLifecycleEvents.SKILL_AUTHORIZATION_GATE_HANDLED_KEY);
+        String callId = toolCall.getId() == null ? "" : toolCall.getId();
+        return Boolean.TRUE.equals(marker) || (!callId.isEmpty() && callId.equals(marker));
+    }
+
+    /**
+     * Composes the active skill's overlay into the policy of the call.
+     *
+     * @param context the callback context of the call
+     * @return the policy with the overlay of the skill that is active in the session of the call composed in,
+     *         or the policy unchanged when the feature is off or no skill is active
+     */
+    private Map<String, Object> effectivePermissions(AgentCallbackContext context) {
+        Map<String, Object> policy = permissionsSupplier.apply(context);
+        if (skillGate == null) {
+            return policy;
+        }
+        Optional<SkillAuthorizationRail.AuthorizationScope> resolved = skillGate.resolveScope(context);
+        if (resolved.isEmpty()) {
+            return policy;
+        }
+        SkillAuthorizationRail.AuthorizationScope scope = resolved.get();
+        return SkillPermissionSchema.isSkillAuthorizationEnabled(policy)
+                ? skillGate.store().getActive(scope.sessionId(), scope.agentScopeId())
+                        .map(active -> SkillPermissionComposer.composeSkillPermissions(policy,
+                                active.getOverlaySnapshot()))
+                        .orElse(policy)
+                : policy;
+    }
+
     private static String prohibitedReason(ToolCall toolCall) {
         if (!COMMAND_TOOL.equals(toolCall.getName())) {
             return "";
@@ -541,10 +631,17 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
         return request;
     }
 
-    private static Collection<String> interceptedTools(Map<String, Object> permissions) {
+    private static Collection<String> interceptedTools(Map<String, Object> permissions,
+            Collection<String> registeredTools) {
         Set<String> names = new LinkedHashSet<>();
         names.add(EXTERNAL_SCRIPT_TOOL);
         names.add(COMMAND_TOOL);
+        names.add(SkillLifecycleEvents.SKILL_TOOL_NAME);
+        names.add(SkillLifecycleEvents.SKILL_COMPLETE_TOOL_NAME);
+        // The overlay of a skill can restrict a tool the policy itself does not name.
+        if (registeredTools != null) {
+            registeredTools.stream().filter(name -> name != null && !name.isBlank()).forEach(names::add);
+        }
         if (permissions != null && Boolean.TRUE.equals(permissions.get("enabled"))
                 && permissions.get("tools") instanceof Map<?, ?> tools) {
             tools.keySet().stream().map(String::valueOf).filter(name -> !name.isBlank()).forEach(names::add);

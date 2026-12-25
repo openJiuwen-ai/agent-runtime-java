@@ -217,4 +217,30 @@ class WorkspaceQuotaTest {
             return policies;
         }
     }
+
+    @Test
+    void aWritePayloadFollowsTheTextModeNewlinesAndTheNamedEncoding() {
+        Map<String, Object> defaults = new java.util.LinkedHashMap<>();
+        defaults.put("content", "hello");
+        assertThat(new String(WorkspaceQuota.writePayload(defaults), java.nio.charset.StandardCharsets.UTF_8))
+                .isEqualTo("\nhello");
+
+        Map<String, Object> noLeadingNewline = new java.util.LinkedHashMap<>();
+        noLeadingNewline.put("content", "hello");
+        noLeadingNewline.put("prepend_newline", false);
+        noLeadingNewline.put("append_newline", true);
+        assertThat(new String(WorkspaceQuota.writePayload(noLeadingNewline),
+                java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("hello\n");
+
+        Map<String, Object> binary = new java.util.LinkedHashMap<>();
+        binary.put("content", new byte[] {1, 2, 3});
+        binary.put("mode", "binary");
+        assertThat(WorkspaceQuota.writePayload(binary)).containsExactly(1, 2, 3);
+
+        Map<String, Object> utf16 = new java.util.LinkedHashMap<>();
+        utf16.put("content", "hello");
+        utf16.put("prepend_newline", false);
+        utf16.put("encoding", "UTF-16BE");
+        assertThat(WorkspaceQuota.writePayload(utf16)).hasSize(10);
+    }
 }

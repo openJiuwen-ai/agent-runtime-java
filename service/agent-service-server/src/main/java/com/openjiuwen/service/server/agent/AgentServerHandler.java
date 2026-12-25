@@ -4,16 +4,19 @@
 
 package com.openjiuwen.service.server.agent;
 
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.AgentPool;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseAgentOptions;
-import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseIdentityStore;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseCapabilityException;
-import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseWorkspace;
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseIdentityStore;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseRequestScope;
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseSkillAuthorization;
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseWorkspace;
 import com.openjiuwen.service.adapters.agentcore.harness.event.HarnessChunkEventMapper;
 import com.openjiuwen.service.adapters.agentcore.harness.event.HarnessContextWindowResolver;
 import com.openjiuwen.service.adapters.agentcore.harness.event.HarnessTokenEstimator;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.RuntimePromptContext;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.RuntimePromptContextRegistry;
+import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermissionRail;
 import com.openjiuwen.service.adapters.common.llm.LlmModelCatalog;
 import com.openjiuwen.service.e2a.bridge.ChunkEventMapper;
 import com.openjiuwen.service.e2a.bridge.E2ARequestContext;
@@ -35,7 +38,6 @@ import com.openjiuwen.service.server.session.SessionCreateRequest;
 import com.openjiuwen.service.server.session.SessionCreateResult;
 import com.openjiuwen.service.server.session.SessionMetadata;
 import com.openjiuwen.service.server.session.SessionPage;
-import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermissionRail;
 import com.openjiuwen.service.server.session.SessionPaths;
 import com.openjiuwen.service.server.session.SessionStore;
 import com.openjiuwen.service.server.session.WorkMode;
@@ -137,6 +139,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
     /** The enterprise configuration source; {@code EMPTY} for the personal edition and unwired tests. */
     private final EnterpriseAgentOptions enterpriseOptions;
     private final EnterpriseWorkspace workspace;
+    private final AgentPool agentPool;
 
     /** Handler of the thirteen permission configuration RPCs; {@code null} leaves them at {@code METHOD_NOT_FOUND}. */
     private final PermissionRequestHandler permissionHandler;
@@ -232,7 +235,37 @@ public final class AgentServerHandler implements E2ARequestHandler {
             Consumer<String> sessionResourcesReleaser, EnterpriseAgentOptions enterpriseOptions,
             EnterpriseWorkspace workspace) {
         this(store, models, routing, orchestrator, commandRuntimes, workspaceRoot, agentHome, projects,
-                configHandler, sessionResourcesReleaser, enterpriseOptions, workspace, null, null);
+                configHandler, sessionResourcesReleaser, enterpriseOptions, workspace, null, null, null);
+    }
+
+    /**
+     * Creates the handler with the enterprise configuration source and the pool that lends the agents. All
+     * other parameters are those of the twelve-argument constructor that takes a
+     * {@code sessionResourcesReleaser}.
+     *
+     * @param store session storage of the personal edition
+     * @param models the reader of config.yaml
+     * @param routing the process-wide handler that cancels or clears a conversation
+     * @param orchestrator the orchestrator that runs the turns
+     * @param commandRuntimes the registry of the command runtimes
+     * @param workspaceRoot the root directory of the workspace
+     * @param agentHome the home directory of the agent
+     * @param projects project registry of the personal edition, may be {@code null}
+     * @param configHandler handler of the five configuration RPCs, may be {@code null}
+     * @param sessionResourcesReleaser called with the session identifier when a session is deleted; {@code null}
+     *                                when the runtime has nothing to drop
+     * @param enterpriseOptions the enterprise configuration source, {@code EMPTY} for the personal edition
+     * @param workspace the workspace interface, may be {@code null} for the personal edition
+     * @param agentPool the pool that lends agents, which clears what a deleted session left in them;
+     *                  {@code null} when the runtime keeps no agents
+     */
+    public AgentServerHandler(SessionStore store, YamlModelConfigReader models, RoutingAgentHandler routing,
+            ServeOrchestrator orchestrator, CommandRuntimeRegistry commandRuntimes, Path workspaceRoot,
+            Path agentHome, ProjectStore projects, ConfigRequestHandler configHandler,
+            Consumer<String> sessionResourcesReleaser, EnterpriseAgentOptions enterpriseOptions,
+            EnterpriseWorkspace workspace, AgentPool agentPool) {
+        this(store, models, routing, orchestrator, commandRuntimes, workspaceRoot, agentHome, projects,
+                configHandler, sessionResourcesReleaser, enterpriseOptions, workspace, null, null, agentPool);
     }
 
     /**
@@ -264,6 +297,40 @@ public final class AgentServerHandler implements E2ARequestHandler {
             Consumer<String> sessionResourcesReleaser, EnterpriseAgentOptions enterpriseOptions,
             EnterpriseWorkspace workspace, PermissionRequestHandler permissionHandler,
             AgentServerExtensions extensions) {
+        this(store, models, routing, orchestrator, commandRuntimes, workspaceRoot, agentHome, projects,
+                configHandler, sessionResourcesReleaser, enterpriseOptions, workspace, permissionHandler,
+                extensions, null);
+    }
+
+    /**
+     * Creates the handler with every optional part: the enterprise configuration source, the pool that lends
+     * the agents, and the handlers of the permission configuration, skill and MCP RPCs. All other
+     * parameters are those of the twelve-argument constructor that takes a {@code sessionResourcesReleaser}.
+     *
+     * @param store session storage of the personal edition
+     * @param models the reader of config.yaml
+     * @param routing the process-wide handler that cancels or clears a conversation
+     * @param orchestrator the orchestrator that runs the turns
+     * @param commandRuntimes the registry of the command runtimes
+     * @param workspaceRoot the root directory of the workspace
+     * @param agentHome the home directory of the agent
+     * @param projects project registry of the personal edition, may be {@code null}
+     * @param configHandler handler of the five configuration RPCs, may be {@code null}
+     * @param sessionResourcesReleaser called with the session identifier when a session is deleted; {@code null}
+     *                                when the runtime has nothing to drop
+     * @param enterpriseOptions the enterprise configuration source, {@code EMPTY} for the personal edition
+     * @param workspace the workspace interface, may be {@code null} for the personal edition
+     * @param permissionHandler handler of the permission configuration RPCs, may be {@code null}
+     * @param extensions skills and MCP servers, may be {@code null}
+     * @param agentPool the pool that lends agents, which clears what a deleted session left in them;
+     *                  {@code null} when the runtime keeps no agents
+     */
+    public AgentServerHandler(SessionStore store, YamlModelConfigReader models, RoutingAgentHandler routing,
+            ServeOrchestrator orchestrator, CommandRuntimeRegistry commandRuntimes, Path workspaceRoot,
+            Path agentHome, ProjectStore projects, ConfigRequestHandler configHandler,
+            Consumer<String> sessionResourcesReleaser, EnterpriseAgentOptions enterpriseOptions,
+            EnterpriseWorkspace workspace, PermissionRequestHandler permissionHandler,
+            AgentServerExtensions extensions, AgentPool agentPool) {
         this.personalStore = store;
         this.models = models;
         this.routing = routing;
@@ -276,22 +343,9 @@ public final class AgentServerHandler implements E2ARequestHandler {
         this.workspace = workspace;
         this.permissionHandler = permissionHandler;
         this.extensions = extensions;
+        this.agentPool = agentPool;
         this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
         this.agentHome = agentHome.toAbsolutePath().normalize();
-    }
-
-    /**
-     * A turn that waits for the user's answer to an approval question.
-     *
-     * <p>It is removed when an answer arrives, before the resumed turn connects its servers. An answer is
-     * therefore used up even when a server cannot be connected: that turn fails, the tool call is lost and the user
-     * has to ask again.
-     *
-     * @param interaction the question
-     * @param mcpNames MCP servers the turn started with; the resumed turn needs the same ones, because the tool that
-     *                 waits for the approval may belong to one of them
-     */
-    private record PausedTurn(PendingInteraction interaction, List<String> mcpNames) {
     }
 
     /**
@@ -336,6 +390,9 @@ public final class AgentServerHandler implements E2ARequestHandler {
         Path tenantAgentRoot = paths.projectsFile().getParent();
         FileProjectStore projects = new FileProjectStore(paths.projectsFile(),
                 tenantAgentRoot.resolve("workspace"));
+        // Every request of the tenant records the Agent identity it names, as the Python request binding does;
+        // a chat request used to be the only path that wrote it.
+        EnterpriseIdentityStore.persist(tenantAgentRoot, request.metadata().get("agent_identity"));
         return new RequestStores(sessions, projects, tenantAgentRoot);
     }
 
@@ -533,6 +590,39 @@ public final class AgentServerHandler implements E2ARequestHandler {
                 "Session not found: " + request.sessionId()));
     }
 
+    /**
+     * Lets the process forget a session that was deleted: what the session is running stops first, the agent and
+     * the foreground commands it started, then every agent that served it drops what the session left behind.
+     *
+     * @param sessionId the session
+     */
+    private void releaseSessionRuntime(String sessionId) {
+        try {
+            stopAgent(sessionId);
+            routing.clearSession(sessionId);
+            if (agentPool != null) {
+                agentPool.cleanupSessionRuntime(sessionId);
+            }
+        } catch (RuntimeException error) {
+            log.warn("Session runtime of {} was not fully released: {}", sessionId, error.toString());
+        }
+    }
+
+    /**
+     * Resolves the directory that holds the sessions of the tenant of the request.
+     *
+     * @param request the request whose tenant sessions directory is resolved
+     * @return the directory of the tenant's sessions
+     */
+    private Path sessionsRootOf(E2ARequestContext request) {
+        E2ARequestContext.TenantIdentity identity = request.tenantIdentity();
+        if (identity == null) {
+            return SessionPaths.personal(agentHome).sessionsRoot();
+        }
+        return SessionPaths.enterprise(agentHome,
+                TenantKey.of(identity.groupId(), identity.botId(), identity.userId())).sessionsRoot();
+    }
+
     @Override
     public HandlerResult deleteSession(E2ARequestContext request) {
         return authorizedSession(request).map(metadata -> {
@@ -542,6 +632,9 @@ public final class AgentServerHandler implements E2ARequestHandler {
             releaseSessionResources(metadata.sessionId());
             storesOf(request).sessions().delete(metadata.sessionId());
             pausedTurns.remove(metadata.sessionId());
+            releaseSessionRuntime(metadata.sessionId());
+            // The session goes for good: its skill approvals are tombstoned, so a late answer cannot revive them.
+            EnterpriseSkillAuthorization.clearDeleted(metadata.sessionId(), sessionsRootOf(request), agentHome);
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("session_id", metadata.sessionId());
             return HandlerResult.ok(payload);
@@ -748,6 +841,22 @@ public final class AgentServerHandler implements E2ARequestHandler {
         boolean isCancelled = stopAgent(sessionId);
         pausedTurns.remove(sessionId);
         String intent = interruptIntent(request.params().get("intent"));
+        if (!"supplement".equals(intent)) {
+            // A cancelled task releases the temporary permissions its skills were granted.
+            EnterpriseSkillAuthorization.revoke(sessionId, "task_cancelled", sessionsRootOf(request), agentHome);
+        }
+        return HandlerResult.ok(interruptPayload(sessionId, intent, isCancelled));
+    }
+
+    /**
+     * Builds the answer of an interrupt request.
+     *
+     * @param sessionId the session whose execution was interrupted
+     * @param intent the intent of the interrupt, {@code cancel} or {@code supplement}
+     * @param isCancelled whether an execution was being built or running for the session
+     * @return the payload of the interrupt answer
+     */
+    private static Map<String, Object> interruptPayload(String sessionId, String intent, boolean isCancelled) {
         // The gateway decides whether an interrupt succeeded from the event type alone, and reads accepted
         // when it closes the request; an answer without either is reported to the user as a failed stop.
         Map<String, Object> payload = new LinkedHashMap<>();
@@ -759,7 +868,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         // Nothing in flight is a normal outcome: the request may have finished or be waiting for an approval.
         payload.put("cancelled", isCancelled);
         payload.put("session_id", sessionId);
-        return HandlerResult.ok(payload);
+        return payload;
     }
 
     /**
@@ -1392,9 +1501,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         }
         // The tenant workspace is bound for the whole turn: the tools the agent runs on this thread confine to
         // the tenant's directories, and the binding is restored before the thread serves the next request.
-        // The identity the request named is noted in the tenant workspace; a failure to note it only logs.
         Path agentRoot = turn.stores().agentRoot();
-        EnterpriseIdentityStore.persist(agentRoot, serve.getMetadata().get("agent_identity"));
         String agentId = "";
         if (serve.getMetadata().get("agent_identity") instanceof Map<?, ?> identity
                 && identity.get("agent_id") instanceof String text) {
@@ -1562,8 +1669,10 @@ public final class AgentServerHandler implements E2ARequestHandler {
         String language;
         E2ARequestContext.TenantIdentity tenant = request.tenantIdentity();
         if (tenant != null && workspace != null) {
-            // The enterprise edition answers in the language of the user preference chain.
-            language = workspace.preferredLanguage(tenantKeyOf(request), tenant.userId());
+            // The enterprise edition answers in the explicit turn language when the request names one, and
+            // otherwise in the language of the user preference chain.
+            language = workspace.preferredLanguage(tenantKeyOf(request), tenant.userId(),
+                    params.get("preferred_response_language"), params.get("content"));
         } else {
             language = text(params.get("preferred_response_language"), text(params.get("language"), DEFAULT_LANGUAGE));
         }
@@ -2090,6 +2199,20 @@ public final class AgentServerHandler implements E2ARequestHandler {
      *                       config.yaml, which keeps the agent's default request time
      */
     private record ModelSelection(ModelProfile profile, SessionMetadata metadata, Duration requestTimeout) {
+    }
+
+    /**
+     * A turn that waits for the user's answer to an approval question.
+     *
+     * <p>It is removed when an answer arrives, before the resumed turn connects its servers. An answer is therefore
+     * used up even when a server cannot be connected: that turn fails, the tool call is lost and the user has to ask
+     * again.
+     *
+     * @param interaction the question
+     * @param mcpNames MCP servers the turn started with; the resumed turn needs the same ones, because the tool that
+     *                 waits for the approval may belong to one of them
+     */
+    private record PausedTurn(PendingInteraction interaction, List<String> mcpNames) {
     }
 
     /**

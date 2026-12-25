@@ -192,6 +192,54 @@ public final class WorkspaceQuota {
     }
 
     /**
+     * The bytes a {@code write_file} call adds before the quota check: the content with the leading and
+     * trailing newline the file operation writes for a text mode, encoded as the call names.
+     *
+     * @param arguments the arguments of the write tool call
+     * @return the bytes the write carries
+     */
+    public static byte[] writePayload(Map<String, Object> arguments) {
+        Object rawContent = arguments.getOrDefault("content", "");
+        if (rawContent instanceof byte[] bytes) {
+            return bytes;
+        }
+        String payload = String.valueOf(rawContent);
+        String mode = String.valueOf(arguments.getOrDefault("mode", "text"));
+        boolean shouldPrependNewline = !arguments.containsKey("prepend_newline")
+                || Boolean.TRUE.equals(arguments.get("prepend_newline"));
+        boolean shouldAppendNewline = Boolean.TRUE.equals(arguments.get("append_newline"));
+        if ("text".equals(mode) && !(rawContent instanceof byte[])) {
+            if (shouldPrependNewline) {
+                payload = "\n" + payload;
+            }
+            if (shouldAppendNewline) {
+                payload = payload + "\n";
+            }
+        }
+        return encode(payload, arguments.get("encoding") == null ? "utf-8" : String.valueOf(arguments.get("encoding")));
+    }
+
+    /**
+     * The bytes of a text written in the encoding the write names; an unknown encoding falls back to UTF-8,
+     * as the Python estimator does.
+     *
+     * @param text the text
+     * @param encoding the encoding name, blank for UTF-8
+     * @return the encoded bytes
+     */
+    public static byte[] encode(String text, String encoding) {
+        if (encoding == null || encoding.isBlank()) {
+            return utf8(text);
+        }
+        try {
+            return text.getBytes(java.nio.charset.Charset.forName(encoding));
+        } catch (java.nio.charset.IllegalCharsetNameException
+                 | java.nio.charset.UnsupportedCharsetException error) {
+            return utf8(text);
+        }
+    }
+
+    /**
      * Computes the status of a profile from its usage, limit and thresholds.
      *
      * @param usedBytes the bytes the profile uses
@@ -267,11 +315,22 @@ public final class WorkspaceQuota {
      * @return the policies read so far, empty when the quota is off
      */
     private List<Map<String, Object>> currentPolicies() {
+        return reloadPolicies(false);
+    }
+
+    /**
+     * Reads the policies again, as the start-up and a configuration refresh of the process do.
+     *
+     * @param isForce {@code true} reads even when the policies read before are younger than two seconds
+     * @return the policies in use after the read; a failed read returns the policies read before
+     */
+    public List<Map<String, Object>> reloadPolicies(boolean isForce) {
         if (!isEnabled) {
             return List.of();
         }
         synchronized (reload) {
-            if (Duration.between(policiesReadAt, clock.instant()).compareTo(POLICY_TTL) < 0) {
+            Instant now = clock.instant();
+            if (!isForce && Duration.between(policiesReadAt, now).compareTo(POLICY_TTL) < 0) {
                 return cachedPolicies;
             }
             try {
@@ -280,7 +339,7 @@ public final class WorkspaceQuota {
                 // The policies read last stay in use until the database answers again.
                 LOG.warn("[workspace.quota] reading workspace_quota_policy failed: {}", error.getMessage());
             }
-            policiesReadAt = Instant.now();
+            policiesReadAt = now;
             return cachedPolicies;
         }
     }

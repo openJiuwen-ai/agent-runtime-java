@@ -5,6 +5,7 @@
 package com.openjiuwen.service.server.agent;
 
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.AgentPool;
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.AgentSlotKey;
 import com.openjiuwen.service.server.extension.TurnEquipment;
 import com.openjiuwen.service.server.session.SessionMetadata;
 import com.openjiuwen.service.spec.dto.ServeRequest;
@@ -40,29 +41,61 @@ public final class PooledTurnFactory implements RoutingAgentHandler.EquippedFact
 
     private static final Logger log = LoggerFactory.getLogger(PooledTurnFactory.class);
 
+    /** The channel every request of this server arrives on. */
+    private static final String DEFAULT_CHANNEL = "default";
+
     private final AgentPool pool;
     private final RoutingAgentHandler.EquippedFactory factory;
+    private final InstanceSettings instanceSettings;
 
     /** Marks the slots whose agent had to be built again because of its MCP servers; every rebuild has its own mark. */
     private final Map<String, Long> rebuilds = new ConcurrentHashMap<>();
+
+    /**
+     * Creates the factory for requests whose agents are built from nothing but the model, the permission profile
+     * and the skills.
+     *
+     * @param pool the pool that lends agents to requests
+     * @param factory builds an agent when none can be reused
+     */
+    public PooledTurnFactory(AgentPool pool, RoutingAgentHandler.EquippedFactory factory) {
+        this(pool, factory, request -> Map.of());
+    }
 
     /**
      * Creates the factory.
      *
      * @param pool the pool that lends agents to requests
      * @param factory builds an agent when none can be reused
+     * @param instanceSettings reads what else the agents of the requests are built from
      */
-    public PooledTurnFactory(AgentPool pool, RoutingAgentHandler.EquippedFactory factory) {
+    public PooledTurnFactory(AgentPool pool, RoutingAgentHandler.EquippedFactory factory,
+            InstanceSettings instanceSettings) {
         this.pool = pool;
         this.factory = factory;
+        this.instanceSettings = instanceSettings;
     }
 
     /**
      * What an agent was built for besides its slot; a turn bound to something else gets a rebuilt agent. The content
-     * of the skill directories is not part of it, because an agent reads them again before every model call.
+     * of the skill directories is not part of it, because an agent reads them again before every model call. The
+     * settings of the instance cover everything else the agent is built from, for instance the react settings, the
+     * advanced switches, the permission policy and the model timeout.
      */
     private record Variant(ModelProfile profile, String permissionProfile, List<Path> skillDirectories,
-            Set<String> disabledSkills, long rebuild) {
+            Set<String> disabledSkills, Map<String, Object> instanceSettings, long rebuild) {
+    }
+
+    /** Reads the settings of the instance a request belongs to, which an agent of the request is built from. */
+    @FunctionalInterface
+    public interface InstanceSettings {
+        /**
+         * Reads the settings of the instance of a request.
+         *
+         * @param request the request about to be served
+         * @return the settings; equal settings let turns of one slot share an agent
+         */
+        Map<String, Object> of(ServeRequest request);
     }
 
     @Override
@@ -72,17 +105,18 @@ public final class PooledTurnFactory implements RoutingAgentHandler.EquippedFact
         if (!equipment.mcpServers().isEmpty() || isSingleUse) {
             return factory.build(profile, equipment, request);
         }
-        // One slot per session mode and project of the tenant; the agent of a slot is rebuilt when the model, the
-        // permission profile or the skills switched off change.
-        String slot = textOf(request, "mode") + "\n" + textOf(request, "work_mode") + "\n"
-                + textOf(request, "project_dir");
+        // One slot per channel, session mode, work mode and project of the tenant, as Python builds its agent
+        // cache key. The agent of a slot is rebuilt when anything it was built from changes.
+        String slot = AgentSlotKey.of(DEFAULT_CHANNEL, textOf(request, "mode"), textOf(request, "work_mode"),
+                textOf(request, "project_dir"));
         AgentPool.Disposer<AgentHandler> disposer = AgentHandler::stop;
         String tenantKey = textOf(request, AgentServerHandler.TENANT_KEY_KEY);
         String key = tenantKey + "\n" + slot;
         AtomicBoolean isFresh = new AtomicBoolean();
         LongFunction<AgentPool.Lease<AgentHandler>> acquire = rebuild -> pool.acquire(tenantKey, slot,
                 new Variant(profile, textOf(request, SessionMetadata.PermissionSelection.KEY),
-                        equipment.skillDirectories(), equipment.disabledSkills(), rebuild), () -> {
+                        equipment.skillDirectories(), equipment.disabledSkills(), instanceSettings.of(request),
+                        rebuild), () -> {
                     isFresh.set(true);
                     return factory.build(profile, equipment, request);
                 }, disposer);

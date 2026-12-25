@@ -18,6 +18,9 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.env.Environment;
 
+import java.util.Locale;
+import java.util.function.Function;
+
 /**
  * Assembles the enterprise capabilities of the AgentServer.
  *
@@ -34,6 +37,12 @@ import org.springframework.core.env.Environment;
  */
 @AutoConfiguration
 public class EnterpriseConfiguration {
+    /** Property that sizes the connection pool of the checkpoint store. */
+    public static final String CHECKPOINT_POOL_SIZE_PROPERTY = "openjiuwen.agent-server.checkpoint-pool-size";
+
+    /** Property that names the deployment mode; {@code active-standby} and {@code distributed} share state. */
+    public static final String DEPLOYMENT_MODE_PROPERTY = "openjiuwen.agent-server.deployment-mode";
+
     private static final Logger log = LoggerFactory.getLogger(EnterpriseConfiguration.class);
 
     /**
@@ -85,6 +94,77 @@ public class EnterpriseConfiguration {
         log.info("AgentServer gateway database opened: {}", settings);
         GatewayConnectionPool pool = new GatewayConnectionPool(settings);
         return settings.isSqlite() ? JdbcGatewayStore.sqlite(pool) : new JdbcGatewayStore(pool);
+    }
+
+    /**
+     * Opens the session checkpoint store. A personal edition keeps its checkpoints in the process. An enterprise
+     * edition shares them through the gateway main database.
+     *
+     * <p>An enterprise edition whose deployment names no database at all, for instance the Lite edition or a process
+     * started without a gateway, keeps its checkpoints in the process and says so in a warning. A deployment that
+     * names a database it cannot use fails the startup, and so does one that runs several pods that share state
+     * ({@code active-standby}, {@code distributed}) without naming a database: neither may fall back to a local
+     * store and silently lose the sessions of other pods.
+     *
+     * <p>The store opens a connection pool of its own, {@code maxConnections} wide, next to the one {@link
+     * #gatewayAccess} opens for the configuration. A checkpoint write holds one connection per operation; kept
+     * apart, neither the writes nor the configuration reads wait for the other, and the database must admit the
+     * connections of both pools.
+     *
+     * @param edition the resolved edition
+     * @param environment the environment the deployment mode and the pool size are read from
+     * @return the store, disabled for a personal edition
+     */
+    @Bean(destroyMethod = "close")
+    @ConditionalOnMissingBean(EnterpriseCheckpointStore.class)
+    public EnterpriseCheckpointStore enterpriseCheckpointStore(EnterpriseEdition edition, Environment environment) {
+        return openCheckpointStore(edition, System::getenv,
+                environment.getProperty(DEPLOYMENT_MODE_PROPERTY, "standalone"),
+                environment.getProperty(CHECKPOINT_POOL_SIZE_PROPERTY, Integer.class,
+                        EnterpriseCheckpointStore.DEFAULT_MAX_CONNECTIONS));
+    }
+
+    /**
+     * Opens the session checkpoint store for an edition, by the rule of {@link #enterpriseCheckpointStore}.
+     *
+     * @param edition the resolved edition
+     * @param environment the environment the database settings are read from
+     * @param deploymentMode the deployment mode of the process
+     * @param maxConnections connections the checkpoint pool holds
+     * @return the store, disabled when the edition or the deployment keeps its checkpoints in the process
+     * @throws IllegalStateException when an enterprise edition must share its checkpoints and cannot
+     */
+    static EnterpriseCheckpointStore openCheckpointStore(EnterpriseEdition edition,
+            Function<String, String> environment, String deploymentMode, int maxConnections) {
+        if (!edition.isEnterprise()) {
+            log.info("AgentServer edition is personal: session checkpoints stay in the process");
+            return EnterpriseCheckpointStore.disabled();
+        }
+        GatewayDbSettings settings = GatewayDbSettings.forCheckpoints(environment);
+        if (!settings.isUsable()) {
+            if (GatewayDbSettings.namesDatabase(environment) || isDistributedMode(deploymentMode)) {
+                throw new IllegalStateException("enterprise edition requires a usable checkpoint database "
+                        + "configuration (GATEWAY_DB_HOST and CHECKPOINT_DB_TYPE or GATEWAY_DB_TYPE), got: "
+                        + settings);
+            }
+            log.warn("AgentServer edition is enterprise but the deployment names no checkpoint database: session "
+                    + "checkpoints stay in this process. Name the gateway database to share them between pods.");
+            return EnterpriseCheckpointStore.disabled();
+        }
+        log.info("AgentServer checkpoint store opened on the gateway database: {} (max connections {})",
+                settings.jdbcUrl(), maxConnections);
+        return EnterpriseCheckpointStore.open(settings, maxConnections);
+    }
+
+    /**
+     * Reports whether a deployment mode runs several pods that share state.
+     *
+     * @param mode deployment mode as configured
+     * @return whether the mode runs several pods that share state
+     */
+    private static boolean isDistributedMode(String mode) {
+        String normalized = mode == null ? "" : mode.strip().toLowerCase(Locale.ROOT);
+        return "active-standby".equals(normalized) || "distributed".equals(normalized);
     }
 
     /**

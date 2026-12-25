@@ -99,6 +99,42 @@ public final class PreferredLanguage {
     }
 
     /**
+     * The prompt language of an explicit request value, or {@code null} when the value names neither
+     * {@code zh} nor {@code en}.
+     *
+     * @param raw the value of {@code preferred_response_language}
+     * @return {@code zh-CN}, {@code en-US} or {@code null}
+     */
+    public static String promptNameOf(Object raw) {
+        String language = normalize(raw);
+        String resolved = null;
+        if (language != null) {
+            resolved = promptName(language);
+        }
+        return resolved;
+    }
+
+    /**
+     * The language a turn's instruction suggests, when the request does not name one: a CJK character makes
+     * the turn Chinese. The detection is only a fallback for a request without an explicit language; the
+     * preference chain remains the default.
+     *
+     * @param content the instruction text of the turn
+     * @return {@code zh-CN} when the text contains CJK, otherwise {@code null}
+     */
+    public static String detectPromptName(Object content) {
+        if (!(content instanceof String text) || text.isBlank()) {
+            return null;
+        }
+        for (int index = 0; index < text.length(); index++) {
+            if (Character.UnicodeScript.of(text.charAt(index)) == Character.UnicodeScript.HAN) {
+                return "zh-CN";
+            }
+        }
+        return null;
+    }
+
+    /**
      * {@code zh} is the {@code zh-CN} prompt language the Java side uses; anything else is {@code en-US}.
      *
      * @param language the language of the request

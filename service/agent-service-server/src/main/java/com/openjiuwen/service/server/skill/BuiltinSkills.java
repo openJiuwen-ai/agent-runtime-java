@@ -4,11 +4,15 @@
 
 package com.openjiuwen.service.server.skill;
 
+import com.openjiuwen.service.adapters.agentcore.harness.hub.InterruptibleWaits;
+
+import java.io.InterruptedIOException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 
@@ -23,6 +27,12 @@ public final class BuiltinSkills {
     /** Listed by name because the content of a directory inside a nested jar cannot be listed reliably. */
     private static final List<String> FILES = List.of("workswarm-builtin/SKILL.md",
             "workswarm-builtin/skill_display.md");
+
+    /** Longest time a file is written again while another server replaces it at the same time. */
+    private static final Duration CONTENTION = Duration.ofSeconds(2);
+
+    /** Time between two attempts to write a file that another server is replacing. */
+    private static final Duration PAUSE = Duration.ofMillis(10);
 
     private BuiltinSkills() {
     }
@@ -52,20 +62,40 @@ public final class BuiltinSkills {
         }
         Path target = directory.resolve(name);
         Files.createDirectories(target.getParent());
-        if (holds(target, content)) {
-            return;
-        }
-        try {
-            FileTrees.replaceFile(target, content, directory);
-        } catch (IOException error) {
-            // On Windows a second server that starts at the same time can block the replacement; its copy is as good.
-            if (!holds(target, content)) {
-                throw error;
+        long giveUp = System.nanoTime() + CONTENTION.toNanos();
+        while (true) {
+            if (holds(target, content)) {
+                return;
+            }
+            try {
+                FileTrees.replaceFile(target, content, directory);
+                return;
+            } catch (IOException error) {
+                // On Windows a second server that starts at the same time can block the replacement, or take
+                // the file away while it is being replaced. Its copy is as good once it is written, and a copy
+                // that was taken away is written again.
+                if (System.nanoTime() >= giveUp) {
+                    throw error;
+                }
+                pause();
             }
         }
     }
 
-    private static boolean holds(Path file, byte[] content) throws IOException {
-        return Files.isRegularFile(file) && Arrays.equals(Files.readAllBytes(file), content);
+    private static boolean holds(Path file, byte[] content) {
+        try {
+            return Files.isRegularFile(file) && Arrays.equals(Files.readAllBytes(file), content);
+        } catch (IOException unreadable) {
+            // The file is being replaced right now.
+            return false;
+        }
+    }
+
+    private static void pause() throws IOException {
+        // The wait leaves the interrupted status set, so the code that runs after this sees the interruption.
+        InterruptibleWaits.pause(PAUSE);
+        if (Thread.currentThread().isInterrupted()) {
+            throw new InterruptedIOException("Interrupted while extracting the builtin skills");
+        }
     }
 }

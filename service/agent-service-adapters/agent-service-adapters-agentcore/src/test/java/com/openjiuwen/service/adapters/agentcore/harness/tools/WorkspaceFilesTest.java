@@ -19,6 +19,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Unit tests for the path-confined workspace file operations.
@@ -99,7 +100,12 @@ class WorkspaceFilesTest {
     void symbolicLinkTargetsAreNotWritable() throws IOException {
         Files.createDirectories(outside);
         Path link = root.resolve("link");
-        Files.createSymbolicLink(link, outside);
+        try {
+            Files.createSymbolicLink(link, outside);
+        } catch (UnsupportedOperationException | IOException unsupported) {
+            // Without the privilege to create a symbolic link the guard cannot be exercised.
+            assumeTrue(false, "symbolic links are not available");
+        }
         assertEquals("FILE_WRITE_FAILED", error(files.write("link/file.txt", "x", true)).get("code"));
         assertFalse(Files.exists(outside.resolve("file.txt")));
     }
