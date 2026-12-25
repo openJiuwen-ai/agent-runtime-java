@@ -4,10 +4,13 @@
 
 package com.openjiuwen.service.server.bootstrap;
 
+import com.openjiuwen.runtime.cron.CronJobMethodDispatcher;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessAgentFactory;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessLifecycleConfiguration;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessOptions;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.PooledCoreRunnerLifecycle;
+import com.openjiuwen.service.adapters.agentcore.harness.cron.HarnessCronBackend;
+import com.openjiuwen.service.adapters.agentcore.harness.cron.HarnessCronContext;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.AgentPool;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseAgentOptions;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseEdition;
@@ -21,6 +24,7 @@ import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpServerSpec;
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessQuotaRail;
 import com.openjiuwen.service.adapters.common.llm.LlmModelCatalog;
 import com.openjiuwen.service.e2a.bridge.E2ARequestHandler;
+import com.openjiuwen.service.heartbeat.HeartbeatJobMethodHandler;
 import com.openjiuwen.service.server.agent.AgentServerExtensions;
 import com.openjiuwen.service.server.agent.AgentServerHandler;
 import com.openjiuwen.service.server.agent.CommandRuntimeRegistry;
@@ -64,6 +68,7 @@ import org.springframework.context.annotation.Import;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -387,12 +392,18 @@ public class AgentServerConfiguration {
     @ConditionalOnMissingBean(AgentHandler.class)
     public RoutingAgentHandler routingAgentHandler(PooledCoreRunnerLifecycle lifecycle, CommandRuntimeRegistry runtimes,
             McpConnections connections, AgentServerProperties properties,
-            ObjectProvider<EnterpriseAgentOptions> enterpriseOptions, AgentPool pool, EnterpriseWorkspace workspace) {
+            ObjectProvider<EnterpriseAgentOptions> enterpriseOptions, AgentPool pool, EnterpriseWorkspace workspace,
+            ObjectProvider<HarnessCronBackend> cronBackendProvider) {
         EnterpriseAgentOptions enterprise = enterpriseOptions.getIfAvailable(() -> EnterpriseAgentOptions.EMPTY);
+        HarnessCronBackend cronBackend = cronBackendProvider.getIfAvailable();
         return new RoutingAgentHandler(new PooledTurnFactory(pool, new EquippedAgentFactory(connections::acquire,
                 runtimes, properties.resolveDataDirectory().resolve("workspace"),
-                (options, request, agentWorkspace) ->
-                        applyInstance(options, request, agentWorkspace, enterprise, workspace),
+                (options, request, agentWorkspace) -> {
+                    applyInstance(options, request, agentWorkspace, enterprise, workspace);
+                    if (cronBackend != null) {
+                        options.cronTools(cronBackend, cronContextOf(request));
+                    }
+                },
                 (profile, agentWorkspace, options) ->
                         HarnessAgentFactory.buildHandler(toDefinition(profile), agentWorkspace, options, lifecycle))));
     }
@@ -460,6 +471,35 @@ public class AgentServerConfiguration {
     private static String textOf(ServeRequest request, String key) {
         Object value = request.getMetadata() == null ? null : request.getMetadata().get(key);
         return value instanceof String text ? text : "";
+    }
+
+    /**
+     * Builds the cron tool context of one chat turn: the ingress channel, the session, the routing identity
+     * and the execution mode the turn runs with.
+     *
+     * @param request the turn's serve request
+     * @return cron tool context
+     */
+    private static HarnessCronContext cronContextOf(ServeRequest request) {
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        if (request.getMetadata() != null) {
+            metadata.putAll(request.getMetadata());
+        }
+        String userId = request.getUserId() == null ? "" : request.getUserId().trim();
+        if ("anonymous".equals(userId)) {
+            userId = "";
+        }
+        metadata.put("user_id", userId);
+        String channel = String.valueOf(metadata.getOrDefault("channel_id", "web")).trim();
+        if (channel.isEmpty() || "default".equals(channel)) {
+            channel = "web";
+        }
+        String mode = String.valueOf(metadata.getOrDefault("mode", "")).trim();
+        if (mode.isEmpty()) {
+            mode = "agent";
+        }
+        String sessionId = request.getConversationId() == null ? "" : request.getConversationId();
+        return new HarnessCronContext(channel, sessionId, metadata, mode);
     }
 
     /**
@@ -533,12 +573,14 @@ public class AgentServerConfiguration {
             RoutingAgentHandler routing, ServeOrchestrator orchestrator, CommandRuntimeRegistry runtimes,
             ProjectStore projects, AgentServerProperties properties, PooledCoreRunnerLifecycle lifecycle,
             ObjectProvider<EnterpriseAgentOptions> enterpriseOptions, EnterpriseWorkspace workspace,
-            AgentServerExtensions extensions) {
+            AgentServerExtensions extensions, ObjectProvider<CronJobMethodDispatcher> cronDispatcher,
+            ObjectProvider<HeartbeatJobMethodHandler> heartbeatHandler) {
         Path agentHome = properties.resolveDataDirectory();
         // A deleted session also drops its Core checkpoints, which Core keeps after a run ends.
         return new AgentServerHandler(store, models, routing, orchestrator, runtimes,
                 agentHome.resolve("workspace"), agentHome, projects, new ConfigRequestHandler(models),
-                lifecycle::releaseSession, enterpriseOptions.getIfAvailable(), workspace, extensions);
+                lifecycle::releaseSession, enterpriseOptions.getIfAvailable(), workspace, extensions,
+                cronDispatcher.getIfAvailable(), heartbeatHandler.getIfAvailable());
     }
 
     /**

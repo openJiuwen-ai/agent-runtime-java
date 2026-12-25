@@ -36,7 +36,7 @@ import java.util.Map;
  * @param processing whether a chat request is running
  * @param pinned reserved
  * @param pinOrder reserved
- * @param cronId reserved
+ * @param cronId id of the scheduled task that owns the session, empty for ordinary sessions
  * @param teamName reserved
  * @param teamTemplateId reserved
  * @param permissionSelection permission profile chosen for the session, or {@code null} before the first
@@ -230,7 +230,8 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         double epoch = now.toEpochMilli() / 1000.0D;
         return new SessionMetadata(sessionId, request.channelId(), request.userId(), request.title(),
                 request.mode(), request.workMode(), request.model(), request.projectId(), request.projectDir(),
-                "active", 0, now.toString(), now.toString(), epoch, epoch, false, false, 0, "", "", "", null, 0L);
+                "active", 0, now.toString(), now.toString(), epoch, epoch, false, false, 0, request.cronId(), "", "",
+                null, 0L);
     }
 
     /**

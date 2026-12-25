@@ -99,6 +99,71 @@ public interface E2ARequestHandler {
     HandlerResult interrupt(E2ARequestContext request);
 
     /**
+     * Handle scheduled-task extension RPCs ({@code cron.job.*} and {@code heartbeat.job.*}).
+     *
+     * <p>The default answer is {@code METHOD_NOT_FOUND} so an AgentServer that does not wire a scheduled-task
+     * module keeps its previous behaviour.</p>
+     *
+     * @param request the request
+     * @return the scheduled-task answer, or a failure
+     * @since 2026-12-22
+     */
+    default HandlerResult handleScheduled(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code project.cron.resolve_binding}: resolve a scheduled task's
+     * project binding against this server's project registry.
+     *
+     * @param request the request carrying {@code project_id}, {@code project_dir} and {@code work_mode}
+     * @return {@code project_id} and {@code work_mode}, or {@code BAD_REQUEST}/{@code NOT_FOUND}
+     * @since 2026-12-24
+     */
+    default HandlerResult resolveCronProjectBinding(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code models.zen_entries}: the public Zen free-model rows of this server.
+     *
+     * @param request the request
+     * @return {@code models} list, empty when the server has no Zen catalog
+     * @since 2026-12-24
+     */
+    default HandlerResult zenEntries(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code cron.sessions.delete}: delete the persisted execution sessions of one cron job.
+     *
+     * @param request the request carrying {@code cron_id}
+     * @return per-session results with {@code succeeded_count} and {@code failed_count}
+     * @since 2026-12-24
+     */
+    default HandlerResult deleteCronSessions(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code history.append_record}: append a platform-written assistant record to a
+     * session history (used for cron failure notes).
+     *
+     * @param request the request carrying {@code session_id}, {@code content} and optional metadata
+     * @return {@code ok} and the session id
+     * @since 2026-12-24
+     */
+    default HandlerResult appendHistoryRecord(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
      * Handle {@code session.permission.get}. Returns the permission profile of the session and the revision the
      * next {@link #setSessionPermission} must send.
      *

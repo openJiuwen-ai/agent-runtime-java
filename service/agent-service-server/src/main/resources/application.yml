@@ -41,3 +41,9 @@ openjiuwen:
           timeout-ms: 3000
           # The local development Redis has an empty password; production sets an encrypted value here.
           encrypted-password: ""
+  runtime:
+    # Scheduled tasks run in this server: the gateway forwards cron.job.* here and does not schedule.
+    # The personal edition has no tenant triple and keeps its jobs in the gateway's cron_jobs.json.
+    cron:
+      enterprise: false
+      file-store-enabled: true

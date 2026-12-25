@@ -16,10 +16,29 @@ package com.openjiuwen.service.server.session;
  * @param model model name bound to the session, may be empty
  * @param projectId the default project of the work mode when the caller named none
  * @param projectDir reserved, empty in phase one
+ * @param cronId id of the scheduled task that owns the session, empty for ordinary sessions
  * @since 2026-12-18
  */
 public record SessionCreateRequest(String createToken, String channelId, String userId, String title, String mode,
-        String workMode, String model, String projectId, String projectDir) {
+        String workMode, String model, String projectId, String projectDir, String cronId) {
+
+    /**
+     * Backward-compatible constructor without a cron owner.
+     *
+     * @param createToken idempotency token
+     * @param channelId ingress name
+     * @param userId owner
+     * @param title initial title
+     * @param mode execution mode
+     * @param workMode work mode
+     * @param model model name
+     * @param projectId project id
+     * @param projectDir project directory
+     */
+    public SessionCreateRequest(String createToken, String channelId, String userId, String title, String mode,
+            String workMode, String model, String projectId, String projectDir) {
+        this(createToken, channelId, userId, title, mode, workMode, model, projectId, projectDir, "");
+    }
 
     /**
      * Normalizes the fields: trims text and applies the defaults. An absent {@code projectId} resolves to the
@@ -39,6 +58,7 @@ public record SessionCreateRequest(String createToken, String channelId, String 
         String requestedProject = text(projectId);
         projectId = requestedProject.isEmpty() ? WorkMode.resolveDefaultProjectId(workMode) : requestedProject;
         projectDir = text(projectDir);
+        cronId = text(cronId);
     }
 
     private static String text(String value) {

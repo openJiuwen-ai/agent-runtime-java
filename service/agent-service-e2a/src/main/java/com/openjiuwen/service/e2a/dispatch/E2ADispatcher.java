@@ -131,6 +131,11 @@ public final class E2ADispatcher {
                 case "project.pin" -> unary(channel, request, handler.pinProject(request));
                 case "project.remove" -> unary(channel, request, handler.removeProject(request));
                 case "project.restore" -> unary(channel, request, handler.restoreProject(request));
+                case "project.cron.resolve_binding" -> unary(channel, request,
+                        handler.resolveCronProjectBinding(request));
+                case "models.zen_entries" -> unary(channel, request, handler.zenEntries(request));
+                case "cron.sessions.delete" -> unary(channel, request, handler.deleteCronSessions(request));
+                case "history.append_record" -> unary(channel, request, handler.appendHistoryRecord(request));
                 case "workspace.tree" -> unary(channel, request, handler.workspaceTree(request));
                 case "agent_templates.list" -> unary(channel, request, handler.listAgentTemplates(request));
                 case "agent_templates.show" -> unary(channel, request, handler.showAgentTemplate(request));
@@ -154,13 +159,23 @@ public final class E2ADispatcher {
                 case "mcp.list", "mcp.show", "mcp.register_custom", "mcp.connect", "mcp.cancel_connect",
                         "mcp.disconnect", "mcp.delete_custom", "mcp.uninstall", "mcp.save_credentials" ->
                         unary(channel, request, handler.mcp(request));
-                default -> fail(channel, request, E2AConstants.CODE_METHOD_NOT_FOUND,
-                        "Method is not implemented: " + method);
+                default -> {
+                    if (isScheduledMethod(method)) {
+                        unary(channel, request, handler.handleScheduled(request));
+                    } else {
+                        fail(channel, request, E2AConstants.CODE_METHOD_NOT_FOUND,
+                                "Method is not implemented: " + method);
+                    }
+                }
             }
         } catch (RuntimeException error) {
             log.warn("request failed, method={} request_id={}", method, request.requestId(), error);
             fail(channel, request, E2AConstants.CODE_AGENT_EXECUTION_ERROR, error.getMessage());
         }
+    }
+
+    private static boolean isScheduledMethod(String method) {
+        return method.startsWith("cron.job.") || method.startsWith("heartbeat.job.");
     }
 
     private void unary(ResponseChannel channel, E2ARequestContext request, HandlerResult result) {

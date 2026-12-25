@@ -15,7 +15,11 @@ import com.openjiuwen.service.e2a.bridge.HandlerResult;
 import com.openjiuwen.service.e2a.bridge.ResponseChannel;
 import com.openjiuwen.service.e2a.wire.E2AConstants;
 import com.openjiuwen.service.e2a.wire.E2AResponse;
+import com.openjiuwen.service.server.session.FileProjectStore;
 import com.openjiuwen.service.server.session.FileSessionStore;
+import com.openjiuwen.service.server.session.HistoryRecord;
+import com.openjiuwen.service.server.session.ProjectMetadata;
+import com.openjiuwen.service.server.session.ProjectStore;
 import com.openjiuwen.service.server.session.SessionCreateRequest;
 import com.openjiuwen.service.server.session.SessionMetadata;
 import com.openjiuwen.service.server.session.SessionPaths;
@@ -1166,6 +1170,139 @@ class AgentServerHandlerTest {
         handler.chat(request("chat.send", "session_id", sessionId, "query", "hello"), new RecordingChannel());
 
         assertThat(orchestrator.requests.get(0).getMetadata().get("permission_selection")).isEqualTo("default");
+    }
+
+    // --- cron project binding / session cleanup / history append -----------------------------
+
+    @Test
+    void resolveCronProjectBinding_defaultsAndExplicitDefaults() {
+        HandlerResult work = handler.resolveCronProjectBinding(request("project.cron.resolve_binding"));
+        HandlerResult code = handler.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "work_mode", "code"));
+        HandlerResult explicitCode = handler.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "project_id", "default_code"));
+        HandlerResult invalid = handler.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "work_mode", "chat"));
+
+        assertThat(work.isSuccess()).isTrue();
+        assertThat(work.getResult()).containsEntry("project_id", "default")
+                .containsEntry("work_mode", "work");
+        assertThat(code.getResult()).containsEntry("project_id", "default_code")
+                .containsEntry("work_mode", "code");
+        assertThat(explicitCode.getResult()).containsEntry("project_id", "default_code")
+                .containsEntry("work_mode", "code");
+        assertThat(invalid.getCode()).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+    }
+
+    @Test
+    void resolveCronProjectBinding_realProjectUsesItsWorkModeAndRejectsHiddenOrUnknown() throws IOException {
+        ProjectStore projects = new FileProjectStore(home.resolve("projects.json"), home.resolve("workspace"));
+        Path projectDir = home.resolve("code-a").toAbsolutePath().normalize();
+        Files.createDirectories(projectDir);
+        ProjectMetadata created = projects.createOrRestore("code-a", projectDir.toString(), "code").project();
+        String projectId = created.projectId();
+        AgentServerHandler withProjects = new AgentServerHandler(store, models, routing, orchestrator,
+                commandRuntimes, home.resolve("workspace"), home, projects);
+
+        HandlerResult byId = withProjects.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "project_id", projectId));
+        HandlerResult byDir = withProjects.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "project_dir", projectDir.toString(),
+                        "work_mode", "code"));
+        HandlerResult byDirOtherMode = withProjects.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "project_dir", projectDir.toString()));
+        HandlerResult unknown = withProjects.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "project_id", "missing"));
+        HandlerResult relative = withProjects.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "project_dir", "relative/dir"));
+        HandlerResult unmatched = withProjects.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "project_dir", home.resolve("nowhere").toString(),
+                        "work_mode", "code"));
+
+        assertThat(created.projectId()).isNotBlank();
+        assertThat(byId.getResult()).containsEntry("project_id", projectId).containsEntry("work_mode", "code");
+        assertThat(byDir.getResult()).containsEntry("project_id", projectId).containsEntry("work_mode", "code");
+        assertThat(byDirOtherMode.getResult()).containsEntry("project_id", "default")
+                .containsEntry("work_mode", "work");
+        assertThat(unknown.getCode()).isEqualTo(E2AConstants.CODE_NOT_FOUND);
+        assertThat(relative.getCode()).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+        assertThat(unmatched.getResult()).containsEntry("project_id", "default_code")
+                .containsEntry("work_mode", "code");
+
+        projects.hide(projectId);
+        HandlerResult hidden = withProjects.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "project_id", projectId));
+        assertThat(hidden.getCode()).isEqualTo(E2AConstants.CODE_NOT_FOUND);
+        assertThat(hidden.getMessage()).contains("project is hidden");
+    }
+
+    @Test
+    void zenEntries_returnsEmptyModels() {
+        HandlerResult result = handler.zenEntries(request("models.zen_entries"));
+
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(result.getResult()).containsEntry("models", List.of());
+    }
+
+    @Test
+    void deleteCronSessions_deletesSessionsOfTheJobAndReportsBusyOnes() {
+        String owned = sessionId(handler.createSession(request("session.create", "create_token", "t1",
+                "cron_id", "job-1")));
+        String other = sessionId(handler.createSession(request("session.create", "create_token", "t2",
+                "cron_id", "job-2")));
+        String busy = sessionId(handler.createSession(request("session.create", "create_token", "t3",
+                "cron_id", "job-1")));
+        store.markProcessing(busy, true);
+
+        HandlerResult first = handler.deleteCronSessions(request("cron.sessions.delete", "cron_id", "job-1"));
+        HandlerResult second = handler.deleteCronSessions(request("cron.sessions.delete", "cron_id", "job-1"));
+        HandlerResult missing = handler.deleteCronSessions(request("cron.sessions.delete"));
+
+        assertThat(first.isSuccess()).isTrue();
+        assertThat(first.getResult()).containsEntry("succeeded_count", 1).containsEntry("failed_count", 1);
+        assertThat(store.get(owned)).isEmpty();
+        assertThat(store.get(other)).isPresent();
+        assertThat(store.get(busy)).isPresent();
+        assertThat(String.valueOf(first.getResult().get("results"))).contains("SESSION_BUSY");
+        assertThat(second.getResult()).containsEntry("succeeded_count", 0).containsEntry("failed_count", 1);
+        assertThat(missing.getCode()).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+
+        store.markProcessing(busy, false);
+        HandlerResult third = handler.deleteCronSessions(request("cron.sessions.delete", "cron_id", "job-1"));
+        assertThat(third.getResult()).containsEntry("succeeded_count", 1).containsEntry("failed_count", 0);
+        assertThat(store.get(busy)).isEmpty();
+    }
+
+    @Test
+    void appendHistoryRecord_appendsOnceAndBackfillsTitle() {
+        String sessionId = sessionId(handler.createSession(request("session.create", "create_token", "t1")));
+
+        HandlerResult first = handler.appendHistoryRecord(request("history.append_record",
+                "session_id", sessionId, "request_id", "cron-run-1", "channel_id", "web", "role", "assistant",
+                "event_type", "chat.error", "content", "[cron] 任务执行失败", "title", "我的定时任务"));
+        HandlerResult repeat = handler.appendHistoryRecord(request("history.append_record",
+                "session_id", sessionId, "request_id", "cron-run-1", "channel_id", "web", "role", "assistant",
+                "event_type", "chat.error", "content", "[cron] 任务执行失败", "title", "我的定时任务"));
+        HandlerResult missingContent = handler.appendHistoryRecord(request("history.append_record",
+                "session_id", sessionId, "request_id", "cron-run-2"));
+        HandlerResult unknownSession = handler.appendHistoryRecord(request("history.append_record",
+                "session_id", "session-missing", "request_id", "cron-run-3", "content", "x"));
+
+        assertThat(first.isSuccess()).isTrue();
+        assertThat(repeat.isSuccess()).isTrue();
+        List<HistoryRecord> assistant = store.recentHistory(sessionId, 10).stream()
+                .filter(record -> "assistant".equals(record.role())).toList();
+        assertThat(assistant).hasSize(1);
+        assertThat(assistant.get(0).content()).isEqualTo("[cron] 任务执行失败");
+        assertThat(assistant.get(0).eventType()).isEqualTo("chat.error");
+        assertThat(store.get(sessionId).orElseThrow().title()).isEqualTo("我的定时任务");
+        assertThat(missingContent.getCode()).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+        assertThat(unknownSession.getCode()).isEqualTo(E2AConstants.CODE_SESSION_NOT_FOUND);
+    }
+
+    private static String sessionId(HandlerResult result) {
+        assertThat(result.isSuccess()).isTrue();
+        return String.valueOf(result.getResult().get("session_id"));
     }
 
     // --- helpers --------------------------------------------------------------------------------

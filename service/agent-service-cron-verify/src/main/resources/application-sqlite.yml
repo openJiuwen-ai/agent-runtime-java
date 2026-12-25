@@ -1,0 +1,21 @@
+spring:
+  datasource:
+    url: jdbc:sqlite:${CRON_SQLITE_PATH:C:/jwdata/gateway.db}?busy_timeout=5000
+    driver-class-name: org.sqlite.JDBC
+    username: ""
+    password: ""
+  sql:
+    init:
+      mode: never
+
+openjiuwen:
+  runtime:
+    cron:
+      # Java owns DB claim and execution; execution calls the AgentServer
+      # runtime HTTP protocol and pushes final results to the Gateway bridge.
+      claim-enabled: true
+  cron:
+    verify:
+      runtime-url: http://127.0.0.1:8091
+      gateway-url: http://127.0.0.1:19000
+      live-bridge-enabled: true
