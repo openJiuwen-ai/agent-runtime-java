@@ -8,6 +8,7 @@ import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessAgentFacto
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessLifecycleConfiguration;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessOptions;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.PooledCoreRunnerLifecycle;
+import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermissionRail;
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessQuotaRail;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.AgentPool;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseAgentOptions;
@@ -27,6 +28,8 @@ import com.openjiuwen.service.server.agent.DotEnv;
 import com.openjiuwen.service.server.agent.LifecycleInterruptHandler;
 import com.openjiuwen.service.server.agent.ModelProfile;
 import com.openjiuwen.service.server.agent.PooledAgentHandler;
+import com.openjiuwen.service.server.agent.PermissionLayers;
+import com.openjiuwen.service.server.agent.PermissionRequestHandler;
 import com.openjiuwen.service.server.agent.ProjectRequestHandler;
 import com.openjiuwen.service.server.agent.RoutingAgentHandler;
 import com.openjiuwen.service.server.agent.TenantKey;
@@ -35,6 +38,7 @@ import com.openjiuwen.service.server.session.FileProjectStore;
 import com.openjiuwen.service.server.session.FileSessionStore;
 import com.openjiuwen.service.server.session.ProjectStore;
 import com.openjiuwen.service.server.session.SessionMetadata;
+import com.openjiuwen.service.server.session.SessionPaths;
 import com.openjiuwen.service.server.session.SessionStore;
 import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.spi.AgentHandler;
@@ -50,6 +54,7 @@ import org.springframework.context.annotation.Import;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -144,6 +149,43 @@ public class AgentServerConfiguration {
     }
 
     /**
+     * Creates the three permission layers of the personal edition: the built-in policy with the
+     * {@code permissions} section of the gateway's {@code config.yaml} over it, the user layer beside that file
+     * and the session layer of each conversation. The layers are read again whenever a file changes, so an
+     * edit takes effect on the next tool call without a restart.
+     *
+     * <p>The enterprise edition has no such layers: its policy comes from the gateway, see
+     * {@link EnterpriseAgentOptions#permissionPolicy(String)}, and the Java side stores none of it.</p>
+     *
+     * @param properties startup parameters
+     * @return the layers of the personal edition
+     */
+    @Bean
+    @ConditionalOnMissingBean(PermissionLayers.class)
+    public PermissionLayers permissionLayers(AgentServerProperties properties) {
+        return new PermissionLayers(SessionPaths.personal(properties.resolveDataDirectory()),
+                properties.resolveConfigFile());
+    }
+
+    /**
+     * Creates the handler of the thirteen permission configuration RPCs. It reads and writes the
+     * {@code permissions} section of the gateway's {@code config.yaml} and the user layer beside it. The
+     * enterprise edition does not write permissions: its policy comes from the permissions template of the
+     * gateway, so {@code permissions.policy.set} answers {@code FORBIDDEN} there.
+     *
+     * @param layers the three permission layers of the personal edition
+     * @param properties startup parameters, for the {@code config.yaml} the RPCs read and write
+     * @param edition the edition switch
+     * @return the permission configuration handler
+     */
+    @Bean
+    @ConditionalOnMissingBean(PermissionRequestHandler.class)
+    public PermissionRequestHandler permissionRequestHandler(PermissionLayers layers, AgentServerProperties properties,
+            EnterpriseEdition edition) {
+        return new PermissionRequestHandler(layers, properties.resolveConfigFile(), edition.isEnterprise());
+    }
+
+    /**
      * Creates the model configuration reader for the gateway's {@code config.yaml}, with the gateway's
      * {@code .env} next to it as the second source of credentials.
      *
@@ -232,7 +274,7 @@ public class AgentServerConfiguration {
     @ConditionalOnMissingBean(AgentHandler.class)
     public RoutingAgentHandler routingAgentHandler(PooledCoreRunnerLifecycle lifecycle, CommandRuntimeRegistry runtimes,
             AgentServerProperties properties, ObjectProvider<EnterpriseAgentOptions> enterpriseOptions,
-            AgentPool pool, EnterpriseWorkspace workspace) {
+            AgentPool pool, EnterpriseWorkspace workspace, PermissionLayers permissionLayers) {
         Path fallback = properties.resolveDataDirectory().resolve("workspace");
         String skillsDirectory = properties.resolveDataDirectory().resolve("skills").toString();
         EnterpriseAgentOptions enterprise = enterpriseOptions.getIfAvailable(() -> EnterpriseAgentOptions.EMPTY);
@@ -245,7 +287,7 @@ public class AgentServerConfiguration {
             AgentPool.Lease<AgentHandler> lease = pool.acquire(textOf(request, AgentServerHandler.TENANT_KEY_KEY),
                     slot, new AgentVariant(profile, permissionProfileOf(request)),
                     () -> assemble(profile, request, fallback, skillsDirectory, runtimes, lifecycle, enterprise,
-                            workspace),
+                            workspace, permissionLayers),
                     disposer);
             return lease.pooled()
                     ? new PooledAgentHandler(lease.agent(), () -> pool.release(lease, disposer))
@@ -257,21 +299,51 @@ public class AgentServerConfiguration {
     private record AgentVariant(ModelProfile profile, String permissionProfile) {
     }
 
-    /** Builds the agent of a request from scratch. */
+    /**
+     * Builds the agent of a request from scratch.
+     *
+     * @param profile the model profile of the request
+     * @param request the request the agent serves
+     * @param fallback the workspace of the default project
+     * @param skillsDirectory directory of the skills
+     * @param runtimes owner of the command runtimes
+     * @param lifecycle owner of the pooled runners
+     * @param enterprise the enterprise configuration source, {@link EnterpriseAgentOptions#EMPTY} for the
+     *        personal edition
+     * @param workspace the enterprise workspace service
+     * @param permissionLayers the permission layers of the personal edition
+     * @return the agent handler
+     */
     private static AgentHandler assemble(ModelProfile profile, ServeRequest request, Path fallback,
             String skillsDirectory, CommandRuntimeRegistry runtimes, PooledCoreRunnerLifecycle lifecycle,
-            EnterpriseAgentOptions enterprise, EnterpriseWorkspace workspace) {
+            EnterpriseAgentOptions enterprise, EnterpriseWorkspace workspace, PermissionLayers permissionLayers) {
         Path agentWorkspace = workspaceOf(request, fallback);
+        boolean fullAccess = SessionMetadata.PermissionSelection.PROFILE_FULL_ACCESS
+                .equals(permissionProfileOf(request));
         HarnessOptions.Builder options = HarnessOptions.builder()
                 .commandRuntimeFactory(runtimes::acquire)
-                .addSkillDirectory(skillsDirectory)
-                // The permission engine asks before a restricted tool runs unless the session chose
-                // full access; the E2A handler writes the choice of the session into the request.
-                .permissionPolicy(!SessionMetadata.PermissionSelection.PROFILE_FULL_ACCESS
-                        .equals(permissionProfileOf(request)));
+                .addSkillDirectory(skillsDirectory);
         String botId = botIdOf(request);
         String tenantKey = textOf(request, AgentServerHandler.TENANT_KEY_KEY);
-        if (botId != null) {
+        if (botId == null) {
+            // The personal edition composes the policy of every tool call from the three layers, so a change to
+            // one of the files applies without a rebuild. A session that chose full access runs with the engine
+            // off, whatever the layers say: the choice is the session's and nothing below it lifts it.
+            options.permissionPolicyFactory(sessionId -> {
+                Map<String, Object> effective = new LinkedHashMap<>(permissionLayers.effective(sessionId));
+                if (!fullAccess) {
+                    return effective;
+                }
+                effective.put("enabled", false);
+                return effective;
+            });
+            // A decision the user asked to be remembered is written to the layer it belongs to at the moment
+            // the allowed call resumes, so the next call of the same tool is not asked about again.
+            options.permissionDecisionSink(remembered -> remember(remembered, permissionLayers));
+        } else {
+            // The permission engine asks before a restricted tool runs unless the session chose full access;
+            // the E2A handler writes the choice of the session into the request.
+            options.permissionPolicy(!fullAccess);
             // The scope keeps the server ids of two instances apart that name a server alike.
             EnterpriseAgentOptions source = EnterpriseIdentityStore.namesAnAgent(request.getMetadata())
                     ? enterprise.forAgentIdentity() : enterprise;
@@ -303,6 +375,35 @@ public class AgentServerConfiguration {
         AgentHandler agent = HarnessAgentFactory.buildHandler(toDefinition(profile), agentWorkspace, options.build(),
                 lifecycle);
         return new CommandScopedAgentHandler(agent, runtimes, agentWorkspace);
+    }
+
+    /**
+     * Writes a remembered decision to the layer it belongs to: {@code session_allow} to the session layer of
+     * the conversation, {@code always_allow} to the user layer. The session layer is written through the
+     * merge that keeps a session layer from holding an {@code ask} or a {@code deny}; the user layer through
+     * the setter that keeps the tool in exactly one of its lists.
+     *
+     * @param remembered the decision the permission rail reported
+     * @param layers the permission layers of the personal edition
+     */
+    private static void remember(HarnessOptions.RememberedPermission remembered, PermissionLayers layers) {
+        String tool = remembered.toolName();
+        if (tool == null || tool.isBlank()) {
+            return;
+        }
+        try {
+            if (HarnessPermissionRail.SESSION_ALLOW.equals(remembered.action())) {
+                if (remembered.sessionId() == null || remembered.sessionId().isBlank()) {
+                    return;
+                }
+                layers.mergeSessionOverlay(remembered.sessionId(), Map.of("allow_tools", List.of(tool)));
+            } else if (HarnessPermissionRail.ALWAYS_ALLOW.equals(remembered.action())) {
+                layers.setUserToolLevel(tool, "allow");
+            }
+        } catch (RuntimeException error) {
+            // The call was allowed; a decision that could not be stored is asked for again next time.
+            log.warn("remembered permission could not be written: action={} tool={}", remembered.action(), tool, error);
+        }
     }
 
     /** Applies the react keys the harness has: the iteration cap and the task loop switch. */
@@ -393,6 +494,7 @@ public class AgentServerConfiguration {
      * @param lifecycle process owner of the Runner; drops the checkpoints of a deleted session
      * @param enterpriseOptions the enterprise configuration source, absent for the personal edition
      * @param workspace the workspace interface the {@code workspace.*} methods run on
+     * @param permissionRequestHandler handler of the thirteen permission configuration RPCs
      * @return the request handler
      */
     @Bean
@@ -400,12 +502,14 @@ public class AgentServerConfiguration {
     public AgentServerHandler agentServerHandler(SessionStore store, YamlModelConfigReader models,
             RoutingAgentHandler routing, ServeOrchestrator orchestrator, CommandRuntimeRegistry runtimes,
             ProjectStore projects, AgentServerProperties properties, PooledCoreRunnerLifecycle lifecycle,
-            ObjectProvider<EnterpriseAgentOptions> enterpriseOptions, EnterpriseWorkspace workspace) {
+            ObjectProvider<EnterpriseAgentOptions> enterpriseOptions, EnterpriseWorkspace workspace,
+            PermissionRequestHandler permissionRequestHandler) {
         Path agentHome = properties.resolveDataDirectory();
         // A deleted session also drops its Core checkpoints, which Core keeps after a run ends.
         return new AgentServerHandler(store, models, routing, orchestrator, runtimes,
                 agentHome.resolve("workspace"), agentHome, projects, new ConfigRequestHandler(models),
-                lifecycle::releaseSession, enterpriseOptions.getIfAvailable(), workspace);
+                lifecycle::releaseSession, enterpriseOptions.getIfAvailable(), workspace,
+                permissionRequestHandler);
     }
 
     /**

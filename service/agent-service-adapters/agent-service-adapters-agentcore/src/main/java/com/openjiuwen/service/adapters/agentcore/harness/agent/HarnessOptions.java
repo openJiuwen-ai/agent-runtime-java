@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
@@ -40,6 +41,9 @@ public final class HarnessOptions {
     private final Function<Path, ManagedCommandRuntime> commandRuntimeFactory;
     private final boolean permissionPolicyEnabled;
     private final Map<String, Object> permissionPolicyBody;
+    private final Function<String, Map<String, Object>> permissionPolicyFactory;
+    private final String agentGuardMode;
+    private final Consumer<RememberedPermission> permissionDecisionSink;
 
     private HarnessOptions(Builder builder) {
         this.additionalRails = List.copyOf(builder.additionalRails);
@@ -52,6 +56,22 @@ public final class HarnessOptions {
         this.commandRuntimeFactory = builder.commandRuntimeFactory;
         this.permissionPolicyEnabled = builder.permissionPolicyEnabled;
         this.permissionPolicyBody = builder.permissionPolicyBody;
+        this.permissionPolicyFactory = builder.permissionPolicyFactory;
+        this.agentGuardMode = builder.agentGuardMode;
+        this.permissionDecisionSink = builder.permissionDecisionSink;
+    }
+
+    /**
+     * A permission decision the user asked to be remembered: {@code session_allow} for the rest of the
+     * conversation, or {@code always_allow} for every conversation.
+     *
+     * @param sessionId the conversation the approval was given in; may be {@code null} or blank when the call
+     *                  carries no conversation id
+     * @param action {@code session_allow} or {@code always_allow}
+     * @param toolName name of the tool the decision is about
+     * @since 2026-12-24
+     */
+    public record RememberedPermission(String sessionId, String action, String toolName) {
     }
 
     /**
@@ -171,6 +191,46 @@ public final class HarnessOptions {
     }
 
     /**
+     * Returns the provider that gives the effective permission policy of a conversation, or {@code null} when
+     * the built-in policy or {@link #permissionPolicyBody()} applies unchanged. The permission rail calls the
+     * provider on every tool call with the conversation id it takes from the callback context, so a policy
+     * that depends on the conversation, for instance one composed of a global, a user and a session layer,
+     * is read at the moment of the decision and not fixed when the agent is built. That matters for pooled
+     * agents, which serve one conversation after another.
+     *
+     * @return the policy provider, or {@code null}
+     * @since 2026-12-24
+     */
+    public Function<String, Map<String, Object>> permissionPolicyFactory() {
+        return permissionPolicyFactory;
+    }
+
+    /**
+     * Returns the run mode of the AgentGuard rail of the built agent: {@code off}, {@code observe} or
+     * {@code enforce}. The default is read from the {@code AGENT_GUARD_MODE} environment variable and is
+     * {@code enforce} when the variable is not set or does not name a mode.
+     *
+     * @return the run mode, never {@code null}
+     * @since 2026-12-24
+     */
+    public String agentGuardMode() {
+        return agentGuardMode;
+    }
+
+    /**
+     * Returns the sink that receives the permission decisions the user asked to be remembered. The permission
+     * rail reports each one to it at the moment of the decision, in addition to writing it to the callback
+     * context; the instance that owns the permission files implements it to persist the decision. The sink
+     * never influences the decision itself, and an exception it throws is logged and swallowed.
+     *
+     * @return the sink, or {@code null} when none was set
+     * @since 2026-12-24
+     */
+    public Consumer<RememberedPermission> permissionDecisionSink() {
+        return permissionDecisionSink;
+    }
+
+    /**
      * Builder for {@link HarnessOptions}.
      *
      * @since 0.1.0
@@ -186,6 +246,9 @@ public final class HarnessOptions {
         private Function<Path, ManagedCommandRuntime> commandRuntimeFactory;
         private boolean permissionPolicyEnabled = true;
         private Map<String, Object> permissionPolicyBody;
+        private Function<String, Map<String, Object>> permissionPolicyFactory;
+        private String agentGuardMode = HarnessAgentGuardMode.fromEnvironment();
+        private Consumer<RememberedPermission> permissionDecisionSink;
 
         private Builder() {
         }
@@ -320,6 +383,49 @@ public final class HarnessOptions {
     public Builder externalPermissionPolicy(Map<String, Object> body) {
         this.permissionPolicyBody = body == null ? null
                 : HarnessJson.MAPPER.convertValue(body, new TypeReference<Map<String, Object>>() { });
+        return this;
+    }
+
+    /**
+     * Sets the provider that gives the effective permission policy of a conversation. It replaces the
+     * built-in policy and {@link #externalPermissionPolicy(Map)}: the permission rail asks the provider for
+     * the policy on every tool call, with the conversation id of the call. The provider may return a policy
+     * whose {@code enabled} key is not {@code true}; the rail then lets the call through without an approval,
+     * the way it does for a disabled policy. When the provider is {@code null} the rail behaves as before.
+     *
+     * @param factory the policy provider, or {@code null}
+     * @return this builder
+     * @since 2026-12-24
+     */
+    public Builder permissionPolicyFactory(Function<String, Map<String, Object>> factory) {
+        this.permissionPolicyFactory = factory;
+        return this;
+    }
+
+    /**
+     * Sets the run mode of the AgentGuard rail of the built agent. An unknown value is rejected when the
+     * options are built, instead of being read as {@code enforce} by the rail.
+     *
+     * @param mode {@code off}, {@code observe} or {@code enforce}
+     * @return this builder
+     * @throws IllegalArgumentException when the mode is missing or unknown
+     * @since 2026-12-24
+     */
+    public Builder agentGuardMode(String mode) {
+        this.agentGuardMode = HarnessAgentGuardMode.require(mode);
+        return this;
+    }
+
+    /**
+     * Sets the sink the permission rail reports remembered decisions to.
+     *
+     * @param sink receives every {@code session_allow} and {@code always_allow} the user gives, with the
+     *             conversation id and the tool name
+     * @return this builder
+     * @since 2026-12-24
+     */
+    public Builder permissionDecisionSink(Consumer<RememberedPermission> sink) {
+        this.permissionDecisionSink = sink;
         return this;
     }
 

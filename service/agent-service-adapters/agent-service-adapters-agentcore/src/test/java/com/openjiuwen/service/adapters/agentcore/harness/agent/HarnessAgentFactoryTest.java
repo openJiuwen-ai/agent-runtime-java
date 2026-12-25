@@ -17,6 +17,9 @@ import com.openjiuwen.harness.deep_agent.DeepAgent;
 import com.openjiuwen.harness.rails.DeepAgentRail;
 import com.openjiuwen.harness.rails.SysOperationRail;
 import com.openjiuwen.harness.rails.skills.SkillUseRail;
+import com.openjiuwen.harness.rails.security.AgentGuardConfig;
+import com.openjiuwen.harness.rails.security.AgentGuardRail;
+import com.openjiuwen.harness.rails.security.DefenseMode;
 import com.openjiuwen.harness.rails.security.SecurityRail;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.ResponsePromptRail;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.RuntimePromptRail;
@@ -200,6 +203,84 @@ class HarnessAgentFactoryTest {
             long securityRails = agent.getRails().stream().filter(rail -> rail instanceof SecurityRail).count();
             assertEquals(1L, securityRails);
         }
+    }
+
+    @Test
+    void theAgentGuardRailFollowsTheSecurityRailAndPrecedesThePermissionRail() {
+        try (DeepAgent agent = HarnessAgentFactory.build(MODEL, workspace)) {
+            List<Class<?>> types = agent.getRails().stream().map(Object::getClass).toList();
+            int security = types.indexOf(SecurityRail.class);
+            int guard = types.indexOf(AgentGuardRail.class);
+            int permission = types.indexOf(HarnessPermissionRail.class);
+            assertTrue(guard > security && permission > guard, "rail order: " + types);
+        }
+    }
+
+    @Test
+    void theAgentGuardRailTreatsTheWebSearchToolAsOutbound() {
+        // Without this the search tool is not inspected, and a query that carries a secret leaves unnoticed.
+        try (DeepAgent agent = HarnessAgentFactory.build(MODEL, workspace)) {
+            AgentGuardRail guard = agent.getRails().stream().filter(AgentGuardRail.class::isInstance)
+                    .map(AgentGuardRail.class::cast).findFirst().orElseThrow();
+            assertTrue(guard.getConfig().getOutboundTools().contains("web_free_search"),
+                    "outbound tools: " + guard.getConfig().getOutboundTools());
+        }
+    }
+
+    @Test
+    void everyAgentOwnsItsAgentGuardRail() {
+        // The rail remembers the scripts it has seen and the secrets it has observed; sharing one rail
+        // would carry what one conversation saw over to another.
+        try (DeepAgent first = HarnessAgentFactory.build(MODEL, workspace);
+                DeepAgent second = HarnessAgentFactory.build(MODEL, workspace)) {
+            assertNotEquals(guardOf(first), guardOf(second));
+        }
+    }
+
+    @Test
+    void theObserveModeLeavesEveryDefenseDetectingButNoneBlocking() {
+        try (DeepAgent agent = HarnessAgentFactory.build(MODEL, workspace,
+                HarnessOptions.builder().agentGuardMode("observe").build())) {
+            AgentGuardConfig config = guardOf(agent).getConfig();
+            // The five defense ids of the rail; its constants are package private in agent-core.
+            for (String defense : List.of("prompt_injection_direct", "script_provenance", "exfiltration_guard",
+                    "secret_redaction", "prompt_guard_injection")) {
+                assertEquals(DefenseMode.OBSERVE, config.mode(defense), defense);
+            }
+        }
+    }
+
+    @Test
+    void theOffModeLeavesTheAgentGuardRailOut() {
+        try (DeepAgent agent = HarnessAgentFactory.build(MODEL, workspace,
+                HarnessOptions.builder().agentGuardMode("off").build())) {
+            assertTrue(agent.getRails().stream().noneMatch(AgentGuardRail.class::isInstance),
+                    "rails: " + agent.getRails());
+        }
+    }
+
+    @Test
+    void anUnknownAgentGuardModeIsRejectedWhenTheOptionsAreBuilt() {
+        // The rail itself reads an unknown value as enforce, so the mistake must be caught before it.
+        assertThrows(IllegalArgumentException.class, () -> HarnessOptions.builder().agentGuardMode("strict").build());
+    }
+
+    @Test
+    void aPermissionPolicyProviderNamesTheToolsThePermissionRailIntercepts() {
+        HarnessOptions options = HarnessOptions.builder()
+                .permissionPolicyFactory(sessionId -> Map.of("enabled", true, "tools", Map.of("a_restricted_tool", "ask")))
+                .build();
+        try (DeepAgent agent = HarnessAgentFactory.build(MODEL, workspace, options)) {
+            HarnessPermissionRail rail = agent.getRails().stream().filter(HarnessPermissionRail.class::isInstance)
+                    .map(HarnessPermissionRail.class::cast).findFirst().orElseThrow();
+            assertTrue(rail.getTools().contains("a_restricted_tool"), "intercepted: " + rail.getTools());
+            assertTrue(rail.getTools().contains("bash"), "intercepted: " + rail.getTools());
+        }
+    }
+
+    private static AgentGuardRail guardOf(DeepAgent agent) {
+        return agent.getRails().stream().filter(AgentGuardRail.class::isInstance).map(AgentGuardRail.class::cast)
+                .findFirst().orElseThrow();
     }
 
     @Test

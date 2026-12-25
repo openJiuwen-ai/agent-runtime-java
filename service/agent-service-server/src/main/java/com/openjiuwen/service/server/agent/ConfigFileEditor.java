@@ -40,9 +40,6 @@ final class ConfigFileEditor {
     private static final String KEY_CLIENT = "model_client_config";
     private static final String KEY_REQUEST = "model_config_obj";
 
-    /** Loads a candidate value in the position of a mapping value to find out whether YAML reads it back unchanged. */
-    private static final Yaml PLAIN_CHECKER = new Yaml();
-
     private final String eol;
     private final List<String> lines;
 
@@ -170,39 +167,11 @@ final class ConfigFileEditor {
     }
 
     /**
-     * Renders one scalar value the way it is written after {@code key:}. The value is unquoted only when
-     * YAML, reading it in the position of a mapping value, gives back exactly the same string. Anything
-     * else is single-quoted: {@code ${API_KEY}}, a number- or boolean-looking name, a value with
-     * {@code " #"} inside, which would otherwise start a comment. Numbers and booleans are written as
-     * they are.
+     * Renders one scalar value the way it is written after {@code key:}. The rules live in
+     * {@link YamlScalars#format(Object)}, which the {@code permissions} section editor shares.
      */
     static String format(Object value) {
-        if (value instanceof Number || value instanceof Boolean) {
-            return value.toString();
-        }
-        String text = String.valueOf(value);
-        if (text.indexOf('\n') >= 0 || text.indexOf('\r') >= 0) {
-            // A line break inside a single-quoted scalar is folded to a space; only the double-quoted
-            // style can carry one.
-            return "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"")
-                .replace("\r\n", "\\n").replace("\r", "\\r").replace("\n", "\\n") + "\"";
-        }
-        if (isPlain(text)) {
-            return text;
-        }
-        return "'" + text.replace("'", "''") + "'";
-    }
-
-    private static boolean isPlain(String text) {
-        if (text.isEmpty()) {
-            return false;
-        }
-        try {
-            Object loaded = PLAIN_CHECKER.load("k: " + text);
-            return loaded instanceof java.util.Map<?, ?> map && text.equals(map.get("k"));
-        } catch (RuntimeException error) {
-            return false;
-        }
+        return YamlScalars.format(value);
     }
 
     /**

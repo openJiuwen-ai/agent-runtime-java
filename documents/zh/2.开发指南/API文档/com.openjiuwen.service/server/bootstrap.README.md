@@ -40,6 +40,9 @@ AgentServer 实例的 Spring Boot 入口、配置属性与装配。
 | `managedCommandRuntime` | `ManagedCommandRuntime`，供 `bash` 工具使用；工作区为 `<data-dir>/workspace`。进程退出时关闭。 |
 | `routingAgentHandler` | `RoutingAgentHandler`，进程级处理方。每个请求构建的 Agent 共享命令运行时，技能目录为 `<data-dir>/skills`。 |
 | `lifecycleInterruptHandler` | `LifecycleInterruptHandler`，让 SDK 的生命周期关闭与 A2A pause/terminate 能中断正在运行的 Agent。 |
+| `permissionLayers` | `PermissionLayers`，个人版的三层权限策略：内置策略加 `config.yaml` 的 `permissions` 段、同目录的用户层、各会话目录下的会话层。企业版没有这些层，它的策略来自 gateway 的权限模板。 |
+| `permissionRequestHandler` | `PermissionRequestHandler`，十三个权限配置 RPC 的处理器；企业版下 `permissions.policy.set` 答 `FORBIDDEN`。 |
+| `routingAgentHandler` 的装配 | 个人版给每个 agent 设置按会话取策略的提供方和记住决定的回调；企业版按请求绑定的权限模板设置策略，并以会话是否选择“完全访问”决定权限引擎开关。 |
 | `agentServerHandler` | `AgentServerHandler`，注册到协议层。它的存在即开启协议层。 |
 
 每个 bean 都带 `@ConditionalOnMissingBean`，嵌入方可以提供自己的实现替换。

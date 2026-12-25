@@ -7,8 +7,8 @@
 | 类型 | AR |
 | ID | 167 |
 | 所属组件 | `service/agent-service-server` 模块（新增）；`agent-service-app` 与 harness 的增量改动 |
-| 上游追溯 | [spec.md](spec.md)；《Java 内核接入 JiuwenSwarm：AgentServer 实例设计》v1.7；总设计 v3.6 |
-| 状态 | 开发完成，待吉烈检视。模块 9 个测试类 102 用例通过；e2a 84、adapters-agentcore 472、app 1109 无回退 |
+| 上游追溯 | [spec.md](spec.md)；《Java 内核接入 JiuwenSwarm：AgentServer 实例设计》v1.26；总设计 v3.6。仍约束后续工作的决策已晋升到仓内：[D_20261224_agentserver-permission-policy](../../designs/active/D_20261224_agentserver-permission-policy.md) |
+| 状态 | 开发完成，待吉烈检视。12-24 追加安全能力后：server 420、e2a 108、adapters-agentcore 686 用例通过 |
 
 ## 1. 结构
 

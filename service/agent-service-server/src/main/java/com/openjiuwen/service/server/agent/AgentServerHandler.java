@@ -34,6 +34,7 @@ import com.openjiuwen.service.server.session.SessionCreateRequest;
 import com.openjiuwen.service.server.session.SessionCreateResult;
 import com.openjiuwen.service.server.session.SessionMetadata;
 import com.openjiuwen.service.server.session.SessionPage;
+import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermissionRail;
 import com.openjiuwen.service.server.session.SessionPaths;
 import com.openjiuwen.service.server.session.SessionStore;
 import com.openjiuwen.service.server.session.WorkMode;
@@ -48,7 +49,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -145,6 +145,8 @@ public final class AgentServerHandler implements E2ARequestHandler {
     /** The enterprise configuration source; {@code EMPTY} for the personal edition and unwired tests. */
     private final EnterpriseAgentOptions enterpriseOptions;
     private final EnterpriseWorkspace workspace;
+    /** Handler of the thirteen permission configuration RPCs; {@code null} leaves them at {@code METHOD_NOT_FOUND}. */
+    private final PermissionRequestHandler permissionHandler;
 
     /**
      * Creates the handler.
@@ -211,6 +213,21 @@ public final class AgentServerHandler implements E2ARequestHandler {
             Path agentHome, ProjectStore projects, ConfigRequestHandler configHandler,
             Consumer<String> sessionResourcesReleaser, EnterpriseAgentOptions enterpriseOptions,
             EnterpriseWorkspace workspace) {
+        this(store, models, routing, orchestrator, commandRuntimes, workspaceRoot, agentHome, projects, configHandler,
+                sessionResourcesReleaser, enterpriseOptions, workspace, null);
+    }
+
+    /**
+     * Creates the handler with the handler of the thirteen permission configuration RPCs. {@code null} leaves
+     * them at the interface defaults, which answer {@code METHOD_NOT_FOUND}.
+     *
+     * @param permissionHandler handler of the permission configuration RPCs, may be {@code null}
+     */
+    public AgentServerHandler(SessionStore store, YamlModelConfigReader models, RoutingAgentHandler routing,
+            ServeOrchestrator orchestrator, CommandRuntimeRegistry commandRuntimes, Path workspaceRoot,
+            Path agentHome, ProjectStore projects, ConfigRequestHandler configHandler,
+            Consumer<String> sessionResourcesReleaser, EnterpriseAgentOptions enterpriseOptions,
+            EnterpriseWorkspace workspace, PermissionRequestHandler permissionHandler) {
         this.personalStore = store;
         this.models = models;
         this.routing = routing;
@@ -221,6 +238,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         this.sessionResourcesReleaser = sessionResourcesReleaser;
         this.enterpriseOptions = Objects.requireNonNullElse(enterpriseOptions, EnterpriseAgentOptions.EMPTY);
         this.workspace = workspace;
+        this.permissionHandler = permissionHandler;
         this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
         this.agentHome = agentHome.toAbsolutePath().normalize();
     }
@@ -843,6 +861,88 @@ public final class AgentServerHandler implements E2ARequestHandler {
     }
 
     /**
+     * Delegates the thirteen permission configuration RPCs to the permission handler, answering
+     * {@code METHOD_NOT_FOUND} when the wiring left it out.
+     *
+     * @param request the request
+     * @param call the permission handler call to run
+     * @return the outcome of the permission handler
+     */
+    private HandlerResult viaPermission(E2ARequestContext request,
+            java.util.function.Function<PermissionRequestHandler, HandlerResult> call) {
+        if (permissionHandler == null) {
+            return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                    "Method is not implemented: " + request.method());
+        }
+        return call.apply(permissionHandler);
+    }
+
+    @Override
+    public HandlerResult getPermissionTools(E2ARequestContext request) {
+        return viaPermission(request, permission -> permission.getPermissionTools(request));
+    }
+
+    @Override
+    public HandlerResult setPermissionTools(E2ARequestContext request) {
+        return viaPermission(request, permission -> permission.setPermissionTools(request));
+    }
+
+    @Override
+    public HandlerResult updatePermissionTool(E2ARequestContext request) {
+        return viaPermission(request, permission -> permission.updatePermissionTool(request));
+    }
+
+    @Override
+    public HandlerResult updateUserPermissionTool(E2ARequestContext request) {
+        return viaPermission(request, permission -> permission.updateUserPermissionTool(request));
+    }
+
+    @Override
+    public HandlerResult deletePermissionTool(E2ARequestContext request) {
+        return viaPermission(request, permission -> permission.deletePermissionTool(request));
+    }
+
+    @Override
+    public HandlerResult getPermissionRules(E2ARequestContext request) {
+        return viaPermission(request, permission -> permission.getPermissionRules(request));
+    }
+
+    @Override
+    public HandlerResult createPermissionRule(E2ARequestContext request) {
+        return viaPermission(request, permission -> permission.createPermissionRule(request));
+    }
+
+    @Override
+    public HandlerResult updatePermissionRule(E2ARequestContext request) {
+        return viaPermission(request, permission -> permission.updatePermissionRule(request));
+    }
+
+    @Override
+    public HandlerResult deletePermissionRule(E2ARequestContext request) {
+        return viaPermission(request, permission -> permission.deletePermissionRule(request));
+    }
+
+    @Override
+    public HandlerResult getApprovalOverrides(E2ARequestContext request) {
+        return viaPermission(request, permission -> permission.getApprovalOverrides(request));
+    }
+
+    @Override
+    public HandlerResult deleteApprovalOverride(E2ARequestContext request) {
+        return viaPermission(request, permission -> permission.deleteApprovalOverride(request));
+    }
+
+    @Override
+    public HandlerResult getPermissionPolicy(E2ARequestContext request) {
+        return viaPermission(request, permission -> permission.getPermissionPolicy(request));
+    }
+
+    @Override
+    public HandlerResult setPermissionPolicy(E2ARequestContext request) {
+        return viaPermission(request, permission -> permission.setPermissionPolicy(request));
+    }
+
+    /**
      * Checks what both permission RPCs require of the request itself, in the order the reference implementation
      * uses: the envelope {@code session_id} and {@code params.session_id} must be present and equal, and the
      * request must arrive on the {@code web} channel.
@@ -945,7 +1045,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         RequestStores stores = storesOf(request);
         SessionStore store = stores.sessions();
         ChatExecution execution = new ChatExecution(sessionId, request.requestId(), channel(request), store,
-                orchestrator, mapper, channel, resume,
+                orchestrator, mapper, channel, resume, request.tenantIdentity() != null,
                 paused -> pendingInteractions.put(sessionId, paused.pendingInteraction()));
         ServeRequest serve;
         try {
@@ -1216,37 +1316,54 @@ public final class AgentServerHandler implements E2ARequestHandler {
         return "";
     }
 
-    private static Map<String, Object> approvalResults(PendingInteraction pending, Object rawAnswers) {
-        boolean approved = approvalAnswer(rawAnswers);
+    /**
+     * Translates the user's answers into the decision of each tool call the approval is about. The answer is
+     * resolved to one of the four actions of the reference implementation, in its vocabulary, and that action
+     * is what the permission rail reads when the call resumes. An answer that names no action counts as a
+     * rejection, so a choice the front end sends that is not in the vocabulary refuses the call rather than
+     * running it; the warning makes such a mismatch visible.
+     *
+     * @param pending the approval the answers belong to
+     * @param rawAnswers the {@code answers} of the resume request
+     * @return the decision of each tool call id
+     */
+    static Map<String, Object> approvalResults(PendingInteraction pending, Object rawAnswers) {
+        String action = approvalAction(rawAnswers);
         Map<String, Object> results = new LinkedHashMap<>();
         for (String toolCallId : pending.toolCallIds()) {
-            results.put(toolCallId, approved ? "approve" : "reject");
+            results.put(toolCallId, action);
         }
         return results;
     }
 
-    private static boolean approvalAnswer(Object rawAnswers) {
+    /** The action the first answer names; {@code reject} when the answer names none. */
+    private static String approvalAction(Object rawAnswers) {
         if (!(rawAnswers instanceof List<?> answers) || answers.isEmpty()) {
-            return false;
-        }
-        Object first = answers.get(0);
-        if (!(first instanceof Map<?, ?> answer)) {
-            return false;
+            return HarnessPermissionRail.REJECT;
         }
         List<String> values = new ArrayList<>();
-        Object options = answer.get("selected_options");
-        if (options instanceof List<?> selected) {
-            selected.forEach(value -> values.add(text(value, "").toLowerCase(Locale.ROOT)));
+        for (Object answer : answers) {
+            if (answer instanceof Map<?, ?> map) {
+                Object options = map.get("selected_options");
+                if (options instanceof List<?> selected) {
+                    selected.forEach(value -> values.add(text(value, "")));
+                }
+                values.add(text(map.get("custom_input"), ""));
+            } else if (answer != null) {
+                values.add(String.valueOf(answer));
+            }
         }
-        values.add(text(answer.get("custom_input"), "").toLowerCase(Locale.ROOT));
-        if (values.stream().anyMatch(REJECT_WORDS::contains)) {
-            return false;
+        for (String value : values) {
+            String action = HarnessPermissionRail.resolveAction(value);
+            if (action != null) {
+                return action;
+            }
         }
-        return values.stream().anyMatch(APPROVE_WORDS::contains);
+        if (!values.isEmpty() && values.stream().anyMatch(value -> !value.isBlank())) {
+            log.warn("approval answer names no action, the call is rejected: {}", values);
+        }
+        return HarnessPermissionRail.REJECT;
     }
-
-    private static final Set<String> REJECT_WORDS = Set.of("reject", "deny", "no", "\u62d2\u7edd", "\u4e0d\u540c\u610f", "\u53d6\u6d88");
-    private static final Set<String> APPROVE_WORDS = Set.of("approve", "allow", "yes", "\u540c\u610f", "\u5141\u8bb8", "\u7ee7\u7eed");
 
     private static boolean isApprovalAnswer(E2ARequestContext request) {
         Object answers = request.params().get("answers");

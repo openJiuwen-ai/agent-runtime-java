@@ -16,6 +16,7 @@ public final class HarnessAgentFactory
 | `static DeepAgent build(ModelDefinition model, Path workspaceRoot, HarnessOptions options)` | 用显式选项装配；工具集为一方工具全集。 |
 | `static DeepAgent build(ModelDefinition model, Path workspaceRoot, HarnessOptions options, List<Object> tools)` | 用显式工具列表装配，供嵌入方与测试使用。 |
 | `static void ensureModelProviderRegistered()` | 向 Agent Core 注册 harness 的模型客户端 provider；可重复调用。 |
+| `static AgentHandler buildHandler(ModelDefinition model, Path workspaceRoot, HarnessOptions options, PooledCoreRunnerLifecycle lifecycle)` | 装配并包成池所有的 `AgentHandler`，恢复持久化的历史；供不能接触 agent-core 类型的嵌入方（如 AgentServer 实例）使用。 |
 
 ## 参数
 
@@ -30,7 +31,7 @@ public final class HarnessAgentFactory
 
 每次构建都会：
 
-1. 按产品顺序装配内置 rail：`RuntimePromptRail`、`ResponsePromptRail`、`HarnessStreamEventRail`、`SysOperationRail`、`SkillUseRail`、`SecurityRail`、`HarnessPermissionRail`，再追加选项里的额外 rail（与已有 rail 同类型的跳过）。
+1. 按产品顺序装配内置 rail：`RuntimePromptRail`、`ResponsePromptRail`、`HarnessStreamEventRail`、`SysOperationRail`、`SkillUseRail`、`SecurityRail`、`AgentGuardRail`（`agentGuardMode` 为 `off` 时不加），再是 `HarnessPermissionRail`，最后追加选项里的额外 rail（与已有 rail 同类型的跳过）。每个 agent 有自己的 `AgentGuardRail` 实例，因为该 rail 按会话保存已见过的脚本和密钥；`web_free_search` 被加入它的出站工具表，使带密钥的搜索也会被检查。
 2. 把一方工具包装为带 `harness.instance.<uuid>.` 前缀的 Core 资源 id，模型可见名不变。
 3. 调用 Core `HarnessFactory.createDeepAgent` 创建 `DeepAgent`。
 4. 通过 `DeepAgent.registerHarnessTool` 把工具回填到 AbilityManager，保证模型发出的工具调用能被分发。

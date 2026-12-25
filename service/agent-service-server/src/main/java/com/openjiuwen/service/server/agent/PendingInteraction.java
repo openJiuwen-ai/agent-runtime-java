@@ -4,6 +4,7 @@
 
 package com.openjiuwen.service.server.agent;
 
+import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermissionRail;
 import com.openjiuwen.service.e2a.bridge.ChunkEventMapper;
 
 import java.util.ArrayList;
@@ -65,18 +66,33 @@ public record PendingInteraction(String requestId, List<String> toolCallIds, Str
      * @return the ask-user-question event
      */
     public Map<String, Object> visibleEvent() {
-        Map<String, Object> optionApprove = new LinkedHashMap<>();
-        optionApprove.put("label", "允许");
-        optionApprove.put("value", "approve");
-        optionApprove.put("description", "执行这一次工具调用");
-        Map<String, Object> optionReject = new LinkedHashMap<>();
-        optionReject.put("label", "拒绝");
-        optionReject.put("value", "reject");
-        optionReject.put("description", "拒绝这一次工具调用");
+        return visibleEvent(false);
+    }
+
+    /**
+     * The visible event that asks the user, with the choices of the edition.
+     *
+     * <p>The options carry the four actions of the reference implementation as their {@code value}, in its
+     * vocabulary: {@code allow_once}, {@code session_allow}, {@code always_allow} and {@code reject}. The
+     * front end sends the value back unchanged, so a value that differs from the vocabulary would not be
+     * recognized and would count as a rejection. The enterprise edition leaves {@code always_allow} out, the
+     * way the reference implementation does: a decision for every conversation is not stored there.</p>
+     *
+     * @param enterprise whether the session belongs to the enterprise edition
+     * @return the ask-user-question event
+     */
+    public Map<String, Object> visibleEvent(boolean enterprise) {
+        List<Map<String, Object>> options = new ArrayList<>();
+        options.add(option(HarnessPermissionRail.ALLOW_ONCE, "本次允许", "仅本次授权执行"));
+        options.add(option(HarnessPermissionRail.SESSION_ALLOW, "会话内记住", "本次会话内自动放行同类操作"));
+        if (!enterprise) {
+            options.add(option(HarnessPermissionRail.ALWAYS_ALLOW, "永久记住", "写回磁盘，所有会话均自动放行"));
+        }
+        options.add(option(HarnessPermissionRail.REJECT, "拒绝", "拒绝执行此工具"));
         Map<String, Object> question = new LinkedHashMap<>();
         question.put("header", "工具权限");
         question.put("question", message);
-        question.put("options", List.of(optionApprove, optionReject));
+        question.put("options", options);
         question.put("multi_select", false);
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("event_type", "chat.ask_user_question");
@@ -85,6 +101,14 @@ public record PendingInteraction(String requestId, List<String> toolCallIds, Str
         event.put("tool_name", toolName);
         event.put("tool_call_ids", toolCallIds);
         return event;
+    }
+
+    private static Map<String, Object> option(String value, String label, String description) {
+        Map<String, Object> option = new LinkedHashMap<>();
+        option.put("value", value);
+        option.put("label", label);
+        option.put("description", description);
+        return option;
     }
 
     private static void collect(Object value, List<String> destination, String... keys) {
