@@ -95,6 +95,8 @@ class DependencyRuleTest {
                 || type.startsWith("com.openjiuwen.service.server.")
                 || type.startsWith("com.openjiuwen.service.spec.")
                 || type.startsWith("com.openjiuwen.service.e2a.")
+                || type.startsWith("com.openjiuwen.runtime.")
+                || type.startsWith("com.openjiuwen.service.heartbeat.")
                 || type.startsWith("com.openjiuwen.service.adapters.common.")
                 || type.startsWith(HARNESS_ENTRY)
                 || type.startsWith("com.fasterxml.jackson.")

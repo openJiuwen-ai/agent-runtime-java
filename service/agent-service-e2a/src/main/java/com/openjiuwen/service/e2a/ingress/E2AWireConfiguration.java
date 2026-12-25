@@ -12,6 +12,7 @@ import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureAfter;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.web.socket.config.annotation.EnableWebSocket;
@@ -49,13 +50,26 @@ public class E2AWireConfiguration {
     /**
      * Create the WebSocket handler and its dispatch pool.
      *
+     * @return the push registry the gateway connections are registered with
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public E2AServerPush e2aServerPush() {
+        return new E2AServerPush();
+    }
+
+    /**
+     * Create the WebSocket handler and its dispatch pool.
+     *
      * @param dispatcher the shared dispatcher
+     * @param serverPush registry that receives each gateway connection
      * @return the handler
      */
     @Bean
-    public E2AWireHandler e2aWireHandler(E2ADispatcher dispatcher) {
+    public E2AWireHandler e2aWireHandler(E2ADispatcher dispatcher, E2AServerPush serverPush) {
         log.info("E2A WebSocket endpoint registered at path={}", WS_PATH);
-        return new E2AWireHandler(dispatcher, E2AExecutors.fixedPool("e2a-dispatch-", DISPATCH_POOL_SIZE));
+        return new E2AWireHandler(dispatcher, E2AExecutors.fixedPool("e2a-dispatch-", DISPATCH_POOL_SIZE),
+                serverPush);
     }
 
     /**

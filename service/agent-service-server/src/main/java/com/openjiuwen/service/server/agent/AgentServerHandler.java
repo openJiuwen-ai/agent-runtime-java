@@ -4,11 +4,12 @@
 
 package com.openjiuwen.service.server.agent;
 
+import com.openjiuwen.runtime.cron.CronJobMethodDispatcher;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseAgentOptions;
-import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseIdentityStore;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseCapabilityException;
-import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseWorkspace;
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseIdentityStore;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseRequestScope;
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseWorkspace;
 import com.openjiuwen.service.adapters.agentcore.harness.event.HarnessChunkEventMapper;
 import com.openjiuwen.service.adapters.agentcore.harness.event.HarnessContextWindowResolver;
 import com.openjiuwen.service.adapters.agentcore.harness.event.HarnessTokenEstimator;
@@ -23,6 +24,7 @@ import com.openjiuwen.service.e2a.bridge.HandlerResult;
 import com.openjiuwen.service.e2a.bridge.ResponseChannel;
 import com.openjiuwen.service.e2a.wire.E2AConstants;
 import com.openjiuwen.service.e2a.wire.E2AResponse;
+import com.openjiuwen.service.heartbeat.HeartbeatJobMethodHandler;
 import com.openjiuwen.service.server.extension.TurnEquipment;
 import com.openjiuwen.service.server.session.FileProjectStore;
 import com.openjiuwen.service.server.session.FileSessionStore;
@@ -30,6 +32,7 @@ import com.openjiuwen.service.server.session.HistoryCursor;
 import com.openjiuwen.service.server.session.HistoryCursorPage;
 import com.openjiuwen.service.server.session.HistoryPage;
 import com.openjiuwen.service.server.session.HistoryRecord;
+import com.openjiuwen.service.server.session.ProjectMetadata;
 import com.openjiuwen.service.server.session.ProjectStore;
 import com.openjiuwen.service.server.session.SessionCreateRequest;
 import com.openjiuwen.service.server.session.SessionCreateResult;
@@ -163,6 +166,10 @@ public final class AgentServerHandler implements E2ARequestHandler {
     /** Skills and MCP servers; {@code null} leaves them out of the turns and their RPCs unanswered. */
     private final AgentServerExtensions extensions;
 
+    /** Optional scheduled-task dispatchers wired by the instance; may be {@code null}. */
+    private final CronJobMethodDispatcher cronDispatcher;
+    private final HeartbeatJobMethodHandler heartbeatHandler;
+
     /**
      * Creates the handler.
      *
@@ -243,6 +250,39 @@ public final class AgentServerHandler implements E2ARequestHandler {
             Path agentHome, ProjectStore projects, ConfigRequestHandler configHandler,
             Consumer<String> sessionResourcesReleaser, EnterpriseAgentOptions enterpriseOptions,
             EnterpriseWorkspace workspace, AgentServerExtensions extensions) {
+        this(store, models, routing, orchestrator, commandRuntimes, workspaceRoot, agentHome, projects,
+                configHandler, sessionResourcesReleaser, enterpriseOptions, workspace, extensions, null, null);
+    }
+
+    /**
+     * Creates the handler that also answers the scheduled-task RPCs.
+     *
+     * @param store session storage of the personal edition
+     * @param projects project registry of the personal edition, may be {@code null}
+     * @param configHandler handler of the configuration RPCs, may be {@code null}
+     * @param cronDispatcher dispatcher of {@code cron.job.*}, may be {@code null}
+     * @param heartbeatHandler handler of {@code heartbeat.job.*}, may be {@code null}
+     */
+    public AgentServerHandler(SessionStore store, YamlModelConfigReader models, RoutingAgentHandler routing,
+            ServeOrchestrator orchestrator, CommandRuntimeRegistry commandRuntimes, Path workspaceRoot,
+            Path agentHome, ProjectStore projects, ConfigRequestHandler configHandler,
+            CronJobMethodDispatcher cronDispatcher, HeartbeatJobMethodHandler heartbeatHandler) {
+        this(store, models, routing, orchestrator, commandRuntimes, workspaceRoot, agentHome, projects,
+                configHandler, null, EnterpriseAgentOptions.EMPTY, null, null, cronDispatcher, heartbeatHandler);
+    }
+
+    /**
+     * Creates the handler that answers every RPC, including the scheduled-task ones.
+     *
+     * @param cronDispatcher dispatcher of {@code cron.job.*}, may be {@code null}
+     * @param heartbeatHandler handler of {@code heartbeat.job.*}, may be {@code null}
+     */
+    public AgentServerHandler(SessionStore store, YamlModelConfigReader models, RoutingAgentHandler routing,
+            ServeOrchestrator orchestrator, CommandRuntimeRegistry commandRuntimes, Path workspaceRoot,
+            Path agentHome, ProjectStore projects, ConfigRequestHandler configHandler,
+            Consumer<String> sessionResourcesReleaser, EnterpriseAgentOptions enterpriseOptions,
+            EnterpriseWorkspace workspace, AgentServerExtensions extensions,
+            CronJobMethodDispatcher cronDispatcher, HeartbeatJobMethodHandler heartbeatHandler) {
         this.personalStore = store;
         this.models = models;
         this.routing = routing;
@@ -254,6 +294,8 @@ public final class AgentServerHandler implements E2ARequestHandler {
         this.enterpriseOptions = Objects.requireNonNullElse(enterpriseOptions, EnterpriseAgentOptions.EMPTY);
         this.workspace = workspace;
         this.extensions = extensions;
+        this.cronDispatcher = cronDispatcher;
+        this.heartbeatHandler = heartbeatHandler;
         this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
         this.agentHome = agentHome.toAbsolutePath().normalize();
     }
@@ -349,16 +391,17 @@ public final class AgentServerHandler implements E2ARequestHandler {
         SessionCreateRequest createRequest;
         RequestStores stores = storesOf(request);
         try {
+            String cronId = text(request.params().get("cron_id"), "");
             createRequest = new SessionCreateRequest(createToken, request.channel(), requester(request),
                     text(request.params().get("title"), ""), mode, workMode, resolvedModel,
                     text(request.params().get("project_id"), ""),
-                    text(request.params().get("project_dir"), ""));
+                    text(request.params().get("project_dir"), ""), cronId);
             // The binding rules of design section 5.13 run before the session is written: they decide which
             // project the session belongs to and whether the request may proceed at all.
             ProjectBinding binding = bindProject(createRequest, stores.projects());
             createRequest = new SessionCreateRequest(createRequest.createToken(), createRequest.channelId(),
                     createRequest.userId(), createRequest.title(), createRequest.mode(), createRequest.workMode(),
-                    createRequest.model(), binding.projectId(), binding.projectDir());
+                    createRequest.model(), binding.projectId(), binding.projectDir(), cronId);
         } catch (IllegalArgumentException invalid) {
             return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, invalid.getMessage());
         } catch (BindFailure refused) {
@@ -1421,6 +1464,304 @@ public final class AgentServerHandler implements E2ARequestHandler {
             results.put(toolCallId, approved ? "approve" : "reject");
         }
         return results;
+    }
+
+    /**
+     * Resolves a scheduled task's project binding against this server's project registry, mirroring Python
+     * {@code project_queries.resolve_cron_binding}: explicit default ids map to their work mode; a real project
+     * id must exist and be visible and contributes its stored work mode; without one, a visible project whose
+     * directory matches {@code project_dir} is used, and otherwise the default project of the requested work
+     * mode is returned.
+     */
+    @Override
+    public HandlerResult resolveCronProjectBinding(E2ARequestContext request) {
+        Map<String, Object> params = request.params();
+        String channelId = channel(request);
+        Object rawMode = params.get("work_mode");
+        String inputMode;
+        if (rawMode == null || (rawMode instanceof String modeText && modeText.isBlank())) {
+            inputMode = "tui".equalsIgnoreCase(channelId)
+                    ? WorkMode.DEFAULT_TUI_WORK_MODE : WorkMode.DEFAULT_WEB_WORK_MODE;
+        } else {
+            inputMode = String.valueOf(rawMode).trim().toLowerCase(Locale.ROOT);
+            if (!WorkMode.SUPPORTED_WORK_MODES.contains(inputMode)) {
+                return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, "invalid work_mode: " + rawMode);
+            }
+        }
+        String rawProjectId = text(params.get("project_id"), "").trim();
+        RequestStores stores = storesOf(request);
+        if (WorkMode.DEFAULT_PROJECT_ID_WORK.equals(rawProjectId)
+                || WorkMode.DEFAULT_PROJECT_ID_CODE.equals(rawProjectId)) {
+            return cronBinding(rawProjectId, defaultModeOf(rawProjectId));
+        }
+        if (!rawProjectId.isEmpty()) {
+            if (stores.projects() == null) {
+                return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST,
+                        "project_id requires a project registry, which is not configured");
+            }
+            // Python get_project_by_id scans the registry and answers not-found for an unknown or
+            // malformed id alike, so a malformed id is NOT_FOUND here too, not BAD_REQUEST.
+            ProjectMetadata project = null;
+            for (ProjectMetadata candidate : stores.projects().list(true)) {
+                if (candidate.projectId().equals(rawProjectId)) {
+                    project = candidate;
+                    break;
+                }
+            }
+            if (project == null) {
+                return HandlerResult.fail(E2AConstants.CODE_NOT_FOUND, "project not found: " + rawProjectId);
+            }
+            if (project.hidden()) {
+                return HandlerResult.fail(E2AConstants.CODE_NOT_FOUND, "project is hidden: " + rawProjectId);
+            }
+            if (!WorkMode.SUPPORTED_WORK_MODES.contains(project.workMode())) {
+                return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST,
+                        "cron is not supported for work_mode: " + project.workMode());
+            }
+            return cronBinding(project.projectId(), project.workMode());
+        }
+        String projectDir = text(params.get("project_dir"), "").trim();
+        if (!projectDir.isEmpty()) {
+            Path requestedDir;
+            try {
+                Path parsed = Path.of(projectDir);
+                if (!parsed.isAbsolute()) {
+                    return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST,
+                            "project_dir must be an absolute path: " + projectDir);
+                }
+                requestedDir = parsed.toAbsolutePath().normalize();
+            } catch (java.nio.file.InvalidPathException invalid) {
+                return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, "invalid project_dir: " + projectDir);
+            }
+            if (stores.projects() == null) {
+                String defaultId = WorkMode.resolveDefaultProjectId(inputMode);
+                return cronBinding(defaultId, defaultModeOf(defaultId));
+            }
+            for (ProjectMetadata project : stores.projects().list(false)) {
+                if (project.projectDir().isEmpty() || !project.workMode().equals(inputMode)) {
+                    continue;
+                }
+                try {
+                    if (Path.of(project.projectDir()).toAbsolutePath().normalize().equals(requestedDir)) {
+                        if (!WorkMode.SUPPORTED_WORK_MODES.contains(project.workMode())) {
+                            return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST,
+                                    "cron is not supported for work_mode: " + project.workMode());
+                        }
+                        return cronBinding(project.projectId(), project.workMode());
+                    }
+                } catch (java.nio.file.InvalidPathException ignored) {
+                    // A malformed directory of another project does not match the requested one.
+                }
+            }
+        }
+        String defaultId = WorkMode.resolveDefaultProjectId(inputMode);
+        return cronBinding(defaultId, defaultModeOf(defaultId));
+    }
+
+    private static String defaultModeOf(String projectId) {
+        return WorkMode.DEFAULT_PROJECT_ID_CODE.equals(projectId)
+                ? WorkMode.DEFAULT_TUI_WORK_MODE : WorkMode.DEFAULT_WEB_WORK_MODE;
+    }
+
+    private static HandlerResult cronBinding(String projectId, String workMode) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("project_id", projectId);
+        result.put("work_mode", workMode);
+        return HandlerResult.ok(result);
+    }
+
+    /**
+     * Returns the public Zen model rows; this AgentServer has no Zen catalog, so the list is empty.
+     */
+    @Override
+    public HandlerResult zenEntries(E2ARequestContext request) {
+        return HandlerResult.ok(Map.of("models", List.of()));
+    }
+
+    /**
+     * Deletes the persisted execution sessions whose metadata names {@code cron_id}, mirroring Python
+     * {@code cron.sessions.delete}. Sessions that are processing are reported as {@code SESSION_BUSY}.
+     */
+    @Override
+    public HandlerResult deleteCronSessions(E2ARequestContext request) {
+        String cronId = text(request.params().get("cron_id"), "").trim();
+        if (cronId.isEmpty()) {
+            return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, "cron_id is required");
+        }
+        RequestStores stores = storesOf(request);
+        List<SessionMetadata> matching = new ArrayList<>();
+        int offset = 0;
+        int pageSize = 200;
+        while (true) {
+            SessionPage page = stores.sessions().list(pageSize, offset);
+            List<SessionMetadata> items = page.sessions();
+            for (SessionMetadata metadata : items) {
+                if (cronId.equals(metadata.cronId())) {
+                    matching.add(metadata);
+                }
+            }
+            offset += items.size();
+            if (items.isEmpty() || offset >= page.total()) {
+                break;
+            }
+        }
+        List<Map<String, Object>> results = new ArrayList<>();
+        int succeeded = 0;
+        int failed = 0;
+        for (SessionMetadata metadata : matching) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("session_id", metadata.sessionId());
+            boolean ok = false;
+            try {
+                if (metadata.processing()) {
+                    item.put("code", E2AConstants.CODE_SESSION_BUSY);
+                    item.put("error", "session is busy: " + metadata.sessionId());
+                } else if (stores.sessions().delete(metadata.sessionId())) {
+                    ok = true;
+                } else {
+                    item.put("code", E2AConstants.CODE_NOT_FOUND);
+                    item.put("error", "session not found: " + metadata.sessionId());
+                }
+            } catch (RuntimeException deleteError) {
+                item.put("code", "DELETE_FAILED");
+                item.put("error", deleteError.getMessage() == null ? "delete failed" : deleteError.getMessage());
+            }
+            item.put("ok", ok);
+            if (ok) {
+                succeeded++;
+            } else {
+                failed++;
+            }
+            results.add(item);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("cron_id", cronId);
+        result.put("succeeded_count", succeeded);
+        result.put("failed_count", failed);
+        result.put("results", results);
+        return HandlerResult.ok(result);
+    }
+
+    /**
+     * Appends a platform-written assistant record to a session's history, mirroring Python
+     * {@code history.append_record} for the cron failure note. A repeated {@code request_id} for the same
+     * role is ignored, and a session without a title takes {@code title} when the request names one.
+     */
+    @Override
+    public HandlerResult appendHistoryRecord(E2ARequestContext request) {
+        Map<String, Object> params = request.params();
+        String sessionId = request.sessionId();
+        if (sessionId == null || sessionId.isBlank()) {
+            sessionId = text(params.get("session_id"), "");
+        }
+        if (sessionId.isBlank()) {
+            return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, "session_id is required");
+        }
+        RequestStores stores = storesOf(request);
+        Optional<SessionMetadata> found;
+        try {
+            found = stores.sessions().get(sessionId).filter(value -> ownedBy(value, requester(request)));
+        } catch (IllegalArgumentException malformed) {
+            found = Optional.empty();
+        }
+        if (found.isEmpty()) {
+            return HandlerResult.fail(E2AConstants.CODE_SESSION_NOT_FOUND, "Session not found: " + sessionId);
+        }
+        SessionMetadata metadata = found.get();
+        String content = text(params.get("content"), "");
+        if (content.isEmpty()) {
+            return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, "content is required");
+        }
+        String role = text(params.get("role"), "assistant");
+        String requestId = text(params.get("request_id"), request.requestId() == null ? "" : request.requestId());
+        String channelId = text(params.get("channel_id"), channel(request));
+        String eventType = text(params.get("event_type"), "chat.final");
+        String status = "chat.error".equals(eventType) ? "error" : "complete";
+        double timestamp = params.get("timestamp") instanceof Number number ? number.doubleValue() : now();
+        // Python keys idempotency on "history.append_record:{request_id}:{role}", separate from the
+        // chat turn's own assistant record of the same request, so the id carries the source too.
+        String recordId = requestId + ":history.append_record:" + role;
+        boolean duplicate = stores.sessions().recentHistory(sessionId, 50).stream()
+                .anyMatch(record -> recordId.equals(record.id()));
+        if (!duplicate) {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("stream_id", requestId);
+            payload.put("sequence", 0);
+            if (Boolean.TRUE.equals(params.get("cron_failure_record"))) {
+                payload.put("cron_failure_record", true);
+                payload.put("error", content);
+            }
+            String mode = text(params.get("mode"), "");
+            if (!mode.isEmpty()) {
+                payload.put("mode", mode);
+            }
+            HistoryRecord record = new HistoryRecord(recordId, role, requestId, channelId, timestamp,
+                    content, eventType, status, "", 0.0D, payload);
+            stores.sessions().appendHistory(sessionId, record);
+        }
+        String title = text(params.get("title"), "");
+        if (metadata.title().isEmpty() && !title.isEmpty()) {
+            stores.sessions().rename(sessionId, title);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("ok", true);
+        result.put("session_id", sessionId);
+        return HandlerResult.ok(result);
+    }
+
+    @Override
+    public HandlerResult handleScheduled(E2ARequestContext request) {
+        String method = request.method() == null ? "" : request.method();
+        Map<String, Object> params = new LinkedHashMap<>(request.params());
+        if (method.startsWith("cron.job.")) {
+            if (cronDispatcher == null) {
+                return HandlerResult.fail(E2AConstants.CODE_INTERNAL_ERROR, "cron not available");
+            }
+            E2ARequestContext.TenantIdentity identity = request.tenantIdentity();
+            if (identity != null) {
+                putIfBlank(params, "group_id", identity.groupId());
+                putIfBlank(params, "bot_id", identity.botId());
+                putIfBlank(params, "user_id", identity.userId());
+            }
+            Map<String, Object> body = cronDispatcher.handle(method, params,
+                    request.sessionId() == null ? "" : request.sessionId(), requester(request));
+            return scheduledResult(body);
+        }
+        if (method.startsWith("heartbeat.job.")) {
+            if (heartbeatHandler == null) {
+                return HandlerResult.fail("SERVICE_UNAVAILABLE", "heartbeat not available");
+            }
+            Map<String, Object> body = heartbeatHandler.handle(method, params, request.sessionId(), false);
+            return scheduledResult(body);
+        }
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + method);
+    }
+
+    private static void putIfBlank(Map<String, Object> params, String key, String value) {
+        Object current = params.get(key);
+        if ((current == null || String.valueOf(current).isBlank()) && value != null && !value.isBlank()) {
+            params.put(key, value);
+        }
+    }
+
+    private static HandlerResult scheduledResult(Map<String, Object> body) {
+        if (Boolean.TRUE.equals(body.get("ok"))) {
+            Object payload = body.get("payload");
+            Map<String, Object> result = new LinkedHashMap<>();
+            if (payload instanceof Map<?, ?> map) {
+                for (Map.Entry<?, ?> entry : map.entrySet()) {
+                    if (entry.getKey() != null) {
+                        result.put(String.valueOf(entry.getKey()), entry.getValue());
+                    }
+                }
+            }
+            return HandlerResult.ok(result);
+        }
+        Object code = body.get("code");
+        Object error = body.get("error");
+        return HandlerResult.fail(code == null ? E2AConstants.CODE_INTERNAL_ERROR : String.valueOf(code),
+                error == null ? "request failed" : String.valueOf(error));
     }
 
     private static boolean approvalAnswer(Object rawAnswers) {

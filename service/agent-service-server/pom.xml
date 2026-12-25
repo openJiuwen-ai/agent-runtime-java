@@ -46,6 +46,14 @@
             <artifactId>agent-service-app</artifactId>
         </dependency>
         <dependency>
+            <groupId>com.openjiuwen</groupId>
+            <artifactId>gateway-cron</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.openjiuwen</groupId>
+            <artifactId>agent-service-heartbeat</artifactId>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter</artifactId>
         </dependency>

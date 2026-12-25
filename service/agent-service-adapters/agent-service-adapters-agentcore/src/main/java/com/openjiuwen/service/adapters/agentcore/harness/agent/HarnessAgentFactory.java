@@ -24,6 +24,7 @@ import com.openjiuwen.service.adapters.agentcore.harness.prompts.RuntimePromptRa
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.SystemPromptRefreshRail;
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermissionRail;
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessStreamEventRail;
+import com.openjiuwen.service.adapters.agentcore.harness.cron.HarnessCronTools;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessToolContext;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessToolRegistry;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.ManagedCommandRuntime;
@@ -93,6 +94,10 @@ public final class HarnessAgentFactory {
             toolContext = toolContext.withCommandRuntime(commandRuntime);
         }
         List<Object> tools = new ArrayList<>(HarnessToolRegistry.defaults().build(toolContext));
+        if (options.cronBackend() != null) {
+            tools.addAll(HarnessCronTools.create(options.cronBackend(), options.cronContext(), LANGUAGE,
+                    HARNESS_AGENT_ID));
+        }
         return buildWithPrompt(HARNESS_AGENT_ID, DEFAULT_NAME, "Harness Deep agent", model, resolvedWorkspace,
                 options, tools);
     }
