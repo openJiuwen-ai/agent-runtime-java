@@ -9,7 +9,7 @@ import java.util.Set;
 /**
  * E2A wire constants shared by the envelope and response codecs.
  *
- * <p>Only the values used by phase one are listed. Method names, error codes and event types that
+ * <p>Only the values used by the implemented phases are listed. Method names, error codes and event types that
  * belong to other subsystems stay out of this class.
  *
  * @since 2026-12-18
@@ -55,7 +55,7 @@ public final class E2AConstants {
     /** {@code response_id} of the frame returned when an inbound frame cannot be parsed. */
     public static final String RESPONSE_ID_INVALID_JSON = "invalid-json";
 
-    /** Business code returned for a method outside the phase one RPC set. */
+    /** Business code returned for a method outside the two RPC sets. */
     public static final String CODE_METHOD_NOT_FOUND = "METHOD_NOT_FOUND";
 
     /** Business code returned when a handler rejects the request parameters. */
@@ -109,6 +109,12 @@ public final class E2AConstants {
      */
     public static final String CODE_SERVER_BUSY = "SERVER_BUSY";
 
+    /**
+     * The HTTP ingress stopped waiting for the answer of a slow call. The call itself may still finish. The WebUI
+     * uses the same code for its own request timeouts.
+     */
+    public static final String CODE_REQUEST_TIMEOUT = "REQUEST_TIMEOUT";
+
     /** Business code carried by the {@code chat.error} event. */
     public static final String CODE_AGENT_STREAM_ERROR = "AGENT_STREAM_ERROR";
 
@@ -145,6 +151,32 @@ public final class E2AConstants {
             "project.pin",
             "project.remove",
             "project.restore");
+
+    /**
+     * The RPCs added in phase two: the skill family with {@code plugin_packages.list}, which the same page of the
+     * WebUI calls, and the MCP family. Every other method of these families answers {@code METHOD_NOT_FOUND}.
+     */
+    public static final Set<String> PHASE_TWO_METHODS = Set.of(
+            "skills.list",
+            "skills.get",
+            "skills.files.list",
+            "skills.files.get",
+            "skills.toggle",
+            "skills.import_upload",
+            "skills.import_local",
+            "skills.uninstall",
+            "skills.uninstall_batch",
+            "skills.versions.list",
+            "plugin_packages.list",
+            "mcp.list",
+            "mcp.show",
+            "mcp.register_custom",
+            "mcp.connect",
+            "mcp.cancel_connect",
+            "mcp.disconnect",
+            "mcp.delete_custom",
+            "mcp.uninstall",
+            "mcp.save_credentials");
 
     private E2AConstants() {
     }

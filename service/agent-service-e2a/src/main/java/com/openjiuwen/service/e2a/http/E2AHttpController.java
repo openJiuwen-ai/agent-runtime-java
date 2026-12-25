@@ -308,28 +308,6 @@ public class E2AHttpController {
         return unary("chat.interrupt", Map.of(), sessionId, requestId, userId, channelId, identity(groupId, botId, userId), false);
     }
 
-    /**
-     * The gateway forwards {@code chat.interrupt} to {@code /chat/{session_id}/actions/interrupt} (rest_map),
-     * not the {@code /sessions/...} alias above. The browser fires it when a tool-call turn is considered
-     * in-flight; without this route the cancel came back 404 and the turn surfaced as a closed-connection error.
-     *
-     * @param sessionId session id
-     * @param requestId correlation id header
-     *  @param userId user id header
-     *  @param groupId group id header for the tenant key
-     *  @param botId bot id header for the tenant key
-     *  @param channelId channel id header
-     *  @return the interrupt result */
-    @PostMapping("/chat/{session_id}/actions/interrupt")
-    public ResponseEntity<Map<String, Object>> chatInterrupt(@PathVariable(SESSION_ID) String sessionId,
-        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
-        @RequestHeader(value = "X-User-Id", required = false) String userId,
-        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
-        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
-        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
-        return unary("chat.interrupt", Map.of(), sessionId, requestId, userId, channelId, identity(groupId, botId, userId), false);
-    }
-
     /** @param body carries {@code model_selection}, the model the user picked for the session
      *  @param sessionId session id
      *  @param requestId correlation id header

@@ -16,6 +16,7 @@ permissions:
   tools:
     bash: ask
     send_file_to_user: allow
+    package_skill: allow
     echo: allow
     list_files: allow
     read_file: allow

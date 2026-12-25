@@ -25,16 +25,18 @@ class HarnessToolRegistryTest {
     Path root;
 
     @Test
-    void defaultsRegisterTheSixProvidersOfThisPhase() {
-        // Providers are ordered by order() then id(); SendFileToolProvider keeps the default order of 100, so it
-        // is assembled last. Free search is enabled by default, so the search tool is present.
+    void defaultsRegisterTheProvidersOfThisPhase() {
+        // Providers are ordered by order() then id(); SendFileToolProvider and PackageSkillToolProvider keep the
+        // default order of 100, so they are assembled last. Free search is enabled by default, so the search tool is
+        // present.
         List<String> ids = HarnessToolRegistry.defaults().build(new HarnessToolContext(root, Map.of(), null))
                 .stream().map(tool -> tool.getCard().getId()).toList();
         assertEquals(List.of("harness.workspace.echo", "harness.workspace.list_files",
                 "harness.workspace.read_file", "harness.workspace.write_file", "harness.workspace.edit_file",
                 "harness.web.fetch", "harness.web.search", "harness.todo.create", "harness.todo.list",
                 "harness.todo.get", "harness.todo.modify", "harness.memory.search", "harness.memory.get",
-                "harness.memory.write", "harness.memory.edit", "harness.memory.read", "harness.files.send"), ids);
+                "harness.memory.write", "harness.memory.edit", "harness.memory.read", "harness.files.send",
+                "harness.skill.package"), ids);
     }
 
     @Test

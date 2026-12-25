@@ -23,6 +23,7 @@ import com.openjiuwen.service.e2a.bridge.HandlerResult;
 import com.openjiuwen.service.e2a.bridge.ResponseChannel;
 import com.openjiuwen.service.e2a.wire.E2AConstants;
 import com.openjiuwen.service.e2a.wire.E2AResponse;
+import com.openjiuwen.service.server.extension.TurnEquipment;
 import com.openjiuwen.service.server.session.FileProjectStore;
 import com.openjiuwen.service.server.session.FileSessionStore;
 import com.openjiuwen.service.server.session.HistoryCursor;
@@ -118,12 +119,25 @@ public final class AgentServerHandler implements E2ARequestHandler {
         }
     }
 
+    /**
+     * A turn that waits for the user's answer to an approval question.
+     *
+     * <p>It is removed when an answer arrives, before the resumed turn connects its servers. An answer is therefore used
+     * up even when a server cannot be connected: that turn fails, the tool call is lost and the user has to ask again.
+     *
+     * @param interaction the question
+     * @param mcpNames MCP servers the turn started with; the resumed turn needs the same ones, because the tool that
+     *                 waits for the approval may belong to one of them
+     */
+    private record PausedTurn(PendingInteraction interaction, List<String> mcpNames) {
+    }
+
     private final YamlModelConfigReader models;
     private final RoutingAgentHandler routing;
     private final ServeOrchestrator orchestrator;
     private final Path workspaceRoot;
     private final Path agentHome;
-    private final ConcurrentHashMap<String, PendingInteraction> pendingInteractions = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, PausedTurn> pausedTurns = new ConcurrentHashMap<>();
     private final CommandRuntimeRegistry commandRuntimes;
     /**
      * The session storage the personal edition and the tests use: fixed paths, built once at construction
@@ -145,6 +159,9 @@ public final class AgentServerHandler implements E2ARequestHandler {
     /** The enterprise configuration source; {@code EMPTY} for the personal edition and unwired tests. */
     private final EnterpriseAgentOptions enterpriseOptions;
     private final EnterpriseWorkspace workspace;
+
+    /** Skills and MCP servers; {@code null} leaves them out of the turns and their RPCs unanswered. */
+    private final AgentServerExtensions extensions;
 
     /**
      * Creates the handler.
@@ -211,6 +228,21 @@ public final class AgentServerHandler implements E2ARequestHandler {
             Path agentHome, ProjectStore projects, ConfigRequestHandler configHandler,
             Consumer<String> sessionResourcesReleaser, EnterpriseAgentOptions enterpriseOptions,
             EnterpriseWorkspace workspace) {
+        this(store, models, routing, orchestrator, commandRuntimes, workspaceRoot, agentHome, projects,
+                configHandler, sessionResourcesReleaser, enterpriseOptions, workspace, null);
+    }
+
+    /**
+     * Creates the handler that also answers the skill and MCP RPCs and equips every turn with the skills and MCP
+     * servers of its user. All other parameters are those of the twelve-argument constructor.
+     *
+     * @param extensions skills and MCP servers, may be {@code null}
+     */
+    public AgentServerHandler(SessionStore store, YamlModelConfigReader models, RoutingAgentHandler routing,
+            ServeOrchestrator orchestrator, CommandRuntimeRegistry commandRuntimes, Path workspaceRoot,
+            Path agentHome, ProjectStore projects, ConfigRequestHandler configHandler,
+            Consumer<String> sessionResourcesReleaser, EnterpriseAgentOptions enterpriseOptions,
+            EnterpriseWorkspace workspace, AgentServerExtensions extensions) {
         this.personalStore = store;
         this.models = models;
         this.routing = routing;
@@ -221,6 +253,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         this.sessionResourcesReleaser = sessionResourcesReleaser;
         this.enterpriseOptions = Objects.requireNonNullElse(enterpriseOptions, EnterpriseAgentOptions.EMPTY);
         this.workspace = workspace;
+        this.extensions = extensions;
         this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
         this.agentHome = agentHome.toAbsolutePath().normalize();
     }
@@ -456,7 +489,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
             // checkpointer that is slow or down must not keep a session from being deleted.
             releaseSessionResources(metadata.sessionId());
             storesOf(request).sessions().delete(metadata.sessionId());
-            pendingInteractions.remove(metadata.sessionId());
+            pausedTurns.remove(metadata.sessionId());
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("session_id", metadata.sessionId());
             return HandlerResult.ok(payload);
@@ -653,7 +686,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         // model loop and terminate the foreground commands the agent started for this session.
         boolean cancelled = routing.interrupt(sessionId);
         commandRuntimes.cancelActive(sessionId);
-        pendingInteractions.remove(sessionId);
+        pausedTurns.remove(sessionId);
         String intent = interruptIntent(request.params().get("intent"));
         // The gateway decides whether an interrupt succeeded from the event type alone, and reads accepted
         // when it closes the request; an answer without either is reported to the user as a failed stop.
@@ -725,7 +758,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         }
         // The profile takes effect when the agent of the next chat turn is assembled, so it must not change
         // while a turn runs or waits for an approval: the turn would use two policies.
-        if (metadata.processing() || pendingInteractions.containsKey(metadata.sessionId())) {
+        if (metadata.processing() || pausedTurns.containsKey(metadata.sessionId())) {
             return HandlerResult.fail(E2AConstants.CODE_SESSION_BUSY,
                     "Session is processing a request or waiting for an approval");
         }
@@ -796,7 +829,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
             resolvedModel = profile.get().modelName();
         }
         // A model picked mid-turn would split the turn across two models; refuse it like a permission change.
-        if (metadata.processing() || pendingInteractions.containsKey(metadata.sessionId())) {
+        if (metadata.processing() || pausedTurns.containsKey(metadata.sessionId())) {
             return HandlerResult.fail(E2AConstants.CODE_SESSION_BUSY,
                     "Session is processing a request or waiting for an approval");
         }
@@ -937,6 +970,16 @@ public final class AgentServerHandler implements E2ARequestHandler {
         return viaProject(request, project -> project.restoreProject(request));
     }
 
+    @Override
+    public HandlerResult skills(E2ARequestContext request) {
+        return extensions == null ? E2ARequestHandler.super.skills(request) : extensions.skills().handle(request);
+    }
+
+    @Override
+    public HandlerResult mcp(E2ARequestContext request) {
+        return extensions == null ? E2ARequestHandler.super.mcp(request) : extensions.mcp().handle(request);
+    }
+
     /**
      * Checks what both permission RPCs require of the request itself, in the order the reference implementation
      * uses: the envelope {@code session_id} and {@code params.session_id} must be present and equal, and the
@@ -1015,8 +1058,8 @@ public final class AgentServerHandler implements E2ARequestHandler {
         SessionMetadata metadata = session.get();
         String sessionId = metadata.sessionId();
         String userText = queryText(request);
-        PendingInteraction pending = pendingInteractions.get(sessionId);
-        boolean resume = pending != null && isApprovalAnswer(request);
+        PausedTurn paused = pausedTurns.get(sessionId);
+        boolean resume = paused != null && isApprovalAnswer(request);
         if (userText.isBlank() && !resume) {
             sendErrorAndClose(channel, request, E2AConstants.CODE_BAD_REQUEST, "query or content is required");
             return;
@@ -1029,10 +1072,14 @@ public final class AgentServerHandler implements E2ARequestHandler {
         }
         ModelProfile profile = selection.profile();
         metadata = selection.metadata();
+        ChatExtensionParams chosen = ChatExtensionParams.from(request, metadata.sessionEquipment());
+        List<String> mcpNames = resume ? paused.mcpNames() : chosen.mcpNames();
         ChunkEventMapper mapper;
+        TurnEquipment equipment;
         try {
-            mapper = new HarnessChunkEventMapper(
-                    HarnessContextWindowResolver.resolve(profile.modelName()), profile.modelName(), sessionId);
+            mapper = eventMapper(profile, sessionId);
+            // Resolved before anything is stored: a turn that cannot be equipped leaves no trace in the session.
+            equipment = extensions == null ? TurnEquipment.NONE : extensions.equipment().resolve(request, mcpNames);
         } catch (RuntimeException error) {
             sendErrorAndClose(channel, request, E2AConstants.CODE_AGENT_EXECUTION_ERROR, error.getMessage());
             return;
@@ -1041,30 +1088,35 @@ public final class AgentServerHandler implements E2ARequestHandler {
         SessionStore store = stores.sessions();
         ChatExecution execution = new ChatExecution(sessionId, request.requestId(), channel(request), store,
                 orchestrator, mapper, channel, resume,
-                paused -> pendingInteractions.put(sessionId, paused.pendingInteraction()));
+                ended -> pausedTurns.put(sessionId, new PausedTurn(ended.pendingInteraction(), mcpNames)));
+        Runnable saveEquipment = equipmentUpdate(store, metadata, chosen);
         ServeRequest serve;
+        boolean processing = false;
         try {
             List<HistoryRecord> previous = resume ? List.of() : store.recentHistory(sessionId, HISTORY_WINDOW);
             if (!resume) {
-                store.appendHistory(sessionId, HistoryRecord.user(request.requestId(), channel(request), userText,
-                        now()));
+                store.appendHistory(sessionId, userRecord(request, userText, chosen.skills()));
             }
             execution.accept(store.markProcessing(sessionId, true));
+            processing = true;
             serve = E2AServeBridge.toServeRequest(request);
             serve.setStream(true);
             applySessionWorkspace(serve, metadata, selection.requestTimeout(), request);
-            serve.setMessages(resume ? List.of() : conversationMessages(previous, userText));
+            serve.setMessages(resume ? List.of() : conversationMessages(previous, chosen.modelText(userText)));
             mapper.setEstimatedTokens(new HarnessTokenEstimator().estimate(serve));
             if (resume) {
                 Map<String, Object> serveMetadata = new LinkedHashMap<>(serve.getMetadata());
-                serveMetadata.put("runtime.remoteToolResults", approvalResults(pending,
+                serveMetadata.put("runtime.remoteToolResults", approvalResults(paused.interaction(),
                         request.params().get("answers")));
-                pendingInteractions.remove(sessionId);
+                pausedTurns.remove(sessionId);
                 serve.setMetadata(serveMetadata);
             }
             RuntimePromptContextRegistry.put(runtimePromptContext(metadata, request));
-            routing.bind(profile, serve.getConversationId());
+            routing.bind(profile, equipment, saveEquipment, channel::isCancelled, serve.getConversationId());
         } catch (RuntimeException error) {
+            if (processing) {
+                clearProcessing(store, sessionId);
+            }
             sendErrorAndClose(channel, request, E2AConstants.CODE_AGENT_EXECUTION_ERROR, error.getMessage());
             return;
         }
@@ -1086,6 +1138,56 @@ public final class AgentServerHandler implements E2ARequestHandler {
         try (EnterpriseRequestScope scope = EnterpriseRequestScope.open(tenant.groupId(), tenant.botId(),
                 tenant.userId(), agentId, stores.agentRoot().resolve("workspace"))) {
             execution.run(serve);
+        }
+    }
+
+    private ChunkEventMapper eventMapper(ModelProfile profile, String sessionId) {
+        int contextWindow = HarnessContextWindowResolver.resolve(profile.modelName());
+        return extensions == null ? new HarnessChunkEventMapper(contextWindow, profile.modelName(), sessionId)
+                : new HarnessChunkEventMapper(contextWindow, profile.modelName(), sessionId, extensions.tokens());
+    }
+
+    /**
+     * Returns the write that records the equipment the message selected. The routing handler runs it once the agent
+     * of the turn is built, so a selection whose MCP servers cannot be connected is never recorded, as in Python: the
+     * session keeps the last selection that worked. An approval answer records its selection too, although the resumed
+     * turn does not use it: the user's change applies from the next message on.
+     *
+     * @param store session storage of the request
+     * @param metadata the session before the turn
+     * @param chosen what the message selected
+     * @return the write, without effect when the message changes nothing
+     */
+    private static Runnable equipmentUpdate(SessionStore store, SessionMetadata metadata, ChatExtensionParams chosen) {
+        return () -> {
+            if (chosen.equipmentSent() && !chosen.equipment().equals(metadata.sessionEquipment())) {
+                store.updateSessionEquipment(metadata.sessionId(), chosen.equipment());
+            }
+        };
+    }
+
+    /**
+     * Builds the history record of a user message: the text the user typed and, as in Python, the chosen skills, from
+     * which the WebUI redraws them.
+     */
+    private static HistoryRecord userRecord(E2ARequestContext request, String userText, List<String> skills) {
+        HistoryRecord plain = HistoryRecord.user(request.requestId(), channel(request), userText, now());
+        if (skills.isEmpty()) {
+            return plain;
+        }
+        Map<String, Object> payload = new LinkedHashMap<>(plain.eventPayload());
+        payload.put("skills", skills);
+        return new HistoryRecord(plain.id(), plain.role(), plain.requestId(), plain.channelId(), plain.timestamp(),
+                plain.content(), plain.eventType(), plain.terminalStatus(), plain.reasoningContent(),
+                plain.reasoningUpdatedAt(), payload);
+    }
+
+    /** Clears the processing flag of a turn that failed before it ran, so the session can be used again. */
+    private static void clearProcessing(SessionStore store, String sessionId) {
+        try {
+            store.markProcessing(sessionId, false);
+        } catch (RuntimeException error) {
+            log.warn("Could not clear the processing flag, session_id={}", sessionId, error);
         }
     }
 
@@ -1197,7 +1299,8 @@ public final class AgentServerHandler implements E2ARequestHandler {
         return new RuntimePromptContext(metadata.sessionId(), metadata.model(), availableModels, metadata.mode(),
                 metadata.workMode(), language, channel(request), Path.of(projectDirectory(metadata.projectDir(),
                 metadata.sessionId(), request)), agentHome.resolve("workspace"), agentHome.resolve("config"),
-                agentHome.resolve("skills"));
+                extensions == null ? agentHome.resolve("skills")
+                        : extensions.paths().resolve(request).skillsDirectory());
     }
 
     private static List<Map<String, Object>> conversationMessages(List<HistoryRecord> previous, String userText) {

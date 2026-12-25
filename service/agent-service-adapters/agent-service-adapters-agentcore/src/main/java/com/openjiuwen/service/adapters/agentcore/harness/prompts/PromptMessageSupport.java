@@ -30,9 +30,9 @@ final class PromptMessageSupport {
     /**
      * Replace the section named {@code name} with {@code content}, in both supported languages.
      *
-     * <p>agent-core rebuilds the final system prompt after {@code beforeModelCall}, so the section must be
-     * replaced on the agent's prompt builder. Editing the preview messages alone does not reach the model
-     * request. When the callback does not expose the agent, the preview messages are edited as a fallback.
+     * <p>The section is replaced on the agent's prompt builder. {@link SystemPromptRefreshRail} renders the builder
+     * into the request once every rail has run. When the callback does not expose the agent, the request messages
+     * are edited as a fallback.
      *
      * @param context the model-call callback
      * @param name the section name

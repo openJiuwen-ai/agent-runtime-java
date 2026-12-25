@@ -214,7 +214,24 @@ public record E2AResponse(String protocolVersion, String responseId, String requ
      */
     public static E2AResponse error(String requestId, String code, String message, String channel, int sequence,
         boolean stream) {
-        Map<String, Object> details = new LinkedHashMap<>();
+        return error(requestId, code, message, channel, sequence, stream, Map.of());
+    }
+
+    /**
+     * Build a terminal error frame with further fields for the caller.
+     *
+     * @param requestId the request being answered, may be null when the request could not be read
+     * @param code business code placed at {@code body.details.code}
+     * @param message human readable text
+     * @param channel echoed ingress name
+     * @param sequence position within the answer
+     * @param stream whether the answered request was streamed
+     * @param extra fields placed next to the code in {@code body.details}
+     * @return the frame
+     */
+    public static E2AResponse error(String requestId, String code, String message, String channel, int sequence,
+        boolean stream, Map<String, Object> extra) {
+        Map<String, Object> details = new LinkedHashMap<>(extra);
         details.put(BODY_CODE, code);
         details.put("error", message == null ? "request failed" : message);
         Map<String, Object> body = new LinkedHashMap<>();

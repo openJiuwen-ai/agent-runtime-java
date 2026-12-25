@@ -84,6 +84,17 @@ public class E2AHttpConfiguration {
     }
 
     /**
+     * Create the controller of the skill and MCP paths.
+     *
+     * @param dispatcher the shared dispatcher
+     * @return the controller
+     */
+    @Bean
+    public E2AExtensionHttpController e2aExtensionHttpController(E2ADispatcher dispatcher) {
+        return new E2AExtensionHttpController(dispatcher);
+    }
+
+    /**
      * Create the advice that answers unmapped paths under the gateway prefix. It is a bean of this
      * configuration, not a class picked up by component scanning, so an application without a dispatcher never
      * gets it and its 404 answers stay what the framework makes of them.

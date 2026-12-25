@@ -12,6 +12,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import com.openjiuwen.core.runner.Runner;
 import com.openjiuwen.core.runner.RunnerConfig;
@@ -58,6 +59,17 @@ class PooledCoreRunnerLifecycleTest {
         try (var runner = mockStatic(Runner.class)) {
             PooledCoreRunnerLifecycle lifecycle = new PooledCoreRunnerLifecycle(registrar);
             lifecycle.close();
+            runner.verifyNoInteractions();
+        }
+    }
+
+    @Test
+    void installsTheMcpClientProvidersWithoutStartingTheRunner() {
+        ExternalSvcAdapterRegistrar registrar = mock(ExternalSvcAdapterRegistrar.class);
+        try (var runner = mockStatic(Runner.class)) {
+            new PooledCoreRunnerLifecycle(registrar).installMcpClientProviders();
+            verify(registrar).registerTo(null);
+            verifyNoMoreInteractions(registrar);
             runner.verifyNoInteractions();
         }
     }

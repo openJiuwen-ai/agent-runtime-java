@@ -4,7 +4,7 @@
 
 package com.openjiuwen.service.server.agent;
 
-import com.openjiuwen.service.adapters.agentcore.harness.tools.ManagedCommandRuntime;
+import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpLease;
 import com.openjiuwen.service.spec.dto.QueryResponse;
 import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.spi.AgentHandler;
@@ -15,9 +15,10 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Pairs the request agent with the command runtime it borrowed from a {@link CommandRuntimeRegistry}.
+ * Pairs the request agent with what it borrowed for the turn: the command runtime of a {@link CommandRuntimeRegistry}
+ * and the lease on its MCP servers.
  *
- * <p>The runtime is acquired when the agent is built and released when the agent stops, which the routing
+ * <p>Both are acquired when the agent is built and released when the agent stops, which the routing
  * handler guarantees to do exactly once per built agent, whether the request ran to its end, failed or was
  * refused before it started. Stopping twice is harmless.
  *
@@ -27,6 +28,7 @@ public final class CommandScopedAgentHandler implements AgentHandler {
     private final AgentHandler delegate;
     private final CommandRuntimeRegistry runtimes;
     private final Path workspace;
+    private final McpLease lease;
     private final AtomicBoolean released = new AtomicBoolean();
 
     /**
@@ -37,9 +39,22 @@ public final class CommandScopedAgentHandler implements AgentHandler {
      * @param workspace the workspace the runtime is confined to
      */
     public CommandScopedAgentHandler(AgentHandler delegate, CommandRuntimeRegistry runtimes, Path workspace) {
+        this(delegate, runtimes, workspace, McpLease.none());
+    }
+
+    /**
+     * Wraps an agent with the runtime and the MCP servers it uses.
+     *
+     * @param delegate the agent handler
+     * @param runtimes the registry the runtime was acquired from
+     * @param workspace the workspace the runtime is confined to
+     * @param lease the MCP servers of the agent
+     */
+    CommandScopedAgentHandler(AgentHandler delegate, CommandRuntimeRegistry runtimes, Path workspace, McpLease lease) {
         this.delegate = delegate;
         this.runtimes = runtimes;
         this.workspace = workspace;
+        this.lease = lease;
     }
 
     @Override
@@ -72,13 +87,18 @@ public final class CommandScopedAgentHandler implements AgentHandler {
         return delegate.supportsSessionOperations();
     }
 
+    /** Stops the agent, then releases the runtime, then the MCP servers; a failure of one does not skip the others. */
     @Override
     public void stop() {
         try {
             delegate.stop();
         } finally {
             if (released.compareAndSet(false, true)) {
-                runtimes.release(workspace);
+                try {
+                    runtimes.release(workspace);
+                } finally {
+                    lease.close();
+                }
             }
         }
     }

@@ -387,6 +387,32 @@ public interface E2ARequestHandler {
     }
 
     /**
+     * Handle a {@code skills.*} RPC, or {@code plugin_packages.list}, which the same page of the WebUI calls.
+     *
+     * <p>The family has one entry point because its methods share a store; the handler selects the operation from
+     * {@link E2ARequestContext#method()}. The default answer is {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request
+     * @return the answer
+     */
+    default HandlerResult skills(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle an {@code mcp.*} RPC. The handler selects the operation from {@link E2ARequestContext#method()}. The
+     * default answer is {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request
+     * @return the answer
+     */
+    default HandlerResult mcp(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
      * Lists the entries of a workspace directory. The default answers {@code METHOD_NOT_FOUND}, the same
      * answer the dispatcher gave before the method existed.
      *

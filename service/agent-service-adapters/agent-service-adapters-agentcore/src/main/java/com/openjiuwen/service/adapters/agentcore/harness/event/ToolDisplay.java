@@ -62,14 +62,14 @@ public final class ToolDisplay {
             Map.entry("run_python", "运行代码"), Map.entry("python", "运行代码"), Map.entry("execute_python", "运行代码"),
             Map.entry("run_code", "运行代码"), Map.entry("execute_code", "运行代码"), Map.entry("code_interpreter", "运行代码"), Map.entry("code", "运行代码"),
             Map.entry("todo_create", "创建待办"), Map.entry("todo_modify", "更新待办"), Map.entry("todo_list", "查看待办"), Map.entry("todo_get", "读取待办"),
-            Map.entry("skill_tool", "查看技能"),
+            Map.entry("skill_tool", "查看技能"), Map.entry("package_skill", "打包技能"),
             Map.entry("spawn_member", "创建成员"), Map.entry("spawn_teammate", "创建成员"),
             Map.entry("send_message", "发送消息"),
             Map.entry("build_team", "创建团队"),
             Map.entry("shutdown_member", "关闭成员"), Map.entry("create_task", "创建任务"), Map.entry("update_task", "更新任务")
     );
 
-    static final Set<String> FILE_VERBS = Set.of("写入", "读取", "编辑", "删除", "移动", "重命名", "列出", "上传", "发送文件");
+    static final Set<String> FILE_VERBS = Set.of("写入", "读取", "编辑", "删除", "移动", "重命名", "列出", "上传", "发送文件", "打包技能");
     static final Set<String> QUERY_VERBS = Set.of("搜索", "查找", "联网搜索");
     static final Set<String> COMMAND_VERBS = Set.of("执行", "运行代码");
     static final Set<String> SKILL_VERBS = Set.of("查看技能");
@@ -78,7 +78,7 @@ public final class ToolDisplay {
     static final String[] FILE_ARG_KEYS = {
             "target_file", "file_path", "filepath", "filePath", "path",
             "file", "filename", "fileName", "dir", "directory",
-            "abs_file_path_list"
+            "abs_file_path_list", "skill_dir"
     };
     static final String[] QUERY_ARG_KEYS = {"query", "q", "search_query", "searchQuery", "pattern", "keyword", "keywords"};
     static final String[] COMMAND_ARG_KEYS = {"command", "cmd", "script", "code", "source"};

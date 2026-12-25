@@ -8,6 +8,9 @@
 | --- | --- |
 | [`session`](server/session.README.md) | 会话与历史的文件存储。 |
 | [`agent`](server/agent.README.md) | 会话、对话、权限与模型选择 RPC 的业务规则、模型配置读取、与 Agent Service SDK 的接缝。 |
+| `skill` | Skill store and the `skills.*` methods. See [Skills and MCP servers](../../开发与扩展/skills-and-mcp.md). |
+| `mcp` | MCP definitions, credentials and the `mcp.*` methods. |
+| `extension` | Directories of a request, and the skills and MCP servers of one turn. |
 | [`bootstrap`](server/bootstrap.README.md) | Spring Boot 入口、配置属性与装配。 |
 
 ## 请求路径
@@ -40,7 +43,7 @@ gateway ──WebSocket / HTTP SSE──► agent-service-e2a 的分发器
 | `paths.sessions-dir` | `<data-dir>/agent/sessions-java` | 会话根目录。 |
 | `paths.config-file` | `<data-dir>/config/config.yaml` | 模型配置文件，与 gateway 共用。 |
 
-数据目录下还有两个由实例自己使用的子目录：`workspace/`（Agent 的工作区）与 `skills/`（技能目录）。 |
+数据目录下还有由实例自己使用的子目录 `workspace/`（Agent 的工作区）；技能与 MCP 的目录见 [Skills and MCP servers](../../开发与扩展/skills-and-mcp.md)。 |
 
 数据目录的解析顺序与 gateway 一致：`paths.data-dir` → 环境变量 `AGENT_GATEWAY_DATA_DIR` → 旧名 `JIUWENSWARM_DATA_DIR` → `~/.jiuwenswarm`。空白的环境变量视为未设置。
 实例自带的 `application.yml` 另外设置：

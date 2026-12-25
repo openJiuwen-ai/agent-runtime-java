@@ -16,7 +16,9 @@ import org.slf4j.LoggerFactory;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -27,8 +29,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * {@link #dispatch}, so the routing, the fallback for unknown methods and the session rules are the same for
  * WebSocket and HTTP (design D6, invariant I8).
  *
- * <p>Unary RPCs run on the calling thread. A chat request is registered first, then handed to the handler with a
- * channel that keeps frame order; the handler ends the exchange by closing the channel.
+ * <p>Unary RPCs run on the calling thread, except the {@linkplain #SLOW_METHODS slow ones}, which run on their own
+ * executor and may answer after {@link #dispatch} has returned. A chat request is registered first, then handed to
+ * the handler with a channel that keeps frame order; the handler ends the exchange by closing the channel.
  *
  * @since 2026-12-18
  */
@@ -36,8 +39,16 @@ public final class E2ADispatcher {
 
     private static final Logger log = LoggerFactory.getLogger(E2ADispatcher.class);
 
+    /**
+     * RPCs that start a process, wait for a remote server or unpack a package. The WebSocket ingress has only a few
+     * dispatch threads; run there, a handful of these calls would block chat and even {@code mcp.cancel_connect}.
+     */
+    private static final Set<String> SLOW_METHODS = Set.of("mcp.connect", "skills.import_upload",
+            "skills.import_local");
+
     private final E2ARequestHandler handler;
     private final Executor senderExecutor;
+    private final Executor slowExecutor;
     private final InFlightRegistry registry = new InFlightRegistry();
     private final AtomicBoolean closed = new AtomicBoolean();
 
@@ -48,12 +59,25 @@ public final class E2ADispatcher {
      * @param senderExecutor executor used to write streamed frames, null to write on the calling thread
      */
     public E2ADispatcher(E2ARequestHandler handler, Executor senderExecutor) {
-        this.handler = handler;
-        this.senderExecutor = senderExecutor;
+        this(handler, senderExecutor, null);
     }
 
     /**
-     * Route one request.
+     * Create a dispatcher that runs slow calls on their own executor.
+     *
+     * @param handler the handler of the RPCs
+     * @param senderExecutor executor used to write streamed frames, null to write on the calling thread
+     * @param slowExecutor executor that runs slow calls, null to run them on the calling thread
+     */
+    public E2ADispatcher(E2ARequestHandler handler, Executor senderExecutor, Executor slowExecutor) {
+        this.handler = handler;
+        this.senderExecutor = senderExecutor;
+        this.slowExecutor = slowExecutor;
+    }
+
+    /**
+     * Route one request. The channel is closed behind the last frame of the answer; for a slow call that can happen
+     * after this method has returned.
      *
      * @param request the request context
      * @param channel the channel to answer on
@@ -61,6 +85,20 @@ public final class E2ADispatcher {
      */
     public void dispatch(E2ARequestContext request, ResponseChannel channel, String connectionId) {
         String method = request.method() == null ? "" : request.method();
+        if (slowExecutor == null || !SLOW_METHODS.contains(method) || closed.get()) {
+            route(method, request, channel, connectionId);
+            return;
+        }
+        try {
+            slowExecutor.execute(() -> route(method, request, channel, connectionId));
+        } catch (RejectedExecutionException rejected) {
+            log.warn("slow call pool saturated, method={} request_id={}", method, request.requestId());
+            fail(channel, request, E2AConstants.CODE_SERVER_BUSY, "too many requests in flight");
+        }
+    }
+
+    private void route(String method, E2ARequestContext request, ResponseChannel channel, String connectionId) {
+        // Checked here as well for a slow call that waited in the queue while the server began to shut down.
         if (closed.get()) {
             fail(channel, request, E2AConstants.CODE_AGENT_EXECUTION_ERROR, "server is shutting down");
             return;
@@ -109,6 +147,13 @@ public final class E2ADispatcher {
                 // does when the request carries the approval answers (isApprovalAnswer -> resume). Routing
                 // them to the same flow keeps the HTTP ingress working without a second implementation.
                 case "chat.user_answer", "chat.resume" -> chat(request, channel, connectionId);
+                case "skills.list", "skills.get", "skills.files.list", "skills.files.get", "skills.toggle",
+                        "skills.import_upload", "skills.import_local", "skills.uninstall", "skills.uninstall_batch",
+                        "skills.versions.list", "plugin_packages.list" ->
+                        unary(channel, request, handler.skills(request));
+                case "mcp.list", "mcp.show", "mcp.register_custom", "mcp.connect", "mcp.cancel_connect",
+                        "mcp.disconnect", "mcp.delete_custom", "mcp.uninstall", "mcp.save_credentials" ->
+                        unary(channel, request, handler.mcp(request));
                 default -> fail(channel, request, E2AConstants.CODE_METHOD_NOT_FOUND,
                         "Method is not implemented: " + method);
             }
@@ -121,13 +166,20 @@ public final class E2ADispatcher {
     private void unary(ResponseChannel channel, E2ARequestContext request, HandlerResult result) {
         if (result.isSuccess()) {
             channel.send(E2AResponse.complete(request.requestId(), result.getResult(), request.channel()));
+            // The HTTP ingress waits for this close when the call ran on another thread.
+            channel.close();
         } else {
-            fail(channel, request, result.getCode(), result.getMessage());
+            fail(channel, request, result.getCode(), result.getMessage(), result.getDetails());
         }
     }
 
     private void fail(ResponseChannel channel, E2ARequestContext request, String code, String message) {
-        channel.send(E2AResponse.error(request.requestId(), code, message, request.channel()));
+        fail(channel, request, code, message, Map.of());
+    }
+
+    private void fail(ResponseChannel channel, E2ARequestContext request, String code, String message,
+            Map<String, Object> details) {
+        channel.send(E2AResponse.error(request.requestId(), code, message, request.channel(), 0, false, details));
         channel.close();
     }
 
@@ -156,7 +208,7 @@ public final class E2ADispatcher {
                 // The handler refused the interrupt, so the request keeps running as if nothing was asked.
                 active.cancelled().set(false);
             }
-            fail(channel, request, result.getCode(), result.getMessage());
+            fail(channel, request, result.getCode(), result.getMessage(), result.getDetails());
             return;
         }
         registry.takePending(sessionId);

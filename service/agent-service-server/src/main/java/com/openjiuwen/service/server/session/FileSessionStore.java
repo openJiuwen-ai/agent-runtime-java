@@ -225,6 +225,17 @@ public final class FileSessionStore implements SessionStore {
     }
 
     @Override
+    public Optional<SessionMetadata> updateSessionEquipment(String sessionId,
+            SessionMetadata.SessionEquipment equipment) {
+        validateSessionId(sessionId);
+        return withSessionLock(sessionId, () -> readMetadata(sessionId).map(metadata -> {
+            SessionMetadata updated = metadata.withSessionEquipment(equipment);
+            writeAtomic(resolveSessionDirectory(sessionId, false).resolve(METADATA_FILE), updated.toMap());
+            return updated;
+        }));
+    }
+
+    @Override
     public Optional<SessionMetadata> updateModel(String sessionId, String model) {
         validateSessionId(sessionId);
         if (model == null || model.isBlank()) {
