@@ -5,6 +5,7 @@
 package com.openjiuwen.service.server.agent;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseAgentOptions;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.RuntimePromptContextRegistry;
@@ -140,7 +141,13 @@ class SilentAgentRunnerTest {
 
     @Test
     void run_directoryBehindALink_isReadAndWritten() throws IOException {
-        Path link = Files.createSymbolicLink(home.resolve("link"), home.resolve("shared"));
+        Path link;
+        try {
+            link = Files.createSymbolicLink(home.resolve("link"), home.resolve("shared"));
+        } catch (IOException | UnsupportedOperationException unsupported) {
+            assumeTrue(false, "symbolic links are not available: " + unsupported.getMessage());
+            return;
+        }
         work = (workspace, observer) -> {
             Files.writeString(workspace.resolve("1/my skill/old.md"), "changed");
             observer.onComplete();

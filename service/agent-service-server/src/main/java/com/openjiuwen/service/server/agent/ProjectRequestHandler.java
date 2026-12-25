@@ -17,15 +17,19 @@ import com.openjiuwen.service.server.session.SessionStore;
 import com.openjiuwen.service.server.session.WorkMode;
 
 import java.nio.file.Files;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Implements the nine project RPCs of phase one on top of the project registry and the session store.
@@ -178,16 +182,316 @@ public final class ProjectRequestHandler {
         }
         List<SessionMetadata> attributed = new ArrayList<>();
         for (SessionMetadata session : allSessions()) {
+            // Ordinary project sessions exclude pinned, cron execution sessions, and non-web channels,
+            // matching Python load_project_sessions.
+            if (session.isPinned() || !text(session.cronId()).isEmpty()
+                    || !"web".equals(session.channelId())) {
+                continue;
+            }
             if (belongsTo(session, projectId, isDefault)) {
                 attributed.add(session);
             }
         }
         attributed.sort(Comparator.comparingDouble(SessionMetadata::lastUserMessageAt).reversed()
                 .thenComparing(SessionMetadata::sessionId, Comparator.reverseOrder()));
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (SessionMetadata session : attributed.subList(Math.min(offset, attributed.size()),
+                Math.min(attributed.size(), offset + limit))) {
+            rows.add(sessionInfo(session, session.cronId()));
+        }
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("sessions", attributed.stream().skip(offset).limit(limit).map(SessionMetadata::toMap).toList());
+        result.put("sessions", rows);
         result.put("total", attributed.size());
         return HandlerResult.ok(result);
+    }
+
+    /**
+     * {@code project.get_cron_sessions}: the cron execution sessions of one project, newest user message first,
+     * paged. Mirrors Python {@code load_project_cron_sessions}: pinned sessions are skipped, an optional
+     * {@code cron_id} filters the list, and legacy sessions whose id follows the {@code cron_*} naming
+     * convention are matched when their metadata carries no {@code cron_id}.
+     *
+     * @param request carrying {@code project_id}, optional {@code cron_id}, {@code limit} and {@code offset}
+     * @return {@code sessions} and {@code total}
+     */
+    public HandlerResult listProjectCronSessions(E2ARequestContext request) {
+        String projectId = truthyProjectId(request.params().get("project_id"));
+        if (projectId.isEmpty()) {
+            return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, "project_id is required");
+        }
+        if (!WorkMode.isDefaultProjectId(projectId) && isUnavailableProject(projectId)) {
+            return cronSessionsProjectNotFound();
+        }
+        Set<String> visibleIds = new HashSet<>();
+        Set<String> removedIds = new HashSet<>();
+        for (ProjectMetadata project : projects.list(true)) {
+            if (project.isHidden()) {
+                removedIds.add(project.projectId());
+            } else {
+                visibleIds.add(project.projectId());
+            }
+        }
+        String cronId = text(request.params().get("cron_id"));
+        List<SessionMetadata> matched = new ArrayList<>();
+        Set<String> repaired = new HashSet<>();
+        for (SessionMetadata session : allSessions()) {
+            if (!isCronSessionMatch(session, projectId, cronId, visibleIds, removedIds)) {
+                continue;
+            }
+            if (isLegacyCronSessionMatched(session, cronId)) {
+                repaired.add(session.sessionId());
+            }
+            matched.add(session);
+        }
+        Page page = parsePage(request.params());
+        return cronSessionsResult(page, matched, repaired, cronId);
+    }
+
+    private boolean isUnavailableProject(String projectId) {
+        try {
+            Optional<ProjectMetadata> stored = projects.get(projectId);
+            return stored.isEmpty() || stored.get().isHidden();
+        } catch (ProjectStoreException | IllegalArgumentException undefined) {
+            return true;
+        }
+    }
+
+    private static boolean isCronSessionMatch(SessionMetadata session, String projectId, String cronId,
+            Set<String> visibleIds, Set<String> removedIds) {
+        if (session.isPinned()) {
+            return false;
+        }
+        String storedCronId = text(session.cronId());
+        String sessionId = session.sessionId() == null ? "" : session.sessionId();
+        boolean isNameMatched = !cronId.isEmpty() && storedCronId.isEmpty()
+                && cronSessionMatchesJob(sessionId, cronId);
+        if (isNameMatched) {
+            // Only sessions without a bound project migrate to the queried project; an existing
+            // binding must still match so another project's legacy session is not listed.
+            return text(session.projectId()).isEmpty()
+                    || cronSessionProjectMatches(session, projectId, visibleIds, removedIds, cronId);
+        }
+        if (storedCronId.isEmpty()) {
+            return false;
+        }
+        if (!cronId.isEmpty() && !cronId.equals(storedCronId)) {
+            return false;
+        }
+        return cronSessionProjectMatches(session, projectId, visibleIds, removedIds, cronId);
+    }
+
+    private static boolean isLegacyCronSessionMatched(SessionMetadata session, String cronId) {
+        if (cronId.isEmpty() || !text(session.cronId()).isEmpty()) {
+            return false;
+        }
+        String sessionId = session.sessionId() == null ? "" : session.sessionId();
+        return cronSessionMatchesJob(sessionId, cronId);
+    }
+
+    private static HandlerResult cronSessionsResult(Page page, List<SessionMetadata> matched,
+            Set<String> repaired, String cronId) {
+        matched.sort(Comparator.comparingDouble(SessionMetadata::lastUserMessageAt).reversed()
+                .thenComparing(SessionMetadata::sessionId, Comparator.reverseOrder()));
+        int from = Math.min(page.offset(), matched.size());
+        int to = page.limit() == null ? matched.size() : Math.min(matched.size(), from + page.limit());
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (SessionMetadata session : matched.subList(from, to)) {
+            String effectiveCronId = repaired.contains(session.sessionId()) ? cronId : session.cronId();
+            rows.add(sessionInfo(session, effectiveCronId));
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("sessions", rows);
+        result.put("total", matched.size());
+        return HandlerResult.ok(result);
+    }
+
+    /**
+     * Projects session metadata to the Python {@code SessionInfo} wire shape (23 keys).
+     *
+     * @param session stored session metadata
+     * @param cronId cron id to expose, overriding the stored value when backfilled
+     * @return projected session info map
+     */
+    private static Map<String, Object> sessionInfo(SessionMetadata session, String cronId) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("session_id", session.sessionId() == null ? "" : session.sessionId());
+        out.put("title", session.title() == null ? "" : session.title());
+        out.put("created_at", epochSeconds(session.createdAt()));
+        out.put("last_message_at", session.lastMessageAt());
+        out.put("message_count", session.messageCount());
+        out.put("mode", session.mode() == null ? "unknown" : session.mode());
+        out.put("type", "chat");
+        out.put("team_name", session.teamName() == null ? "" : session.teamName());
+        out.put("agent_group_name", "");
+        out.put("pinned", session.isPinned());
+        out.put("pin_order", session.pinOrder());
+        out.put("project_dir", session.projectDir() == null ? "" : session.projectDir());
+        out.put("project_id", session.projectId() == null ? "" : session.projectId());
+        out.put("cron_id", cronId == null ? "" : cronId);
+        out.put("last_user_message_at", session.lastUserMessageAt());
+        out.put("model", session.model() == null ? "" : session.model());
+        out.put("model_selection", null);
+        out.put("moa_enabled", false);
+        out.put("work_mode", session.workMode() == null || session.workMode().isBlank()
+                ? WorkMode.DEFAULT_WEB_WORK_MODE : session.workMode());
+        out.put("history_path", "");
+        out.put("lifecycle_operation", null);
+        out.put("execution_blocked", false);
+        out.put("stop_pending", false);
+        return out;
+    }
+
+    /**
+     * Python truthiness for the required {@code project_id}: zero, empty containers and false are empty.
+     *
+     * @param raw the raw request value
+     * @return the truthy project identifier, empty when absent
+     */
+    private static String truthyProjectId(Object raw) {
+        if (raw == null) {
+            return "";
+        }
+        if (raw instanceof Boolean isFlag) {
+            return isFlag ? "true" : "";
+        }
+        if (raw instanceof Number number) {
+            return number.doubleValue() == 0D ? "" : String.valueOf(raw).strip();
+        }
+        if (raw instanceof java.util.Collection<?> collection && collection.isEmpty()) {
+            return "";
+        }
+        if (raw instanceof Map<?, ?> map && map.isEmpty()) {
+            return "";
+        }
+        return text(raw);
+    }
+
+    /**
+     * Python {@code project.get_cron_sessions} reports a bare lowercase not-found message.
+     *
+     * @return the not-found answer
+     */
+    private static HandlerResult cronSessionsProjectNotFound() {
+        return HandlerResult.fail(E2AConstants.CODE_NOT_FOUND, "project not found");
+    }
+
+    /**
+     * Converts a stored ISO timestamp to the numeric epoch seconds Python exposes as {@code created_at}.
+     *
+     * @param raw stored timestamp text
+     * @return epoch seconds, or 0 when absent or unparseable
+     */
+    private static double epochSeconds(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return 0D;
+        }
+        String value = raw.trim();
+        try {
+            return Double.parseDouble(value);
+        } catch (NumberFormatException ignored) {
+            // Stored timestamps are ISO-8601 instants; fall through to parse them.
+        }
+        try {
+            return Instant.parse(value).toEpochMilli() / 1000.0D;
+        } catch (DateTimeParseException ignored) {
+            return 0D;
+        }
+    }
+
+    /** One page request: {@code limit} is {@code null} when the caller did not name one. */
+    private record Page(Integer limit, int offset) {
+    }
+
+    /**
+     * Permissive pagination parsing, matching Python {@code _parse_page}.
+     *
+     * @param params the request parameters
+     * @return the parsed page
+     */
+    private static Page parsePage(Map<String, Object> params) {
+        Integer limit = parsePageInt(params.get("limit"));
+        Integer offset = parsePageInt(params.get("offset"));
+        return new Page(limit == null ? null : Math.max(1, limit), offset == null ? 0 : Math.max(0, offset));
+    }
+
+    private static Integer parsePageInt(Object raw) {
+        Integer result = null;
+        if (raw instanceof Number number) {
+            result = parsePageNumber(number);
+        }
+        if (raw instanceof String text) {
+            result = parsePageText(text);
+        }
+        return result;
+    }
+
+    private static Integer parsePageNumber(Number number) {
+        Integer result = null;
+        if (number instanceof Double || number instanceof Float) {
+            double value = number.doubleValue();
+            if (Double.isFinite(value) && value == Math.rint(value)) {
+                result = clampPageInt(value);
+            }
+        } else {
+            result = clampPageInt(number.doubleValue());
+        }
+        return result;
+    }
+
+    private static Integer parsePageText(String text) {
+        String stripped = text.strip();
+        Integer result = null;
+        if (!stripped.isEmpty() && stripped.chars().allMatch(ch -> ch >= '0' && ch <= '9')) {
+            try {
+                result = Integer.parseInt(stripped);
+            } catch (NumberFormatException tooLarge) {
+                result = Integer.MAX_VALUE;
+            }
+        }
+        return result;
+    }
+
+    private static Integer clampPageInt(double value) {
+        if (value >= Integer.MAX_VALUE) {
+            return Integer.MAX_VALUE;
+        }
+        if (value <= Integer.MIN_VALUE) {
+            return Integer.MIN_VALUE;
+        }
+        return (int) value;
+    }
+
+    private static boolean cronSessionMatchesJob(String sessionId, String cronId) {
+        return sessionId.equals("cron_" + cronId)
+                || (sessionId.startsWith("cron_") && sessionId.endsWith("_" + cronId));
+    }
+
+    private static boolean cronSessionProjectMatches(SessionMetadata session, String projectId,
+            Set<String> visibleIds, Set<String> removedIds, String cronId) {
+        String actual = attributedProject(session, visibleIds, removedIds);
+        if (actual.equals(projectId)) {
+            return true;
+        }
+        // A job without a project keeps "" and runs as default/default_code; both virtual defaults are one
+        // bucket when the job identity is known, matching Python cron_session_project_matches.
+        return !cronId.isEmpty() && WorkMode.isDefaultProjectId(projectId)
+                && (WorkMode.DEFAULT_PROJECT_ID_WORK.equals(actual)
+                        || WorkMode.DEFAULT_PROJECT_ID_CODE.equals(actual));
+    }
+
+    private static String attributedProject(SessionMetadata session, Set<String> visibleIds,
+            Set<String> removedIds) {
+        String bound = text(session.projectId());
+        if (!bound.isEmpty()) {
+            if (visibleIds.contains(bound)) {
+                return bound;
+            }
+            if (removedIds.contains(bound)) {
+                return "";
+            }
+        }
+        return WorkMode.DEFAULT_TUI_WORK_MODE.equals(session.workMode())
+                ? WorkMode.DEFAULT_PROJECT_ID_CODE : WorkMode.DEFAULT_PROJECT_ID_WORK;
     }
 
     /**

@@ -15,6 +15,7 @@ import com.openjiuwen.service.server.session.ProjectMetadata;
 import com.openjiuwen.service.server.session.ProjectStore;
 import com.openjiuwen.service.server.session.SessionCreateRequest;
 import com.openjiuwen.service.server.session.SessionStore;
+import com.openjiuwen.service.server.session.WorkMode;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,7 +38,6 @@ import java.util.Map;
  * @since 2026-12-21
  */
 class ProjectRequestHandlerTest {
-    /** The stable codes the design fixes; kept as literals to make every assertion self-describing. */
     private static final String E2A_BAD_REQUEST = "BAD_REQUEST";
     private static final String E2A_NOT_FOUND = "NOT_FOUND";
     private static final String FORBIDDEN = "FORBIDDEN";
@@ -157,6 +157,66 @@ class ProjectRequestHandlerTest {
         HandlerResult negative = handler.listProjectSessions(request("project.get_sessions",
                 "project_id", stored.projectId(), "offset", -1));
         assertThat(negative.getCode()).isEqualTo(E2A_BAD_REQUEST);
+    }
+
+    @Test
+    void cronSessionsListNewestFirstAndFilterByJob() {
+        ProjectMetadata project = projects.createOrRestore("alpha", "", "work").project();
+        String ordinary = sessionIn(project, "ordinary", 50.0D);
+        String older = cronSessionIn(project, "cron-old", "job-a", 100.0D);
+        String newer = cronSessionIn(project, "cron-new", "job-a", 200.0D);
+        String otherJob = cronSessionIn(project, "cron-other", "job-b", 300.0D);
+
+        HandlerResult ordinaryList = handler.listProjectSessions(request("project.get_sessions",
+                "project_id", project.projectId()));
+        assertThat(ordinaryList.isSuccess()).isTrue();
+        assertThat(sessionIds(ordinaryList)).containsExactly(ordinary);
+
+        HandlerResult all = handler.listProjectCronSessions(request("project.get_cron_sessions",
+                "project_id", project.projectId()));
+        assertThat(all.isSuccess()).isTrue();
+        assertThat(all.getResult().get("total")).isEqualTo(3);
+        assertThat(sessionIds(all)).containsExactly(otherJob, newer, older);
+
+        HandlerResult filtered = handler.listProjectCronSessions(request("project.get_cron_sessions",
+                "project_id", project.projectId(), "cron_id", "job-a"));
+        assertThat(filtered.getResult().get("total")).isEqualTo(2);
+        assertThat(sessionIds(filtered)).containsExactly(newer, older);
+
+        HandlerResult paged = handler.listProjectCronSessions(request("project.get_cron_sessions",
+                "project_id", project.projectId(), "cron_id", "job-a", "limit", 1, "offset", 1));
+        assertThat(paged.getResult().get("total")).isEqualTo(2);
+        assertThat(sessionIds(paged)).containsExactly(older);
+    }
+
+    @Test
+    void cronSessionsMergeVirtualDefaultsAndSkipHidden() {
+        String codeDefault = cronSessionIn(WorkMode.DEFAULT_TUI_WORK_MODE, WorkMode.DEFAULT_PROJECT_ID_CODE,
+                "code-default", "job-default", 100.0D);
+        String workDefault = cronSessionIn(WorkMode.DEFAULT_WEB_WORK_MODE, WorkMode.DEFAULT_PROJECT_ID_WORK,
+                "work-default", "job-default", 200.0D);
+        ProjectMetadata hidden = projects.createOrRestore("hidden", "", "work").project();
+        cronSessionIn(hidden, "hidden-run", "job-default", 300.0D);
+        projects.hide(hidden.projectId());
+
+        HandlerResult result = handler.listProjectCronSessions(request("project.get_cron_sessions",
+                "project_id", "default", "cron_id", "job-default"));
+
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(sessionIds(result)).containsExactly(workDefault, codeDefault);
+    }
+
+    @Test
+    void cronSessionsValidateRequiredAndUnknownProject() {
+        HandlerResult missing = handler.listProjectCronSessions(request("project.get_cron_sessions"));
+        HandlerResult malformed = handler.listProjectCronSessions(request("project.get_cron_sessions",
+                "project_id", "missing"));
+        HandlerResult unknown = handler.listProjectCronSessions(request("project.get_cron_sessions",
+                "project_id", "0".repeat(32)));
+
+        assertThat(missing.getCode()).isEqualTo(E2A_BAD_REQUEST);
+        assertThat(malformed.getCode()).isEqualTo(E2A_NOT_FOUND);
+        assertThat(unknown.getCode()).isEqualTo(E2A_NOT_FOUND);
     }
 
     @Test
@@ -328,5 +388,43 @@ class ProjectRequestHandlerTest {
         String sessionId = sessions.create(createRequest).metadata().sessionId();
         sessions.appendHistory(sessionId, HistoryRecord.user("r-" + token, "web", "message " + token, at));
         return sessionId;
+    }
+
+
+    /**
+     * Creates one cron execution session in the project, stamps it with a user message, answers its id.
+     *
+     * @param project the project the session is bound to
+     * @param token the token that identifies the session in this test
+     * @param cronId the scheduled task identifier stored on the session
+     * @param at the timestamp of the user message
+     * @return the id of the created session
+     */
+    private String cronSessionIn(ProjectMetadata project, String token, String cronId, double at) {
+        return cronSessionIn(project.workMode(), project.projectId(), token, cronId, at);
+    }
+
+    /**
+     * Creates one cron execution session for a work mode and project id, answers its id.
+     *
+     * @param workMode the work mode of the session
+     * @param projectId the project id the session is bound to
+     * @param token the token that identifies the session in this test
+     * @param cronId the scheduled task identifier stored on the session
+     * @param at the timestamp of the user message
+     * @return the id of the created session
+     */
+    private String cronSessionIn(String workMode, String projectId, String token, String cronId, double at) {
+        SessionCreateRequest createRequest = new SessionCreateRequest(token, "web", "u1", "", "agent",
+                workMode, "", projectId, "", cronId);
+        String sessionId = sessions.create(createRequest).metadata().sessionId();
+        sessions.appendHistory(sessionId, HistoryRecord.user("r-" + token, "web", "message " + token, at));
+        return sessionId;
+    }
+
+    private static List<String> sessionIds(HandlerResult result) {
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> listed = (List<Map<String, Object>>) result.getResult().get("sessions");
+        return listed.stream().map(entry -> String.valueOf(entry.get("session_id"))).toList();
     }
 }

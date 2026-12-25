@@ -62,16 +62,17 @@ public class E2AWireHandler extends TextWebSocketHandler {
     private final E2ADispatcher dispatcher;
     private final ExecutorService dispatchExecutor;
     private final GatewayInternalToken gatewayToken;
+    private final E2AServerPush serverPush;
     private final ConcurrentMap<String, WebSocketSession> sessions = new ConcurrentHashMap<>();
 
     /**
-     * Create the handler.
+     * Create the handler without server push.
      *
      * @param dispatcher the dispatcher
      * @param dispatchExecutor pool that runs the dispatch body, null to run on the I/O thread
      */
     public E2AWireHandler(E2ADispatcher dispatcher, ExecutorService dispatchExecutor) {
-        this(dispatcher, dispatchExecutor, new GatewayInternalToken(System::getenv));
+        this(dispatcher, dispatchExecutor, new GatewayInternalToken(System::getenv), null);
     }
 
     /**
@@ -83,9 +84,35 @@ public class E2AWireHandler extends TextWebSocketHandler {
      */
     public E2AWireHandler(E2ADispatcher dispatcher, ExecutorService dispatchExecutor,
             GatewayInternalToken gatewayToken) {
+        this(dispatcher, dispatchExecutor, gatewayToken, null);
+    }
+
+    /**
+     * Create the handler with server push.
+     *
+     * @param dispatcher the dispatcher
+     * @param dispatchExecutor pool that runs the dispatch body, null to run on the I/O thread
+     * @param serverPush receives each connection as a push target, null when pushes are not needed
+     */
+    public E2AWireHandler(E2ADispatcher dispatcher, ExecutorService dispatchExecutor,
+            E2AServerPush serverPush) {
+        this(dispatcher, dispatchExecutor, new GatewayInternalToken(System::getenv), serverPush);
+    }
+
+    /**
+     * Create the handler.
+     *
+     * @param dispatcher the dispatcher
+     * @param dispatchExecutor pool that runs the dispatch body, null to run on the I/O thread
+     * @param gatewayToken recognises the connections of the gateway
+     * @param serverPush receives each connection as a push target, null when pushes are not needed
+     */
+    public E2AWireHandler(E2ADispatcher dispatcher, ExecutorService dispatchExecutor,
+            GatewayInternalToken gatewayToken, E2AServerPush serverPush) {
         this.dispatcher = dispatcher;
         this.dispatchExecutor = dispatchExecutor;
         this.gatewayToken = gatewayToken;
+        this.serverPush = serverPush;
     }
 
     @Override
@@ -93,6 +120,9 @@ public class E2AWireHandler extends TextWebSocketHandler {
         WebSocketSession effective = new ConcurrentWebSocketSessionDecorator(session, SEND_TIME_LIMIT_MS,
                 SEND_BUFFER_BYTES);
         sessions.put(session.getId(), effective);
+        if (serverPush != null) {
+            serverPush.register(session.getId(), frame -> send(effective, frame));
+        }
         send(effective, WireCodec.encodeConnectionAck());
         log.info("E2A connection established: {}", session.getId());
     }
@@ -145,6 +175,9 @@ public class E2AWireHandler extends TextWebSocketHandler {
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
         sessions.remove(session.getId());
+        if (serverPush != null) {
+            serverPush.unregister(session.getId());
+        }
         dispatcher.disconnect(session.getId());
         log.info("E2A connection closed: {} status={}", session.getId(), status);
     }

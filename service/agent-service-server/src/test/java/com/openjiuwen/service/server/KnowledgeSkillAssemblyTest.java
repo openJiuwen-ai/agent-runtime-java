@@ -5,6 +5,7 @@
 package com.openjiuwen.service.server;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.openjiuwen.service.e2a.bridge.E2ARequestContext;
 import com.openjiuwen.service.e2a.bridge.HandlerResult;
@@ -135,11 +136,13 @@ class KnowledgeSkillAssemblyTest {
 
     private static Map<String, Object> answer(JsonNode request, boolean isStream) throws IOException {
         Map.Entry<String, Map<String, Object>> call = SCRIPT.poll();
+        String workspaceJson = JSON.writeValueAsString(workspaceIn(request));
+        String arguments = call == null ? "" : JSON.writeValueAsString(call.getValue())
+                .replace(WORKSPACE, workspaceJson.substring(1, workspaceJson.length() - 1));
         Map<String, Object> message = call == null ? Map.of("role", "assistant", "content", "done")
                 : Map.of("role", "assistant", "content", "", "tool_calls", List.of(Map.of("index", 0, "id",
                         "call-" + MODEL_REQUESTS.size(), "type", "function", "function", Map.of("name", call.getKey(),
-                                "arguments", JSON.writeValueAsString(call.getValue())
-                                        .replace(WORKSPACE, workspaceIn(request))))));
+                                "arguments", arguments))));
         return Map.of("id", "1", "object", isStream ? "chat.completion.chunk" : "chat.completion", "created", 1,
                 "model", "model-a", "choices", List.of(Map.of("index", 0, isStream ? "delta" : "message", message,
                         "finish_reason", call == null ? "stop" : "tool_calls")));
@@ -192,7 +195,9 @@ class KnowledgeSkillAssemblyTest {
         assertThat(toolResult(2)).contains("Evict the oldest entry");
         assertThat(toolResult(3)).contains("absolute paths are not allowed");
         assertThat(toolResult(5)).contains("1/output/cache-skill");
-        assertThat(MODEL_REQUESTS.get(0).path("messages").toString()).contains("1/output", "2/source/cache.md")
+        String prompt = MODEL_REQUESTS.get(0).path("messages").toString()
+                .replace("\\\\", "/").replace("\\", "/");
+        assertThat(prompt).contains("1/output", "2/source/cache.md")
                 .doesNotContain("jiuwenswarm_skill_from_knowledge_");
 
         assertThat(names(handler.skills(request(tenant, "skills.list")))).contains("cache-skill");
@@ -224,7 +229,13 @@ class KnowledgeSkillAssemblyTest {
     @ValueSource(booleans = {false, true})
     void run_inTheBackgroundOnATemporaryDirectory_changesTheOriginal(boolean isTenant) throws Exception {
         Path directory = Files.createTempDirectory("silent-shared-");
-        Path link = Files.createSymbolicLink(data.resolve("link-" + isTenant), directory);
+        Path link;
+        try {
+            link = Files.createSymbolicLink(data.resolve("link-" + isTenant), directory);
+        } catch (IOException | UnsupportedOperationException unsupported) {
+            assumeTrue(false, "symbolic links are not available: " + unsupported.getMessage());
+            return;
+        }
         Files.writeString(directory.resolve("notes.md"), "Original text");
         String local = "1/" + link.getFileName() + "/notes.md";
         SCRIPT.add(Map.entry("read_file", Map.of("path", local)));

@@ -165,6 +165,12 @@ class E2ADispatcherTest {
         }
 
         @Override
+        public HandlerResult listProjectCronSessions(E2ARequestContext request) {
+            return results.getOrDefault("project.get_cron_sessions",
+                    HandlerResult.ok(Map.of("sessions", List.of())));
+        }
+
+        @Override
         public HandlerResult listPinnedSessions(E2ARequestContext request) {
             return results.getOrDefault("project.pinned_sessions", HandlerResult.ok(Map.of("sessions", List.of())));
         }
@@ -295,7 +301,7 @@ class E2ADispatcherTest {
             RecordingChannel channel = new RecordingChannel();
 
             // When
-            dispatcher.dispatch(request("session.pin", "s1", Map.of()), channel, "c1");
+            dispatcher.dispatch(request("session.unknown", "s1", Map.of()), channel, "c1");
 
             // Then
             assertThat(channel.frames).hasSize(1);
@@ -428,6 +434,7 @@ class E2ADispatcherTest {
             rpcs.put("project.list", HandlerResult.ok(Map.of("projects", List.of())));
             rpcs.put("project.info", HandlerResult.ok(Map.of()));
             rpcs.put("project.get_sessions", HandlerResult.ok(Map.of("sessions", List.of())));
+            rpcs.put("project.get_cron_sessions", HandlerResult.ok(Map.of("sessions", List.of())));
             rpcs.put("project.pinned_sessions", HandlerResult.ok(Map.of("sessions", List.of())));
             rpcs.put("project.create", HandlerResult.ok(Map.of("project_id", "p")));
             rpcs.put("project.rename", HandlerResult.ok(Map.of()));

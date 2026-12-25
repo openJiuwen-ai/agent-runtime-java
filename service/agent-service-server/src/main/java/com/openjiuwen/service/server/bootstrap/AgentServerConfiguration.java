@@ -4,11 +4,14 @@
 
 package com.openjiuwen.service.server.bootstrap;
 
+import com.openjiuwen.runtime.cron.CronJobMethodDispatcher;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessAgentFactory;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessLifecycleConfiguration;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessMcpServers;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessOptions;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.PooledCoreRunnerLifecycle;
+import com.openjiuwen.service.adapters.agentcore.harness.cron.HarnessCronBackend;
+import com.openjiuwen.service.adapters.agentcore.harness.cron.HarnessCronContext;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.AgentPool;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseAgentOptions;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseEdition;
@@ -29,6 +32,7 @@ import com.openjiuwen.service.adapters.common.llm.LlmModelCatalog;
 import com.openjiuwen.service.e2a.bridge.E2ARequestContext;
 import com.openjiuwen.service.e2a.bridge.E2ARequestHandler;
 import com.openjiuwen.service.e2a.ingress.GatewayInternalToken;
+import com.openjiuwen.service.heartbeat.HeartbeatJobMethodHandler;
 import com.openjiuwen.service.server.agent.AgentServerExtensions;
 import com.openjiuwen.service.server.agent.AgentServerHandler;
 import com.openjiuwen.service.server.agent.CommandRuntimeRegistry;
@@ -675,6 +679,7 @@ public class AgentServerConfiguration {
      * @param permissionLayers the permission layers the agents of the requests are built with
      * @param sourceSkills access to the skill sources, for prebuilt skills that name one
      * @param packaged connects the servers of a turn and renews the login of a package once
+     * @param cronBackendProvider provider of the cron tool backend, absent when cron is disabled
      * @return the routing handler
      */
     @Bean(destroyMethod = "close")
@@ -682,13 +687,20 @@ public class AgentServerConfiguration {
     public RoutingAgentHandler routingAgentHandler(PooledCoreRunnerLifecycle lifecycle, CommandRuntimeRegistry runtimes,
             McpConnections connections, AgentServerProperties properties,
             ObjectProvider<EnterpriseAgentOptions> enterpriseOptions, AgentPool pool, EnterpriseWorkspace workspace,
-            PermissionLayers permissionLayers, SourceSkillMethods sourceSkills, McpPackageConnections packaged) {
+            PermissionLayers permissionLayers, SourceSkillMethods sourceSkills, McpPackageConnections packaged,
+            ObjectProvider<HarnessCronBackend> cronBackendProvider) {
         EnterpriseAgentOptions enterprise = enterpriseOptions.getIfAvailable(() -> EnterpriseAgentOptions.EMPTY);
+        HarnessCronBackend cronBackend = cronBackendProvider.getIfAvailable();
         return new RoutingAgentHandler(new PooledTurnFactory(pool, new EquippedAgentFactory(packaged::acquire,
                 request -> templateServers(connections, enterprise, request), runtimes,
                 properties.resolveDataDirectory().resolve("workspace"),
-                (options, request, agentWorkspace) -> applyInstance(options, request, agentWorkspace, enterprise,
-                        workspace, permissionLayers, sourceSkills, properties.resolveDataDirectory()),
+                (options, request, agentWorkspace) -> {
+                    applyInstance(options, request, agentWorkspace, enterprise, workspace, permissionLayers,
+                            sourceSkills, properties.resolveDataDirectory());
+                    if (cronBackend != null) {
+                        options.cronTools(cronBackend, cronContextOf(request));
+                    }
+                },
                 (profile, agentWorkspace, options) ->
                         HarnessAgentFactory.buildHandler(toDefinition(profile), agentWorkspace, options, lifecycle)),
                 request -> settingsOf(request, botIdOf(request), enterprise)));
@@ -953,6 +965,35 @@ public class AgentServerConfiguration {
     }
 
     /**
+     * Builds the cron tool context of one chat turn: the ingress channel, the session, the routing identity
+     * and the execution mode the turn runs with.
+     *
+     * @param request the turn's serve request
+     * @return cron tool context
+     */
+    private static HarnessCronContext cronContextOf(ServeRequest request) {
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        if (request.getMetadata() != null) {
+            metadata.putAll(request.getMetadata());
+        }
+        String userId = request.getUserId() == null ? "" : request.getUserId().trim();
+        if ("anonymous".equals(userId)) {
+            userId = "";
+        }
+        metadata.put("user_id", userId);
+        String channel = String.valueOf(metadata.getOrDefault("channel_id", "web")).trim();
+        if (channel.isEmpty() || "default".equals(channel)) {
+            channel = "web";
+        }
+        String mode = String.valueOf(metadata.getOrDefault("mode", "")).trim();
+        if (mode.isEmpty()) {
+            mode = "agent";
+        }
+        String sessionId = request.getConversationId() == null ? "" : request.getConversationId();
+        return new HarnessCronContext(channel, sessionId, metadata, mode);
+    }
+
+    /**
      * Reads the enterprise instance of the request from the routing block the E2A handler put into the
      * metadata.
      *
@@ -1033,6 +1074,8 @@ public class AgentServerConfiguration {
      * @param permissionRequestHandler handler of the thirteen permission configuration RPCs
      * @param extensions skills and MCP servers
      * @param pool the pool that lends agents to the requests of the enterprise edition
+     * @param cronDispatcher dispatcher of {@code cron.job.*}, absent when cron is disabled
+     * @param heartbeatHandler handler of {@code heartbeat.job.*}, absent when heartbeat is disabled
      * @return the request handler
      */
     @Bean
@@ -1041,14 +1084,17 @@ public class AgentServerConfiguration {
             RoutingAgentHandler routing, ServeOrchestrator orchestrator, CommandRuntimeRegistry runtimes,
             ProjectStore projects, AgentServerProperties properties, PooledCoreRunnerLifecycle lifecycle,
             ObjectProvider<EnterpriseAgentOptions> enterpriseOptions, EnterpriseWorkspace workspace,
-            PermissionRequestHandler permissionRequestHandler, AgentServerExtensions extensions, AgentPool pool) {
+            PermissionRequestHandler permissionRequestHandler, AgentServerExtensions extensions, AgentPool pool,
+            ObjectProvider<CronJobMethodDispatcher> cronDispatcher,
+            ObjectProvider<HeartbeatJobMethodHandler> heartbeatHandler) {
         Path agentHome = properties.resolveDataDirectory();
 
         // A deleted session also drops its Core checkpoints, which Core keeps after a run ends.
         return new AgentServerHandler(store, models, routing, orchestrator, runtimes,
                 agentHome.resolve("workspace"), agentHome, projects, new ConfigRequestHandler(models),
                 lifecycle::releaseSession, enterpriseOptions.getIfAvailable(), workspace,
-                permissionRequestHandler, extensions, pool);
+                permissionRequestHandler, extensions, pool, cronDispatcher.getIfAvailable(),
+                heartbeatHandler.getIfAvailable());
     }
 
     /**

@@ -121,9 +121,9 @@ class McpCredentialStoreTest {
     void save_severalProcessesAtOnce_shareOneKey() throws Exception {
         // Given: the lock belongs to one spelling of the directory, so stores behind links act like other processes.
         int processes = 12;
+        Path shared = Files.createDirectory(directory.resolve("shared"));
         CountDownLatch start = new CountDownLatch(1);
         List<FutureTask<String>> saves = new ArrayList<>();
-        Path shared = Files.createDirectory(directory.resolve("shared"));
         for (int i = 0; i < processes; i++) {
             McpCredentialStore store = new McpCredentialStore(
                     link(directory.resolve("link-" + i), shared));

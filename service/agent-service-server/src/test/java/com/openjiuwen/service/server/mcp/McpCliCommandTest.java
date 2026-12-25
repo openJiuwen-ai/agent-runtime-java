@@ -6,6 +6,7 @@ package com.openjiuwen.service.server.mcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -50,6 +51,8 @@ class McpCliCommandTest {
 
     @Test
     void resolve_bareName_isSearchedInThePathOfTheProgram() throws IOException {
+        assumeTrue(!System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win"),
+                "POSIX PATH entries have no drive letters");
         Path first = Files.createDirectory(directory.resolve("first"));
         Path second = Files.createDirectory(directory.resolve("second"));
         Files.createDirectory(first.resolve("tool"));

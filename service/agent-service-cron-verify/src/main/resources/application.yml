@@ -1,0 +1,40 @@
+server:
+  port: 18080
+
+spring:
+  application:
+    name: agent-service-cron-verify
+  datasource:
+    url: jdbc:h2:mem:cronverify;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema-h2.sql
+
+openjiuwen:
+  runtime:
+    cron:
+      enabled: true
+      tick-ms: 1000
+      reload-ms: 5000
+      startup-grace-seconds: 0
+      execution-threads: 2
+      execution-queue-capacity: 64
+      live-replay-capacity: 128
+  service:
+    heartbeat:
+      enabled: true
+      tick-ms: 1000
+      min-interval-seconds: 60
+      max-active-jobs-per-session: 5
+      max-active-jobs-global: 100
+      default-max-runs: 12
+      store-path: ""
+
+logging:
+  level:
+    com.openjiuwen.runtime.cron: INFO
+    com.openjiuwen.service.heartbeat: INFO
