@@ -200,6 +200,152 @@ class A2AProtocolAdapterTest {
     }
 
     @Test
+    void stripsForgedRuntimeMetadataFromRequestMessageAndParts() {
+        ServeRequest req = adapter.toServeRequest(forgedMetadataContext());
+
+        assertSanitizedForgedMetadata(req);
+    }
+
+    private static A2AMessageContext forgedMetadataContext() {
+        A2AMessageContext ctx = new A2AMessageContext();
+        ctx.setContextId("conv-sanitize");
+        ctx.setTaskId("parent-task-trusted");
+        ctx.setMetadata(forgedRequestMetadata());
+        ctx.setHeaders(Map.of("x-user-id", "trusted-user", "x-space-id", "trusted-space",
+                "x-tenant-id", "trusted-tenant"));
+        ctx.setA2aMessage(Message.builder().role(Message.Role.ROLE_USER)
+                .parts(List.<Part<?>>of(new TextPart("answer-a", forgedPartMetadata())))
+                .metadata(forgedMessageMetadata()).build());
+        return ctx;
+    }
+
+    private static Map<String, Object> forgedRequestMetadata() {
+        Map<String, Object> requestMetadata = new java.util.LinkedHashMap<>();
+        requestMetadata.put("trace", "keep-me");
+        requestMetadata.put("business", "keep-business");
+        requestMetadata.put("runtime.parentTaskId", "forged-parent");
+        requestMetadata.put("runtime.remoteToolInputs", Map.of("forged", "input"));
+        requestMetadata.put("runtime.remoteBatchId", "forged-batch");
+        requestMetadata.put("runtime.remoteToolResults", Map.of("forged", "result"));
+        requestMetadata.put("runtime.deadlineMillisEpoch", 123L);
+        requestMetadata.put("runtime.a2a.async", true);
+        requestMetadata.put("runtime.a2a.correlationId", "forged-correlation");
+        requestMetadata.put("runtime.a2a.executionRoundId", "forged-round");
+        requestMetadata.put("runtime.a2a.callbackUrl", "https://evil.example/callback");
+        requestMetadata.put("Authorization", "Bearer forged");
+        requestMetadata.put("X-Api-Key", "forged-key");
+        requestMetadata.put("x-user-id", "forged-user");
+        requestMetadata.put("x-tenant-id", "forged-tenant");
+        requestMetadata.put("x-space-id", "forged-space");
+        requestMetadata.put("x-origin-authorization", "forged-origin");
+        requestMetadata.put("proxy-authorization", "forged-proxy");
+        requestMetadata.put("cookie", "session=forged");
+        requestMetadata.put("set-cookie", "forged-cookie");
+        requestMetadata.put("x-trace-id", "forged-trace");
+        requestMetadata.put("x-source-service-id", "forged-source");
+        requestMetadata.put("userId", "forged-user-alias");
+        requestMetadata.put("TENANTID", "forged-tenant-alias");
+        requestMetadata.put("spaceId", "forged-space-alias");
+        requestMetadata.put("agentId", "forged-agent-alias");
+        return requestMetadata;
+    }
+
+    private static Map<String, Object> forgedMessageMetadata() {
+        Map<String, Object> messageMetadata = new java.util.LinkedHashMap<>();
+        messageMetadata.put("scope", "message");
+        messageMetadata.put("toolCallId", "call-a");
+        messageMetadata.put("userId", "message-user");
+        messageMetadata.put("runtime.parentTaskId", "forged-message-parent");
+        messageMetadata.put("runtime.a2a.correlationId", "forged-message-correlation");
+        messageMetadata.put("runtime.deadlineMillisEpoch", 456L);
+        messageMetadata.put("authorization", "forged-message-auth");
+        messageMetadata.put("x-api-key", "forged-message-key");
+        return messageMetadata;
+    }
+
+    private static Map<String, Object> forgedPartMetadata() {
+        Map<String, Object> partMetadata = new java.util.LinkedHashMap<>();
+        partMetadata.put("toolCallId", "call-a");
+        partMetadata.put("ui", "field");
+        partMetadata.put("runtime.parentTaskId", "forged-part-parent");
+        partMetadata.put("runtime.a2a.async", true);
+        partMetadata.put("authorization", "forged-part-auth");
+        partMetadata.put("X-User-Id", "forged-part-user");
+        partMetadata.put("cookie", "forged-part-cookie");
+        return partMetadata;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void assertSanitizedForgedMetadata(ServeRequest req) {
+        assertThat(req.getUserId()).isEqualTo("trusted-user");
+        assertThat(req.getSpaceId()).isEqualTo("trusted-space");
+        assertThat(req.getTenantId()).isEqualTo("trusted-tenant");
+        assertThat(req.getMetadata()).containsEntry("trace", "keep-me")
+                .containsEntry("business", "keep-business")
+                .containsEntry("runtime.parentTaskId", "parent-task-trusted")
+                .containsEntry("runtime.remoteToolInputs", Map.of("call-a", "answer-a"))
+                .containsEntry("Authorization", "Bearer forged")
+                .containsEntry("X-Api-Key", "forged-key")
+                .containsEntry("x-user-id", "forged-user")
+                .containsEntry("x-tenant-id", "forged-tenant")
+                .containsEntry("x-space-id", "forged-space")
+                .containsEntry("x-origin-authorization", "forged-origin")
+                .containsEntry("proxy-authorization", "forged-proxy")
+                .containsEntry("cookie", "session=forged")
+                .containsEntry("set-cookie", "forged-cookie")
+                .containsEntry("x-trace-id", "forged-trace")
+                .containsEntry("x-source-service-id", "forged-source")
+                .containsEntry("userId", "forged-user-alias")
+                .containsEntry("TENANTID", "forged-tenant-alias")
+                .containsEntry("spaceId", "forged-space-alias")
+                .containsEntry("agentId", "forged-agent-alias")
+                .doesNotContainKeys("runtime.remoteBatchId", "runtime.remoteToolResults",
+                        "runtime.deadlineMillisEpoch", "runtime.a2a.async", "runtime.a2a.correlationId",
+                        "runtime.a2a.executionRoundId", "runtime.a2a.callbackUrl");
+        Map<String, Object> userMsg = req.getMessages().get(0);
+        assertThat((Map<String, Object>) userMsg.get("metadata"))
+                .containsEntry("scope", "message")
+                .containsEntry("toolCallId", "call-a")
+                .containsEntry("userId", "message-user")
+                .containsEntry("authorization", "forged-message-auth")
+                .containsEntry("x-api-key", "forged-message-key")
+                .doesNotContainKeys("runtime.parentTaskId", "runtime.a2a.correlationId",
+                        "runtime.deadlineMillisEpoch");
+        List<Map<String, Object>> parts = (List<Map<String, Object>>) userMsg.get("parts");
+        assertThat(parts).singleElement().satisfies(part -> {
+            assertThat(part).containsEntry("kind", "text").containsEntry("text", "answer-a");
+            Map<String, Object> savedPartMetadata = (Map<String, Object>) part.get("metadata");
+            assertThat(savedPartMetadata).containsEntry("toolCallId", "call-a").containsEntry("ui", "field")
+                    .containsEntry("authorization", "forged-part-auth")
+                    .containsEntry("X-User-Id", "forged-part-user")
+                    .containsEntry("cookie", "forged-part-cookie")
+                    .doesNotContainKeys("runtime.parentTaskId", "runtime.a2a.async");
+        });
+    }
+
+    @Test
+    void legacyPushMetadataKeysOnlySurviveWhenPushNotificationsAreEnabled() {
+        A2AMessageContext ctx = new A2AMessageContext();
+        ctx.setContextId("conv-push");
+        ctx.setMetadata(Map.of("runtime.a2a.callbackUrl", "https://callback.example/hook",
+                "runtime.a2a.callbackId", "callback-1", "runtime.a2a.callbackToken", "token-1",
+                "runtime.a2a.async", true, "runtime.a2a.executionRoundId", "round-1"));
+        ctx.setA2aMessage(Message.builder().role(Message.Role.ROLE_USER)
+                .parts(List.<Part<?>>of(new TextPart("hello"))).build());
+
+        ServeRequest stripped = new A2AProtocolAdapter().toServeRequest(ctx);
+        assertThat(stripped.getMetadata()).doesNotContainKeys("runtime.a2a.callbackUrl",
+                "runtime.a2a.callbackId", "runtime.a2a.callbackToken", "runtime.a2a.async",
+                "runtime.a2a.executionRoundId");
+
+        ServeRequest preserved = new A2AProtocolAdapter(true).toServeRequest(ctx);
+        assertThat(preserved.getMetadata()).containsEntry("runtime.a2a.callbackUrl", "https://callback.example/hook")
+                .containsEntry("runtime.a2a.callbackId", "callback-1")
+                .containsEntry("runtime.a2a.callbackToken", "token-1")
+                .doesNotContainKeys("runtime.a2a.async", "runtime.a2a.executionRoundId");
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void toServeRequestIncludesTextPartsAndKeepsLegacyContent() {
         A2AMessageContext ctx = new A2AMessageContext();

@@ -8,6 +8,10 @@ import com.openjiuwen.service.spec.concurrency.TaskAdmissionGate;
 import com.openjiuwen.service.spec.concurrency.TaskAdmissionListener;
 import com.openjiuwen.service.spec.concurrency.TaskAdmissionService;
 import com.openjiuwen.service.spec.dto.AgentFailureDescriptor;
+import com.openjiuwen.service.app.orchestrator.A2AEnabledServeOrchestrator;
+import com.openjiuwen.service.app.orchestrator.RemoteAsyncDelegationSink;
+import com.openjiuwen.service.app.orchestrator.RemoteAsyncDelegationSink.AsyncRoundSnapshot;
+import com.openjiuwen.service.app.orchestrator.RemoteAsyncDelegationSink.AsyncRuntimeHooks;
 import com.openjiuwen.service.spec.dto.QueryChunk;
 import com.openjiuwen.service.spec.dto.QueryResponse;
 import com.openjiuwen.service.spec.dto.ServeRequest;
@@ -18,6 +22,7 @@ import com.openjiuwen.service.spec.spi.ServeOrchestrator;
 import org.a2aproject.sdk.server.agentexecution.AgentExecutor;
 import org.a2aproject.sdk.server.agentexecution.RequestContext;
 import org.a2aproject.sdk.server.tasks.AgentEmitter;
+import org.a2aproject.sdk.server.tasks.TaskStoreException;
 import org.a2aproject.sdk.spec.A2AError;
 import org.a2aproject.sdk.spec.A2AErrorCodes;
 import org.a2aproject.sdk.spec.Message;
@@ -39,7 +44,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.LockSupport;
 
 /**
  * A2A SDK {@link AgentExecutor} implementation — the sole bridge between the
@@ -119,6 +126,14 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
 
     private static final String INPUT_SCOPE = "runtime.deferredInputScope";
     private static final String INPUT_IDS = "runtime.deferredInputIds";
+    private static final String WAITING_REMOTE_STATE = "waiting_remote";
+    private static final String PRE_CLAIMED = "runtime.a2a.preClaimed";
+    private static final String ROUND_TOKEN = "runtime.a2a.executionRoundId";
+    private static final String REMOTE_BATCH_ID = "runtime.remoteBatchId";
+    private static final String PARENT_TASK_ID = "runtime.parentTaskId";
+    private static final String REMOTE_TOOL_INPUTS = "runtime.remoteToolInputs";
+    private static final String CORRELATION_METADATA = "runtime.a2a.correlationId";
+    private static final String BATCH_ID = "batchId";
 
     private final ServeOrchestrator orchestrator;
 
@@ -140,6 +155,12 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
     private final ChunkMapper chunkMapper = new ChunkMapper();
 
     private final ConcurrentMap<String, AtomicBoolean> activeCancellations = new ConcurrentHashMap<>();
+
+    private final ConcurrentMap<String, WaitingRound> waitingRounds = new ConcurrentHashMap<>();
+
+    private volatile AsyncRuntimeHooks asyncHooks;
+
+    private volatile boolean isAsyncDelegationEnabled;
 
     public A2AAgentExecutor(ServeOrchestrator orchestrator, A2AProtocolAdapter adapter) {
         this(orchestrator, adapter, null, null, null);
@@ -337,10 +358,17 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
             return;
         }
         ServeRequest request = lease.get().input();
-        var metadata = new LinkedHashMap<>(request.getMetadata());
-        if (context.getTask() != null) {
-            findStoredInterrupt(context.getTask()).ifPresent(value -> metadata.put(INTERRUPT, value));
+        Optional<Map<?, ?>> storedInterrupt = context.getTask() == null
+                ? Optional.empty()
+                : findStoredInterrupt(context.getTask());
+        if (storedInterrupt.filter(A2AAgentExecutor::isPureWaitInterrupt).isPresent()) {
+            deferredInputs.release(lease.get(), true);
+            log.info("Discarding deferred input while parent task waits on a remote batch taskId={}",
+                    context.getTaskId());
+            return;
         }
+        var metadata = new LinkedHashMap<>(request.getMetadata());
+        storedInterrupt.ifPresent(value -> metadata.put(INTERRUPT, value));
         request.setMetadata(metadata);
         InputRound round = new InputRound(lease.get(), false);
         try {
@@ -354,27 +382,77 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
         }
     }
 
+    /**
+     * Binds the async runtime hooks provided by the orchestrator/coordinator.
+     *
+     * @param hooks async runtime hooks; null keeps sync behavior
+     */
+    public void setAsyncHooks(AsyncRuntimeHooks hooks) {
+        this.asyncHooks = hooks;
+    }
+
+    /**
+     * Enables or disables async suspension handling for this executor.
+     *
+     * @param isEnabled whether async delegation mode is enabled
+     */
+    public void setAsyncDelegationEnabled(boolean isEnabled) {
+        this.isAsyncDelegationEnabled = isEnabled;
+    }
+
     @Override
     public void execute(RequestContext ctx, AgentEmitter emitter) {
-        A2AMessageContext msgCtx = A2AMessageContext.from(ctx);
-        ServeRequest req = adapter.toServeRequest(msgCtx);
-        if (ctx.getCallContext().getState().get("_a2a_stream") instanceof Boolean isStream) {
-            req.setStream(isStream);
-        }
-
-        Task task = ctx.getTask();
-        boolean isInputRequiredResume = task != null && task.status() != null
-                && task.status().state() == TaskState.TASK_STATE_INPUT_REQUIRED;
-        Map<String, Object> metadata = new LinkedHashMap<>(req.getMetadata());
-        metadata.remove(INTERRUPT);
-        if (isInputRequiredResume) {
-            Optional<Map<?, ?>> storedInterrupt = findStoredInterrupt(task);
-            if (storedInterrupt.isPresent()) {
-                metadata.put(INTERRUPT, storedInterrupt.get());
+        try {
+            A2AMessageContext msgCtx = A2AMessageContext.from(ctx);
+            ServeRequest req = adapter.toServeRequest(msgCtx);
+            if (ctx.getCallContext().getState().get("_a2a_stream") instanceof Boolean isStream) {
+                req.setStream(isStream);
             }
+
+            Task task = ctx.getTask();
+            boolean isInputRequiredResume = task != null && task.status() != null
+                    && task.status().state() == TaskState.TASK_STATE_INPUT_REQUIRED;
+            Map<String, Object> metadata = new LinkedHashMap<>(req.getMetadata());
+            metadata.remove(INTERRUPT);
+            if (isInputRequiredResume) {
+                Optional<Map<?, ?>> storedInterrupt = findStoredInterrupt(task);
+                if (storedInterrupt.isPresent()) {
+                    metadata.put(INTERRUPT, storedInterrupt.get());
+                }
+            }
+            req.setMetadata(metadata);
+            executeRequest(ctx, msgCtx, req, emitter, task == null);
+        } finally {
+            returnPreAcquiredAdmissionIfUnused(ctx);
         }
-        req.setMetadata(metadata);
-        executeRequest(ctx, msgCtx, req, emitter, task == null);
+    }
+
+    /**
+     * Returns a transport pre-acquired admission permit when execution exits before
+     * {@link #executeOwnedRequest} adopts it (for example an async classification rejection).
+     * The marker removal is atomic, so an adopted permit is left to the round lease and this
+     * compensation is a no-op.
+     *
+     * @param ctx request context carrying the pre-acquired admission marker
+     */
+    private void returnPreAcquiredAdmissionIfUnused(RequestContext ctx) {
+        if (ctx == null || ctx.getCallContext() == null || ctx.getCallContext().getState() == null) {
+            return;
+        }
+        if (ctx.getCallContext().getState().remove(PRE_ACQUIRED_ADMISSION_KEY) == null) {
+            return;
+        }
+        if (admissionCoordinator != null) {
+            admissionCoordinator.release();
+        } else if (admissionGate != null) {
+            admissionGate.release();
+        } else {
+            log.debug("No admission permit owner to release taskId={}", ctx.getTaskId());
+        }
+        if (admissionGate != null) {
+            log.warn("[CONCURRENCY] admission_returned reason=\"executor_pre_adoption_failure\" "
+                    + "currentActive={} maxConcurrent={}", admissionGate.currentCount(), admissionGate.limit());
+        }
     }
 
     void continueTask(RequestContext ctx, ServeRequest request, AgentEmitter emitter) {
@@ -393,6 +471,16 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
                     Map.of("businessCode", "CONVERSATION_BUSY"));
         }
         var round = new InputRound(lease.get(), isNewTask);
+        round.taskId = msgCtx.getTaskId();
+        RequestClassification classification = classifyRequest(ctx, msgCtx, req);
+        if (classification.kind == RequestKind.REJECT) {
+            deferredInputs.release(round.lease, false);
+            throw asyncRejected(classification.rejectCode);
+        }
+        round.kind = classification.kind;
+        round.parentTaskId = classification.parentTaskId;
+        round.batchId = classification.batchId;
+        round.requestRoundToken = classification.roundToken;
         try {
             executeOwnedRequest(ctx, msgCtx, req, emitter, round);
         } finally {
@@ -418,6 +506,7 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
         Optional<AdmissionReleaseCoordinator.ReleaseLease> roundLease = admissionCoordinator != null
                 ? admissionCoordinator.register(msgCtx.getTaskId(), req.getConversationId(), admissionListener)
                 : Optional.empty();
+        boolean shouldCompleteRound = true;
         try {
             if (admissionGate != null) {
                 log.info("[CONCURRENCY] task_admitted taskId={} conversationId={} currentActive={} maxConcurrent={}",
@@ -431,8 +520,16 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
                 admissionListener.onAdmitted(msgCtx.getTaskId(), req.getConversationId());
             }
             executeAdmitted(ctx, msgCtx, req, emitter, round);
-        } finally {
+        } catch (AsyncRejectedError rejected) {
+            // The admitted round was rejected before startWork emitted any consequence; return the
+            // permit immediately instead of parking it until the release TTL (or forever when disabled).
             if (admissionCoordinator != null) {
+                roundLease.ifPresent(admissionCoordinator::releaseImmediately);
+                shouldCompleteRound = false;
+            }
+            throw rejected;
+        } finally {
+            if (shouldCompleteRound && admissionCoordinator != null) {
                 roundLease.ifPresent(admissionCoordinator::completeRound);
             }
         }
@@ -483,6 +580,9 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
             throw new IllegalStateException("A2A execution interrupted", failure);
         } catch (ExecutionException failure) {
             Throwable cause = failure.getCause();
+            if (cause instanceof AsyncRejectedError error) {
+                throw error;
+            }
             if (cause instanceof Error error) {
                 String reason = error instanceof LinkageError
                         ? "class linkage or initialization error; check effective POM and dependency tree "
@@ -507,7 +607,11 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
             emitter.submit(msgCtx.getA2aMessage());
         }
         recordDeferredInput(round.lease, emitter, msgCtx);
-        emitter.startWork();
+        if (asyncHooks != null && isAsyncDelegationEnabled && round.kind.isAsyncControlled()) {
+            startAsyncRound(ctx, msgCtx, req, emitter, round);
+        } else {
+            emitter.startWork();
+        }
         if (req.isStream()) {
             executeStreaming(msgCtx, ctx, req, emitter, round);
         } else {
@@ -515,9 +619,259 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
         }
     }
 
+    private void startAsyncRound(RequestContext ctx, A2AMessageContext msgCtx, ServeRequest req,
+            AgentEmitter emitter, InputRound round) {
+        AsyncRuntimeHooks hooks = asyncHooks;
+        if (hooks == null) {
+            emitter.startWork();
+            return;
+        }
+        try (var permit = hooks.parentGate().acquire(round.parentTaskId)) {
+            Optional<AsyncRoundSnapshot> snapshotOpt = hooks.roundSnapshot(round.parentTaskId);
+            String rejectCode = asyncValidationRejectCode(snapshotOpt.orElse(null), req,
+                    new AsyncValidationContext(round.kind, round.batchId, round.requestRoundToken, ctx.getTask()));
+            if (!rejectCode.isEmpty()) {
+                throw asyncRejected(rejectCode);
+            }
+            Optional<String> token = hooks.beginExecutionRound(round.parentTaskId, round.batchId);
+            if (token.isEmpty()) {
+                throw asyncRejected("REMOTE_BATCH_PARENT_MISMATCH");
+            }
+            round.roundToken = token.get();
+            Map<String, Object> metadata = req.getMetadata() == null ? new LinkedHashMap<>()
+                    : new LinkedHashMap<>(req.getMetadata());
+            metadata.put(ROUND_TOKEN, round.roundToken);
+            req.setMetadata(metadata);
+            emitter.startWork();
+        }
+    }
+
+    private static A2AError asyncRejected(String businessCode) {
+        return new AsyncRejectedError(businessCode);
+    }
+
+    private static final class AsyncRejectedError extends A2AError {
+        private AsyncRejectedError(String businessCode) {
+            super(A2AErrorCodes.INTERNAL.code(), "Remote batch request is not executable",
+                    Map.of("businessCode", businessCode == null || businessCode.isBlank()
+                            ? "REMOTE_BATCH_NOT_READY" : businessCode));
+        }
+    }
+
+    private RequestClassification classifyRequest(RequestContext ctx, A2AMessageContext msgCtx, ServeRequest req) {
+        AsyncRuntimeHooks hooks = asyncHooks;
+        if (hooks == null || !isAsyncDelegationEnabled) {
+            return RequestClassification.normal();
+        }
+        Map<String, Object> metadata = req.getMetadata() == null ? Map.of() : req.getMetadata();
+        String parentTaskId = firstNonBlank(stringValue(metadata.get(PARENT_TASK_ID)), msgCtx.getTaskId());
+        if (parentTaskId.isBlank()) {
+            return RequestClassification.normal();
+        }
+        String preClaimed = stringValue(metadata.get(PRE_CLAIMED));
+        String roundToken = stringValue(metadata.get(ROUND_TOKEN));
+        String batchId = stringValue(metadata.get(REMOTE_BATCH_ID));
+        Optional<AsyncRoundSnapshot> snapshotOpt = readRoundSnapshot(hooks, parentTaskId);
+        if (!preClaimed.isBlank() || !roundToken.isBlank()) {
+            String effectiveBatch = !preClaimed.isBlank() ? preClaimed : batchId;
+            if (effectiveBatch.isBlank() || (!batchId.isBlank() && !batchId.equals(effectiveBatch))) {
+                return RequestClassification.reject("REMOTE_BATCH_PARENT_MISMATCH");
+            }
+            String rejectCode = asyncValidationRejectCode(snapshotOpt.orElse(null), req,
+                    new AsyncValidationContext(RequestKind.CONTROLLED_CONTINUATION, effectiveBatch, roundToken,
+                            ctx.getTask()));
+            if (!rejectCode.isEmpty()) {
+                return RequestClassification.reject(rejectCode);
+            }
+            return new RequestClassification(RequestKind.CONTROLLED_CONTINUATION, parentTaskId, effectiveBatch,
+                    roundToken, "");
+        }
+        Map<?, ?> requestInterrupt = metadata.get(INTERRUPT) instanceof Map<?, ?> map ? map : null;
+        if (isPureWaitInterrupt(requestInterrupt)) {
+            return RequestClassification.reject("REMOTE_BATCH_WAITING_REMOTE");
+        }
+        if (snapshotOpt.isPresent() && snapshotOpt.get().isAsyncDelegation()) {
+            return classifyAsyncSnapshot(snapshotOpt.get(), req, ctx, parentTaskId, metadata)
+                    .orElseGet(RequestClassification::normal);
+        }
+        return RequestClassification.normal();
+    }
+
+    private static Optional<AsyncRoundSnapshot> readRoundSnapshot(AsyncRuntimeHooks hooks, String parentTaskId) {
+        try {
+            return hooks.roundSnapshot(parentTaskId);
+        } catch (A2AError | IllegalStateException | IllegalArgumentException
+                | UnsupportedOperationException | TaskStoreException ex) {
+            return Optional.empty();
+        }
+    }
+
+    private Optional<RequestClassification> classifyAsyncSnapshot(AsyncRoundSnapshot snapshot, ServeRequest req,
+            RequestContext ctx, String parentTaskId, Map<String, Object> metadata) {
+        Map<String, String> targeted = targetedInputs(metadata);
+        if (!targeted.isEmpty()) {
+            String rejectCode = asyncValidationRejectCode(snapshot, req,
+                    new AsyncValidationContext(RequestKind.MEMBER_INPUT_ANSWER, snapshot.batchId(),
+                            snapshot.executionRoundId(), ctx.getTask()));
+            if (!rejectCode.isEmpty()) {
+                return Optional.of(RequestClassification.reject(rejectCode));
+            }
+            return Optional.of(new RequestClassification(RequestKind.MEMBER_INPUT_ANSWER, parentTaskId,
+                    snapshot.batchId(), snapshot.executionRoundId(), ""));
+        }
+        if ("WAITING_REMOTE".equals(snapshot.state())) {
+            return Optional.of(RequestClassification.reject("REMOTE_BATCH_WAITING_REMOTE"));
+        }
+        if ("WAITING_INPUT".equals(snapshot.state())) {
+            return Optional.of(RequestClassification.reject("REMOTE_TOOL_INPUT_TARGET_REQUIRED"));
+        }
+        if ("READY_TO_RESUME".equals(snapshot.state()) || "RESUMING".equals(snapshot.state())) {
+            return Optional.of(RequestClassification.reject("REMOTE_BATCH_NOT_READY"));
+        }
+        return Optional.empty();
+    }
+
+    private String asyncValidationRejectCode(AsyncRoundSnapshot snapshot, ServeRequest req,
+            AsyncValidationContext validation) {
+        if (snapshot == null || !snapshot.isAsyncDelegation()
+                || !validation.batchId().equals(snapshot.batchId())) {
+            return "REMOTE_BATCH_PARENT_MISMATCH";
+        }
+        if (validation.kind() == RequestKind.CONTROLLED_CONTINUATION) {
+            AsyncRuntimeHooks hooks = asyncHooks;
+            boolean isPreClaimed = hooks != null && hooks.isPreClaimedResume(req, validation.batchId());
+            String rejectCode = RemoteAsyncDelegationSink.asyncContinuationRejectCode(snapshot, validation.batchId(),
+                    validation.requestedRoundToken(), isPreClaimed,
+                    RemoteAsyncDelegationSink.parentTaskMatchesBatch(validation.parentTask(),
+                            validation.batchId()));
+            if (!rejectCode.isEmpty()) {
+                return rejectCode;
+            }
+            if (!"READY_TO_RESUME".equals(snapshot.state()) && !"RESUMING".equals(snapshot.state())) {
+                return "REMOTE_BATCH_NOT_READY";
+            }
+            return "";
+        }
+        if (!"WAITING_INPUT".equals(snapshot.state())) {
+            return "REMOTE_TOOL_INPUT_STATE_CONFLICT";
+        }
+        Map<String, String> targeted = targetedInputs(req.getMetadata() == null ? Map.of() : req.getMetadata());
+        if (targeted.isEmpty()) {
+            return "REMOTE_TOOL_INPUT_TARGET_REQUIRED";
+        }
+        return RemoteAsyncDelegationSink.targetedMemberRejectCode(snapshot, targeted.keySet(),
+                toolCallId -> requestCorrelation(req, validation.parentTask(), toolCallId), true);
+    }
+
+    private static Map<String, String> targetedInputs(Map<String, Object> metadata) {
+        Object raw = metadata.get(REMOTE_TOOL_INPUTS);
+        if (!(raw instanceof Map<?, ?> map) || map.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, String> inputs = new LinkedHashMap<>();
+        map.keySet().forEach(key -> inputs.put(String.valueOf(key), ""));
+        return inputs;
+    }
+
+    private static String requestCorrelation(ServeRequest req, Task parentTask, String toolCallId) {
+        String explicit = req.getMetadata() == null ? "" : stringValue(req.getMetadata().get(CORRELATION_METADATA));
+        if (!explicit.isBlank()) {
+            return explicit;
+        }
+        String fromRequest = req.getMetadata() == null ? ""
+                : correlationFromInterrupt(req.getMetadata().get(INTERRUPT), toolCallId);
+        if (!fromRequest.isBlank()) {
+            return fromRequest;
+        }
+        if (parentTask != null && parentTask.status() != null && parentTask.status().message() != null
+                && parentTask.status().message().metadata() != null) {
+            return correlationFromInterrupt(parentTask.status().message().metadata().get(INTERRUPT), toolCallId);
+        }
+        return "";
+    }
+
+    private static String correlationFromInterrupt(Object rawInterrupt, String toolCallId) {
+        if (!(rawInterrupt instanceof Map<?, ?> interrupt)) {
+            return "";
+        }
+        String direct = correlationFromEntry(interrupt, toolCallId);
+        if (!direct.isBlank()) {
+            return direct;
+        }
+        if (!(interrupt.get("items") instanceof List<?> items)) {
+            return "";
+        }
+        return correlationFromItems(items, toolCallId);
+    }
+
+    private static String correlationFromItems(List<?> items, String toolCallId) {
+        for (Object item : items) {
+            if (item instanceof Map<?, ?> itemMap) {
+                String correlation = correlationFromEntry(itemMap, toolCallId);
+                if (!correlation.isBlank()) {
+                    return correlation;
+                }
+            }
+        }
+        return "";
+    }
+
+    private static String correlationFromEntry(Map<?, ?> entry, String toolCallId) {
+        if (!toolCallId.equals(stringValue(entry.get("toolCallId")))) {
+            return "";
+        }
+        return stringValue(entry.get("correlationId"));
+    }
+
+    private static boolean isPureWaitInterrupt(Map<?, ?> interrupt) {
+        if (interrupt == null) {
+            return false;
+        }
+        String state = stringValue(interrupt.get("state"));
+        return WAITING_REMOTE_STATE.equals(state) || "WAITING_REMOTE".equals(state)
+                || "DELEGATION_PENDING".equals(state) || "BUS_PENDING".equals(state);
+    }
+
+    private boolean isAsyncRound(InputRound round) {
+        return asyncHooks != null && isAsyncDelegationEnabled && round != null && !round.roundToken.isBlank();
+    }
+
+    private void adoptAsyncWaitingRound(InputRound round, A2AMessageContext msgCtx) {
+        AsyncRuntimeHooks hooks = asyncHooks;
+        if (hooks == null || !isAsyncDelegationEnabled || round == null) {
+            return;
+        }
+        String parentTaskId = !round.parentTaskId.isBlank() ? round.parentTaskId : msgCtx.getTaskId();
+        if (parentTaskId.isBlank()) {
+            return;
+        }
+        try {
+            hooks.roundSnapshot(parentTaskId).ifPresent(snapshot -> {
+                if (snapshot.isAsyncDelegation() && !snapshot.batchId().isBlank()
+                        && (!snapshot.batchId().equals(round.batchId) || round.roundToken.isBlank()
+                                || !snapshot.executionRoundId().equals(round.roundToken))) {
+                    round.parentTaskId = parentTaskId;
+                    round.batchId = snapshot.batchId();
+                    round.roundToken = snapshot.executionRoundId();
+                }
+            });
+        } catch (A2AError | IllegalStateException | IllegalArgumentException
+                | UnsupportedOperationException | TaskStoreException ex) {
+            log.warn("Failed to adopt async waiting round taskId={}", parentTaskId, ex);
+        }
+    }
+
+    private static String stringValue(Object value) {
+        return value == null ? "" : String.valueOf(value);
+    }
+
+    private static String firstNonBlank(String first, String second) {
+        return first != null && !first.isBlank() ? first : (second == null ? "" : second);
+    }
+
     private void executeStreaming(A2AMessageContext msgCtx, RequestContext ctx, ServeRequest req, AgentEmitter emitter,
             InputRound round) {
-        StreamingState state = new StreamingState(msgCtx, emitter, inputScope(req));
+        StreamingState state = new StreamingState(msgCtx, emitter, inputScope(req), round);
         activeCancellations.put(ctx.getContextId(), state.cancelled);
         try {
             ServeRequest current = req;
@@ -527,7 +881,7 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
                 Optional<ServeRequest> next = finishInputRound(round, current, observer.interrupt);
                 if (next.isPresent()) {
                     state.history.finish(emitter, null);
-                    recordDeferredRound(next.get(), round.lease, emitter, msgCtx);
+                    recordDeferredRound(next.get(), round.lease, emitter, msgCtx, round);
                     current = next.get();
                     continue;
                 }
@@ -625,8 +979,12 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
             log.info("A2A interrupt detected taskId={} contextId={} message={}", state.msgCtx.getTaskId(),
                     state.msgCtx.getContextId(), chunk.getData() instanceof Map<?, ?> map ? map.get("message") : null);
             state.history.finish(state.emitter, null);
+            adoptAsyncWaitingRound(state.round, state.msgCtx);
+            state.round.isWaiting = true;
+            prepareWaitingRound(state.round, state.msgCtx);
             if (chunk.getData() instanceof Map<?, ?> interruptData) {
-                state.emitter.requiresInput(statusMessage(interruptData, state.scope, state.msgCtx.getTaskId()));
+                state.emitter.requiresInput(
+                        statusMessage(interruptData, state.scope, state.msgCtx.getTaskId(), state.round));
             } else {
                 state.emitter.requiresInput();
             }
@@ -656,16 +1014,19 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
         private final A2AMessageContext msgCtx;
         private final AgentEmitter emitter;
         private final A2ADeferredInputQueue.Scope scope;
+        private final InputRound round;
         private final AtomicBoolean cancelled = new AtomicBoolean(false);
         private final AtomicBoolean interrupted = new AtomicBoolean(false);
         private final AtomicBoolean failed = new AtomicBoolean(false);
         private final AtomicBoolean completed = new AtomicBoolean(false);
         private final A2AReplyHistory history = new A2AReplyHistory();
 
-        private StreamingState(A2AMessageContext msgCtx, AgentEmitter emitter, A2ADeferredInputQueue.Scope scope) {
+        private StreamingState(A2AMessageContext msgCtx, AgentEmitter emitter, A2ADeferredInputQueue.Scope scope,
+                InputRound round) {
             this.msgCtx = msgCtx;
             this.emitter = emitter;
             this.scope = scope;
+            this.round = round;
         }
 
         private boolean decided() {
@@ -704,15 +1065,16 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
             }
             Optional<ServeRequest> next = finishInputRound(round, current, interrupt);
             if (next.isEmpty()) {
-                finishQuery(msgCtx, req, emitter, response);
+                finishQuery(msgCtx, req, emitter, response, round);
                 return;
             }
-            recordDeferredRound(next.get(), round.lease, emitter, msgCtx);
+            recordDeferredRound(next.get(), round.lease, emitter, msgCtx, round);
             current = next.get();
         }
     }
 
-    private void finishQuery(A2AMessageContext msgCtx, ServeRequest req, AgentEmitter emitter, QueryResponse response) {
+    private void finishQuery(A2AMessageContext msgCtx, ServeRequest req, AgentEmitter emitter, QueryResponse response,
+            InputRound round) {
         if (response.getResult() instanceof Map<?, ?> cancelResult && cancelResult.containsKey(CANCEL)) {
             log.info("A2A cancel requested by the execution side taskId={} contextId={} reason={}", msgCtx.getTaskId(),
                     msgCtx.getContextId(), cancelReason(cancelResult.get(CANCEL)));
@@ -722,7 +1084,10 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
         if (response.getResult() instanceof Map<?, ?> result
                 && result.get(INTERRUPT) instanceof Map<?, ?> interruptData) {
             log.info("A2A query interrupt detected taskId={} contextId={}", msgCtx.getTaskId(), msgCtx.getContextId());
-            emitter.requiresInput(statusMessage(interruptData, inputScope(req), msgCtx.getTaskId()));
+            adoptAsyncWaitingRound(round, msgCtx);
+            round.isWaiting = true;
+            prepareWaitingRound(round, msgCtx);
+            emitter.requiresInput(statusMessage(interruptData, inputScope(req), msgCtx.getTaskId(), round));
             closeEventQueue(emitter, msgCtx.getTaskId());
             return;
         }
@@ -749,10 +1114,10 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
     }
 
     private void recordDeferredRound(ServeRequest request, A2ADeferredInputQueue.Lease lease,
-            AgentEmitter emitter, A2AMessageContext context) {
+            AgentEmitter emitter, A2AMessageContext context, InputRound round) {
         if (request.getMetadata().get(INTERRUPT) instanceof Map<?, ?> interrupt) {
             emitter.updateStatus(TaskState.TASK_STATE_WORKING,
-                    statusMessage(interrupt, inputScope(request), context.getTaskId()));
+                    statusMessage(interrupt, inputScope(request), context.getTaskId(), round));
         }
         recordDeferredInput(lease, emitter, context);
         emitter.startWork();
@@ -804,8 +1169,159 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
     private void releaseInputRound(InputRound round, ServeRequest request) {
         // Output projection/draining has finished before the idle slot becomes observable.
         boolean hasPendingInput = deferredInputs.release(round.lease, !round.isWaiting);
+        WaitingRound waiting = round.waitingRound;
+        if (waiting != null) {
+            synchronized (waiting) {
+                waiting.isReleased = true;
+            }
+            maybeExitWaitingRound(waiting);
+        }
         if (hasPendingInput) {
             deferredDispatch.accept(request);
+        }
+    }
+
+    private void prepareWaitingRound(InputRound round, A2AMessageContext msgCtx) {
+        if (!isAsyncRound(round) || !round.isWaiting) {
+            return;
+        }
+        String taskId = msgCtx.getTaskId();
+        round.taskId = taskId;
+        WaitingRound waiting = new WaitingRound(round, taskId, round.parentTaskId, round.batchId, round.roundToken);
+        round.waitingRound = waiting;
+        waitingRounds.put(waitingKey(taskId, round.roundToken), waiting);
+    }
+
+    private static String waitingKey(String taskId, String roundToken) {
+        return taskId + ":" + roundToken;
+    }
+
+    /**
+     * Marks the waiting round associated with a processed INPUT_REQUIRED event as persisted and
+     * triggers the round-exit hook when the round can be released. The round is located by task id
+     * and the batch id carried by the event status message (either {@code _interrupt.batchId} or
+     * the top-level {@code batchId}); when no batch id is present the task id must identify a
+     * unique waiting round.
+     *
+     * @param taskId the A2A task identifier
+     * @param event the status update event carrying the batch identifier
+     * @return {@code true} when the waiting round was marked processed; {@code false} otherwise
+     */
+    public boolean onWaitingEventProcessed(String taskId, TaskStatusUpdateEvent event) {
+        if (taskId == null || event == null || event.status() == null || event.status().message() == null
+                || event.status().message().metadata() == null) {
+            return false;
+        }
+        Optional<WaitingRound> found = findWaitingRound(taskId, eventBatchId(event.status().message().metadata()));
+        if (found.isEmpty()) {
+            return false;
+        }
+        WaitingRound waiting = found.get();
+        String token = waiting.round.roundToken;
+        AsyncRuntimeHooks hooks = asyncHooks;
+        if (hooks == null) {
+            return false;
+        }
+        boolean isMarked;
+        try {
+            isMarked = hooks.markWaitingPersisted(waiting.parentTaskId, waiting.batchId, token);
+        } catch (A2AError | IllegalStateException | IllegalArgumentException
+                | UnsupportedOperationException | TaskStoreException ex) {
+            log.warn("markWaitingPersisted callback failed taskId={} batchId={}", waiting.parentTaskId,
+                    waiting.batchId, ex);
+            // Keep the waiting round so a later INPUT_REQUIRED event (or release pass) can retry the
+            // transient persistence failure instead of stranding the round without an exit notification.
+            return false;
+        }
+        if (!isMarked) {
+            log.warn("markWaitingPersisted rejected taskId={} batchId={}", waiting.parentTaskId, waiting.batchId);
+            waitingRounds.remove(waitingKey(waiting.taskId, token), waiting);
+            return false;
+        }
+        synchronized (waiting) {
+            waiting.isProcessed = true;
+        }
+        maybeExitWaitingRound(waiting);
+        return true;
+    }
+
+    private static String eventBatchId(Map<String, Object> metadata) {
+        if (metadata.get(INTERRUPT) instanceof Map<?, ?> interrupt) {
+            String batchId = stringValue(interrupt.get(BATCH_ID));
+            if (!batchId.isBlank()) {
+                return batchId;
+            }
+        }
+        return stringValue(metadata.get(BATCH_ID));
+    }
+
+    private Optional<WaitingRound> findWaitingRound(String taskId, String batchId) {
+        WaitingRound match = null;
+        for (WaitingRound waiting : waitingRounds.values()) {
+            if (!waiting.taskId.equals(taskId) || (!batchId.isBlank() && !waiting.batchId.equals(batchId))) {
+                continue;
+            }
+            if (match != null) {
+                return Optional.empty();
+            }
+            match = waiting;
+        }
+        return Optional.ofNullable(match);
+    }
+
+    private void maybeExitWaitingRound(WaitingRound waiting) {
+        if (waiting == null) {
+            return;
+        }
+        synchronized (waiting) {
+            if (waiting.isExitNotified || waiting.isExitInProgress || !waiting.isProcessed || !waiting.isReleased) {
+                return;
+            }
+            waiting.isExitInProgress = true;
+        }
+        AsyncRuntimeHooks hooks = asyncHooks;
+        if (hooks == null) {
+            synchronized (waiting) {
+                waiting.isExitInProgress = false;
+            }
+            return;
+        }
+        try {
+            hooks.markRoundExited(waiting.parentTaskId, waiting.batchId, waiting.roundToken);
+        } catch (A2AError | IllegalStateException | IllegalArgumentException
+                | UnsupportedOperationException | TaskStoreException ex) {
+            log.warn("markRoundExited callback failed taskId={} batchId={}", waiting.parentTaskId, waiting.batchId,
+                    ex);
+            synchronized (waiting) {
+                waiting.isExitInProgress = false;
+            }
+            return;
+        }
+        synchronized (waiting) {
+            waiting.isExitInProgress = false;
+            waiting.isExitNotified = true;
+        }
+        waitingRounds.remove(waitingKey(waiting.taskId, waiting.roundToken), waiting);
+    }
+
+    private static final class WaitingRound {
+        private final InputRound round;
+        private final String taskId;
+        private final String parentTaskId;
+        private final String batchId;
+        private final String roundToken;
+        private volatile boolean isProcessed;
+        private volatile boolean isReleased;
+        private volatile boolean isExitInProgress;
+        private volatile boolean isExitNotified;
+
+        private WaitingRound(InputRound round, String taskId, String parentTaskId, String batchId,
+                String roundToken) {
+            this.round = round;
+            this.taskId = taskId;
+            this.parentTaskId = parentTaskId;
+            this.batchId = batchId;
+            this.roundToken = roundToken;
         }
     }
 
@@ -814,11 +1330,55 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
         private A2ADeferredInputQueue.Lease lease;
         private boolean isWaiting;
         private boolean hasStarted;
+        private String parentTaskId = "";
+        private String batchId = "";
+        private String roundToken = "";
+        private String requestRoundToken = "";
+        private String taskId = "";
+        private RequestKind kind = RequestKind.NORMAL;
+        private WaitingRound waitingRound;
 
         private InputRound(A2ADeferredInputQueue.Lease lease, boolean isNewTask) {
             this.lease = lease;
             this.isNewTask = isNewTask;
         }
+    }
+
+    private enum RequestKind {
+        NORMAL, CONTROLLED_CONTINUATION, MEMBER_INPUT_ANSWER, REJECT;
+
+        private boolean isAsyncControlled() {
+            return this == CONTROLLED_CONTINUATION || this == MEMBER_INPUT_ANSWER;
+        }
+    }
+
+    private static final class RequestClassification {
+        private final RequestKind kind;
+        private final String parentTaskId;
+        private final String batchId;
+        private final String roundToken;
+        private final String rejectCode;
+
+        private RequestClassification(RequestKind kind, String parentTaskId, String batchId, String roundToken,
+                String rejectCode) {
+            this.kind = kind;
+            this.parentTaskId = parentTaskId == null ? "" : parentTaskId;
+            this.batchId = batchId == null ? "" : batchId;
+            this.roundToken = roundToken == null ? "" : roundToken;
+            this.rejectCode = rejectCode == null ? "" : rejectCode;
+        }
+
+        private static RequestClassification normal() {
+            return new RequestClassification(RequestKind.NORMAL, "", "", "", "");
+        }
+
+        private static RequestClassification reject(String code) {
+            return new RequestClassification(RequestKind.REJECT, "", "", "", code);
+        }
+    }
+
+    private record AsyncValidationContext(RequestKind kind, String batchId, String requestedRoundToken,
+            Task parentTask) {
     }
 
     /**
@@ -908,8 +1468,15 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
             cancelled.set(true);
         }
         orchestrator.cancelActive(msgCtx.getContextId());
+        closeAsyncBatchState(msgCtx.getTaskId());
         emitter.cancel();
         closeEventQueue(emitter, msgCtx.getTaskId());
+    }
+
+    private void closeAsyncBatchState(String taskId) {
+        if (orchestrator instanceof A2AEnabledServeOrchestrator a2aOrchestrator) {
+            a2aOrchestrator.closeAsyncBatchForTask(taskId);
+        }
     }
 
     /**
@@ -941,14 +1508,27 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
                 .metadata(Map.of(A2aPartContent.RESPONSE_METADATA, response.getMetadata())).build();
     }
 
-    private Message statusMessage(Map<?, ?> interruptData, A2ADeferredInputQueue.Scope scope, String taskId) {
+    private Message statusMessage(Map<?, ?> interruptData, A2ADeferredInputQueue.Scope scope, String taskId,
+            InputRound round) {
+        boolean isPureWait = isPureWaitInterrupt(interruptData);
+        String batchId = stringValue(interruptData.get(BATCH_ID));
+        if (batchId.isBlank() && round != null) {
+            batchId = round.batchId;
+        }
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put(INTERRUPT, interruptData);
+        if (!isPureWait) {
+            metadata.put(INPUT_SCOPE, scopeData(scope));
+            metadata.put(INPUT_IDS, List.copyOf(deferredInputs.accepted(scope, taskId)));
+        }
+        if (!batchId.isBlank()) {
+            metadata.put(BATCH_ID, batchId);
+        }
         String message = interruptData.get("message") instanceof String text && !text.isBlank()
                 ? text
                 : "Input required";
         return Message.builder().role(Message.Role.ROLE_AGENT).parts(List.of(new TextPart(message)))
-                .metadata(Map.of(INTERRUPT, interruptData, INPUT_SCOPE, scopeData(scope), INPUT_IDS,
-                        List.copyOf(deferredInputs.accepted(scope, taskId))))
-                .build();
+                .metadata(metadata).build();
     }
 
     private static Optional<Map<?, ?>> findStoredInterrupt(Task task) {
@@ -1011,14 +1591,15 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
         }
     }
 
-    static void closeWhenDrained(org.a2aproject.sdk.server.events.EventQueue queue, String taskId, long timeoutMs) {
+    static boolean closeWhenDrained(org.a2aproject.sdk.server.events.EventQueue queue, String taskId, long timeoutMs) {
         if (awaitInFlightDrained(queue, taskId, timeoutMs)) {
             queue.close(false, false);
             log.info("A2A eventQueue closed (INPUT_REQUIRED preserved) taskId={}", taskId);
-            return;
+            return true;
         }
         log.warn("A2A eventQueue still has in-flight events after {}ms; leaving it open to preserve INPUT_REQUIRED "
                 + "delivery taskId={}", timeoutMs, taskId);
+        return false;
     }
 
     private static void completeAndDrain(AgentEmitter emitter, String taskId) {
@@ -1135,6 +1716,20 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
      */
     private static boolean awaitInFlightDrained(org.a2aproject.sdk.server.events.EventQueue childQueue, String taskId,
             long timeoutMs) {
+        if (childQueue instanceof A2AInMemoryQueueManager.CloseWakeChildQueue closeWake) {
+            long deadline = System.currentTimeMillis() + timeoutMs;
+            while (System.currentTimeMillis() < deadline) {
+                if (closeWake.drainSize() <= 0) {
+                    return true;
+                }
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(CLOSE_DRAIN_POLL_MS));
+                if (Thread.currentThread().isInterrupted()) {
+                    log.debug("A2A awaitInFlightDrained interrupted taskId={}", taskId);
+                    return false;
+                }
+            }
+            return closeWake.drainSize() <= 0;
+        }
         Object sizeTarget = childQueue;
         try {
             var parentField = childQueue.getClass().getDeclaredField("parent");
@@ -1180,6 +1775,7 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
         }
         orchestrator.cancelActive(contextId);
         deferredInputs.cancelTask(ctx.getTaskId());
+        closeAsyncBatchState(ctx.getTaskId());
         emitter.cancel();
     }
 }

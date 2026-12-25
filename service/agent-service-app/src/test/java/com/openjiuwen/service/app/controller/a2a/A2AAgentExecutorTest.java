@@ -16,8 +16,12 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.openjiuwen.service.app.orchestrator.A2AEnabledServeOrchestrator;
+import com.openjiuwen.service.app.orchestrator.RemoteAsyncDelegationSink.AsyncRoundSnapshot;
+import com.openjiuwen.service.app.orchestrator.RemoteAsyncDelegationSink.AsyncRuntimeHooks;
 import com.openjiuwen.service.spec.concurrency.TaskAdmissionGate;
 import com.openjiuwen.service.spec.concurrency.TaskAdmissionListener;
 import com.openjiuwen.service.spec.dto.AgentFailureDescriptor;
@@ -47,12 +51,19 @@ import org.a2aproject.sdk.spec.TaskStatus;
 import org.a2aproject.sdk.spec.TaskStatusUpdateEvent;
 import org.a2aproject.sdk.spec.TextPart;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InOrder;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 
 /**
  * Unit tests for {@link A2AAgentExecutor}.
@@ -215,6 +226,29 @@ class A2AAgentExecutorTest {
                 }
             });
         }
+    }
+
+    @Test
+    void cancelTaskClosesAsyncBatchStateForCancelledTask() {
+        A2AEnabledServeOrchestrator orchestrator = mock(A2AEnabledServeOrchestrator.class);
+        when(orchestrator.query(any())).thenReturn(
+                new QueryResponse(Map.of("_cancel", Map.of("reason", "cancelled")), "ctx-1"));
+        RequestContext context = requestContext("task-1", "ctx-1", false);
+
+        new A2AAgentExecutor(orchestrator, requestAdapter(false, Map.of())).execute(context,
+                new AgentEmitter(context, new CapturingEventQueue()));
+
+        verify(orchestrator).closeAsyncBatchForTask("task-1");
+    }
+
+    @Test
+    void cancelClosesAsyncBatchStateForCancelledTask() {
+        A2AEnabledServeOrchestrator orchestrator = mock(A2AEnabledServeOrchestrator.class);
+        RequestContext context = requestContext("task-1", "ctx-1", false);
+
+        new A2AAgentExecutor(orchestrator, requestAdapter(false, Map.of())).cancel(context, mock(AgentEmitter.class));
+
+        verify(orchestrator).closeAsyncBatchForTask("task-1");
     }
 
     @Test
@@ -438,6 +472,231 @@ class A2AAgentExecutorTest {
             assertThat(event.lastChunk()).isFalse();
             assertThat(event.metadata()).isEqualTo(eventMetadata);
         });
+    }
+
+    @Test
+    void asyncWaitingRoundExitsOnlyAfterEventProcessedAndRoundReleased() {
+        AsyncWaitingRound round = executeAsyncWaitingRound((queue, executor) -> { });
+        verify(round.hooks(), never()).markWaitingPersisted(any(), any(), any());
+        verify(round.hooks(), never()).markRoundExited(any(), any(), any());
+        TaskStatusUpdateEvent waitingEvent = waitingStatusEvent();
+
+        assertThat(round.executor().onWaitingEventProcessed("parent-1", waitingEvent)).isTrue();
+
+        verify(round.hooks()).markWaitingPersisted("parent-1", "batch-1", "round-2");
+        verify(round.hooks(), times(1)).markRoundExited("parent-1", "batch-1", "round-2");
+        assertThat(round.executor().onWaitingEventProcessed("parent-1", waitingEvent)).isFalse();
+        verify(round.hooks(), times(1)).markRoundExited("parent-1", "batch-1", "round-2");
+    }
+
+    @Test
+    void asyncWaitingRoundRegisteredBeforePublishExitsOnRelease() {
+        AtomicBoolean processedBeforeRelease = new AtomicBoolean();
+        AsyncWaitingRound round = executeAsyncWaitingRound((queue, executor) ->
+                queue.onClose = () -> processedBeforeRelease.set(
+                        executor.onWaitingEventProcessed("parent-1", waitingStatusEvent())));
+
+        assertThat(processedBeforeRelease).isTrue();
+        verify(round.hooks()).markWaitingPersisted("parent-1", "batch-1", "round-2");
+        verify(round.hooks(), times(1)).markRoundExited("parent-1", "batch-1", "round-2");
+    }
+
+    @Test
+    void waitingStatusMessageOmitsExecutionRoundToken() {
+        AsyncWaitingRound round = executeAsyncWaitingRound((queue, executor) -> { });
+
+        Message statusMessage = inputRequiredMessage(round.queue());
+        assertThat(statusMessage.metadata()).containsEntry("batchId", "batch-1")
+                .doesNotContainKey("runtime.a2a.executionRoundId");
+        assertThat(round.executor().onWaitingEventProcessed("parent-1", waitingStatusEvent())).isTrue();
+        verify(round.hooks()).markWaitingPersisted("parent-1", "batch-1", "round-2");
+        verify(round.hooks(), times(1)).markRoundExited("parent-1", "batch-1", "round-2");
+    }
+
+    @Test
+    void waitingEventWithoutBatchIdMatchesUniqueWaitingRoundByTaskId() {
+        AsyncWaitingRound round = executeAsyncWaitingRound((queue, executor) -> { });
+        TaskStatusUpdateEvent event = TaskStatusUpdateEvent.builder().taskId("parent-1").contextId("ctx-1")
+                .status(new TaskStatus(TaskState.TASK_STATE_INPUT_REQUIRED,
+                        Message.builder().role(Message.Role.ROLE_AGENT).parts(new TextPart("waiting"))
+                                .metadata(Map.of()).build(),
+                        null))
+                .build();
+
+        assertThat(round.executor().onWaitingEventProcessed("parent-1", event)).isTrue();
+
+        verify(round.hooks()).markWaitingPersisted("parent-1", "batch-1", "round-2");
+        verify(round.hooks(), times(1)).markRoundExited("parent-1", "batch-1", "round-2");
+    }
+
+    @Test
+    void waitingEventForDifferentBatchDoesNotMatchWaitingRound() {
+        AsyncWaitingRound round = executeAsyncWaitingRound((queue, executor) -> { });
+        TaskStatusUpdateEvent event = TaskStatusUpdateEvent.builder().taskId("parent-1").contextId("ctx-1")
+                .status(new TaskStatus(TaskState.TASK_STATE_INPUT_REQUIRED,
+                        Message.builder().role(Message.Role.ROLE_AGENT).parts(new TextPart("waiting"))
+                                .metadata(Map.of("batchId", "other-batch")).build(),
+                        null))
+                .build();
+
+        assertThat(round.executor().onWaitingEventProcessed("parent-1", event)).isFalse();
+
+        verify(round.hooks(), never()).markWaitingPersisted(any(), any(), any());
+        verify(round.hooks(), never()).markRoundExited(any(), any(), any());
+    }
+
+    @Test
+    void deferredInputIsDiscardedForPureWaitParentTask() {
+        ServeOrchestrator orchestrator = mock(ServeOrchestrator.class);
+        when(orchestrator.query(any())).thenReturn(new QueryResponse(Map.of("_interrupt",
+                Map.of("type", "__interaction__", "state", "waiting_remote", "batchId", "batch-1",
+                        "message", "Remote agent is still running")), "ctx-1"));
+        var executor = new A2AAgentExecutor(orchestrator, requestAdapter(false, Map.of()));
+        RequestContext initial = requestContext("task-1", "ctx-1", false);
+        var initialQueue = new CapturingEventQueue();
+        executor.execute(initial, new AgentEmitter(initial, initialQueue));
+        ServeRequest input = new ServeRequest();
+        input.setConversationId("ctx-1");
+        input.setStream(false);
+        input.setMessages(List.of(Map.of("role", "user", "content", "ignored")));
+        assertThat(executor.deferInput(input, "waiting-input")).isEqualTo("ACCEPTED");
+        Task waiting = Task.builder().id("task-1").contextId("ctx-1")
+                .status(new TaskStatus(TaskState.TASK_STATE_INPUT_REQUIRED, inputRequiredMessage(initialQueue), null))
+                .build();
+        RequestContext deferred = requestContext("task-1", "ctx-1", false);
+        when(deferred.getTask()).thenReturn(waiting);
+        var deferredQueue = new CapturingEventQueue();
+
+        executor.executeDeferred(deferred, input, new AgentEmitter(deferred, deferredQueue));
+
+        verify(orchestrator, times(1)).query(any());
+        assertThat(executor.hasDeferredInput(input, "task-1")).isFalse();
+        assertThat(deferredQueue.events).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"DELEGATION_PENDING", "BUS_PENDING", "WAITING_REMOTE", "waiting_remote"})
+    void pureWaitInterruptAliasesAreRejectedWhileAsyncEnabled(String state) {
+        ServeOrchestrator orchestrator = mock(ServeOrchestrator.class);
+        ServeRequest request = new ServeRequest();
+        request.setConversationId("ctx-1");
+        request.setStream(true);
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("runtime.parentTaskId", "parent-1");
+        metadata.put("_interrupt", Map.of("type", "__interaction__", "state", state, "batchId", "batch-1"));
+        request.setMetadata(metadata);
+        A2AProtocolAdapter adapter = mock(A2AProtocolAdapter.class);
+        when(adapter.toServeRequest(any())).thenReturn(request);
+        A2AAgentExecutor executor = new A2AAgentExecutor(orchestrator, adapter);
+        AsyncRuntimeHooks hooks = mock(AsyncRuntimeHooks.class);
+        when(hooks.roundSnapshot("parent-1")).thenReturn(Optional.empty());
+        executor.setAsyncHooks(hooks);
+        executor.setAsyncDelegationEnabled(true);
+        RequestContext context = requestContext("parent-1", "ctx-1", true, Map.of());
+        Task parent = Task.builder().id("parent-1").contextId("ctx-1")
+                .status(new TaskStatus(TaskState.TASK_STATE_INPUT_REQUIRED,
+                        Message.builder().role(Message.Role.ROLE_AGENT).parts(new TextPart("waiting"))
+                                .metadata(Map.of("batchId", "batch-1", "_interrupt",
+                                        Map.of("type", "__interaction__", "state", state, "batchId", "batch-1")))
+                                .build(), null))
+                .build();
+        when(context.getTask()).thenReturn(parent);
+
+        Throwable thrown = catchThrowable(() -> executor.execute(context, new AgentEmitter(context,
+                new CapturingEventQueue())));
+
+        assertThat(thrown).isInstanceOfSatisfying(A2AError.class,
+                error -> assertThat(error.getDetails()).containsEntry("businessCode", "REMOTE_BATCH_WAITING_REMOTE"));
+    }
+
+    @Test
+    void executePreAcquiredPermitReturnedOnAsyncRejectionBeforeAdoption() {
+        ServeRequest request = new ServeRequest();
+        request.setConversationId("ctx-1");
+        request.setStream(true);
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("runtime.parentTaskId", "parent-1");
+        metadata.put("_interrupt", Map.of("type", "__interaction__", "state", "WAITING_REMOTE", "batchId",
+                "batch-1"));
+        request.setMetadata(metadata);
+        A2AProtocolAdapter adapter = mock(A2AProtocolAdapter.class);
+        when(adapter.toServeRequest(any())).thenReturn(request);
+        TaskAdmissionGate gate = mock(TaskAdmissionGate.class);
+        AdmissionReleaseCoordinator coordinator = releaseCoordinator(gate);
+        ServeOrchestrator orchestrator = mock(ServeOrchestrator.class);
+        A2AAgentExecutor executor = new A2AAgentExecutor(orchestrator, adapter, gate, null, coordinator);
+        AsyncRuntimeHooks hooks = mock(AsyncRuntimeHooks.class);
+        when(hooks.roundSnapshot("parent-1")).thenReturn(Optional.empty());
+        executor.setAsyncHooks(hooks);
+        executor.setAsyncDelegationEnabled(true);
+        Map<String, Object> state = new java.util.HashMap<>();
+        state.put(A2AAgentExecutor.PRE_ACQUIRED_ADMISSION_KEY, Boolean.TRUE);
+        RequestContext context = requestContext("parent-1", "ctx-1", true, state);
+        Task parent = Task.builder().id("parent-1").contextId("ctx-1")
+                .status(new TaskStatus(TaskState.TASK_STATE_INPUT_REQUIRED,
+                        Message.builder().role(Message.Role.ROLE_AGENT).parts(new TextPart("waiting"))
+                                .metadata(Map.of("batchId", "batch-1", "_interrupt",
+                                        Map.of("type", "__interaction__", "state", "WAITING_REMOTE", "batchId",
+                                                "batch-1")))
+                                .build(), null))
+                .build();
+        when(context.getTask()).thenReturn(parent);
+
+        Throwable thrown = catchThrowable(() -> executor.execute(context, new AgentEmitter(context,
+                new CapturingEventQueue())));
+
+        assertThat(thrown).isInstanceOfSatisfying(A2AError.class,
+                error -> assertThat(error.getDetails()).containsEntry("businessCode", "REMOTE_BATCH_WAITING_REMOTE"));
+        verify(gate, never()).tryAcquire();
+        verify(gate).release();
+        assertThat(context.getCallContext().getState()).doesNotContainKey(A2AAgentExecutor.PRE_ACQUIRED_ADMISSION_KEY);
+        verifyNoInteractions(orchestrator);
+    }
+
+    @Test
+    void rejectedAsyncClassificationReleasesInputLease() {
+        ServeOrchestrator orchestrator = mock(ServeOrchestrator.class);
+        ServeRequest request = new ServeRequest();
+        request.setConversationId("ctx-1");
+        request.setStream(true);
+        request.setMetadata(new LinkedHashMap<>(Map.of("runtime.parentTaskId", "parent-1")));
+        A2AProtocolAdapter adapter = mock(A2AProtocolAdapter.class);
+        when(adapter.toServeRequest(any())).thenReturn(request);
+        A2AAgentExecutor executor = new A2AAgentExecutor(orchestrator, adapter);
+        AsyncRuntimeHooks hooks = asyncWaitingRoundHooks(new AtomicReference<>("round-1"));
+        when(hooks.roundSnapshot("parent-1")).thenReturn(Optional.of(asyncSnapshot("WAITING_REMOTE")));
+        executor.setAsyncHooks(hooks);
+        executor.setAsyncDelegationEnabled(true);
+        stubWaitingInterruptStream(orchestrator);
+        RequestContext context = asyncWaitingRoundContext();
+
+        assertThatThrownBy(() -> executor.execute(context, new AgentEmitter(context, new CapturingEventQueue())))
+                .isInstanceOf(A2AError.class);
+
+        request.setMetadata(new LinkedHashMap<>(asyncControlledMetadata()));
+        when(hooks.roundSnapshot("parent-1")).thenReturn(Optional.of(asyncSnapshot("RESUMING")));
+        executor.execute(context, new AgentEmitter(context, new CapturingEventQueue()));
+        verify(hooks).beginExecutionRound("parent-1", "batch-1");
+    }
+
+    @Test
+    void asyncRoundRejectionPropagatesA2aErrorWithoutFailingTask() {
+        ServeOrchestrator orchestrator = mock(ServeOrchestrator.class);
+        A2AAgentExecutor executor = new A2AAgentExecutor(orchestrator,
+                requestAdapter(true, asyncControlledMetadata()));
+        AsyncRuntimeHooks hooks = asyncWaitingRoundHooks(new AtomicReference<>("round-1"));
+        when(hooks.beginExecutionRound("parent-1", "batch-1")).thenReturn(Optional.empty());
+        executor.setAsyncHooks(hooks);
+        executor.setAsyncDelegationEnabled(true);
+        RequestContext context = asyncWaitingRoundContext();
+        CapturingEventQueue queue = new CapturingEventQueue();
+
+        assertThatThrownBy(() -> executor.execute(context, new AgentEmitter(context, queue)))
+                .isInstanceOf(A2AError.class);
+
+        assertThat(queue.events).filteredOn(TaskStatusUpdateEvent.class::isInstance)
+                .map(TaskStatusUpdateEvent.class::cast)
+                .noneMatch(event -> event.status().state() == TaskState.TASK_STATE_FAILED);
     }
 
     @Test
@@ -978,6 +1237,89 @@ class A2AAgentExecutorTest {
         verify(listener, never()).onReleased(any(), any());
     }
 
+    private AsyncWaitingRound executeAsyncWaitingRound(
+            BiConsumer<CapturingEventQueue, A2AAgentExecutor> queueConfigurer) {
+        ServeOrchestrator orchestrator = mock(ServeOrchestrator.class);
+        A2AProtocolAdapter adapter = requestAdapter(true, Map.of(
+                "runtime.parentTaskId", "parent-1",
+                "runtime.remoteBatchId", "batch-1",
+                "runtime.a2a.preClaimed", "batch-1",
+                "runtime.a2a.executionRoundId", "round-1"));
+        A2AAgentExecutor executor = new A2AAgentExecutor(orchestrator, adapter);
+        AsyncRuntimeHooks hooks = asyncWaitingRoundHooks(new AtomicReference<>("round-1"));
+        executor.setAsyncHooks(hooks);
+        executor.setAsyncDelegationEnabled(true);
+        stubWaitingInterruptStream(orchestrator);
+        RequestContext context = asyncWaitingRoundContext();
+        CapturingEventQueue queue = new CapturingEventQueue();
+        queueConfigurer.accept(queue, executor);
+        executor.execute(context, new AgentEmitter(context, queue));
+        return new AsyncWaitingRound(executor, hooks, queue);
+    }
+
+    private static Map<String, Object> asyncControlledMetadata() {
+        return Map.of("runtime.parentTaskId", "parent-1", "runtime.remoteBatchId", "batch-1",
+                "runtime.a2a.preClaimed", "batch-1", "runtime.a2a.executionRoundId", "round-1");
+    }
+
+    private static AsyncRoundSnapshot asyncSnapshot(String state) {
+        return new AsyncRoundSnapshot("parent-1", "batch-1", state, "round-1", true, false, false, false, true,
+                Map.of());
+    }
+
+    private static AsyncRuntimeHooks asyncWaitingRoundHooks(AtomicReference<String> roundToken) {
+        AsyncRuntimeHooks hooks = mock(AsyncRuntimeHooks.class);
+        when(hooks.parentGate()).thenReturn(parentTaskId -> () -> {
+        });
+        when(hooks.roundSnapshot("parent-1")).thenAnswer(invocation -> Optional.of(new AsyncRoundSnapshot(
+                "parent-1", "batch-1", "RESUMING", roundToken.get(), true, false, false, false, true, Map.of())));
+        when(hooks.isPreClaimedResume(any(), any())).thenReturn(true);
+        when(hooks.beginExecutionRound("parent-1", "batch-1")).thenAnswer(invocation -> {
+            roundToken.set("round-2");
+            return Optional.of("round-2");
+        });
+        when(hooks.markWaitingPersisted("parent-1", "batch-1", "round-2")).thenReturn(true);
+        return hooks;
+    }
+
+    private static void stubWaitingInterruptStream(ServeOrchestrator orchestrator) {
+        Map<String, Object> waitingInterrupt = new LinkedHashMap<>();
+        waitingInterrupt.put("type", "__interaction__");
+        waitingInterrupt.put("state", "waiting_remote");
+        waitingInterrupt.put("batchId", "batch-1");
+        waitingInterrupt.put("message", "Remote agent is still running");
+        waitingInterrupt.put("items", List.of());
+        doAnswer(answerVoid((ServeRequest request, QueryStreamObserver observer) -> {
+            observer.onNext(new QueryChunk(QueryChunk.TYPE_INTERRUPT, waitingInterrupt));
+            observer.onComplete();
+        })).when(orchestrator).streamQuery(any(), any());
+    }
+
+    private static RequestContext asyncWaitingRoundContext() {
+        RequestContext context = requestContext("parent-1", "ctx-1", true, Map.of());
+        Task parent = Task.builder().id("parent-1").contextId("ctx-1")
+                .status(new TaskStatus(TaskState.TASK_STATE_INPUT_REQUIRED,
+                        Message.builder().role(Message.Role.ROLE_AGENT).parts(new TextPart("waiting"))
+                                .metadata(Map.of("batchId", "batch-1")).build(),
+                        null))
+                .build();
+        when(context.getTask()).thenReturn(parent);
+        return context;
+    }
+
+    private static TaskStatusUpdateEvent waitingStatusEvent() {
+        return TaskStatusUpdateEvent.builder().taskId("parent-1").contextId("ctx-1")
+                .status(new TaskStatus(TaskState.TASK_STATE_INPUT_REQUIRED,
+                        Message.builder().role(Message.Role.ROLE_AGENT).parts(new TextPart("waiting"))
+                                .metadata(Map.of("batchId", "batch-1")).build(),
+                        null))
+                .build();
+    }
+
+    private record AsyncWaitingRound(A2AAgentExecutor executor, AsyncRuntimeHooks hooks,
+            CapturingEventQueue queue) {
+    }
+
     private static void assertStoredInterruptCopied(Task task, Map<String, Object> interaction) {
         ServeRequest request = executeWithStoredTask(task, mock(AgentEmitter.class), Map.of());
 
@@ -1052,9 +1394,20 @@ class A2AAgentExecutorTest {
     private static final class CapturingEventQueue extends CountingEventQueue {
         private final List<org.a2aproject.sdk.spec.Event> events = new ArrayList<>();
 
+        private Runnable onClose;
+
         @Override
         public void enqueueItem(EventQueueItem item) {
             events.add(item.getEvent());
+        }
+
+        @Override
+        public void close(boolean isImmediate, boolean shouldNotifyParent) {
+            Runnable callback = onClose;
+            onClose = null;
+            if (callback != null) {
+                callback.run();
+            }
         }
     }
 

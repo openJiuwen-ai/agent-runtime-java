@@ -49,6 +49,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -551,6 +552,55 @@ class A2AEnabledServeOrchestratorTest {
         assertThat(result.get("content")).isEqualTo("intent-answer");
         assertThat(result.get("_interrupt")).isNull();
         assertThat(taskStore.get("shadow:test-agent:parent-intent-query")).isNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @SuppressWarnings("unchecked")
+    void commitPhaseFailureFlowsThroughBatchResolution(boolean isResume) {
+        taskStore = new InMemoryTaskStore();
+        orchestrator = new A2AEnabledServeOrchestrator(agentHandler, taskStore, a2aClient, streamRegistry,
+                "test-agent", 16, 256, 30);
+        when(a2aClient.callOutcome(any(), any())).thenAnswer(invocation -> CompletableFuture.completedFuture(
+                new RemoteCallOutcome(null, TaskState.TASK_STATE_FAILED, "REMOTE_UNAVAILABLE", "submit failed",
+                        null)));
+        AtomicInteger localRuns = new AtomicInteger();
+        List<ServeRequest> resumedRequests = new ArrayList<>();
+        doAnswer(invocation -> {
+            ServeRequest current = invocation.getArgument(0);
+            QueryStreamObserver observer = invocation.getArgument(1);
+            if (localRuns.getAndIncrement() == 0) {
+                observer.onNext(new QueryChunk(QueryChunk.TYPE_INTERRUPT, Map.of(
+                        "type", "__interaction__",
+                        "toolCallId", "call-1",
+                        "toolName", "a2a_delegate",
+                        "message", "go",
+                        "context", Map.of("_interrupt_kind", "a2a_delegate", "agentName", "remote-agent",
+                                "resume", isResume))));
+            } else {
+                resumedRequests.add(current);
+            }
+            observer.onComplete();
+            return null;
+        }).when(agentHandler).streamQuery(any(), any());
+        QueryStreamObserver observer = mock(QueryStreamObserver.class);
+        ServeRequest request = req("c-commit-fail");
+        request.setMetadata(Map.of("runtime.parentTaskId", "parent-commit-fail"));
+
+        orchestrator.streamQuery(request, observer);
+
+        verify(observer, never()).onError(any());
+        verify(observer).onComplete();
+        if (isResume) {
+            assertThat(resumedRequests).hasSize(1);
+            Map<String, Object> results = (Map<String, Object>) resumedRequests.get(0).getMetadata()
+                    .get("runtime.remoteToolResults");
+            assertThat((Map<String, Object>) results.get("call-1")).containsEntry("ok", false)
+                    .containsEntry("code", "REMOTE_UNAVAILABLE");
+        } else {
+            assertThat(resumedRequests).isEmpty();
+            verify(observer).onNext(new QueryChunk(QueryChunk.TYPE_CHUNK, ""));
+        }
     }
 
     @Test

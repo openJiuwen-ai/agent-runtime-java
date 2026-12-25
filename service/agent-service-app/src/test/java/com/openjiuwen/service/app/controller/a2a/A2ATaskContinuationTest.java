@@ -5,7 +5,9 @@
 package com.openjiuwen.service.app.controller.a2a;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -16,24 +18,36 @@ import static org.mockito.Mockito.when;
 import com.openjiuwen.service.spec.concurrency.TaskAdmissionService;
 import com.openjiuwen.service.spec.dto.ServeRequest;
 
+import org.a2aproject.sdk.server.events.EventQueue;
+import org.a2aproject.sdk.server.events.EventQueueItem;
 import org.a2aproject.sdk.server.events.InMemoryQueueManager;
 import org.a2aproject.sdk.server.events.MainEventBus;
+import org.a2aproject.sdk.server.events.MainEventBusProcessor;
 import org.a2aproject.sdk.server.events.QueueManager;
+import org.a2aproject.sdk.server.tasks.InMemoryTaskStore;
+import org.a2aproject.sdk.server.tasks.PushNotificationSender;
 import org.a2aproject.sdk.server.tasks.TaskStore;
 import org.a2aproject.sdk.spec.A2AError;
 import org.a2aproject.sdk.spec.A2AErrorCodes;
+import org.a2aproject.sdk.spec.Artifact;
+import org.a2aproject.sdk.spec.Message;
 import org.a2aproject.sdk.spec.Task;
 import org.a2aproject.sdk.spec.TaskState;
 import org.a2aproject.sdk.spec.TaskStatus;
+import org.a2aproject.sdk.spec.TaskStatusUpdateEvent;
+import org.a2aproject.sdk.spec.TextPart;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.ArrayDeque;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -396,6 +410,156 @@ class A2ATaskContinuationTest {
         };
         return new A2ATaskContinuation(store, new InMemoryQueueManager(null, new MainEventBus()), provider,
                 Runnable::run, scheduler);
+    }
+
+    @Test
+    void publishParentInputRequiredPersistsWithoutSubscriber() throws Exception {
+        InMemoryTaskStore store = new InMemoryTaskStore();
+        MainEventBus bus = new MainEventBus();
+        A2AInMemoryQueueManager queues = new A2AInMemoryQueueManager(store, bus);
+        MainEventBusProcessor processor = new MainEventBusProcessor(bus, store,
+                mock(PushNotificationSender.class), queues);
+        ThreadPoolExecutor processors = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+                new LinkedBlockingQueue<>());
+        processors.submit(processor);
+        @SuppressWarnings("unchecked")
+        ObjectProvider<A2AAgentExecutor> provider = mock(ObjectProvider.class);
+        A2ATaskContinuation publisher = new A2ATaskContinuation(store, queues, provider, Runnable::run);
+        try {
+            String taskId = "parent-no-subscriber";
+            Task parent = Task.builder().id(taskId).contextId("conversation-1")
+                    .status(new TaskStatus(TaskState.TASK_STATE_INPUT_REQUIRED,
+                            Message.builder().role(Message.Role.ROLE_AGENT).parts(new TextPart("waiting"))
+                                    .metadata(Map.of("batchId", "batch-1")).build(), null))
+                    .metadata(Map.of("businessKey", "kept"))
+                    .artifacts(List.of(Artifact.builder().artifactId("artifact-1").parts(new TextPart("artifact"))
+                            .build()))
+                    .history(List.of(Message.builder().messageId("user-1").role(Message.Role.ROLE_USER)
+                            .parts(new TextPart("question")).build()))
+                    .build();
+            store.save(parent, true);
+
+            assertThat(publisher.publishParentInputRequired(parent, inputRequiredMessage("need details", "batch-1")))
+                    .isTrue();
+
+            Task stored = store.get(taskId);
+            assertThat(stored.status().state()).isEqualTo(TaskState.TASK_STATE_INPUT_REQUIRED);
+            assertThat(A2aPartContent.extract(stored.status().message().parts())).isEqualTo("need details");
+            assertThat(stored.status().message().metadata()).containsEntry("batchId", "batch-1");
+            assertThat(stored.metadata()).containsEntry("businessKey", "kept");
+            assertThat(stored.artifacts()).extracting(Artifact::artifactId).containsExactly("artifact-1");
+            assertThat(stored.history()).extracting(Message::messageId).contains("user-1");
+            EventQueue main = queues.get(taskId);
+            assertThat(main).isNotNull();
+            assertThat(main.isClosed()).isFalse();
+            assertThat(queues.getActiveChildQueueCount(taskId)).isZero();
+        } finally {
+            publisher.shutdown();
+            processors.shutdownNow();
+            assertThat(processors.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void publishParentInputRequiredDeliversToSubscriberKeepsQueueOpen() throws Exception {
+        InMemoryTaskStore store = new InMemoryTaskStore();
+        MainEventBus bus = new MainEventBus();
+        A2AInMemoryQueueManager queues = new A2AInMemoryQueueManager(store, bus);
+        MainEventBusProcessor processor = new MainEventBusProcessor(bus, store,
+                mock(PushNotificationSender.class), queues);
+        ThreadPoolExecutor processors = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+                new LinkedBlockingQueue<>());
+        processors.submit(processor);
+        @SuppressWarnings("unchecked")
+        ObjectProvider<A2AAgentExecutor> provider = mock(ObjectProvider.class);
+        A2ATaskContinuation publisher = new A2ATaskContinuation(store, queues, provider, Runnable::run);
+        EventQueue subscriber = null;
+        try {
+            String taskId = "parent-with-subscriber";
+            Task parent = Task.builder().id(taskId).contextId("conversation-1")
+                    .status(new TaskStatus(TaskState.TASK_STATE_INPUT_REQUIRED)).build();
+            store.save(parent, true);
+            subscriber = queues.createOrTap(taskId);
+            EventQueue main = queues.get(taskId);
+            assertThat(main).isNotNull();
+
+            assertThat(publisher.publishParentInputRequired(parent, inputRequiredMessage("need details", "batch-2")))
+                    .isTrue();
+
+            EventQueueItem item = subscriber.dequeueEventItem(1_000);
+            assertThat(item).isNotNull();
+            assertThat(item.getEvent()).isInstanceOfSatisfying(TaskStatusUpdateEvent.class, event -> {
+                assertThat(event.taskId()).isEqualTo(taskId);
+                assertThat(event.status().state()).isEqualTo(TaskState.TASK_STATE_INPUT_REQUIRED);
+                assertThat(A2aPartContent.extract(event.status().message().parts())).isEqualTo("need details");
+                Map<String, Object> metadata = event.status().message().metadata();
+                assertThat(metadata).containsEntry("batchId", "batch-2");
+                assertThat((Map<String, Object>) metadata.get("_interrupt"))
+                        .containsEntry("state", "input_required").containsEntry("batchId", "batch-2");
+            });
+            assertThat(main.isClosed()).isFalse();
+            assertThat(queues.get(taskId)).isSameAs(main);
+            assertThat(queues.getActiveChildQueueCount(taskId)).isEqualTo(1);
+        } finally {
+            if (subscriber != null) {
+                subscriber.close(false, true);
+            }
+            publisher.shutdown();
+            processors.shutdownNow();
+            assertThat(processors.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    void publishParentInputRequiredReportsFailureWhenPersistenceFails() throws Exception {
+        InMemoryTaskStore realStore = new InMemoryTaskStore();
+        TaskStore flaky = mock(TaskStore.class, delegatesTo(realStore));
+        MainEventBus bus = new MainEventBus();
+        A2AInMemoryQueueManager queues = new A2AInMemoryQueueManager(realStore, bus);
+        MainEventBusProcessor processor = new MainEventBusProcessor(bus, flaky,
+                mock(PushNotificationSender.class), queues);
+        ThreadPoolExecutor processors = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+                new LinkedBlockingQueue<>());
+        processors.submit(processor);
+        @SuppressWarnings("unchecked")
+        ObjectProvider<A2AAgentExecutor> provider = mock(ObjectProvider.class);
+        A2ATaskContinuation publisher = new A2ATaskContinuation(realStore, queues, provider, Runnable::run);
+        try {
+            String taskId = "parent-persist-failure";
+            Task parent = Task.builder().id(taskId).contextId("conversation-1")
+                    .status(new TaskStatus(TaskState.TASK_STATE_INPUT_REQUIRED,
+                            Message.builder().role(Message.Role.ROLE_AGENT).parts(new TextPart("waiting")).build(),
+                            null))
+                    .build();
+            realStore.save(parent, true);
+            doThrow(new IllegalStateException("store down")).when(flaky).save(any(), anyBoolean());
+
+            assertThat(publisher.publishParentInputRequired(parent, inputRequiredMessage("need details", "batch-3")))
+                    .isFalse();
+
+            Task stored = realStore.get(taskId);
+            assertThat(stored.status().state()).isEqualTo(TaskState.TASK_STATE_INPUT_REQUIRED);
+            assertThat(A2aPartContent.extract(stored.status().message().parts())).isEqualTo("waiting");
+        } finally {
+            publisher.shutdown();
+            processors.shutdownNow();
+            assertThat(processors.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    private static Message inputRequiredMessage(String prompt, String batchId) {
+        Map<String, Object> interrupt = new LinkedHashMap<>();
+        interrupt.put("state", "input_required");
+        interrupt.put("batchId", batchId);
+        interrupt.put("message", prompt);
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("_interrupt", interrupt);
+        metadata.put("batchId", batchId);
+        metadata.put("runtime.deferredInputScope", Map.of("tenant", "", "space", "default", "user", "anonymous",
+                "agent", "local", "conversation", "conversation-1"));
+        metadata.put("runtime.deferredInputIds", List.of());
+        return Message.builder().role(Message.Role.ROLE_AGENT).parts(new TextPart(prompt)).metadata(metadata).build();
     }
 
     private static A2AError admissionRejected() {

@@ -282,6 +282,19 @@ public class AdmissionReleaseCoordinator implements TaskAdmissionService {
     }
 
     /**
+     * Releases a round lease immediately when the admitted round was rejected before producing any
+     * consequence, avoiding a pending-release lease that would otherwise wait for the TTL fallback.
+     *
+     * @param lease the round lease handle returned by {@link #register(String, String)}; {@code null} is a no-op
+     */
+    void releaseImmediately(ReleaseLease lease) {
+        if (lease == null || gate == null) {
+            return;
+        }
+        releaseLease(lease);
+    }
+
+    /**
      * Processor callback: the round's oldest un-released consequence has
      * landed, release it (exactly once, CAS-guarded).
      *

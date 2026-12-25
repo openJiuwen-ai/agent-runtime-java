@@ -129,14 +129,110 @@ public class A2AProperties {
 
     private RemoteInvocationProperties remoteInvocation = new RemoteInvocationProperties();
 
-    /** Runtime-level bounded remote invocation configuration. */
+    private DelegationProperties delegation = new DelegationProperties();
+
+    /**
+     * Returns whether explicit async delegation mode is configured.
+     *
+     * @return {@code true} when {@code openjiuwen.service.a2a.delegation.mode=async}
+     */
+    public boolean isAsyncDelegationMode() {
+        if (delegation == null || delegation.getMode() == null) {
+            return false;
+        }
+        return "async".equals(delegation.getMode().trim());
+    }
+
+    /**
+     * Runtime-level bounded remote invocation configuration.
+     *
+     * <p>{@code maxConcurrency} bounds only the number of remote call attempts
+     * executing concurrently in this Runtime process (the local dispatcher
+     * running limit). When an async delegation receives a pending outcome, the
+     * local attempt slot is released while the remote task may keep running;
+     * {@code maxConcurrency} does not limit the total number of remote tasks
+     * still pending after a pending outcome, consistent with the HTTP callback
+     * delegation mode. Recovery reliability (process restart, coordinator
+     * rebuild, cross-instance correlation lookup) is out of scope for iteration 1
+     * and relies on the persisted batch shadow in the shared task store.</p>
+     */
     @Data
     public static class RemoteInvocationProperties {
+        /**
+         * Maximum remote call attempts running concurrently in this Runtime process.
+         * Does not bound remote tasks still running after an async pending outcome.
+         */
         private int maxConcurrency = 16;
 
+        /** Maximum queued remote call attempts waiting for a local concurrency slot. */
         private int maxQueueSize = 256;
 
+        /** Maximum wait in seconds for a queued remote call attempt to acquire a slot. */
         private long queueTimeoutSeconds = 30L;
+    }
+
+    /** Delegation mode configuration; {@code sync} keeps the existing behavior. */
+    @Data
+    public static class DelegationProperties {
+        private String mode = "sync";
+
+        /**
+         * T1 timeout: wait from confirmed submission to the execution notice, in seconds.
+         * {@code -1} disables the timeout; {@code 0}, other negative values and invalid formats fail startup.
+         */
+        private long executionNoticeTimeoutSeconds = -1L;
+
+        /**
+         * T2 timeout: wait from the execution notice to a terminal result/failure, in seconds.
+         * {@code -1} disables the timeout; {@code 0}, other negative values and invalid formats fail startup.
+         */
+        private long resultTimeoutSeconds = -1L;
+    }
+
+    /**
+     * Validates the async delegation configuration at startup.
+     *
+     * @throws IllegalStateException when a configured timeout is zero, negative (other than {@code -1}), or overflows
+     */
+    public void validateDelegation() {
+        executionNoticeTimeoutMillis();
+        resultTimeoutMillis();
+    }
+
+    /**
+     * Returns the T1 execution-notice timeout in milliseconds, or {@code -1} when disabled.
+     *
+     * @return T1 timeout in milliseconds
+     */
+    public long executionNoticeTimeoutMillis() {
+        return delegationTimeoutMillis(delegation == null ? -1L : delegation.getExecutionNoticeTimeoutSeconds(),
+                "execution-notice-timeout-seconds");
+    }
+
+    /**
+     * Returns the T2 result timeout in milliseconds, or {@code -1} when disabled.
+     *
+     * @return T2 timeout in milliseconds
+     */
+    public long resultTimeoutMillis() {
+        return delegationTimeoutMillis(delegation == null ? -1L : delegation.getResultTimeoutSeconds(),
+                "result-timeout-seconds");
+    }
+
+    private static long delegationTimeoutMillis(long seconds, String name) {
+        if (seconds == -1L) {
+            return -1L;
+        }
+        if (seconds <= 0L) {
+            throw new IllegalStateException("openjiuwen.service.a2a.delegation." + name
+                    + " must be -1 (disabled) or a positive number of seconds: " + seconds);
+        }
+        try {
+            return Math.multiplyExact(seconds, 1000L);
+        } catch (ArithmeticException overflow) {
+            throw new IllegalStateException("openjiuwen.service.a2a.delegation." + name + " overflows milliseconds: "
+                    + seconds, overflow);
+        }
     }
 
     /** Per-target Card fields and remote agents; shared infrastructure remains process-wide. */

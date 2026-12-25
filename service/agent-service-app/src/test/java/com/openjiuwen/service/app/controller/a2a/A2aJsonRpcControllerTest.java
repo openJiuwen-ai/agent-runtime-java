@@ -513,6 +513,81 @@ class A2aJsonRpcControllerTest {
                 part -> assertThat(part.text()).isEqualTo("杭州景点"));
     }
 
+    @Test
+    void asyncModeDispatchesSendAndGetWithoutIngressPolicy() {
+        RequestHandler requestHandler = mock(RequestHandler.class);
+        when(requestHandler.onMessageSend(any(), any())).thenReturn(completedTask());
+        when(requestHandler.onMessageSendStream(any(), any())).thenReturn(emptyPublisher());
+        when(requestHandler.onGetTask(any(), any())).thenReturn(completedTask());
+        A2aJsonRpcController controller = new A2aJsonRpcController(requestHandler);
+        A2AProperties properties = new A2AProperties();
+        properties.getDelegation().setMode("async");
+        controller.setA2aProperties(properties);
+        MockHttpServletRequest servletRequest = new MockHttpServletRequest("POST", "/a2a");
+        servletRequest.addHeader("X-Extension-Token", "forged-token");
+        String[] bodies = {
+                "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"method\":\"SendMessage\",\"params\":{\"message\":"
+                        + "{\"role\":\"ROLE_USER\",\"messageId\":\"m1\",\"contextId\":\"ctx-1\","
+                        + "\"parts\":[{\"text\":\"hello\"}]}}}",
+                "{\"jsonrpc\":\"2.0\",\"id\":\"2\",\"method\":\"SendStreamingMessage\",\"params\":{\"message\":"
+                        + "{\"role\":\"ROLE_USER\",\"messageId\":\"m2\",\"contextId\":\"ctx-1\","
+                        + "\"parts\":[{\"text\":\"hello\"}]}}}",
+                "{\"jsonrpc\":\"2.0\",\"id\":\"3\",\"method\":\"GetTask\",\"params\":{\"id\":\"task-1\"}}"
+        };
+        for (String body : bodies) {
+            servletRequest.setContent(body.getBytes(StandardCharsets.UTF_8));
+            ResponseEntity<?> response = controller.handleJsonRpc(body, servletRequest);
+            assertThat(response.getStatusCode().is2xxSuccessful()).isTrue();
+            if (response.getBody() instanceof String text) {
+                JsonObject parsed = JsonParser.parseString(text).getAsJsonObject();
+                assertThat(parsed.has("error")).isFalse();
+                assertThat(parsed.has("result")).isTrue();
+                assertThat(text).doesNotContain("ASYNC_DELEGATION_INGRESS_NOT_ALLOWED");
+            } else {
+                assertThat(response.getBody()).isInstanceOf(SseEmitter.class);
+            }
+        }
+        verify(requestHandler).onMessageSend(any(), any());
+        verify(requestHandler).onMessageSendStream(any(), any());
+        verify(requestHandler).onGetTask(any(), any());
+    }
+
+    @Test
+    void asyncModeDispatchesSubscribeWithUnknownHeaderNoPolicy() {
+        RequestHandler requestHandler = mock(RequestHandler.class);
+        when(requestHandler.onSubscribeToTask(any(TaskIdParams.class), any())).thenReturn(emptyPublisher());
+        A2aJsonRpcController controller = new A2aJsonRpcController(requestHandler);
+        A2AProperties properties = new A2AProperties();
+        properties.getDelegation().setMode("async");
+        controller.setA2aProperties(properties);
+        MockHttpServletRequest servletRequest = new MockHttpServletRequest("POST", "/a2a");
+        servletRequest.addHeader("X-Extension-Token", "forged-token");
+        String body = "{\"jsonrpc\":\"2.0\",\"id\":\"4\",\"method\":\"SubscribeToTask\","
+                + "\"params\":{\"id\":\"task-1\"}}";
+        servletRequest.setContent(body.getBytes(StandardCharsets.UTF_8));
+
+        ResponseEntity<?> response = controller.handleJsonRpc(body, servletRequest);
+
+        assertThat(response.getStatusCode().is2xxSuccessful()).isTrue();
+        assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.TEXT_EVENT_STREAM);
+        assertThat(response.getBody()).isInstanceOf(SseEmitter.class);
+        verify(requestHandler).onSubscribeToTask(any(TaskIdParams.class), any());
+    }
+
+    private static Flow.Publisher<StreamingEventKind> emptyPublisher() {
+        return subscriber -> subscriber.onSubscribe(new Flow.Subscription() {
+            @Override
+            public void request(long numberOfItems) {
+                // no event is needed to verify protocol routing
+            }
+
+            @Override
+            public void cancel() {
+                // no resource is held by this test publisher
+            }
+        });
+    }
+
     private static JsonObject requestWithMetadata(String paramsMetadata, String messageMetadata) {
         String json = "{\"params\":{\"metadata\":" + paramsMetadata + ",\"message\":{"
                 + "\"role\":\"ROLE_USER\",\"messageId\":\"msg-1\",\"contextId\":\"ctx-1\","
