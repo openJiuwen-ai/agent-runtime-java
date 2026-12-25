@@ -14,6 +14,7 @@
 | 包 / 模块 | 说明 | 文档 |
 | --- | --- | --- |
 | `com.openjiuwen.service.spec` | DTO、路径常量、SPI、Lifecycle 接口 | [spec.README.md](com.openjiuwen.service/spec.README.md) |
+| `com.openjiuwen.service.e2a` | gateway 的 WebSocket 与 HTTP-SSE 协议接入 | [e2a.README.md](com.openjiuwen.service/e2a.README.md) |
 | `com.openjiuwen.service.app` | Controller、Orchestrator、Lifecycle 实现 | 见 [架构概述](../架构概述.md)、[HTTP 对话面](../HTTP对话面.md) |
 | `com.openjiuwen.service.adapters.*` | Handler、中间件、外部 egress | 见 [Adapters 与 Handler](../Adapters与Handler.md) |
 

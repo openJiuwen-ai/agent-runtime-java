@@ -7,7 +7,7 @@
 | Package | Description |
 | --- | --- |
 | [`session`](server/session.README.md) | 会话与历史的文件存储。 |
-| [`agent`](server/agent.README.md) | 9 个 RPC 的业务规则、模型配置读取、与 Agent Service SDK 的接缝。 |
+| [`agent`](server/agent.README.md) | 会话、对话、权限与模型选择 RPC 的业务规则、模型配置读取、与 Agent Service SDK 的接缝。 |
 | [`bootstrap`](server/bootstrap.README.md) | Spring Boot 入口、配置属性与装配。 |
 
 ## 请求路径
@@ -16,7 +16,7 @@
 gateway ──WebSocket / HTTP SSE──► agent-service-e2a 的分发器
                                       │
                                       ▼
-                              AgentServerHandler        9 个 RPC 的业务规则
+                              AgentServerHandler        会话、对话、权限与模型选择 RPC 的业务规则
                                       │ chat.send
                                       ▼
                               ServeOrchestrator          agent-service-app 的编排器

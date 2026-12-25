@@ -1,0 +1,70 @@
+# jiuwenswarm-ee-lite 基础镜像:只安装基础软件
+# (不含项目代码——工程代码由 tool/lite 子镜像在各自构建期 COPY,
+#  每次构建镜像都使用最新仓库代码,基础镜像无需随代码重建)
+#
+# 构建:
+#   docker build -f docker/Dockerfile.base -t jiuwenswarm-ee-lite-base .
+#   (或 --build-arg BASE_IMAGE=<企业基础镜像> 指定底层基座)
+
+FROM python:3.11.4-slim-bookworm
+
+# Install build dependencies and Python dependencies
+RUN rm -f /etc/apt/sources.list && \
+    echo "deb http://mirrors.aliyun.com/debian/ bookworm main contrib non-free non-free-firmware" > /etc/apt/sources.list && \
+    echo "deb http://mirrors.aliyun.com/debian/ bookworm-updates main contrib non-free non-free-firmware" >> /etc/apt/sources.list && \
+    echo "deb http://mirrors.aliyun.com/debian-security/ bookworm-security main contrib non-free non-free-firmware" >> /etc/apt/sources.list && \
+    echo 'Acquire::ForceIPv4 "true";' > /etc/apt/apt.conf.d/99force-ipv4 && \
+    apt-get update -o Debug::Acquire::http=true && \
+    apt-get install -y --no-install-recommends \
+        gcc \
+        git \
+        openssh-client \
+        pkg-config \
+        python3-dev \
+        libmariadb3 \
+        libmariadb-dev libmariadb-dev-compat \
+        build-essential \
+        curl \
+        telnet \
+        iputils-ping \
+        netcat-openbsd \
+        unzip
+		
+ARG INDEX_URL=https://repo.huaweicloud.com/repository/pypi/simple
+
+# node 20(前端构建,版本钉死,官方镜像 COPY,不走 apt)
+COPY --from=node:20-bookworm-slim /usr/local/bin/node /usr/local/bin/node
+COPY --from=node:20-bookworm-slim /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
+    ln -sf /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx && \
+    node --version && npm --version
+
+# tini(PID1 信号转发;bookworm main 稳定包)
+RUN apt-get update && apt-get install -y --no-install-recommends tini \
+    && rm -rf /var/lib/apt/lists/*
+
+# uv(华为云源安装)
+RUN pip install uv==0.8.13 -i ${INDEX_URL}
+
+# 部署环境固化:
+#   UV_PYTHON_PREFERENCE=system → uv 用基础镜像自带解释器(不下载 CPython);
+#   镜像源与 10-sync.sh 一致(华为云主源,unsafe-best-match 跨源取最优);
+#   SYNC_SERIAL=1 → 容器内 uv sync 逐仓串行(规避并发 git fetch 的 DNS 丢包);
+#   BIND_HOST=0.0.0.0 → 服务监听容器网卡,docker -p 才能从宿主机访问。
+ENV UV_DEFAULT_INDEX=${INDEX_URL} \
+    UV_INDEX_URL=${INDEX_URL} \
+    UV_INDEX_STRATEGY=unsafe-best-match \
+    UV_PYTHON_PREFERENCE=system \
+    UV_HTTP_TIMEOUT=300 \
+    UV_CONCURRENT_DOWNLOADS=4 \
+    UV_CACHE_DIR=/opt/uv-cache \
+    SYNC_SERIAL=1 \
+    GIT_LFS_SKIP_SMUDGE=1 \
+    BIND_HOST=0.0.0.0 \
+    ADMIN_PASSWORD=admin \
+    USER1_PASSWORD=user1
+
+# PID1 由 tini 兜底转发信号(docker stop 会树杀全部服务);
+# 默认命令为状态一览,tool/lite 子镜像各自覆盖 CMD。
+ENTRYPOINT ["/usr/bin/tini", "--", "bash", "-c"]
+CMD ["./deploy.sh status"]

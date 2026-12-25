@@ -1,0 +1,44 @@
+# jiuwenswarm-ee-lite 预置镜像:构建期完成 克隆三仓+uv venv/sync+前端构建
+# (构建期即锁定当时的最新仓库代码),容器启动只做「拉起全部服务 + 配置绑定」,
+# 数分钟内进入可用状态,运行期零外网依赖。
+#
+# 构建(必须先构建 base):
+#   docker build -f docker/Dockerfile.base -t jiuwenswarm-ee-lite-base .
+#   docker build -f docker/Dockerfile.lite -t jiuwenswarm-ee-lite:lite .
+#
+# 运行(启动即拉服务+绑定,数分钟内可用):
+#   docker run -d --name lite --init \
+#     -p 19003:19003 -p 19012:19012 -p 19000:19000 -p 19001:19001 \
+#     -p 8770:8770 -p 8765:8765 -p 8091:8091 -p 65501:65501 \
+#     -v lite-run:/opt/jiuwenswarm-ee-lite/run \
+#     jiuwenswarm-ee-lite:lite
+#   docker logs -f lite        # 观察「启动服务+绑定」进度
+#
+# 说明:
+# - SKIP_PREP=1 已内置:up/manager up/bind 全程零克隆/零更新/零依赖下载
+# - 构建期产物(三仓克隆、五个 venv、前端 dist)随镜像层分发;
+#   首次运行时 Docker 会把它们拷入 lite-run 卷(空卷自动初始化)
+# - 代码更新 = 重新构建此镜像(每次构建取最新仓库代码)并重建容器
+#   (卷上的库状态保留,seed 幂等重建绑定)
+# - uv 缓存走 /tmp 并在构建层内清理,避免镜像层膨胀
+
+ARG BASE_IMAGE=jiuwenswarm-ee-lite-base
+FROM ${BASE_IMAGE}
+
+WORKDIR /opt/jiuwenswarm-ee-lite
+COPY . /opt/jiuwenswarm-ee-lite/
+RUN chmod +x deploy.sh *.sh
+
+# 构建期:克隆三仓 + 五个 venv(uv venv/uv sync,串行)+ 前端 dist
+# (uv 缓存放 /tmp 并在层内清理,避免镜像层膨胀)
+RUN UV_CACHE_DIR=/tmp/uv-cache ./00-repos.sh && \
+    UV_CACHE_DIR=/tmp/uv-cache ./10-sync.sh && \
+    ./01-build-web.sh && rm -rf /tmp/uv-cache
+
+ENV SKIP_PREP=1
+VOLUME ["/opt/jiuwenswarm-ee-lite/run"]
+EXPOSE 8770 8765 8091 19000 19001 65501 19003 19012 19013
+
+# 运行期:拉起全部服务 + 配置绑定(管理面↔运行面集群/mock 模型/cluster_identity),
+# 全程零克隆/零更新/零依赖下载;成功后常驻待命(pod 按需拉起/空闲回收)
+CMD ["./deploy.sh up && ./deploy.sh manager up && ./deploy.sh bind && exec sleep infinity"]

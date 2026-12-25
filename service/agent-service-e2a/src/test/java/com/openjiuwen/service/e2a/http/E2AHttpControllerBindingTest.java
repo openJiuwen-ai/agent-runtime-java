@@ -17,6 +17,7 @@ import com.openjiuwen.service.e2a.bridge.E2ARequestHandler;
 import com.openjiuwen.service.e2a.bridge.HandlerResult;
 import com.openjiuwen.service.e2a.bridge.ResponseChannel;
 import com.openjiuwen.service.e2a.dispatch.E2ADispatcher;
+import com.openjiuwen.service.e2a.wire.E2AResponse;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.servlet.MockMvc;
@@ -25,8 +26,11 @@ import org.springframework.test.web.servlet.MvcResult;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -160,6 +164,84 @@ class E2AHttpControllerBindingTest {
 
         String body = result.getResponse().getContentAsString();
         assertThat(body).contains("\"request_id\":\"agg-wait\"").contains("SESSION_NOT_FOUND").doesNotContain("no answer");
+    }
+
+    @Test
+    void streamedChatReturnsEmitterBeforeDispatchFinishes() throws Exception {
+        // The emitter must reach Spring MVC while the agent is still running, otherwise every stream frame is
+        // buffered in the emitter until the whole multi-round execution finishes.
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        RecordingHandler handler = new RecordingHandler() {
+            @Override
+            public void chat(E2ARequestContext request, ResponseChannel channel) {
+                entered.countDown();
+                try {
+                    release.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+                channel.close();
+            }
+        };
+        ExecutorService dispatchExecutor = Executors.newSingleThreadExecutor();
+        try {
+            E2ADispatcher dispatcher = new E2ADispatcher(handler, Runnable::run);
+            E2AHttpController controller = new E2AHttpController(dispatcher,
+                    Executors.newSingleThreadScheduledExecutor(), dispatchExecutor);
+            MockMvc mvc = standaloneSetup(controller).build();
+            AtomicReference<MvcResult> result = new AtomicReference<>();
+            AtomicReference<Exception> failure = new AtomicReference<>();
+            Thread caller = new Thread(() -> {
+                try {
+                    result.set(mvc.perform(post(PREFIX + "/chat/completions")
+                            .header("Accept", "text/event-stream")
+                            .header("X-Request-Id", "stream-async")
+                            .contentType("application/json")
+                            .content("{\"session_id\":\"s1\",\"query\":\"hi\"}")).andReturn());
+                } catch (Exception error) {
+                    failure.set(error);
+                }
+            }, "sse-caller");
+            caller.start();
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            caller.join(1500);
+            assertThat(caller.isAlive()).as("controller must return the emitter while dispatch is still running")
+                    .isFalse();
+            assertThat(failure.get()).isNull();
+            assertThat(result.get().getRequest().isAsyncStarted()).isTrue();
+            // The dispatch body is still blocked on release, proving the servlet thread did not wait for it.
+            assertThat(release.getCount()).isEqualTo(1);
+        } finally {
+            release.countDown();
+            dispatchExecutor.shutdownNow();
+        }
+    }
+
+    @Test
+    void streamedHistoryRestoresSessionMessages() throws Exception {
+        // The gateway restores browser sessions through /sessions/{id}/history/stream, not /history.
+        RecordingHandler handler = new RecordingHandler() {
+            @Override
+            public void history(E2ARequestContext request, ResponseChannel channel) {
+                context.set(request);
+                channel.send(E2AResponse.chunk(request.requestId(),
+                        Map.of("event_type", "history.message", "message", Map.of("content", "hello")),
+                        request.channel(), 0));
+                channel.close();
+            }
+        };
+        MockMvc mvc = mvc(handler);
+
+        MvcResult result = mvc.perform(get(PREFIX + "/sessions/s1/history/stream")
+                .param("limit", "50")
+                .header("X-Request-Id", "history-stream")
+                .header("X-User-Id", "user1")).andReturn();
+
+        assertThat(handler.context.get().method()).isEqualTo("history.get");
+        assertThat(handler.context.get().stream()).isTrue();
+        assertThat(handler.context.get().params()).containsEntry("limit", 50);
+        assertThat(result.getResponse().getContentAsString()).contains("history.message").contains("hello");
     }
 
     @Test
