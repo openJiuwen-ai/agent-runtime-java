@@ -6,6 +6,7 @@ package com.openjiuwen.service.server.session;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -14,6 +15,7 @@ import java.util.Map;
  * <p>All 21 fields are kept so the file format stays compatible, although phase one only writes the ones the
  * agent mode uses. {@code permissionSelection} is an addition of this implementation: it is written only after
  * the first {@code session.permission.set}, and a file without the key reads as "no selection recorded".
+ * {@code sessionEquipment} is optional in the same way and written by the first turn that carried a selection.
  * Records are immutable; every {@code with*} method returns a copy.
  *
  * @param sessionId directory name and public identifier
@@ -42,13 +44,28 @@ import java.util.Map;
  * @param runtimeStateRevision version of the session's execution state, {@code 0} until the first turn is
  *                             accepted; the WebUI only accepts a {@code chat.processing_status} frame that
  *                             carries a higher version than the one it applied last
+ * @param sessionEquipment what the user switched on for the session, or {@code null} before the first turn that
+ *                         carried a selection
  * @since 2026-12-18
  */
 public record SessionMetadata(String sessionId, String channelId, String userId, String title, String mode,
         String workMode, String model, String projectId, String projectDir, String status, int messageCount,
         String createdAt, String updatedAt, double lastMessageAt, double lastUserMessageAt, boolean processing,
         boolean pinned, int pinOrder, String cronId, String teamName, String teamTemplateId,
-        PermissionSelection permissionSelection, long runtimeStateRevision) {
+        PermissionSelection permissionSelection, long runtimeStateRevision, SessionEquipment sessionEquipment) {
+
+    /**
+     * Creates the metadata of a session without a recorded equipment.
+     */
+    public SessionMetadata(String sessionId, String channelId, String userId, String title, String mode,
+            String workMode, String model, String projectId, String projectDir, String status, int messageCount,
+            String createdAt, String updatedAt, double lastMessageAt, double lastUserMessageAt, boolean processing,
+            boolean pinned, int pinOrder, String cronId, String teamName, String teamTemplateId,
+            PermissionSelection permissionSelection, long runtimeStateRevision) {
+        this(sessionId, channelId, userId, title, mode, workMode, model, projectId, projectDir, status, messageCount,
+                createdAt, updatedAt, lastMessageAt, lastUserMessageAt, processing, pinned, pinOrder, cronId, teamName,
+                teamTemplateId, permissionSelection, runtimeStateRevision, null);
+    }
 
     /** Key of the execution state version in the metadata file and in {@code chat.processing_status} frames. */
     public static final String KEY_RUNTIME_STATE_REVISION = "runtime_state_revision";
@@ -116,6 +133,87 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         }
     }
 
+    /**
+     * What a user switched on for one session, in the shape Python 0.2.5 writes.
+     *
+     * <p>Every list is stored as the client sent it, trimmed and without duplicates. An equipment with empty lists is
+     * not the same as no equipment: it records that the user switched everything off. Only {@code mcp} has an effect in
+     * this implementation; the other fields are kept so that the WebUI can restore its switches.
+     *
+     * @param agentTemplateName expert template, empty when none
+     * @param pluginNames plugin packages
+     * @param mcp MCP servers the turns of the session use
+     * @param presetMcpApplied enterprise presets the client has already applied
+     * @since 2026-12-23
+     */
+    public record SessionEquipment(String agentTemplateName, List<String> pluginNames, List<String> mcp,
+            List<String> presetMcpApplied) {
+
+        /** Key of the equipment in the metadata file and in the session answers. */
+        public static final String KEY = "session_equipment";
+
+        /** Key of the expert template, here and in {@code chat.send}. */
+        public static final String KEY_AGENT_TEMPLATE_NAME = "agent_template_name";
+
+        /** Key of the plugin packages, here and in {@code chat.send}. */
+        public static final String KEY_PLUGIN_NAMES = "plugin_names";
+
+        /** Key of the MCP servers, here and in {@code chat.send}. */
+        public static final String KEY_MCP = "mcp";
+
+        /** Key of the applied presets, here and in {@code chat.send}. */
+        public static final String KEY_PRESET_MCP_APPLIED = "preset_mcp_applied";
+
+        /** Equipment of a session that uses nothing. */
+        public static final SessionEquipment EMPTY = new SessionEquipment("", List.of(), List.of(), List.of());
+
+        /** Trims the names and drops blanks and duplicates, keeping the order. */
+        public SessionEquipment {
+            agentTemplateName = string(agentTemplateName);
+            pluginNames = names(pluginNames);
+            mcp = names(mcp);
+            presetMcpApplied = names(presetMcpApplied);
+        }
+
+        /**
+         * Converts to the JSON shape shared with Python 0.2.5. All four keys are always present.
+         *
+         * @return a mutable map ready for serialization
+         */
+        public Map<String, Object> toMap() {
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put(KEY_AGENT_TEMPLATE_NAME, agentTemplateName);
+            out.put(KEY_PLUGIN_NAMES, pluginNames);
+            out.put(KEY_MCP, mcp);
+            out.put(KEY_PRESET_MCP_APPLIED, presetMcpApplied);
+            return out;
+        }
+
+        /**
+         * Parses the equipment written by this implementation or by Python 0.2.5. A field of the wrong type reads as
+         * empty.
+         *
+         * @param value the persisted map, may be {@code null}
+         * @return the equipment, or {@code null} when none is recorded
+         */
+        public static SessionEquipment fromMap(Object value) {
+            if (!(value instanceof Map<?, ?> values)) {
+                return null;
+            }
+            return new SessionEquipment(values.get(KEY_AGENT_TEMPLATE_NAME) instanceof String name ? name : "",
+                    names(values.get(KEY_PLUGIN_NAMES)), names(values.get(KEY_MCP)),
+                    names(values.get(KEY_PRESET_MCP_APPLIED)));
+        }
+
+        private static List<String> names(Object value) {
+            if (!(value instanceof List<?> items)) {
+                return List.of();
+            }
+            return items.stream().filter(String.class::isInstance).map(SessionMetadata::string)
+                    .filter(name -> !name.isEmpty()).distinct().toList();
+        }
+    }
+
     private static final int SCHEMA_VERSION = 1;
     private static final int TITLE_MAX_LENGTH = 100;
     private static final int RENAME_MAX_LENGTH = 200;
@@ -147,7 +245,7 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         return new SessionMetadata(sessionId, channelId, userId, title, mode, workMode, model, projectId,
                 projectDir, value ? "active" : status, messageCount, createdAt, now.toString(), lastMessageAt,
                 lastUserMessageAt, value, pinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection,
-                value ? runtimeStateRevision + 1 : runtimeStateRevision);
+                value ? runtimeStateRevision + 1 : runtimeStateRevision, sessionEquipment);
     }
 
     /**
@@ -167,7 +265,8 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         }
         return new SessionMetadata(sessionId, channelId, userId, nextTitle, mode, workMode, model, projectId,
                 projectDir, status, messageCount + 1, createdAt, now.toString(), messageAt, userAt, processing,
-                pinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection, runtimeStateRevision);
+                pinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection, runtimeStateRevision,
+                sessionEquipment);
     }
 
     /**
@@ -185,7 +284,7 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         return new SessionMetadata(sessionId, channelId, userId, normalized, mode, workMode, model, projectId,
                 projectDir, status, messageCount, createdAt, now.toString(), lastMessageAt, lastUserMessageAt,
                 processing, pinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection,
-                runtimeStateRevision);
+                runtimeStateRevision, sessionEquipment);
     }
 
     /**
@@ -200,7 +299,7 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         return new SessionMetadata(sessionId, channelId, userId, title, mode, workMode, normalized, projectId,
                 projectDir, status, messageCount, createdAt, now.toString(), lastMessageAt, lastUserMessageAt,
                 processing, pinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection,
-                runtimeStateRevision);
+                runtimeStateRevision, sessionEquipment);
     }
 
     /**
@@ -214,7 +313,23 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         Instant now = Instant.now();
         return new SessionMetadata(sessionId, channelId, userId, title, mode, workMode, model, projectId,
                 projectDir, status, messageCount, createdAt, now.toString(), lastMessageAt, lastUserMessageAt,
-                processing, pinned, pinOrder, cronId, teamName, teamTemplateId, value, runtimeStateRevision);
+                processing, pinned, pinOrder, cronId, teamName, teamTemplateId, value, runtimeStateRevision,
+                sessionEquipment);
+    }
+
+    /**
+     * Copy with another equipment and a refreshed update time.
+     *
+     * @param value the new equipment, or {@code null} to remove it
+     * @return the copy
+     * @since 2026-12-23
+     */
+    public SessionMetadata withSessionEquipment(SessionEquipment value) {
+        Instant now = Instant.now();
+        return new SessionMetadata(sessionId, channelId, userId, title, mode, workMode, model, projectId,
+                projectDir, status, messageCount, createdAt, now.toString(), lastMessageAt, lastUserMessageAt,
+                processing, pinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection,
+                runtimeStateRevision, value);
     }
 
     /**
@@ -254,6 +369,9 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         if (runtimeStateRevision > 0) {
             out.put(KEY_RUNTIME_STATE_REVISION, runtimeStateRevision);
         }
+        if (sessionEquipment != null) {
+            out.put(SessionEquipment.KEY, sessionEquipment.toMap());
+        }
         return out;
     }
 
@@ -283,7 +401,8 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
                 bool(value.get("pinned")), integer(value.get("pin_order"), 0), string(value.get("cron_id")),
                 string(value.get("team_name")), string(value.get("team_template_id")),
                 PermissionSelection.fromMap(value.get(PermissionSelection.KEY)),
-                Math.max(0L, integer(value.get(KEY_RUNTIME_STATE_REVISION), 0)));
+                Math.max(0L, integer(value.get(KEY_RUNTIME_STATE_REVISION), 0)),
+                SessionEquipment.fromMap(value.get(SessionEquipment.KEY)));
     }
 
     private static String string(Object value) {

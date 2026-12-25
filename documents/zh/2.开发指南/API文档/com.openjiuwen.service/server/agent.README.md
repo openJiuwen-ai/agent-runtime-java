@@ -1,6 +1,6 @@
 # com.openjiuwen.service.server.agent
 
-实现 E2A 协议层的业务规则：会话、对话与历史由 `AgentServerHandler` 自己处理，配置、项目与权限配置三组 RPC 分别委托给专用处理器；读取模型配置，并把请求接到 Agent Service SDK。协议层分发 39 个一期方法（另有 10 个企业版工作区与智能体模板方法不在一期清单内）；`AgentServerHandler` 对其中 37 个给出实现（`history.get` 与 `chat.send` 是流式方法，单独处理），并同样覆写那 10 个企业版方法。
+实现 E2A 协议层的业务规则：会话、对话、历史、权限与模型选择由 `AgentServerHandler` 自己处理，配置、项目与权限配置三组 RPC 分别委托给专用处理器；读取模型配置，并把请求接到 Agent Service SDK。协议层的分发清单有 39 个一期方法；分发器另路由 15 个不在一期清单内的方法：`chat.user_answer`、`chat.resume`、`session.selection.set`、`skills.list`、`mcp.list`，以及 10 个企业版工作区与智能体模板方法。`AgentServerHandler` 覆写协议层接口的全部 53 个方法（`history.get` 与 `chat.send` 是流式方法，单独处理）。
 
 ## 类
 
@@ -30,19 +30,35 @@
 
 | 方法 | 对应 RPC | 规则 |
 | --- | --- | --- |
-| `createSession` | `session.create` | 需要模式与 `create_token`；同一令牌幂等；指定未配置的模型时拒绝；记录请求用户。 |
+| `createSession` | `session.create` | 需要模式与 `create_token`；同一令牌幂等；记录请求用户。企业租户优先从绑定模板解析 `model_name` 并保存真实模型名，模板未命中再回退 `config.yaml`；未配置时拒绝。 |
 | `listSessions` | `session.list` | 分页，返回总数；只能看到自己的会话。 |
-| `getSession` | `session.get` | 不存在时 `SESSION_NOT_FOUND`。 |
+| `getSession` | `session.get_metadata` | 不存在时 `SESSION_NOT_FOUND`。 |
 | `renameSession` | `session.rename` | 只能改自己的会话。 |
 | `deleteSession` | `session.delete` | 只能删自己的会话。 |
-| `history` | `history.get` | 每条记录一帧，最新在前；`page_idx` 非法时 `BAD_REQUEST`。 |
-| `interrupt` | `chat.interrupt` | 中断该会话的执行线程，并终止其前台命令；返回 `accepted` 与 `cancelled`。 |
-| `chat` | `chat.send` | 模型未配置时应答 `MODEL_NOT_CONFIGURED`，不启动执行；否则把请求交给 SDK 编排器。会话的权限 profile 随请求带入。 |
-| `getSessionPermission` | `session.permission.get` | 读会话的权限 profile 与版本号；没有记录时答 `default` 与 `null`，读不写文件。会话不存在答 `NOT_FOUND`（WebUI 靠这个码识别会话已删除）。 |
-| `setSessionPermission` | `session.permission.set` | 以版本号做比较并交换；版本不符答 `PERMISSION_CONFLICT`，`automatic` 答不支持，会话处理中或等待审批时答 `SESSION_BUSY`。 |
+| `history` | `history.get` | 支持页码和游标两种读取方式；每条记录一帧，最新在前；非法参数或游标返回对应错误。 |
+| `interrupt` | `chat.interrupt` | 中断该会话的执行线程，并终止其前台命令；返回 `accepted`、`cancelled` 与中断结果。 |
+| `getSessionPermission` | `session.permission.get` | 返回权限档位与修订号；未选择时返回 `default` 和 `revision=null`，不落盘。。会话不存在答 `NOT_FOUND`，WebUI 以此识别会话已删除 |
+| `setSessionPermission` | `session.permission.set` | 按修订号更新权限档位；并发冲突、运行中修改和不支持的档位分别返回对应错误。 |
+| `setSessionSelection` | `session.selection.set` | 校验并保存下一轮对话使用的单模型；运行中或等待审批时返回 `SESSION_BUSY`。 |
+| `chat` | `chat.send`、`chat.user_answer`、`chat.resume` | 模型未配置时应答 `MODEL_NOT_CONFIGURED`，不启动执行；否则把请求交给 SDK 编排器；匹配的审批答复恢复挂起执行。 |
 | `getConfig` 等七个 | `config.*`、`locale.get_conf`、`models.*` | 委托 `ConfigRequestHandler`；未装配时答 `METHOD_NOT_FOUND`。 |
 | `listProjects` 等九个 | `project.*` | 委托 `ProjectRequestHandler`；未装配时答 `METHOD_NOT_FOUND`。 |
 | `getPermissionTools` 等十三个 | `permissions.*` | 委托 `PermissionRequestHandler`；未装配时答 `METHOD_NOT_FOUND`。 |
+
+### 中断意图
+
+`chat.interrupt` 的 `intent` 为 `supplement` 时表示补充消息后切换任务，其他值或缺省值均按 `cancel` 处理。两种意图执行相同的中断流程，响应包含 `event_type=chat.interrupt_result`、`accepted=true`、`success=true`、`cancelled`、`session_id` 和规范化后的 `intent`；没有正在执行的任务也是正常结果，此时 `cancelled=false`。
+
+### 权限与模型选择
+
+- 权限 RPC 仅接受 `web` 频道，且 envelope 与 `params` 中的 `session_id` 必须同时存在并一致。`automatic` 档位返回 `MODE_NOT_IMPLEMENTED`；修订号不匹配返回 `PERMISSION_CONFLICT`。
+- 模型选择请求使用 `model_selection={type:"model", id:"..."}`，`type` 缺省为 `model`；不支持模型组。企业租户按“绑定模板 → `config.yaml`”解析，个人版只读 `config.yaml`，未知名称返回 `MODEL_NOT_CONFIGURED`。
+- 权限或模型在对话运行中、等待审批时都不可修改，避免同一轮执行使用两套配置。模型选择成功响应回显原始 `model_selection`，并附解析后的 `model`；新模型从下一轮对话开始生效。
+- 自定义 `SessionStore` 需要覆写权限和模型更新方法，才能支持对应 RPC。
+
+### 对话文本提取
+
+`query`、`content` 是对话文本的优先来源；两者为空时，可读取 OpenAI 风格 `messages` 数组中最后一条 `role=user` 消息。字符串形式的 `content` 直接使用；块数组只提取 `type=text` 的 `text`，多个文本块用换行连接。已存储历史仍由 handler 加载，客户端传入的 `messages` 不替代持久化历史。
 
 ### 会话归属
 

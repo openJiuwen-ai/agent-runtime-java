@@ -8,9 +8,13 @@
 | --- | --- |
 | [`event`](harness/event.README.md) | 把 Core 流式 chunk 映射为协议层 `QueryChunk`，估算 token，过滤敏感信息。 |
 | [`prompts`](harness/prompts.README.md) | 产品系统提示词与运行时提示 rail。 |
-| [`tools`](harness/tools.README.md) | 六组一方工具、工具注册表与沙箱命令运行时。 |
+| [`tools`](harness/tools.README.md) | 七组一方工具、工具注册表与沙箱命令运行时。 |
 | [`rails`](harness/rails.README.md) | 流式事件、权限、多模态图片三个 rail，以及审批恢复桥接。 |
+| `skill` | Reads, validates, unpacks and packs skill packages. |
+| `mcp` | Process-wide MCP connections, lent to one agent for one turn. |
+| `file` | Signed download tokens for the files the agent sends. |
 | [`agent`](harness/agent.README.md) | 装配入口 `HarnessAgentFactory`、带历史恢复的处理方、池化 Runner 生命周期。 |
+| [`enterprise`](harness/enterprise.README.md) | 版本开关、企业能力装配、租户工作区与 gateway 数据访问接口。 |
 
 ## 装配链路
 
@@ -19,7 +23,7 @@ server 模块
   -> HarnessAgentFactory.build(ModelDefinition, workspaceRoot, HarnessOptions)
       -> HarnessToolRegistry.defaults().build(HarnessToolContext)      一方工具
       -> DeepAgentConfig  rails = [RuntimePrompt, ResponsePrompt, StreamEvent,
-                                  SysOperation, SkillUse, Security, Permission]
+                                  SysOperation, SkillUse, Security, Permission, SystemPromptRefresh]
       -> HarnessFactory.createDeepAgent(card, config, workspace)       Core
       -> DeepAgent.registerHarnessTool(tool)                           回填 AbilityManager
   -> HistoryAwareCoreAgentHandler(agent)                               处理方

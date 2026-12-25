@@ -23,6 +23,7 @@ import com.openjiuwen.harness.workspace.Workspace;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.HarnessPromptTemplates;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.ResponsePromptRail;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.RuntimePromptRail;
+import com.openjiuwen.service.adapters.agentcore.harness.prompts.SystemPromptRefreshRail;
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermissionRail;
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessStreamEventRail;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessToolContext;
@@ -184,7 +185,7 @@ public final class HarnessAgentFactory {
             .language(LANGUAGE)
             .workspacePath(workspacePath)
             .tools(resolvedTools)
-            .rails(defaultRails(options.additionalRails(), skillDirectories, workspaceRoot, options))
+            .rails(defaultRails(options, workspaceRoot))
             .mcps(options.mcps())
             .subagents(List.of())
             .skillDirectories(skillDirectories)
@@ -204,6 +205,16 @@ public final class HarnessAgentFactory {
         // is the public forwarder that also adds the ToolCard to AbilityManager.tools; without it
         // the LLM emits a tool call whose name dispatch cannot resolve.
         registerToolsWithAbilityManager(agent, resolvedTools);
+        boolean isAttached = false;
+        try {
+            options.mcpLease().attachTo(agent);
+            isAttached = true;
+        } finally {
+            if (!isAttached) {
+                // The caller never receives this agent, so nobody else can release its registered tools.
+                agent.close();
+            }
+        }
         return agent;
     }
 
@@ -263,21 +274,23 @@ public final class HarnessAgentFactory {
         return new Model(clientConfig, requestConfig);
     }
 
-    private static List<Object> defaultRails(List<Object> requestedRails, List<String> skillDirectories,
-            Path workspaceRoot, HarnessOptions options) {
+    private static List<Object> defaultRails(HarnessOptions options, Path workspaceRoot) {
         List<Object> result = new ArrayList<>();
         result.add(new RuntimePromptRail());
         result.add(new ResponsePromptRail());
         result.add(new HarnessStreamEventRail());
         result.add(new SysOperationRail());
-        result.add(new SkillUseRail(skillDirectories, "all"));
+        // An empty enabled list means every skill of the directories except the disabled ones.
+        result.add(new SkillUseRail(options.skillDirectories(), "all", List.of(), options.disabledSkills()));
         result.add(new SecurityRail());
         AgentGuardRail agentGuard = agentGuardRail(options.agentGuardMode());
         if (agentGuard != null) {
             result.add(agentGuard);
         }
         result.add(permissionRail(workspaceRoot, options));
-        for (Object rail : requestedRails) {
+        // Its priority, not this position, makes it run after every rail that contributes a prompt section.
+        result.add(new SystemPromptRefreshRail());
+        for (Object rail : options.additionalRails()) {
             if (rail != null
                     && result.stream().noneMatch(existing -> existing.getClass().equals(rail.getClass()))) {
                 result.add(rail);

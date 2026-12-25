@@ -6,12 +6,14 @@ package com.openjiuwen.service.adapters.agentcore.harness.agent;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
+import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpLease;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessJson;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.ManagedCommandRuntime;
 
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -40,6 +42,8 @@ public final class HarnessOptions {
     private final ManagedCommandRuntime commandRuntime;
     private final Function<Path, ManagedCommandRuntime> commandRuntimeFactory;
     private final boolean permissionPolicyEnabled;
+    private final List<String> disabledSkills;
+    private final McpLease mcpLease;
     private final Map<String, Object> permissionPolicyBody;
     private final Function<String, Map<String, Object>> permissionPolicyFactory;
     private final String agentGuardMode;
@@ -55,6 +59,8 @@ public final class HarnessOptions {
         this.commandRuntime = builder.commandRuntime;
         this.commandRuntimeFactory = builder.commandRuntimeFactory;
         this.permissionPolicyEnabled = builder.permissionPolicyEnabled;
+        this.disabledSkills = List.copyOf(builder.disabledSkills);
+        this.mcpLease = builder.mcpLease;
         this.permissionPolicyBody = builder.permissionPolicyBody;
         this.permissionPolicyFactory = builder.permissionPolicyFactory;
         this.agentGuardMode = builder.agentGuardMode;
@@ -117,6 +123,25 @@ public final class HarnessOptions {
      */
     public List<String> skillDirectories() {
         return skillDirectories;
+    }
+
+    /**
+     * Returns the skills the agent must neither list nor read.
+     *
+     * @return the front matter names of the disabled skills
+     */
+    public List<String> disabledSkills() {
+        return disabledSkills;
+    }
+
+    /**
+     * Returns the MCP servers this agent may use through connections it does not own. The caller that acquired the
+     * lease closes it when the agent stops.
+     *
+     * @return the lease, never {@code null}
+     */
+    public McpLease mcpLease() {
+        return mcpLease;
     }
 
     /**
@@ -245,6 +270,8 @@ public final class HarnessOptions {
         private ManagedCommandRuntime commandRuntime;
         private Function<Path, ManagedCommandRuntime> commandRuntimeFactory;
         private boolean permissionPolicyEnabled = true;
+        private final List<String> disabledSkills = new ArrayList<>();
+        private McpLease mcpLease = McpLease.none();
         private Map<String, Object> permissionPolicyBody;
         private Function<String, Map<String, Object>> permissionPolicyFactory;
         private String agentGuardMode = HarnessAgentGuardMode.fromEnvironment();
@@ -283,6 +310,29 @@ public final class HarnessOptions {
          */
         public Builder addSkillDirectory(String directory) {
             this.skillDirectories.add(directory);
+            return this;
+        }
+
+        /**
+         * Keeps skills away from the agent: they are neither listed to the model nor readable through the skill tool.
+         *
+         * @param names front matter names of the disabled skills
+         * @return this builder
+         */
+        public Builder disableSkills(Collection<String> names) {
+            this.disabledSkills.addAll(names);
+            return this;
+        }
+
+        /**
+         * Lets the agent use MCP servers through connections owned by the caller. Unlike {@link #addMcp}, a server
+         * added this way is visible to this agent only and stays connected when the agent stops.
+         *
+         * @param lease the lease; the caller closes it when the agent stops
+         * @return this builder
+         */
+        public Builder mcpLease(McpLease lease) {
+            this.mcpLease = Objects.requireNonNull(lease, "lease");
             return this;
         }
 

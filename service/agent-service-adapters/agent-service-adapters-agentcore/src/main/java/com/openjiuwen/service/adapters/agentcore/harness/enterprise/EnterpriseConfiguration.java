@@ -8,6 +8,7 @@ import com.openjiuwen.service.adapters.agentcore.enterprise.config.EffectiveConf
 import com.openjiuwen.service.adapters.agentcore.enterprise.config.EnterpriseConfigResolver;
 import com.openjiuwen.service.adapters.agentcore.enterprise.config.store.GatewayConnectionPool;
 import com.openjiuwen.service.adapters.agentcore.enterprise.config.store.GatewayDbSettings;
+import com.openjiuwen.service.adapters.agentcore.enterprise.config.store.GatewayStore;
 import com.openjiuwen.service.adapters.agentcore.enterprise.config.store.JdbcGatewayStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -78,8 +79,9 @@ public class EnterpriseConfiguration {
             throw new IllegalStateException("enterprise edition requires a usable gateway database configuration, "
                     + "got: " + settings);
         }
-        log.info("AgentServer gateway database opened: {}", settings.jdbcUrl());
-        return new JdbcGatewayStore(new GatewayConnectionPool(settings));
+        log.info("AgentServer gateway database opened: {}", settings);
+        GatewayConnectionPool pool = new GatewayConnectionPool(settings);
+        return settings.isSqlite() ? JdbcGatewayStore.sqlite(pool) : new JdbcGatewayStore(pool);
     }
 
     /**
@@ -98,8 +100,8 @@ public class EnterpriseConfiguration {
         if (!edition.isEnterprise()) {
             return EnterpriseAgentOptions.EMPTY;
         }
-        if (!(access instanceof JdbcGatewayStore store)) {
-            throw new IllegalStateException("the enterprise configuration source needs the JDBC gateway store, "
+        if (!(access instanceof GatewayStore store)) {
+            throw new IllegalStateException("the enterprise configuration source needs a gateway store, "
                     + "got: " + access.getClass().getName());
         }
         return new EnterpriseConfigResolver(new EffectiveConfigLoader(store));

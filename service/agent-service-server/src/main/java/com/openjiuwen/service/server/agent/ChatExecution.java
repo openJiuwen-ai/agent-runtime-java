@@ -23,6 +23,7 @@ import org.slf4j.LoggerFactory;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -123,14 +124,34 @@ final class ChatExecution {
      * orchestrator acquires the agent of this request from the routing handler and releases it in its own
      * {@code finally} block, whether this method returns normally or throws.
      *
+     * <p>The turn has always ended when this method returns, and the thread carries no interrupt meant for it.
+     *
      * @param request the serve request
      */
     void run(ServeRequest request) {
         try {
             orchestrator.streamQuery(request, observer());
+            // The orchestrator returns without a terminal call when the turn was cancelled before the agent ran, by the
+            // user or by the drain at shutdown. Ending it here keeps the session from staying in processing.
+            finish(true, null);
+        } catch (CancellationException cancelled) {
+            log.info("chat cancelled before the agent ran, session_id={} request_id={}", sessionId, requestId);
+            finish(true, null);
         } catch (RuntimeException error) {
             log.warn("chat failed, session_id={} request_id={}", sessionId, requestId, error);
-            finish(false, error.getMessage());
+            fail(error.getMessage());
+        } finally {
+            // An interrupt that arrived after the end was recorded must not reach the next task of this thread.
+            clearInterrupt();
+        }
+    }
+
+    /** Ends the turn after a failure. What fails after the user cancelled is a consequence of that, not an error. */
+    private void fail(String error) {
+        if (outbound.isCancelled()) {
+            finish(true, null);
+        } else {
+            finish(false, error);
         }
     }
 
@@ -164,7 +185,7 @@ final class ChatExecution {
 
             @Override
             public void onError(Throwable error) {
-                finish(false, error == null ? "Agent stream failed" : error.getMessage());
+                fail(error == null ? "Agent stream failed" : error.getMessage());
             }
 
             @Override
@@ -190,6 +211,7 @@ final class ChatExecution {
         if (!terminal.compareAndSet(false, true)) {
             return;
         }
+        clearInterrupt();
         mapper.closePendingTools(cancelled).forEach(this::send);
         boolean failed = error != null && !error.isBlank();
         if (failed) {
@@ -213,6 +235,7 @@ final class ChatExecution {
         if (!terminal.compareAndSet(false, true)) {
             return;
         }
+        clearInterrupt();
         PendingInteraction pending = PendingInteraction.from(interruptData, mapper, requestId);
         this.pendingInteraction = pending;
         sendTerminal(pending.visibleEvent(enterprise));
@@ -222,6 +245,14 @@ final class ChatExecution {
         } finally {
             onPaused.accept(this);
         }
+    }
+
+    /**
+     * Clears the interrupt that stopped this turn. The session store locks a file, which fails on an interrupted
+     * thread, and the session would then stay in processing.
+     */
+    private static void clearInterrupt() {
+        Thread.interrupted();
     }
 
     private void send(Map<String, Object> event) {

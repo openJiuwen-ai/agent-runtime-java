@@ -50,6 +50,15 @@ public final class PooledCoreRunnerLifecycle implements AutoCloseable {
     }
 
     /**
+     * Installs the runtime's MCP client providers, which add the call policy and the audit log, without starting the
+     * Runner or connecting anything. An MCP server can be connected before the first turn attaches a handler; without
+     * this call such a connection would use agent-core's plain clients until it is opened again.
+     */
+    public void installMcpClientProviders() {
+        registrar.registerTo(null);
+    }
+
+    /**
      * Binds a new, unstarted pool handler to Runtime's hosted lifecycle.
      *
      * @param handler new pool entry, never a previously started handler
