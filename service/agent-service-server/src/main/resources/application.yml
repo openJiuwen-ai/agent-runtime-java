@@ -23,3 +23,21 @@ openjiuwen:
     # not from the SDK's llm properties, so the SDK's model selection stays off.
     llm:
       model-selection-enabled: false
+    # Middleware of the service SDK. The checkpoint type follows the example modules of the demo
+    # (agent-service-demo/example/redis): "redis" writes the checkpoints to the named Redis connection,
+    # "in_memory" keeps them in the process and is the default, so an installation without Redis starts
+    # as before. Switch it with OPENJIUWEN_SERVICE_MIDDLEWARE_CHECKPOINTER_TYPE=redis.
+    middleware:
+      checkpointer:
+        type: ${OPENJIUWEN_SERVICE_MIDDLEWARE_CHECKPOINTER_TYPE:in_memory}
+        redis-ref: default
+        ttl-seconds: 604800
+      redis:
+        default:
+          type: standalone
+          host: ${OPENJIUWEN_SERVICE_MIDDLEWARE_REDIS_HOST:127.0.0.1}
+          port: ${OPENJIUWEN_SERVICE_MIDDLEWARE_REDIS_PORT:6379}
+          database: 0
+          timeout-ms: 3000
+          # The local development Redis has an empty password; production sets an encrypted value here.
+          encrypted-password: ""

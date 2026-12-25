@@ -6,6 +6,7 @@ package com.openjiuwen.service.server.agent;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseAgentOptions;
 import com.openjiuwen.service.adapters.agentcore.harness.file.FileDownloadTokens;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpConnections;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpServerSpec;
@@ -115,7 +116,7 @@ class AgentServerHandlerExtensionsTest {
         }, tokens);
         handler = new AgentServerHandler(store, models, routing,
                 new DefaultServeOrchestrator(routing, new ActiveStreamRegistry()), runtimes, home.resolve("workspace"),
-                home, null, null, extensions);
+                home, null, null, null, EnterpriseAgentOptions.EMPTY, null, extensions);
     }
 
     @AfterEach

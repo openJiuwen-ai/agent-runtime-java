@@ -7,7 +7,7 @@
 | Package | Description |
 | --- | --- |
 | [`session`](server/session.README.md) | 会话与历史的文件存储。 |
-| [`agent`](server/agent.README.md) | 9 个 RPC 的业务规则、模型配置读取、与 Agent Service SDK 的接缝。 |
+| [`agent`](server/agent.README.md) | 会话、对话、权限与模型选择 RPC 的业务规则、模型配置读取、与 Agent Service SDK 的接缝。 |
 | `skill` | Skill store and the `skills.*` methods. See [Skills and MCP servers](../../开发与扩展/skills-and-mcp.md). |
 | `mcp` | MCP definitions, credentials and the `mcp.*` methods. |
 | `extension` | Directories of a request, and the skills and MCP servers of one turn. |
@@ -19,7 +19,7 @@
 gateway ──WebSocket / HTTP SSE──► agent-service-e2a 的分发器
                                       │
                                       ▼
-                              AgentServerHandler        9 个 RPC 的业务规则
+                              AgentServerHandler        会话、对话、权限与模型选择 RPC 的业务规则
                                       │ chat.send
                                       ▼
                               ServeOrchestrator          agent-service-app 的编排器

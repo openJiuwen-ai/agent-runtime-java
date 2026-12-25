@@ -133,6 +133,22 @@ public interface E2ARequestHandler {
     }
 
     /**
+     * Handle {@code session.selection.set}. Persists the model the user picked for the session, so the next
+     * {@code chat} turn resolves it instead of the session's previous model.
+     *
+     * <p>The default answer is {@code METHOD_NOT_FOUND}, the same answer the dispatcher gave before the method
+     * existed, so a handler that does not override it keeps its previous behaviour.
+     *
+     * @param request the request, whose {@code model_selection} names the model
+     * @return {@code model_selection} with the stored selection, or a failure
+     * @since 2026-12-24
+     */
+    default HandlerResult setSessionSelection(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
      * Handle {@code config.get}. Returns the flat configuration table the settings page reads.
      *
      * <p>Reaches the AgentServer only on the WebSocket transport of the personal edition. The default answer is
@@ -394,5 +410,121 @@ public interface E2ARequestHandler {
     default HandlerResult mcp(E2ARequestContext request) {
         return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
                 "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Lists the entries of a workspace directory. The default answers {@code METHOD_NOT_FOUND}, the same
+     * answer the dispatcher gave before the method existed.
+     *
+     * @param request the request, with {@code relative_path}
+     * @return the directory listing
+     */
+    default HandlerResult workspaceTree(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND, "unsupported method: workspace.tree");
+    }
+
+    /**
+     * Answers the space the workspace of the request uses. The default answers {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request, with {@code force_refresh}
+     * @return {@code used_bytes}
+     */
+    default HandlerResult workspaceUsage(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND, "unsupported method: workspace.usage");
+    }
+
+    /**
+     * Previews a workspace file. The default answers {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request, with {@code relative_path} and {@code max_bytes}
+     * @return the preview
+     */
+    default HandlerResult workspacePreview(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND, "unsupported method: workspace.preview");
+    }
+
+    /**
+     * Deletes workspace entries. The default answers {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request, with {@code relative_paths}
+     * @return the per-path results and the usage after the deletion
+     */
+    default HandlerResult deleteWorkspaceEntries(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "unsupported method: workspace.entries.delete");
+    }
+
+    /**
+     * Answers a workspace download. The default answers {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request, with {@code relative_path}
+     * @return the content in base64
+     */
+    default HandlerResult downloadWorkspaceEntry(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND, "unsupported method: workspace.download");
+    }
+
+    /**
+     * Lists the agent templates the request may see. The default answers {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request, whose metadata carries the granted expert packages
+     * @return the cards
+     */
+    default HandlerResult listAgentTemplates(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND, "unsupported method: agent_templates.list");
+    }
+
+    /**
+     * Shows one agent template. The default answers {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request, with {@code name}
+     * @return the card
+     */
+    default HandlerResult showAgentTemplate(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND, "unsupported method: agent_templates.show");
+    }
+
+    /**
+     * Lists the files of one agent template. The default answers {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request, with {@code name}
+     * @return the file tree
+     */
+    default HandlerResult listAgentTemplateFiles(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "unsupported method: agent_templates.file.list");
+    }
+
+    /**
+     * Reads one file of an agent template. The default answers {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request, with {@code name} and {@code path}
+     * @return the file preview
+     */
+    default HandlerResult readAgentTemplateFile(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "unsupported method: agent_templates.file.read");
+    }
+
+    /**
+     * Installs one agent template from the Hub. The default answers {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request, with {@code name} and {@code version}
+     * @return the installed package id and version
+     */
+    default HandlerResult installAgentTemplate(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "unsupported method: agent_templates.install");
+    }
+
+    /**
+     * Uninstalls one agent template. The default answers {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request, with {@code name}
+     * @return the uninstalled package id and version
+     */
+    default HandlerResult uninstallAgentTemplate(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "unsupported method: agent_templates.uninstall");
     }
 }

@@ -54,6 +54,8 @@ import java.util.function.Function;
  */
 public final class HarnessAgentFactory {
 
+    private static final org.slf4j.Logger LOG =
+            org.slf4j.LoggerFactory.getLogger(HarnessAgentFactory.class);
     private static final String HARNESS_AGENT_ID = "harness-deep-agent";
     private static final String DEFAULT_NAME = "Harness Deep agent";
     private static final String LANGUAGE = "zh-CN";
@@ -279,7 +281,8 @@ public final class HarnessAgentFactory {
         // An empty enabled list means every skill of the directories except the disabled ones.
         result.add(new SkillUseRail(options.skillDirectories(), "all", List.of(), options.disabledSkills()));
         result.add(new SecurityRail());
-        result.add(permissionRail(workspaceRoot, options.isPermissionPolicyEnabled()));
+        result.add(permissionRail(workspaceRoot, options.isPermissionPolicyEnabled(),
+                options.permissionPolicyBody()));
         // Its priority, not this position, makes it run after every rail that contributes a prompt section.
         result.add(new SystemPromptRefreshRail());
         for (Object rail : options.additionalRails()) {
@@ -294,22 +297,34 @@ public final class HarnessAgentFactory {
     /**
      * Builds the permission rail for one agent.
      *
-     * <p>With the policy enabled the rail applies the built-in policy unchanged. With the policy disabled the
-     * rail is built from the built-in policy with {@code enabled} set to {@code false}: the rail re-reads the
-     * policy on every tool call and lets a tool through without asking when {@code enabled} is not {@code true},
-     * so every tool of such an agent runs without approval.
+     * <p>An external policy body replaces the built-in policy. With the policy enabled the rail applies that
+     * policy unchanged. With the policy disabled the rail is built from the same policy with {@code enabled}
+     * set to {@code false}: the rail re-reads the policy on every tool call and lets a tool through without
+     * asking when {@code enabled} is not {@code true}, so every tool of such an agent runs without approval.
      *
      * @param workspaceRoot directory the agent works in
      * @param enabled whether the permission engine asks the user before a restricted tool runs
+     * @param policyBody the policy that replaces the built-in one, or {@code null} to apply the built-in policy
      * @return the permission rail
      */
-    private static HarnessPermissionRail permissionRail(Path workspaceRoot, boolean enabled) {
-        if (enabled) {
+    private static HarnessPermissionRail permissionRail(Path workspaceRoot, boolean enabled,
+            Map<String, Object> policyBody) {
+        if (enabled && policyBody == null) {
             return new HarnessPermissionRail(workspaceRoot);
         }
-        Map<String, Object> disabled = new LinkedHashMap<>(HarnessPermissionRail.builtInPermissions());
-        disabled.put("enabled", false);
-        return new HarnessPermissionRail(disabled, workspaceRoot);
+        if (policyBody != null && !(policyBody.get("enabled") instanceof Boolean)) {
+            // A body without a boolean enabled leaves the engine off, the way Python's
+            // permission_config.get("enabled") is not True means off; say so, so a template that forgot
+            // the key does not silently disable the approvals.
+            LOG.warn("external permission policy has no boolean 'enabled'; the permission engine stays off "
+                    + "for this agent");
+        }
+        Map<String, Object> policy = new LinkedHashMap<>(
+                policyBody == null ? HarnessPermissionRail.builtInPermissions() : policyBody);
+        if (!enabled) {
+            policy.put("enabled", false);
+        }
+        return new HarnessPermissionRail(policy, workspaceRoot);
     }
 
     private static Path workspace(Path workspaceRoot) {

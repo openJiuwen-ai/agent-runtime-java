@@ -236,6 +236,25 @@ public final class FileSessionStore implements SessionStore {
     }
 
     @Override
+    public Optional<SessionMetadata> updateModel(String sessionId, String model) {
+        validateSessionId(sessionId);
+        if (model == null || model.isBlank()) {
+            throw new IllegalArgumentException("model must not be blank");
+        }
+        // The read and the write share one lock on the session, so a selection made while a chat turn reads the
+        // model cannot be lost between the two steps.
+        return withSessionLock(sessionId, () -> {
+            Optional<SessionMetadata> current = readMetadata(sessionId);
+            if (current.isEmpty()) {
+                return Optional.empty();
+            }
+            SessionMetadata updated = current.get().withModel(model);
+            writeAtomic(resolveSessionDirectory(sessionId, false).resolve(METADATA_FILE), updated.toMap());
+            return Optional.of(updated);
+        });
+    }
+
+    @Override
     public void appendHistory(String sessionId, HistoryRecord record) {
         validateSessionId(sessionId);
         withSessionLock(sessionId, () -> {

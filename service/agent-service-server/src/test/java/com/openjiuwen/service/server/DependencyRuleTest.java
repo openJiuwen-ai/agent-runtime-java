@@ -102,7 +102,11 @@ class DependencyRuleTest {
                 // config.yaml, never to write it back (design section 5.11, open item O8).
                 || type.startsWith("org.yaml.snakeyaml.")
                 || type.startsWith("org.slf4j.")
-                || type.startsWith("org.springframework.");
+                || type.startsWith("org.springframework.")
+                // The link mTLS filter reads the authenticated client certificate (design D9), and the
+                // logging applier applies the gateway's level to the logback root logger.
+                || type.startsWith("jakarta.servlet.")
+                || type.startsWith("ch.qos.logback.");
     }
 
     private static List<Line> imports() throws IOException {

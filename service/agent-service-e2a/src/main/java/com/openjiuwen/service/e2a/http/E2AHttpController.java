@@ -8,6 +8,9 @@ import com.openjiuwen.service.e2a.bridge.E2ARequestContext;
 import com.openjiuwen.service.e2a.dispatch.E2ADispatcher;
 import com.openjiuwen.service.e2a.wire.E2AConstants;
 import com.openjiuwen.service.e2a.wire.E2AResponse;
+import jakarta.servlet.http.HttpServletRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -21,13 +24,19 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -47,6 +56,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 @RequestMapping(E2AHttpController.PREFIX)
 public class E2AHttpController {
 
+    private static final Logger log = LoggerFactory.getLogger(E2AHttpController.class);
+
     /** Path prefix the gateway uses. */
     public static final String PREFIX = "/api/v1";
 
@@ -59,17 +70,31 @@ public class E2AHttpController {
 
     private final E2ADispatcher dispatcher;
     private final ScheduledExecutorService keepaliveScheduler;
+    private final ExecutorService dispatchExecutor;
     private final AtomicInteger pushConnections = new AtomicInteger();
+
+    /**
+     * Create the controller without a dispatch pool, running stream bodies on the servlet thread.
+     *
+     * @param dispatcher the dispatcher
+     * @param keepaliveScheduler scheduler that times keepalive comments of streamed answers
+     */
+    public E2AHttpController(E2ADispatcher dispatcher, ScheduledExecutorService keepaliveScheduler) {
+        this(dispatcher, keepaliveScheduler, null);
+    }
 
     /**
      * Create the controller.
      *
      * @param dispatcher the dispatcher
      * @param keepaliveScheduler scheduler that times keepalive comments of streamed answers
+     * @param dispatchExecutor pool that runs streamed dispatch bodies off the servlet thread, null to run inline
      */
-    public E2AHttpController(E2ADispatcher dispatcher, ScheduledExecutorService keepaliveScheduler) {
+    public E2AHttpController(E2ADispatcher dispatcher, ScheduledExecutorService keepaliveScheduler,
+            ExecutorService dispatchExecutor) {
         this.dispatcher = dispatcher;
         this.keepaliveScheduler = keepaliveScheduler;
+        this.dispatchExecutor = dispatchExecutor;
     }
 
     /** @return the health answer the gateway polls */
@@ -220,6 +245,52 @@ public class E2AHttpController {
                 identity(groupId, botId, userId), true);
     }
 
+    /**
+     * Gateway's streamed history.get contract. The web UI restores a session with a streamed history request to
+     * {@code /sessions/{session_id}/history/stream}; the Python agent server serves it, while the Java server only
+     * had the unary {@code /history} alias. Without this route every refresh got a 404, which the gateway turned
+     * into {@code chat.error} and the UI showed as an empty history with an unknown-error message.
+     *
+     * @param sessionId session id
+     * @param limit optional page size
+     * @param cursor optional cursor key
+     * @param pageIdx optional page index
+     * @param requestId correlation id header
+     * @param userId user id header
+     * @param groupId group id header for the tenant key
+     * @param botId bot id header for the tenant key
+     * @param channelId channel id header
+     * @return the SSE stream of history frames
+     */
+    @GetMapping("/sessions/{session_id}/history/stream")
+    public SseEmitter historyStream(@PathVariable(SESSION_ID) String sessionId,
+        @RequestParam(value = "limit", required = false) Integer limit,
+        @RequestParam(value = "cursor", required = false) String cursor,
+        @RequestParam(value = "page_idx", required = false) Integer pageIdx,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        Map<String, Object> params = new LinkedHashMap<>();
+        if (limit != null) {
+            params.put("limit", limit);
+        }
+        if (cursor != null && !cursor.isBlank()) {
+            params.put("cursor", cursor);
+        }
+        if (pageIdx != null) {
+            params.put("page_idx", pageIdx);
+        }
+        E2ARequestContext context = context("history.get", params, sessionId, requestId, userId, channelId,
+                identity(groupId, botId, userId), true);
+        SseEmitter emitter = new SseEmitter(0L);
+        SseChannel channel = new SseChannel(emitter, keepaliveScheduler);
+        channel.start();
+        dispatchStream(context, channel);
+        return emitter;
+    }
+
     /** @param sessionId session id
      *  @param requestId correlation id header
      *  @param userId user id header
@@ -227,7 +298,7 @@ public class E2AHttpController {
      *  @param botId bot id header for the tenant key
      *  @param channelId channel id header
      *  @return the interrupt result */
-    @PostMapping("/sessions/{session_id}/actions/interrupt")
+    @PostMapping("/chat/{session_id}/actions/interrupt")
     public ResponseEntity<Map<String, Object>> interrupt(@PathVariable(SESSION_ID) String sessionId,
         @RequestHeader(value = "X-Request-Id", required = false) String requestId,
         @RequestHeader(value = "X-User-Id", required = false) String userId,
@@ -235,6 +306,26 @@ public class E2AHttpController {
         @RequestHeader(value = "X-Bot-Id", required = false) String botId,
         @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
         return unary("chat.interrupt", Map.of(), sessionId, requestId, userId, channelId, identity(groupId, botId, userId), false);
+    }
+
+    /** @param body carries {@code model_selection}, the model the user picked for the session
+     *  @param sessionId session id
+     *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
+     *  @return the stored selection */
+    @PostMapping("/sessions/{session_id}/actions/selection")
+    public ResponseEntity<Map<String, Object>> setSessionSelection(@RequestBody(required = false) Map<String, Object> body,
+        @PathVariable(SESSION_ID) String sessionId,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        return unary("session.selection.set", body == null ? Map.of() : body, sessionId, requestId, userId, channelId,
+                identity(groupId, botId, userId), false);
     }
 
     /** @param body project filters
@@ -406,6 +497,234 @@ public class E2AHttpController {
     private static Map<String, Object> orEmpty(Map<String, Object> body) {
         return body == null ? Map.of() : body;
     }
+    /** @param templateId the agent template package
+     *  @param body optional version and other install parameters
+     *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
+     *  @return the installed package id and version */
+    @PostMapping("/agent-templates/{template_id}/actions/install")
+    public ResponseEntity<Map<String, Object>> installAgentTemplate(
+        @PathVariable("template_id") String templateId,
+        @RequestBody(required = false) Map<String, Object> body,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        Map<String, Object> params = new java.util.LinkedHashMap<>(orEmpty(body));
+        params.put("name", templateId);
+        return unary("agent_templates.install", params, null, requestId, userId, channelId,
+                identity(groupId, botId, userId), false);
+    }
+
+    /** @param templateId the agent template package
+     *  @param body optional uninstall parameters
+     *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
+     *  @return the uninstalled package id and version */
+    @PostMapping("/agent-templates/{template_id}/actions/uninstall")
+    public ResponseEntity<Map<String, Object>> uninstallAgentTemplate(
+        @PathVariable("template_id") String templateId,
+        @RequestBody(required = false) Map<String, Object> body,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        Map<String, Object> params = new java.util.LinkedHashMap<>(orEmpty(body));
+        params.put("name", templateId);
+        return unary("agent_templates.uninstall", params, null, requestId, userId, channelId,
+                identity(groupId, botId, userId), false);
+    }
+
+    /** @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
+     *  @return the agent templates the request may see */
+    @GetMapping("/agent-templates")
+    public ResponseEntity<Map<String, Object>> listAgentTemplates(
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        return unary("agent_templates.list", Map.of(), null, requestId, userId, channelId,
+                identity(groupId, botId, userId), false);
+    }
+
+    /** @param templateId the agent template package
+     *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
+     *  @return the template card */
+    @GetMapping("/agent-templates/{template_id}")
+    public ResponseEntity<Map<String, Object>> showAgentTemplate(
+        @PathVariable("template_id") String templateId,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        return unary("agent_templates.show", Map.of("name", templateId), null, requestId, userId, channelId,
+                identity(groupId, botId, userId), false);
+    }
+
+    /** @param templateId the agent template package
+     *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
+     *  @return the file tree */
+    @GetMapping("/agent-templates/{template_id}/files")
+    public ResponseEntity<Map<String, Object>> listAgentTemplateFiles(
+        @PathVariable("template_id") String templateId,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        return unary("agent_templates.file.list", Map.of("name", templateId), null, requestId, userId, channelId,
+                identity(groupId, botId, userId), false);
+    }
+
+    /** @param templateId the agent template package
+     *  @param path the file inside the package
+     *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
+     *  @return the file preview */
+    @GetMapping("/agent-templates/{template_id}/files/content")
+    public ResponseEntity<Map<String, Object>> readAgentTemplateFile(
+        @PathVariable("template_id") String templateId,
+        @RequestParam(value = "path", required = false) String path,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        return unary("agent_templates.file.read", workspaceParams("name", templateId, "path", path), null,
+                requestId, userId, channelId, identity(groupId, botId, userId), false);
+    }
+
+    /** The query parameters of a workspace call; a parameter the request omitted stays out of the params. */
+    private static Map<String, Object> workspaceParams(Object... keyValues) {
+        Map<String, Object> params = new java.util.LinkedHashMap<>();
+        for (int index = 0; index + 1 < keyValues.length; index += 2) {
+            if (keyValues[index + 1] != null && !String.valueOf(keyValues[index + 1]).isEmpty()) {
+                params.put(String.valueOf(keyValues[index]), keyValues[index + 1]);
+            }
+        }
+        return params;
+    }
+    /** @param relativePath the directory relative to the tenant profile
+     *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
+     *  @return the directory listing */
+    @GetMapping("/workspace/tree")
+    public ResponseEntity<Map<String, Object>> workspaceTree(
+        @RequestParam(value = "relative_path", required = false) String relativePath,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        return unary("workspace.tree", workspaceParams("relative_path", relativePath), null, requestId, userId,
+                channelId, identity(groupId, botId, userId), false);
+    }
+
+    /** @param forceRefresh {@code 1} measures the profile before answering
+     *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
+     *  @return the bytes the profile uses */
+    @GetMapping("/workspace/usage")
+    public ResponseEntity<Map<String, Object>> workspaceUsage(
+        @RequestParam(value = "force_refresh", required = false) String forceRefresh,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        return unary("workspace.usage", workspaceParams("force_refresh", forceRefresh), null, requestId, userId,
+                channelId, identity(groupId, botId, userId), false);
+    }
+
+    /** @param relativePath the file to preview
+     *  @param maxBytes the most bytes the preview returns
+     *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
+     *  @return the preview */
+    @GetMapping("/workspace/preview")
+    public ResponseEntity<Map<String, Object>> workspacePreview(
+        @RequestParam(value = "relative_path", required = false) String relativePath,
+        @RequestParam(value = "max_bytes", required = false) String maxBytes,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        return unary("workspace.preview", workspaceParams("relative_path", relativePath, "max_bytes", maxBytes),
+                null, requestId, userId, channelId, identity(groupId, botId, userId), false);
+    }
+
+    /** @param body the deletion, carrying {@code relative_paths}
+     *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
+     *  @return the per-path results and the usage after the deletion */
+    @DeleteMapping("/workspace/entries")
+    public ResponseEntity<Map<String, Object>> deleteWorkspaceEntries(
+        @RequestBody(required = false) Map<String, Object> body,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        return unary("workspace.entries.delete", orEmpty(body), null, requestId, userId, channelId,
+                identity(groupId, botId, userId), false);
+    }
+
+    /** @param relativePath the file, or the directory that is downloaded as a zip archive
+     *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
+     *  @return the content in base64 */
+    @GetMapping("/workspace/download")
+    public ResponseEntity<Map<String, Object>> downloadWorkspaceEntry(
+        @RequestParam(value = "relative_path", required = false) String relativePath,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        return unary("workspace.download", workspaceParams("relative_path", relativePath), null, requestId, userId,
+                channelId, identity(groupId, botId, userId), false);
+    }
 
     /** @param body chat parameters
      *  @param accept {@code Accept} header, selects the streamed variant
@@ -424,8 +743,58 @@ public class E2AHttpController {
         @RequestHeader(value = "X-Bot-Id", required = false) String botId,
         @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
         String sessionId = text(body == null ? null : body.get(SESSION_ID));
+        return doChat("chat.send", body, sessionId, accept, requestId, userId, groupId, botId, channelId);
+    }
+
+    /** @param body the approval answers ({@code answers}, optional {@code source}/{@code interrupt_id})
+     *  @param sessionId session id (path)
+     *  @param accept {@code Accept} header, selects the streamed variant
+     *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
+     *  @return a stream of events, or the final answer */
+    @PostMapping("/chat/{session_id}/actions/answer")
+    public Object chatUserAnswer(@RequestBody(required = false) Map<String, Object> body,
+        @PathVariable(SESSION_ID) String sessionId,
+        @RequestHeader(value = "Accept", required = false) String accept,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        return doChat("chat.user_answer", body, sessionId, accept, requestId, userId, groupId, botId, channelId);
+    }
+
+    /** @param body resume parameters
+     *  @param accept {@code Accept} header, selects the streamed variant
+     *  @param requestId correlation id header
+     *  @param userId user id header
+     *  @param groupId group id header for the tenant key
+     *  @param botId bot id header for the tenant key
+     *  @param channelId channel id header
+     *  @return a stream of events, or the final answer */
+    @PostMapping("/chat/resume")
+    public Object chatResume(@RequestBody(required = false) Map<String, Object> body,
+        @RequestHeader(value = "Accept", required = false) String accept,
+        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
+        @RequestHeader(value = "X-User-Id", required = false) String userId,
+        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
+        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
+        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
+        String sessionId = text(body == null ? null : body.get(SESSION_ID));
+        return doChat("chat.resume", body, sessionId, accept, requestId, userId, groupId, botId, channelId);
+    }
+
+    /**
+     * Shared ingress of {@code chat.send} / {@code chat.user_answer} / {@code chat.resume}: all three continue
+     * an execution through the dispatcher's {@code chat()} flow, the only difference being the method tag.
+     */
+    private Object doChat(String method, Map<String, Object> body, String sessionId, String accept,
+            String requestId, String userId, String groupId, String botId, String channelId) {
         boolean stream = accept != null && accept.contains(MediaType.TEXT_EVENT_STREAM_VALUE);
-        E2ARequestContext context = context("chat.send", body, sessionId, requestId, userId, channelId,
+        E2ARequestContext context = context(method, body, sessionId, requestId, userId, channelId,
                 identity(groupId, botId, userId), stream);
         if (!stream) {
             // The dispatcher hands the answer to an ordered sender on another thread and queues close() behind
@@ -440,8 +809,39 @@ public class E2AHttpController {
         SseEmitter emitter = new SseEmitter(0L);
         SseChannel channel = new SseChannel(emitter, keepaliveScheduler);
         channel.start();
-        dispatcher.dispatch(context, channel, "http-" + UUID.randomUUID());
+        dispatchStream(context, channel);
         return emitter;
+    }
+
+    /**
+     * Start a streamed dispatch on the HTTP dispatch pool. Spring MVC only commits the SSE response headers when
+     * the controller returns the emitter. Running the dispatch on the servlet thread would buffer every frame
+     * inside the emitter until the whole execution finished.
+     */
+    private void dispatchStream(E2ARequestContext context, SseChannel channel) {
+        String connectionId = "http-" + UUID.randomUUID();
+        Runnable dispatchTask = () -> {
+            try {
+                dispatcher.dispatch(context, channel, connectionId);
+            } catch (RuntimeException failure) {
+                log.warn("stream dispatch failed, request_id={}", context.requestId(), failure);
+                channel.send(E2AResponse.error(context.requestId(), E2AConstants.CODE_INTERNAL_ERROR,
+                        "stream dispatch failed", context.channel()));
+                channel.close();
+            }
+        };
+        if (dispatchExecutor == null) {
+            dispatchTask.run();
+        } else {
+            try {
+                dispatchExecutor.execute(dispatchTask);
+            } catch (RejectedExecutionException rejected) {
+                log.warn("HTTP dispatch pool saturated, request_id={}", context.requestId());
+                channel.send(E2AResponse.error(context.requestId(), E2AConstants.CODE_SERVER_BUSY,
+                        "too many requests in flight", context.channel()));
+                channel.close();
+            }
+        }
     }
 
     private ResponseEntity<Map<String, Object>> unary(String method, Map<String, Object> body, String sessionId,
@@ -481,7 +881,8 @@ public class E2AHttpController {
      * Rebuild the request context of an HTTP request. The path session id overrides the body, a missing request
      * id gets a generated one, and an absent user is anonymous, as for the WebSocket ingress. The identity
      * triple keeps the raw header values: the user id is normalized as before, the group and bot ids are
-     * carried untouched for the instance's tenant resolution (protocol design v1.16).
+     * carried untouched for the instance's tenant resolution (protocol design v1.16). The enterprise headers
+     * the gateway attaches travel in the metadata under the names the Python kernel uses.
      *
      * @param method RPC name
      * @param body request body, may be null
@@ -505,8 +906,79 @@ public class E2AHttpController {
         String id = requestId == null || requestId.isBlank() ? UUID.randomUUID().toString() : requestId;
         String user = userId == null || userId.isBlank() ? E2ARequestContext.ANONYMOUS_USER : userId;
         String channel = channelId == null || channelId.isBlank() ? "web" : channelId;
-        return new E2ARequestContext(method, params, sessionId, id, user, channel, stream, new LinkedHashMap<>(),
-                identity);
+        return new E2ARequestContext(method, params, sessionId, id, user, channel, stream,
+                enterpriseMetadata(currentRequest(), identity), identity);
+    }
+
+    /**
+     * The servlet request of the calling thread, null outside a servlet exchange.
+     *
+     * <p>The {@code DispatcherServlet} populates the request context around every controller call, so a
+     * production request always finds it. Tests that build the controller without a web application, or that
+     * call the builders directly, find none and answer without enterprise metadata.
+     *
+     * @return the current request, null when there is none
+     */
+    private static HttpServletRequest currentRequest() {
+        RequestAttributes attributes = RequestContextHolder.getRequestAttributes();
+        return attributes instanceof ServletRequestAttributes servlet ? servlet.getRequest() : null;
+    }
+
+    /**
+     * Collects the enterprise headers of the request into the metadata keys the Python kernel reads.
+     *
+     * <p>The keys follow the Python HTTP ingress ({@code jiuwenswarm/server/agent_http_routes.py}): the
+     * internal routing fields and the agent display identity land flat or nested, the cron fields keep their
+     * names, and the expert package list stays the raw header value for now — the experts feature decodes it
+     * when it arrives. A header that is absent or blank contributes nothing, so a personal-edition request
+     * carries none of these keys.
+     *
+     * @param request the servlet request, null outside a servlet exchange
+     * @param identity the raw identity triple of the request, may be null
+     * @return the metadata entries, empty when nothing is present
+     */
+    static Map<String, Object> enterpriseMetadata(HttpServletRequest request, E2ARequestContext.TenantIdentity identity) {
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        Map<String, Object> routing = new LinkedHashMap<>();
+        putIfPresent(routing, "group_id", identity == null ? null : identity.groupId());
+        putIfPresent(routing, "bot_id", identity == null ? null : identity.botId());
+        putIfPresent(routing, "gateway_id", header(request, "X-Gateway-Id"));
+        if (!routing.isEmpty()) {
+            metadata.put("routing", routing);
+        }
+        putIfPresent(metadata, "service_id", header(request, "X-Service-Id"));
+        putIfPresent(metadata, "agent_id", header(request, "X-Agent-Id"));
+        putIfPresent(metadata, "workspace_key", header(request, "X-Workspace-Key"));
+        Map<String, Object> agentIdentity = new LinkedHashMap<>();
+        putIfPresent(agentIdentity, "agent_id", header(request, "X-Agent-Identity-Id"));
+        putIfPresent(agentIdentity, "runtime_template_id", header(request, "X-Runtime-Template-Id"));
+        putIfPresent(agentIdentity, "agent_template_id", header(request, "X-Agent-Template-Id"));
+        if (!agentIdentity.isEmpty()) {
+            metadata.put("agent_identity", agentIdentity);
+        }
+        putIfPresent(metadata, "targets", header(request, "X-Cron-Targets"));
+        putIfPresent(metadata, "cron", header(request, "X-Cron-Meta"));
+        putIfPresent(metadata, "expert_packages", header(request, "X-Jiuwenswarm-Expert-Packages"));
+        return metadata;
+    }
+
+    /** @return the header value, null when the request is null or the header is absent or blank */
+    private static String header(HttpServletRequest request, String name) {
+        if (request == null) {
+            return null;
+        }
+        String value = request.getHeader(name);
+        return value == null || value.isBlank() ? null : value;
+    }
+
+    /** Puts a non-null, non-blank value under the key; blank strings and absent values contribute nothing. */
+    private static void putIfPresent(Map<String, Object> target, String key, Object value) {
+        if (value instanceof String text && text.isBlank()) {
+            return;
+        }
+        if (value != null) {
+            target.put(key, value);
+        }
     }
 
     /**

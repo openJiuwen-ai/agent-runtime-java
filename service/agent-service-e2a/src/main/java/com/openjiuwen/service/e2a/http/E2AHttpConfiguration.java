@@ -9,12 +9,14 @@ import com.openjiuwen.service.e2a.dispatch.E2ADispatcher;
 import com.openjiuwen.service.e2a.ingress.E2AExecutors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureAfter;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledExecutorService;
 
 /**
@@ -52,16 +54,33 @@ public class E2AHttpConfiguration {
         return E2AExecutors.scheduler("e2a-keepalive-");
     }
 
+    /** Threads that run streamed HTTP dispatch bodies off the servlet thread. */
+    public static final int HTTP_DISPATCH_POOL_SIZE = 4;
+
+    /**
+     * Create the pool that runs streamed HTTP dispatch bodies. It is separate from the WebSocket dispatch pool
+     * so that neither ingress can starve the other.
+     *
+     * @return the pool
+     */
+    @Bean(destroyMethod = "shutdown")
+    public ExecutorService e2aHttpDispatchExecutor() {
+        return E2AExecutors.fixedPool("e2a-http-dispatch-", HTTP_DISPATCH_POOL_SIZE);
+    }
+
     /**
      * Create the controller.
      *
      * @param dispatcher the shared dispatcher
      * @param keepaliveScheduler scheduler for keepalive comments
+     * @param dispatchExecutor pool that runs streamed dispatch bodies
      * @return the controller
      */
     @Bean
-    public E2AHttpController e2aHttpController(E2ADispatcher dispatcher, ScheduledExecutorService keepaliveScheduler) {
-        return new E2AHttpController(dispatcher, keepaliveScheduler);
+    public E2AHttpController e2aHttpController(E2ADispatcher dispatcher,
+            @Qualifier("e2aKeepaliveScheduler") ScheduledExecutorService keepaliveScheduler,
+            @Qualifier("e2aHttpDispatchExecutor") ExecutorService dispatchExecutor) {
+        return new E2AHttpController(dispatcher, keepaliveScheduler, dispatchExecutor);
     }
 
     /**

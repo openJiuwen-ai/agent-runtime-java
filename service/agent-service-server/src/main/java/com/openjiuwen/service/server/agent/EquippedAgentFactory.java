@@ -53,9 +53,23 @@ public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedF
         AgentHandler build(ModelProfile profile, Path workspace, HarnessOptions options);
     }
 
+    /** Adds what the configuration of an instance prescribes for the agents of its requests. */
+    @FunctionalInterface
+    public interface InstanceOptions {
+        /**
+         * Adds the options of one agent. Runs after the options of the turn are set.
+         *
+         * @param options the options of the agent about to be built
+         * @param request the request of the turn
+         * @param workspace the directory the agent works in
+         */
+        void apply(HarnessOptions.Builder options, ServeRequest request, Path workspace);
+    }
+
     private final LeaseSource leases;
     private final CommandRuntimeRegistry runtimes;
     private final Path fallbackWorkspace;
+    private final InstanceOptions instanceOptions;
     private final AgentBuilder builder;
 
     /**
@@ -64,13 +78,15 @@ public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedF
      * @param leases source of the MCP servers; not asked for a turn without servers
      * @param runtimes owner of the command runtimes
      * @param fallbackWorkspace the directory an agent works in when its request names none
+     * @param instanceOptions adds the options of the instance a request names
      * @param builder builds the agent
      */
     public EquippedAgentFactory(LeaseSource leases, CommandRuntimeRegistry runtimes, Path fallbackWorkspace,
-            AgentBuilder builder) {
+            InstanceOptions instanceOptions, AgentBuilder builder) {
         this.leases = leases;
         this.runtimes = runtimes;
         this.fallbackWorkspace = fallbackWorkspace;
+        this.instanceOptions = instanceOptions;
         this.builder = builder;
     }
 
@@ -104,6 +120,7 @@ public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedF
                     .permissionPolicy(!SessionMetadata.PermissionSelection.PROFILE_FULL_ACCESS
                             .equals(permissionProfileOf(request)));
             equipment.skillDirectories().forEach(directory -> options.addSkillDirectory(directory.toString()));
+            instanceOptions.apply(options, request, workspace);
             agent = builder.build(profile, workspace, options.build());
         } finally {
             if (agent == null) {

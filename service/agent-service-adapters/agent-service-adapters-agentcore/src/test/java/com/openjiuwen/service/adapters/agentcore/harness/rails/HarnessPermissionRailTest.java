@@ -193,6 +193,22 @@ class HarnessPermissionRailTest {
         assertEquals("privilege escalation commands are disabled", error(ctx).get("message"));
     }
 
+    @Test
+    void anExternalPolicyWithNullValuesIsApplied() {
+        // An enterprise policy template is read from JSON, where a key may hold null.
+        Map<String, Object> external = new java.util.LinkedHashMap<>();
+        external.put("enabled", true);
+        external.put("defaults", Map.of("*", "allow"));
+        external.put("tools", null);
+        HarnessPermissionRail rail = new HarnessPermissionRail(external, root);
+
+        // The external policy allows everything, so a command the built-in policy asks about runs unasked.
+        AgentCallbackContext ctx = context("bash", Map.of("command", "rm -rf build"));
+        fire(rail, ctx);
+        assertFalse(Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool")));
+        assertNull(toolResult(ctx));
+    }
+
     private HarnessPermissionRail disabledPolicyRail() {
         Map<String, Object> disabled = new java.util.LinkedHashMap<>(HarnessPermissionRail.builtInPermissions());
         disabled.put("enabled", false);

@@ -46,6 +46,7 @@ class EquippedAgentFactoryTest {
     private RuntimeException buildFailure;
     private RuntimeException stopFailure;
     private HarnessOptions options;
+    private EquippedAgentFactory.InstanceOptions instanceOptions = (options, request, workspace) -> { };
 
     private final CommandRuntimeRegistry runtimes = new CommandRuntimeRegistry(workspace -> {
         steps.add("runtime");
@@ -83,6 +84,33 @@ class EquippedAgentFactoryTest {
 
         factory().build(profile(), equipment(), request("full_access")).stop();
         assertThat(options.isPermissionPolicyEnabled()).isFalse();
+    }
+
+    @Test
+    void build_instanceOptions_areAddedToThoseOfTheTurn() {
+        instanceOptions = (builder, request, workspace) -> {
+            steps.add("instance " + workspace.getFileName());
+            builder.maxIterations(7);
+        };
+
+        factory().build(profile(), equipment(), request("default")).stop();
+
+        assertThat(steps).containsSequence("runtime", "instance workspace", "build");
+        assertThat(options.maxIterations()).isEqualTo(7);
+        assertThat(options.disabledSkills()).containsExactly("pdf");
+    }
+
+    @Test
+    void build_instanceOptionsFail_releasesTheLeaseOnce() {
+        RuntimeException failure = new IllegalStateException("template unreadable");
+        instanceOptions = (builder, request, workspace) -> {
+            throw failure;
+        };
+
+        assertThatThrownBy(() -> factory().build(profile(), equipment(), request("default"))).isSameAs(failure);
+
+        assertThat(steps).containsExactly("lease tenant-a [amap]", "runtime", "lease closed");
+        assertThat(isOpen(created.get(0))).isFalse();
     }
 
     @Test
@@ -144,7 +172,7 @@ class EquippedAgentFactoryTest {
             steps.add("lease " + scope + " " + servers.stream().map(McpServerSpec::name).toList());
             throwIfSet(leaseFailure);
             return new RecordingLease();
-        }, runtimes, home.resolve("fallback"), (profile, workspace, built) -> {
+        }, runtimes, home.resolve("fallback"), instanceOptions, (profile, workspace, built) -> {
             steps.add("build");
             options = built;
             throwIfSet(buildFailure);

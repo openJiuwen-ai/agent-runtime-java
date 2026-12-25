@@ -114,6 +114,7 @@ public final class E2ADispatcher {
                 case "chat.interrupt" -> interrupt(request, channel);
                 case "session.permission.get" -> unary(channel, request, handler.getSessionPermission(request));
                 case "session.permission.set" -> unary(channel, request, handler.setSessionPermission(request));
+                case "session.selection.set" -> unary(channel, request, handler.setSessionSelection(request));
                 case "config.get" -> unary(channel, request, handler.getConfig(request));
                 case "locale.get_conf" -> unary(channel, request, handler.getLocale(request));
                 case "models.list" -> unary(channel, request, handler.listModels(request));
@@ -130,7 +131,22 @@ public final class E2ADispatcher {
                 case "project.pin" -> unary(channel, request, handler.pinProject(request));
                 case "project.remove" -> unary(channel, request, handler.removeProject(request));
                 case "project.restore" -> unary(channel, request, handler.restoreProject(request));
+                case "workspace.tree" -> unary(channel, request, handler.workspaceTree(request));
+                case "agent_templates.list" -> unary(channel, request, handler.listAgentTemplates(request));
+                case "agent_templates.show" -> unary(channel, request, handler.showAgentTemplate(request));
+                case "agent_templates.file.list" -> unary(channel, request, handler.listAgentTemplateFiles(request));
+                case "agent_templates.file.read" -> unary(channel, request, handler.readAgentTemplateFile(request));
+                case "agent_templates.install" -> unary(channel, request, handler.installAgentTemplate(request));
+                case "agent_templates.uninstall" -> unary(channel, request, handler.uninstallAgentTemplate(request));
+                case "workspace.usage" -> unary(channel, request, handler.workspaceUsage(request));
+                case "workspace.preview" -> unary(channel, request, handler.workspacePreview(request));
+                case "workspace.entries.delete" -> unary(channel, request, handler.deleteWorkspaceEntries(request));
+                case "workspace.download" -> unary(channel, request, handler.downloadWorkspaceEntry(request));
                 case "chat.send" -> chat(request, channel, connectionId);
+                // chat.user_answer / chat.resume continue a paused execution, which is exactly what chat()
+                // does when the request carries the approval answers (isApprovalAnswer -> resume). Routing
+                // them to the same flow keeps the HTTP ingress working without a second implementation.
+                case "chat.user_answer", "chat.resume" -> chat(request, channel, connectionId);
                 case "skills.list", "skills.get", "skills.files.list", "skills.files.get", "skills.toggle",
                         "skills.import_upload", "skills.import_local", "skills.uninstall", "skills.uninstall_batch",
                         "skills.versions.list", "plugin_packages.list" ->

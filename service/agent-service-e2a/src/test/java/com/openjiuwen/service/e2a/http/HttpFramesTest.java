@@ -72,15 +72,17 @@ class HttpFramesTest {
         }
 
         @Test
-        void sse_textDelta_payloadIsTextNotEnvelope() {
+        void sse_textDelta_payloadIsTheChatDeltaEvent() {
             // Given
-            E2AResponse chunk = E2AResponse.chunk("r1", Map.of("event_type", "chat.delta", "content", "hi"), "web", 0);
+            E2AResponse chunk = E2AResponse.chunk("r1", Map.of("event_type", "chat.delta", "content", "hi",
+                    "source_chunk_type", "llm_output", "session_id", "s1"), "web", 0);
 
             // When
             Map<String, Object> record = E2AJson.readMap(HttpFrames.sseData(chunk));
 
-            // Then
-            assertThat(record.get("payload")).isEqualTo("hi");
+            // Then: the gateway dispatches the payload by event_type and reads its text from content.
+            assertThat(record.get("payload")).isEqualTo(Map.of("event_type", "chat.delta", "content", "hi",
+                    "source_chunk_type", "llm_output", "session_id", "s1"));
         }
 
         @Test

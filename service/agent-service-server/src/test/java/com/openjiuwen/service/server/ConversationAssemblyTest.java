@@ -54,8 +54,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 @DirtiesContext
 class ConversationAssemblyTest {
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final List<JsonNode> MODEL_REQUESTS = new CopyOnWriteArrayList<>();
-    private static final E2ARequestContext.TenantIdentity TENANT = new E2ARequestContext.TenantIdentity("group", "bot",
+    static final List<JsonNode> MODEL_REQUESTS = new CopyOnWriteArrayList<>();
+    static final E2ARequestContext.TenantIdentity TENANT = new E2ARequestContext.TenantIdentity("group", "bot",
             "user");
 
     @TempDir
@@ -70,7 +70,7 @@ class ConversationAssemblyTest {
     private ConfigurableApplicationContext context;
 
     @Autowired
-    private AgentServerHandler handler;
+    AgentServerHandler handler;
 
     @DynamicPropertySource
     static void startModelServer(DynamicPropertyRegistry registry) throws IOException {
@@ -175,7 +175,7 @@ class ConversationAssemblyTest {
     @Test
     void chat_selectedServer_isAvailableInThatSessionOnly() throws IOException {
         try (EchoMcpServer server = new EchoMcpServer()) {
-            connect("echo-one", server);
+            connect(null, "echo-one", server);
             String selecting = createSession(null);
             nextToolCall = "mcp_echo-one_echo";
 
@@ -203,7 +203,7 @@ class ConversationAssemblyTest {
     void chat_serverDown_failsThatTurnBeforeTheModelRuns() throws IOException {
         String session = createSession(null);
         try (EchoMcpServer server = new EchoMcpServer()) {
-            connect("echo-two", server);
+            connect(null, "echo-two", server);
         }
         // The server is gone and so is its open connection, as after a restart of this process.
         context.getBean(McpConnections.class).disconnect("", "echo-two");
@@ -222,7 +222,7 @@ class ConversationAssemblyTest {
     @Test
     void chat_approvalAnswer_keepsTheServersOfThePausedTurn() throws IOException {
         try (EchoMcpServer server = new EchoMcpServer()) {
-            connect("echo-three", server);
+            connect(null, "echo-three", server);
             String session = createSession(null);
             nextToolCall = "bash";
             List<String> paused = send(null, session, "query", "list files", "mcp", List.of("echo-three"));
@@ -247,23 +247,23 @@ class ConversationAssemblyTest {
                 .contains(context.getBeanNamesForType(PooledCoreRunnerLifecycle.class));
     }
 
-    private static void writeSkill(Path directory, String name) throws IOException {
+    static void writeSkill(Path directory, String name) throws IOException {
         Files.writeString(Files.createDirectories(directory.resolve(name)).resolve("SKILL.md"),
                 "---\nname: " + name + "\ndescription: Test skill " + name + "\n---\nBody\n");
     }
 
-    private String createSession(E2ARequestContext.TenantIdentity tenant) {
+    String createSession(E2ARequestContext.TenantIdentity tenant) {
         return String.valueOf(handler.createSession(request(tenant, "session.create", "create_token",
                 "token-" + System.nanoTime())).getResult().get("session_id"));
     }
 
-    private void connect(String name, EchoMcpServer server) {
-        assertThat(handler.mcp(request(null, "mcp.register_custom", "name", name, "transport", "streamable-http", "url",
+    void connect(E2ARequestContext.TenantIdentity tenant, String name, EchoMcpServer server) {
+        assertThat(handler.mcp(request(tenant, "mcp.register_custom", "name", name, "transport", "streamable-http", "url",
                 server.url())).isSuccess()).isTrue();
-        assertThat(handler.mcp(request(null, "mcp.connect", "name", name)).isSuccess()).isTrue();
+        assertThat(handler.mcp(request(tenant, "mcp.connect", "name", name)).isSuccess()).isTrue();
     }
 
-    private void chat(E2ARequestContext.TenantIdentity tenant, String session, Object... keyValues) {
+    void chat(E2ARequestContext.TenantIdentity tenant, String session, Object... keyValues) {
         assertThat(send(tenant, session, keyValues)).noneMatch(body -> body.contains("chat.error"));
     }
 
@@ -286,7 +286,7 @@ class ConversationAssemblyTest {
         return frames;
     }
 
-    private static E2ARequestContext request(E2ARequestContext.TenantIdentity tenant, String method,
+    static E2ARequestContext request(E2ARequestContext.TenantIdentity tenant, String method,
             Object... keyValues) {
         Map<String, Object> params = new LinkedHashMap<>();
         for (int i = 0; i + 1 < keyValues.length; i += 2) {
@@ -296,14 +296,14 @@ class ConversationAssemblyTest {
                 "req-" + System.nanoTime(), E2ARequestContext.ANONYMOUS_USER, "web", true, Map.of(), tenant);
     }
 
-    private static List<String> tools(int request) {
+    static List<String> tools(int request) {
         List<String> names = new ArrayList<>();
         MODEL_REQUESTS.get(request).path("tools").forEach(tool -> names.add(tool.at("/function/name").asText()));
         return names;
     }
 
     /** @return the system message of the first model call since the requests were last cleared */
-    private static String systemPrompt() {
+    static String systemPrompt() {
         return MODEL_REQUESTS.get(0).path("messages").get(0).path("content").asText();
     }
 
@@ -324,10 +324,10 @@ class ConversationAssemblyTest {
     }
 
     /** An MCP server with the tool {@code echo}. */
-    private static final class EchoMcpServer implements AutoCloseable {
+    static final class EchoMcpServer implements AutoCloseable {
         private final HttpServer server;
 
-        private EchoMcpServer() throws IOException {
+        EchoMcpServer() throws IOException {
             server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
             server.createContext("/mcp", exchange -> {
                 try (exchange) {

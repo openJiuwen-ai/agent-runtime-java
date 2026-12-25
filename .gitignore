@@ -11,6 +11,9 @@ logs/
 *.log.*
 # Logs of the local stack started by scripts/start-java-stack.ps1
 scripts/.stack-logs/
+# Logs, Runtime Manager state and pod workspaces of the enterprise-edition environment
+# started by scripts/start-ee-local.ps1
+scripts/.ee-logs/
 
 .env
 .env.*

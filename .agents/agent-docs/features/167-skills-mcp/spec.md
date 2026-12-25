@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Work item | Phase two of issue [#167](https://gitcode.com/openJiuwen/agent-runtime-java/issues/167) (issue tracker), non-requirement N1: `skills.*`, `mcp.*` and connectors are "phase two, evaluated per function" |
-| Base | `feat-workswarm` at `989f0015` |
+| Base | `feat-workswarm` at `989f0015`; merged with `d45821d9` (enterprise edition) on 2026-12-25 |
 | Behaviour reference | [jiuwenswarm](https://gitcode.com/openJiuwen/jiuwenswarm) `d4ac17c2` and [agent-gateway](https://gitcode.com/openJiuwen/agent-gateway) `9874ef3a` (code repositories, read on 2026-12-23) |
 | Status | Implemented on 2026-12-23, awaiting review |
 

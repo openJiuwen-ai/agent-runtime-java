@@ -61,11 +61,23 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
     private final Supplier<Map<String, Object>> permissionsSupplier;
     private final Path workspaceRoot;
 
-    /** Create a rail with an explicit policy snapshot. */
+    /**
+     * Create a rail with an explicit policy snapshot. A key whose value is {@code null} is left out of the
+     * snapshot, as a policy read from JSON may carry one.
+     *
+     * @param permissions the policy body, in the shape of the built-in {@code harness-permissions.yaml}
+     * @param workspaceRoot directory the agent works in
+     */
     public HarnessPermissionRail(Map<String, Object> permissions, Path workspaceRoot) {
         super(interceptedTools(permissions));
-        Map<String, Object> normalized = permissions == null
-                ? new LinkedHashMap<>() : new LinkedHashMap<>(permissions);
+        Map<String, Object> normalized = new LinkedHashMap<>();
+        if (permissions != null) {
+            permissions.forEach((key, value) -> {
+                if (value != null) {
+                    normalized.put(String.valueOf(key), value);
+                }
+            });
+        }
         Map<String, Object> snapshot = Map.copyOf(normalized);
         this.permissionsSupplier = () -> snapshot;
         this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();

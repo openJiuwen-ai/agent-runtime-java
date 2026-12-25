@@ -14,6 +14,7 @@
 | `mcp` | Process-wide MCP connections, lent to one agent for one turn. |
 | `file` | Signed download tokens for the files the agent sends. |
 | [`agent`](harness/agent.README.md) | 装配入口 `HarnessAgentFactory`、带历史恢复的处理方、池化 Runner 生命周期。 |
+| [`enterprise`](harness/enterprise.README.md) | 版本开关、企业能力装配、租户工作区与 gateway 数据访问接口。 |
 
 ## 装配链路
 

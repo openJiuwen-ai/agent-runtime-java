@@ -1,0 +1,9 @@
+# 构建上下文只含工程本身;run/ 运行产物层(三仓克隆/venv/库,可能数 GB)
+# 不进镜像——容器内由 ./deploy.sh init 在卷上重建。
+run/
+logs/
+pids/
+data/
+__pycache__/
+**/__pycache__/
+*.pyc
