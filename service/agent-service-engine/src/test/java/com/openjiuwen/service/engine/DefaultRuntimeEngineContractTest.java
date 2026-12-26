@@ -28,6 +28,7 @@ import com.openjiuwen.service.spec.engine.RemoteInvoker;
 import com.openjiuwen.service.spec.engine.RemoteOutcome;
 import com.openjiuwen.service.spec.engine.RemoteResult;
 import com.openjiuwen.service.spec.engine.RemoteResultSink;
+import com.openjiuwen.service.spec.engine.RunState;
 import com.openjiuwen.service.spec.engine.RuntimeErrorCode;
 import com.openjiuwen.service.spec.engine.SubscriptionRequest;
 import com.openjiuwen.service.spec.engine.Target;
@@ -533,8 +534,10 @@ class DefaultRuntimeEngineContractTest {
             agent.remoteOnFirstRun = true;
             agent.remoteCalls = List.of(new RemoteCallRequest("call-1", "travel", Map.of()),
                     new RemoteCallRequest("call-2", "travel", Map.of()));
-            remote.answers.add(new RemoteResult("op", RemoteOutcome.COMPLETED, Map.of("id", 42), null));
-            remote.answers.add(new RemoteResult("op", RemoteOutcome.FAILED, "seat taken", null));
+            remote.answers.add(new RemoteResult("op", RemoteOutcome.COMPLETED, Map.of("id", 42), null,
+                    Map.of("leadOut", "hotel")));
+            remote.answers.add(new RemoteResult("op", RemoteOutcome.FAILED, "seat taken", null,
+                    Map.of("leadOut", "ignore")));
 
             // When
             turn(engine, user("s", "m1", "book", USER));
@@ -542,6 +545,8 @@ class DefaultRuntimeEngineContractTest {
             // Then
             assertThat(agent.requests).hasSize(2);
             Map<?, ?> results = (Map<?, ?>) agent.requests.get(1).getMetadata().get("runtime.remoteToolResults");
+            assertThat(agent.requests.get(1).getRemoteResponseMetadata())
+                    .isEqualTo(Map.of("call-1", Map.of("leadOut", "hotel")));
             assertThat(results.get("call-1")).isEqualTo("{\"id\":42}");
             assertThat(String.valueOf(results.get("call-2"))).contains("\"success\":false", "seat taken");
         }
@@ -582,6 +587,11 @@ class DefaultRuntimeEngineContractTest {
             engine.submit(user("s", "m1", "book", USER)).block(TIMEOUT);
             awaitRemoteCall();
             String goalId = goalIdOf(agent);
+
+            // The invoker sees the call before the engine commits WAITING. Read the revision after that commit.
+            assertThat(engine.subscribe(SubscriptionRequest.goal(goalId))
+                    .filter(event -> event.type() == EventType.RUN_STATE && event.payload() == RunState.ENDED)
+                    .next().block(TIMEOUT)).isNotNull();
 
             // When: the agent closes the goal while the capability has not answered
             goals.commit(closed(goals.read(goalId)));
