@@ -21,6 +21,8 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
@@ -44,13 +46,38 @@ final class McpFiles {
     }
 
     /**
-     * Returns the lock of an MCP directory.
+     * Returns the lock of an MCP directory. Paths that lead to the same directory, for example through a symbolic
+     * link, share one lock: otherwise stores that reach the directory by different paths would create the key of the
+     * credentials at the same time, and the tokens of all but one would be lost.
      *
-     * @param directory absolute, normalized directory
-     * @return the lock, the same for every caller of this process
+     * @param directory absolute, normalized directory; it does not have to exist yet
+     * @return the lock, the same for every caller of this process that names the same directory
      */
     static ReentrantLock lockOf(Path directory) {
-        return LOCKS.computeIfAbsent(directory, ignored -> new ReentrantLock());
+        return LOCKS.computeIfAbsent(sameDirectory(directory), ignored -> new ReentrantLock());
+    }
+
+    /** The path with every existing part resolved to the real directory; a path that cannot be resolved is its key. */
+    private static Path sameDirectory(Path directory) {
+        Deque<Path> missing = new ArrayDeque<>();
+        Path existing = directory;
+        while (existing != null && !Files.exists(existing)) {
+            missing.push(existing.getFileName());
+            existing = existing.getParent();
+        }
+        if (existing == null) {
+            return directory;
+        }
+        try {
+            Path real = existing.toRealPath();
+            for (Path name : missing) {
+                real = real.resolve(name);
+            }
+            return real;
+        } catch (IOException e) {
+            // A directory that cannot be resolved now is locked by its name; the next call may resolve it.
+            return directory;
+        }
     }
 
     /**
