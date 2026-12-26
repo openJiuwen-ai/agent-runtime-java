@@ -112,7 +112,9 @@ public class E2AWireHandler extends TextWebSocketHandler {
         log.info("E2A connection closed: {} status={}", session.getId(), status);
     }
 
-    /** Stop the dispatch pool. Runs when the bean is destroyed. */
+    /**
+     * Stop the dispatch pool. Runs when the bean is destroyed.
+     */
     @PreDestroy
     void shutdown() {
         if (dispatchExecutor == null) {

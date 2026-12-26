@@ -109,7 +109,9 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         this.role = role == null ? "" : role.strip().toLowerCase();
     }
 
-    /** Default constructor. */
+    /**
+     * Default constructor.
+     */
     public HarnessStreamEventRail() {
         this(null, null);
     }
@@ -488,6 +490,9 @@ public class HarnessStreamEventRail extends DeepAgentRail {
     /**
      * Lazily get/create the pause gate for a session. New gates start in the
      * unpaused (open) state.
+     *
+     * @param sid the session id
+     * @return the pause gate of the session
      */
     private synchronized PauseGate getPauseEvent(String sid) {
         PauseGate event = pauseEvents.get(sid);
@@ -499,13 +504,21 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         return event;
     }
 
-    /** Block the calling thread while the session is paused. */
+    /**
+     * Block the calling thread while the session is paused.
+     *
+     * @param sessionId the id of the session
+     */
     public void pause(String sessionId) {
         String sid = sessionId == null || sessionId.isEmpty() ? "default" : sessionId;
         getPauseEvent(sid).close();
     }
 
-    /** Resume a paused session and clear its abort flag. */
+    /**
+     * Resume a paused session and clear its abort flag.
+     *
+     * @param sessionId the id of the session
+     */
     public void resume(String sessionId) {
         String sid = sessionId == null || sessionId.isEmpty() ? "default" : sessionId;
         synchronized (this) {
@@ -514,7 +527,11 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         getPauseEvent(sid).open();
     }
 
-    /** Request abort for a session and unblock any pause wait. */
+    /**
+     * Request abort for a session and unblock any pause wait.
+     *
+     * @param sessionId the id of the session
+     */
     public void abort(String sessionId) {
         String sid = sessionId == null || sessionId.isEmpty() ? "default" : sessionId;
         synchronized (this) {
@@ -535,7 +552,11 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         }
     }
 
-    /** Clear the abort flag for a session. */
+    /**
+     * Clear the abort flag for a session.
+     *
+     * @param sessionId the id of the session
+     */
     public void resetAbort(String sessionId) {
         String sid = sessionId == null || sessionId.isEmpty() ? "default" : sessionId;
         synchronized (this) {
@@ -545,9 +566,10 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
     /**
      * Unblock the pause event for the next task without touching the abort flag.
-     *
      * <p>Called on cancel so a new task can start without being stuck at the
      * pause checkpoint. The abort flag is intentionally NOT cleared here.
+     *
+     * @param sessionId the id of the session
      */
     public void resetForNewTask(String sessionId) {
         String sid = sessionId == null || sessionId.isEmpty() ? "default" : sessionId;
@@ -558,7 +580,11 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         }
     }
 
-    /** Remove ALL per-session state for a session. */
+    /**
+     * Remove ALL per-session state for a session.
+     *
+     * @param sessionId the id of the session
+     */
     public void cleanupSession(String sessionId) {
         String sid = sessionId == null || sessionId.isEmpty() ? "default" : sessionId;
         synchronized (this) {
@@ -570,7 +596,12 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         }
     }
 
-    /** Get cancelled tool results collected during interrupt. */
+    /**
+     * Get cancelled tool results collected during interrupt.
+     *
+     * @param sessionId the id of the session
+     * @return the cancelled tool results collected during the interrupt
+     */
     public synchronized List<Map<String, Object>> getCancelledToolResults(String sessionId) {
         String sid = sessionId == null || sessionId.isEmpty() ? "default" : sessionId;
         List<Map<String, Object>> bucket = cancelledToolResults.get(sid);
@@ -580,7 +611,11 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         return new ArrayList<>(bucket);
     }
 
-    /** Clear cancelled tool results after they've been retrieved. */
+    /**
+     * Clear cancelled tool results after they've been retrieved.
+     *
+     * @param sessionId the id of the session
+     */
     public synchronized void clearCancelledToolResults(String sessionId) {
         String sid = sessionId == null || sessionId.isEmpty() ? "default" : sessionId;
         cancelledToolResults.remove(sid);
@@ -709,10 +744,11 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
     /**
      * Inject {@code call_goal} into the ToolInfo parameters sent to the LLM.
-     *
      * <p>Mirrors Python {@code _inject_tool_call_goal_schema}. Must deep-copy the
      * parameters map so the injected {@code call_goal} does not leak into the
      * execution-side schema.
+     *
+     * @param ctx the callback context of the tool call
      */
     @SuppressWarnings("unchecked")
     private static void injectToolCallGoalSchema(AgentCallbackContext ctx) {
@@ -1008,6 +1044,9 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
     /**
      * Map tool_call_id to the exact placeholder content emitted by this rail.
+     *
+     * @param messages the messages of the conversation
+     * @return the tool call id to the placeholder content the rail emitted for it
      */
     private Map<String, String> toolInterruptPlaceholdersById(List<BaseMessage> messages) {
         Map<String, String> placeholders = new LinkedHashMap<>();
@@ -1032,6 +1071,9 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
     /**
      * Map tool_call_id back to the originating assistant tool name.
+     *
+     * @param messages the messages of the conversation
+     * @return the tool call id to the name of the tool the assistant called
      */
     private static Map<String, String> toolCallNamesById(List<BaseMessage> messages) {
         Map<String, String> names = new LinkedHashMap<>();
@@ -1106,6 +1148,10 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
     /**
      * Resolve the per-session key used by this rail.
+     *
+     * @param ctx the callback context of the request
+     * @param session the session API of the agent
+     * @return the per-session key the rail uses
      */
     private String resolveSid(AgentCallbackContext ctx, AgentSessionApi session) {
         Map<String, Object> extra = ctx.getExtra();
@@ -1273,6 +1319,8 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
     /**
      * Build and cache a {@link TodoTool} from the main agent's deep_config workspace.
+     *
+     * @return the todo tool, built on first use from the main agent's deep_config workspace
      */
     private TodoTool getTodoTool() {
         if (mainTodoTool != null) {
@@ -1304,12 +1352,14 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
     /**
      * Resolve the TODO workspace path from a deep_config object.
-     *
      * <p>Python uses {@code deep_config.workspace.get_node_path(WorkspaceNode.TODO)}.
      * The Java equivalent of {@code WorkspaceNode} is not yet available, so this
      * resolves via reflection on a {@code workspace} attribute's
      * {@code getTodoPath}/{@code get_node_path} method, falling back to a
      * {@code workspaceDir/todo} directory.
+     *
+     * @param deepConfig the deep_config object of the agent
+     * @return the path of the TODO file in the workspace
      */
     private static String resolveWorkspaceTodoPath(Object deepConfig) {
         Object workspace = getAttribute(deepConfig, "workspace");
@@ -1437,10 +1487,12 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
     /**
      * Ensure tool call arguments are a valid JSON string.
-     *
      * <p>If arguments is a Map, convert to a JSON string. If arguments is a string,
      * attempt multi-stage repair before returning valid JSON. Returns {@code "{}"}
      * if all repair attempts fail.
+     *
+     * @param arguments the arguments of the tool call
+     * @return the arguments as a valid JSON string, {@code "{}"} when every repair attempt fails
      */
     @SuppressWarnings("unchecked")
     private String ensureJsonArguments(Object arguments) {
@@ -1485,9 +1537,11 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
     /**
      * Attempt to fix missing quotes in a JSON string.
-     *
      * <p>Repairs: Windows paths, missing end quotes for string values, and missing
      * key quotes.
+     *
+     * @param jsonStr the JSON string to repair
+     * @return the repaired JSON string
      */
     static String fixMissingQuotes(String jsonStr) {
         String s = jsonStr.strip();
@@ -1517,13 +1571,14 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
     /**
      * Repair incomplete tool-call history with minimal, rule-based replay.
-     *
      * <p>For each assistant tool_calls block, only the window before the next
      * UserMessage counts as the "immediate response" area. If a tool_call_id has
      * no ToolMessage in that window, insert one immediately after the assistant.
      * If a placeholder ToolMessage exists and a later real ToolMessage with the
      * same tool_call_id exists, replace the placeholder in-place with the real
      * ToolMessage and drop the later duplicate.
+     *
+     * @param ctx the callback context holding the tool-call history
      */
     @SuppressWarnings("unchecked")
     private void fixIncompleteToolContext(AgentCallbackContext ctx) {
@@ -1794,6 +1849,8 @@ public class HarnessStreamEventRail extends DeepAgentRail {
      * Attempt a Pydantic-style {@code model_copy(update={"parameters": cloned})}
      * for non-ToolInfo tool objects via reflection.
      *
+     * @param tool the tool object to copy
+     * @param cloned the parameters to put into the copy
      * @return a copy of {@code tool} with its {@code parameters} replaced, or {@code null}
      */
     private static Object modelCopyWithParameters(Object tool, Map<String, Object> cloned) {
@@ -1815,10 +1872,12 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
     /**
      * Convert a list of interaction outputs to an {@code ask_user_question} payload.
-     *
      * <p>TODO(jiuwenswarm): the Python {@code convert_interactions_to_ask_user_question}
      * helper in {@code interrupt_helpers} is not yet translated. This stub returns
      * {@code null} so the ask_user interrupt path is inert until the helper lands.
+     *
+     * @param stateOutputs the outputs of the interactions
+     * @return the {@code ask_user_question} payload, {@code null} until the helper is translated
      */
     private static Map<String, Object> convertInteractionsToAskUserQuestion(
             List<Map<String, Object>> stateOutputs) {
@@ -1830,26 +1889,34 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
     /**
      * Set the shell session id for the duration of an invoke.
-     *
      * <p>TODO(jiuwenswarm): wire {@code openjiuwen.core.sys_operation.shell_process_registry}
      * once translated. Returns {@code null} (no token) for now.
+     *
+     * @param sessionId the shell session id to set
+     * @return the token that restores the previous id, {@code null} when nothing is set
      */
     private static Object setShellSessionId(String sessionId) {
         LOG.debug("[StreamEventRail] set_shell_session_id stub for session={}", sessionId);
         return null;
     }
 
-    /** Reset the shell session id previously set via {@link #setShellSessionId}. */
+    /**
+     * Reset the shell session id previously set via {@link #setShellSessionId}.
+     *
+     * @param token the token returned by {@link #setShellSessionId}
+     */
     private static void resetShellSessionId(Object token) {
         LOG.debug("[StreamEventRail] reset_shell_session_id stub for token={}", token);
     }
 
     /**
      * Kill shell processes for a session tree.
-     *
      * <p>TODO(jiuwenswarm): wire
      * {@code openjiuwen.core.sys_operation.shell_process_registry.kill_shell_processes_for_session_tree}
      * once translated. Returns {@code null} (no kills) for now.
+     *
+     * @param sid the id of the session tree
+     * @return the number of processes killed, {@code null} until the registry is translated
      */
     private static Integer killShellProcessesForSessionTree(String sid) {
         LOG.debug("[StreamEventRail] kill_shell_processes_for_session_tree stub for session={}", sid);

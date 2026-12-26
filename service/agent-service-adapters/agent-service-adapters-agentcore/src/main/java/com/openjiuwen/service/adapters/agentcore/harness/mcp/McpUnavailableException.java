@@ -26,7 +26,11 @@ public final class McpUnavailableException extends RuntimeException {
         this.names = List.copyOf(names);
     }
 
-    /** @return the servers that are not available */
+    /**
+     * Returns the servers that are not available.
+     *
+     * @return the servers that are not available
+     */
     public List<String> names() {
         return names;
     }

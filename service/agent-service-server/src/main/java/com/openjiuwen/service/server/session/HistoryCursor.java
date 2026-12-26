@@ -34,7 +34,9 @@ public record HistoryCursor(String streamKey, long device, long inode, long end,
     // Padding is accepted although Python never sends it, so a token from a standard base64 encoder works.
     private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9_-]+=*");
 
-    /** Creates a cursor after checking its offsets are consistent. */
+    /**
+     * Creates a cursor after checking its offsets are consistent.
+     */
     public HistoryCursor {
         if (streamKey == null || streamKey.isBlank()) {
             throw new IllegalArgumentException("history cursor requires a stream key");
@@ -142,7 +144,11 @@ public record HistoryCursor(String streamKey, long device, long inode, long end,
 
         private static final long serialVersionUID = 1L;
 
-        /** @param message what is wrong with the cursor */
+        /**
+         * Creates the exception with the message that says what is wrong with the cursor.
+         *
+         * @param message what is wrong with the cursor
+         */
         public InvalidHistoryCursorException(String message) {
             super(message);
         }

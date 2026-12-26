@@ -35,7 +35,16 @@ final class SkillFixture {
         store = new SkillStore(skills, builtin, legacy);
     }
 
-    /** Writes a skill directory. */
+    /**
+     * Writes a skill directory.
+     *
+     * @param root the directory to write the skill under
+     * @param directory the directory of the skill
+     * @param name the {@code name} of the skill
+     * @param body the body of {@code SKILL.md}, after the front matter
+     * @return the directory of the skill
+     * @throws IOException if the file cannot be written
+     */
     static Path skill(Path root, String directory, String name, String body) throws IOException {
         return file(root.resolve(directory).resolve("SKILL.md"), document(name, body)).getParent();
     }
@@ -49,7 +58,14 @@ final class SkillFixture {
         return Files.writeString(file, text);
     }
 
-    /** Writes a zip file from pairs of entry name and text. */
+    /**
+     * Writes a zip file from pairs of entry name and text.
+     *
+     * @param file the zip file to write
+     * @param entries the entries of the zip, as alternating entry names and texts
+     * @return the zip file
+     * @throws IOException if the zip file cannot be written
+     */
     static Path zip(Path file, String... entries) throws IOException {
         Files.createDirectories(file.getParent());
         try (ZipOutputStream output = new ZipOutputStream(Files.newOutputStream(file))) {
@@ -62,7 +78,12 @@ final class SkillFixture {
         return file;
     }
 
-    /** Creates a symbolic link, or skips the test where the platform forbids it. */
+    /**
+     * Creates a symbolic link, or skips the test where the platform forbids it.
+     *
+     * @param link the symbolic link to create
+     * @param target the directory the link points to
+     */
     static void link(Path link, Path target) {
         try {
             Files.createSymbolicLink(link, target);
@@ -75,7 +96,12 @@ final class SkillFixture {
         return skills.resolve("skills_state.json");
     }
 
-    /** Names in the directory that holds the skills directory; a staging directory left behind shows up here. */
+    /**
+     * Names in the directory that holds the skills directory; a staging directory left behind shows up here.
+     *
+     * @return the names in the directory, sorted
+     * @throws IOException if the directory cannot be listed
+     */
     List<String> workspaceEntries() throws IOException {
         try (Stream<Path> children = Files.list(skills.getParent())) {
             return children.map(child -> child.getFileName().toString()).sorted().toList();

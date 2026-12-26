@@ -203,12 +203,21 @@ public final class TenantAgentPool implements AgentPool {
         }
     }
 
-    /** @return the number of tenants whose agents are kept */
+    /**
+     * Returns the number of tenants whose agents are kept.
+     *
+     * @return the number of tenants whose agents are kept
+     */
     public synchronized int tenants() {
         return tenants.size();
     }
 
-    /** @return the number of agents kept for one tenant */
+    /**
+     * Returns the number of agents kept for the tenant.
+     *
+     * @param tenantKey the tenant key
+     * @return the number of agents kept for the tenant
+     */
     public synchronized int agents(String tenantKey) {
         Tenant tenant = tenants.get(tenantKey);
         return tenant == null ? 0 : tenant.slots.size();
@@ -229,7 +238,13 @@ public final class TenantAgentPool implements AgentPool {
         release(kept);
     }
 
-    /** The agent of a tenant slot that was returned, when there is one. */
+    /**
+     * The agent of a tenant slot that was returned, when there is one.
+     *
+     * @param tenant the tenant of the slot
+     * @param slot the slot name
+     * @return the agent of the slot that was returned, {@code null} when there is none
+     */
     private static Instance idleInstance(Tenant tenant, String slot) {
         if (tenant == null) {
             return null;
@@ -241,8 +256,9 @@ public final class TenantAgentPool implements AgentPool {
     /**
      * Makes room for a tenant that is not kept yet by evicting the least recently used tenants that may go.
      *
+     * @param tenantKey the key of the tenant that is to be kept
      * @param discarded receives the agents of the evicted tenants
-     * @return whether the tenant can be kept; false when every place is taken by tenants that cannot go
+     * @return whether the tenant can be kept; {@code false} when every place is taken by tenants that cannot go
      */
     private boolean admit(String tenantKey, List<Instance> discarded) {
         if (maxSize == null || pinnedTenantKeys.contains(tenantKey)) {
@@ -258,7 +274,9 @@ public final class TenantAgentPool implements AgentPool {
         return unpinnedTenants() < maxSize;
     }
 
-    /** Releases the agents of the tenants that went unserved for longer than the idle time. */
+    /**
+     * Releases the agents of the tenants that went unserved for longer than the idle time.
+     */
     private void evictIdle() {
         if (ttl == null) {
             return;
@@ -281,7 +299,11 @@ public final class TenantAgentPool implements AgentPool {
         release(discarded);
     }
 
-    /** The least recently used tenant that may be evicted, or {@code null} when there is none. */
+    /**
+     * Returns the least recently used tenant that may be evicted, or {@code null} when there is none.
+     *
+     * @return the least recently used tenant that may be evicted, or {@code null} when there is none
+     */
     private Map.Entry<String, Tenant> leastRecentlyUsedEvictable() {
         for (Map.Entry<String, Tenant> entry : tenants.entrySet()) {
             if (!pinnedTenantKeys.contains(entry.getKey()) && !entry.getValue().serving()) {
@@ -295,7 +317,12 @@ public final class TenantAgentPool implements AgentPool {
         return (int) tenants.keySet().stream().filter(key -> !pinnedTenantKeys.contains(key)).count();
     }
 
-    /** Forgets the lock of a tenant that is not kept, when no request holds or waits for it. */
+    /**
+     * Forgets the lock of a tenant that is not kept, when no request holds or waits for it.
+     *
+     * @param lockKey the key of the lock that may be forgotten
+     * @param tenantKey the key of the tenant that is no longer kept
+     */
     private void dropStaleLock(String lockKey, String tenantKey) {
         synchronized (this) {
             if (!tenants.containsKey(tenantKey)) {
@@ -329,6 +356,11 @@ public final class TenantAgentPool implements AgentPool {
     /**
      * Reads a limit from the environment: absent is the default, empty or non-positive removes the limit, and
      * an invalid value is the default.
+     *
+     * @param environment the environment the limit is read from
+     * @param name the name of the limit
+     * @param fallback the value used when the limit is unset or invalid
+     * @return the limit, {@code null} when the limit is removed
      */
     private static Integer limit(Function<String, String> environment, String name, int fallback) {
         String raw = environment.apply(name);

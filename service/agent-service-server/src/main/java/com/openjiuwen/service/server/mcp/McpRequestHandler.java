@@ -141,7 +141,14 @@ public final class McpRequestHandler {
         return answer("detail", "item", McpCards.detail(card, server, tools));
     }
 
-    /** After a restart a connected server has no open connection yet, so the detail page opens it. */
+    /**
+     * After a restart a connected server has no open connection yet, so the detail page opens it.
+     *
+     * @param user the user whose server is asked about
+     * @param name the name of the server
+     * @param spec the definition of the server
+     * @return the tools of the connected server
+     */
     private List<McpToolInfo> toolsOf(User user, String name, McpServerSpec spec) {
         List<McpToolInfo> tools = connections.tools(user.scope(), name);
         if (!tools.isEmpty() || spec == null || !toolRefresh.tryAcquire()) {
@@ -196,6 +203,10 @@ public final class McpRequestHandler {
 
     /**
      * A second connect of the same server joins the running one: both callers want the same, and get the same answer.
+     *
+     * @param user the user that connects the server
+     * @param params the parameters of the connect call
+     * @return the answer of the call
      */
     private HandlerResult connect(User user, Map<String, Object> params) {
         String name = McpNames.require(params.get("name"), NAME_REQUIRED);
@@ -281,6 +292,12 @@ public final class McpRequestHandler {
      * Stores the outcome of a connect unless the attempt was withdrawn or the server is gone. A refused token is
      * deleted, so that the next connect asks for a new one. Both happen under the lock that also guards saving a token;
      * otherwise the token deleted here could be one the user has just entered.
+     *
+     * @param user the user that owns the server
+     * @param name the name of the server
+     * @param own the attempt whose outcome is stored
+     * @param failure the failure of the connect, or {@code null} when it succeeded
+     * @return whether the attempt was still the current one and its outcome was stored
      */
     private boolean finish(User user, String name, Attempt own, McpConnectException failure) {
         return user.state().update(servers -> {
@@ -296,7 +313,14 @@ public final class McpRequestHandler {
         });
     }
 
-    /** Takes a server out of the state {@code connecting} when no connect of it runs. */
+    /**
+     * Takes a server out of the state {@code connecting} when no connect of it runs.
+     *
+     * @param user the user that owns the server
+     * @param servers the state of the servers of the user
+     * @param name the name of the server
+     * @return whether the server was taken out of the state {@code connecting}
+     */
     private boolean settle(User user, Map<String, Object> servers, String name) {
         return !attempts.containsKey(user.target(name)) && user.state().custom(servers, name)
                 .filter(server -> McpStateStore.CONNECTING.equals(server.get(McpStateStore.STATE)))
@@ -305,10 +329,13 @@ public final class McpRequestHandler {
 
     /**
      * Withdraws the running connect. Without one, only the state is corrected and nothing is remembered.
-     *
      * <p>A connect that still waits for a thread is unknown here and runs later in spite of the cancel. Remembering the
      * cancel would stop it, but also the next connect the user starts: the WebUI cancels when its token dialog closes,
      * where no connect is running, and a request does not tell when it was sent.
+     *
+     * @param user the user that cancels the connect
+     * @param params the parameters of the cancel call
+     * @return the answer of the call
      */
     private HandlerResult cancelConnect(User user, Map<String, Object> params) {
         String name = McpNames.require(params.get("name"), NAME_REQUIRED);
@@ -317,7 +344,13 @@ public final class McpRequestHandler {
         return cancelled(name);
     }
 
-    /** A connect that runs with the old tokens is withdrawn: the next one must not join it and share its refusal. */
+    /**
+     * A connect that runs with the old tokens is withdrawn: the next one must not join it and share its refusal.
+     *
+     * @param user the user that saves the credentials
+     * @param params the parameters of the save call
+     * @return the answer of the call
+     */
     private HandlerResult saveCredentials(User user, Map<String, Object> params) {
         String name = McpNames.require(params.get("name"), NAME_REQUIRED);
         requireNotPackaged(user, name);
@@ -374,7 +407,13 @@ public final class McpRequestHandler {
         return applied("deleted", name, item, tearDown(user, name));
     }
 
-    /** Removes the definition and tells whether the server was connected. */
+    /**
+     * Removes the definition and tells whether the server was connected.
+     *
+     * @param user the user that owns the server
+     * @param name the name of the server
+     * @return whether the server was connected before it was removed
+     */
     private boolean delete(User user, String name) {
         return user.state().update(servers -> {
             attempts.remove(user.target(name));
@@ -385,7 +424,13 @@ public final class McpRequestHandler {
         });
     }
 
-    /** Deletes several servers. One that fails does not stop the others, so the request itself succeeds. */
+    /**
+     * Deletes several servers. One that fails does not stop the others, so the request itself succeeds.
+     *
+     * @param user the user that owns the servers
+     * @param params the parameters of the uninstall call
+     * @return the answer of the call
+     */
     private HandlerResult uninstall(User user, Map<String, Object> params) {
         Object ids = params.get("ids") != null ? params.get("ids")
                 : params.get("names") != null ? params.get("names") : params.get("id");
@@ -430,7 +475,13 @@ public final class McpRequestHandler {
         return result;
     }
 
-    /** Ends what a server leaves behind after its state changed. Returns the text of a partial failure, or nothing. */
+    /**
+     * Ends what a server leaves behind after its state changed. Returns the text of a partial failure, or nothing.
+     *
+     * @param user the user that owns the server
+     * @param name the name of the server
+     * @return the text of a partial failure, or nothing
+     */
     private String tearDown(User user, String name) {
         boolean isForgotten = deleteCredentials(user, name);
         connections.disconnect(user.scope(), name);
@@ -447,7 +498,13 @@ public final class McpRequestHandler {
         }
     }
 
-    /** Drops a connection nobody asked for any more, unless another connect of the server is about to use it. */
+    /**
+     * Drops a connection nobody asked for any more, unless another connect of the server is about to use it.
+     *
+     * @param user the user that owns the server
+     * @param name the name of the server
+     * @param own the attempt whose connection is dropped
+     */
     private void discard(User user, String name, Attempt own) {
         Attempt current = attempts.get(user.target(name));
         if (current == null || current == own) {
@@ -462,6 +519,9 @@ public final class McpRequestHandler {
     /**
      * Opens the data of the user. On the first request for a directory no connect of this process can have run there,
      * so a server in state {@code connecting} was left behind by a process that ended.
+     *
+     * @param request the request that is answered
+     * @return the data of the user
      */
     private User user(E2ARequestContext request) {
         ExtensionPaths directories = paths.resolve(request);
@@ -562,6 +622,10 @@ public final class McpRequestHandler {
          * A connected server whose token is missing is shown as disconnected: a turn could not use it, and the user
          * needs the Connect button. This happens after the server was connected with the Python kernel, which keeps its
          * tokens to itself.
+         *
+         * @param name the name of the server
+         * @param server the state of the server
+         * @return the card of the server as the page shows it
          */
         Map<String, Object> card(String name, Map<String, Object> server) {
             String shown = DISCONNECTED;

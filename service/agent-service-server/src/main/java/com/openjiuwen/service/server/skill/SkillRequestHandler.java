@@ -277,7 +277,13 @@ public final class SkillRequestHandler {
         return batchResult(items.stream().map(item -> uninstallItem(store, item)).toList());
     }
 
-    /** The WebUI finds a result by name and origin, so both are repeated as they were sent. */
+    /**
+     * The WebUI finds a result by name and origin, so both are repeated as they were sent.
+     *
+     * @param store the store the skill is uninstalled from
+     * @param item the item of the uninstall request
+     * @return the result of the uninstall, with the name and origin repeated as they were sent
+     */
     private Map<String, Object> uninstallItem(SkillStore store, Map<String, Object> item) {
         Map<String, Object> outcome = uninstall(store, item);
         Map<String, Object> result = new LinkedHashMap<>(item);
@@ -348,7 +354,12 @@ public final class SkillRequestHandler {
         return params.get(key) instanceof String value ? value.strip() : "";
     }
 
-    /** Over HTTP a flag may arrive as query text. */
+    /**
+     * Over HTTP a flag may arrive as query text.
+     *
+     * @param value the value that is read as a flag
+     * @return whether the value says {@code true}
+     */
     private static boolean isTrue(Object value) {
         return value != null && TRUE_TEXTS.contains(value.toString().strip().toLowerCase(Locale.ROOT));
     }

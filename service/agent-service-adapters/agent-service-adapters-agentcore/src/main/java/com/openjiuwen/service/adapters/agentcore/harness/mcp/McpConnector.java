@@ -110,12 +110,18 @@ final class McpConnector implements AutoCloseable {
         return thread;
     }
 
-    /** @return the threads that wait for servers */
+    /**
+     * Returns the threads that wait for servers.
+     *
+     * @return the threads that wait for servers
+     */
     Executor workers() {
         return workers;
     }
 
-    /** Ends the threads after the connects that still run. Later connects fail. */
+    /**
+     * Ends the threads after the connects that still run. Later connects fail.
+     */
     @Override
     public void close() {
         workers.shutdown();
@@ -183,7 +189,14 @@ final class McpConnector implements AutoCloseable {
         throw failure("MCP_HANDSHAKE_FAILED", "The MCP handshake failed", error);
     }
 
-    /** Runs on a worker. It owns the client until the tools are handed over, and ends it when nobody takes them. */
+    /**
+     * Runs on a worker. It owns the client until the tools are handed over, and ends it when nobody takes them.
+     *
+     * @param client the client that owns the connection process
+     * @param connectSeconds the time the connection may take
+     * @param listSeconds the time listing the tools may take
+     * @param tools the future the tools are handed over through
+     */
     private static void connect(McpClient client, float connectSeconds, float listSeconds,
             CompletableFuture<List<Object>> tools) {
         Exception error;
@@ -204,7 +217,12 @@ final class McpConnector implements AutoCloseable {
         discard(client);
     }
 
-    /** Ends a connect nobody waits for. Its worker does so again, in case this comes before the process starts. */
+    /**
+     * Ends a connect nobody waits for. Its worker does so again, in case this comes before the process starts.
+     *
+     * @param client the client of the abandoned connect
+     * @param tools the future nobody waits for
+     */
     private void abandon(McpClient client, CompletableFuture<List<Object>> tools) {
         tools.cancel(false);
         try {
@@ -227,7 +245,12 @@ final class McpConnector implements AutoCloseable {
         return limit.toMillis() / 1000.0F;
     }
 
-    /** Sends one request and throws when the answer explains why the server cannot be used. */
+    /**
+     * Sends one request and throws when the answer explains why the server cannot be used.
+     *
+     * @param request the diagnostic request to send
+     * @param deadline the time by which the answer must arrive
+     */
     private void diagnose(HttpRequest request, long deadline) {
         Duration remaining = Duration.ofNanos(Math.max(1_000_000L, deadline - System.nanoTime()));
         HttpRequest limited = HttpRequest.newBuilder(request, (name, value) -> true)
@@ -255,7 +278,12 @@ final class McpConnector implements AutoCloseable {
         }
     }
 
-    /** Builds the diagnostic request, which also checks the address and the headers before anything is connected. */
+    /**
+     * Builds the diagnostic request, which also checks the address and the headers before anything is connected.
+     *
+     * @param spec the specification of the server
+     * @return the diagnostic request
+     */
     private static HttpRequest probe(McpServerSpec spec) {
         try {
             URI address = URI.create(spec.url().strip());
@@ -314,6 +342,9 @@ final class McpConnector implements AutoCloseable {
     /**
      * Splits a query into its decoded parameters. A query that is no list of distinct {@code name=value} pairs is
      * refused, because it would have to stay in the logged address.
+     *
+     * @param query the query to split, without the leading question mark
+     * @return the decoded parameters of the query
      */
     private static Map<String, String> parameters(String query) {
         Map<String, String> result = new LinkedHashMap<>();
@@ -335,6 +366,9 @@ final class McpConnector implements AutoCloseable {
     /**
      * Finds the program of a command. Agent-core does not know the Windows rule that {@code npx} means
      * {@code npx.cmd}, so it always gets the full path.
+     *
+     * @param command the command of the server
+     * @return the program of the command, empty when it cannot be found
      */
     private static Optional<Path> findProgram(String command) {
         try {
@@ -379,7 +413,12 @@ final class McpConnector implements AutoCloseable {
         return new McpConnectException(code, message, Map.of(), withoutText(cause));
     }
 
-    /** Keeps type and stack trace of a failure and drops its text, which can hold a secret. */
+    /**
+     * Keeps type and stack trace of a failure and drops its text, which can hold a secret.
+     *
+     * @param error the failure whose text may hold a secret
+     * @return a failure of the same type with the same stack trace and no text
+     */
     private static Throwable withoutText(Throwable error) {
         Throwable result = null;
         if (error != null) {

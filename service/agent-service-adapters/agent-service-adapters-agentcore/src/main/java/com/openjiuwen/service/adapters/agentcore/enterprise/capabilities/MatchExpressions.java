@@ -157,7 +157,14 @@ public final class MatchExpressions {
             return () -> compare(left, operators, comparators);
         }
 
-        /** Evaluates a comparison chain the way Python does: left to right, each result must hold. */
+        /**
+         * Evaluates a comparison chain the way Python does: left to right, each result must hold.
+         *
+         * @param left the left-hand operand the chain starts with
+         * @param operators the comparison operators, one between every two operands
+         * @param comparators the right-hand operands, in the order the operators apply to them
+         * @return whether every comparison of the chain holds
+         */
         private boolean compare(Operand left, List<String> operators, List<Operand> comparators) {
             Object value = left.value();
             for (int index = 0; index < operators.size(); index++) {
@@ -325,7 +332,12 @@ public final class MatchExpressions {
             return text.substring(start, position);
         }
 
-        /** Consumes the keyword when it follows as a whole word; keywords are case sensitive, as in Python. */
+        /**
+         * Consumes the keyword when it follows as a whole word; keywords are case sensitive, as in Python.
+         *
+         * @param keyword the keyword to consume
+         * @return whether the keyword followed the position and was consumed
+         */
         private boolean keyword(String keyword) {
             skipWhitespace();
             int end = position + keyword.length();

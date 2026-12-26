@@ -129,6 +129,9 @@ class CommandRuntimeRegistryTest {
     /**
      * Whether a runtime still accepts work. {@code execute} checks {@code closed} before it checks for
      * bubblewrap, so the message tells the two reasons apart on a host without bubblewrap.
+     *
+     * @param runtime the runtime to probe
+     * @return whether the runtime still accepts work
      */
     private static boolean isOpen(ManagedCommandRuntime runtime) {
         try {

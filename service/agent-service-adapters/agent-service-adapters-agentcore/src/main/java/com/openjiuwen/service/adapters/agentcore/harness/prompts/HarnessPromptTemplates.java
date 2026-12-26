@@ -95,12 +95,20 @@ public final class HarnessPromptTemplates {
     private HarnessPromptTemplates() {
     }
 
-    /** @return the agent identity and task-execution rules */
+    /**
+     * Returns the agent identity and task-execution rules.
+     *
+     * @return the agent identity and task-execution rules
+     */
     public static String identityAndTaskExecution() {
         return IDENTITY_AND_TASK_EXECUTION;
     }
 
-    /** @return the input description and final-response rules */
+    /**
+     * Returns the input description and final-response rules.
+     *
+     * @return the input description and final-response rules
+     */
     public static String responseRules() {
         return RESPONSE_RULES;
     }

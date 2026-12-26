@@ -50,12 +50,20 @@ public final class HubInstallState {
 
     private final Path kindRoot;
 
-    /** @param kindRoot the root directory of one package kind, such as {@code plugins/agent_templates} */
+    /**
+     * Creates the ledger of one package kind.
+     *
+     * @param kindRoot the root directory of one package kind, such as {@code plugins/agent_templates}
+     */
     public HubInstallState(Path kindRoot) {
         this.kindRoot = kindRoot.toAbsolutePath().normalize();
     }
 
-    /** @return the ledger file */
+    /**
+     * Returns the ledger file.
+     *
+     * @return the ledger file
+     */
     public Path path() {
         return kindRoot.resolve("hub_state.json");
     }
@@ -76,7 +84,11 @@ public final class HubInstallState {
         return Optional.empty();
     }
 
-    /** @return every record of the ledger; an unreadable file reads as empty, as in Python */
+    /**
+     * Reads the ledger.
+     *
+     * @return every record of the ledger; an unreadable file reads as empty, as in Python
+     */
     public List<Record> read() {
         Path file = path();
         if (!Files.isRegularFile(file)) {
@@ -168,7 +180,12 @@ public final class HubInstallState {
         }
     }
 
-    /** Writes the whole ledger to a temporary file and moves it over the ledger file. */
+    /**
+     * Writes the whole ledger to a temporary file and moves it over the ledger file.
+     *
+     * @param records the records to write, sorted by source and asset id
+     * @throws IOException when the ledger file cannot be replaced
+     */
     private void write(List<Record> records) throws IOException {
         List<Map<String, Object>> packages = new ArrayList<>();
         records.stream().sorted((first, second) -> (first.sourceId() + "\0" + first.assetId())

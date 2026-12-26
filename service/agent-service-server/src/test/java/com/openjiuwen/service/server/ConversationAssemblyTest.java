@@ -267,7 +267,14 @@ class ConversationAssemblyTest {
         assertThat(send(tenant, session, keyValues)).noneMatch(body -> body.contains("chat.error"));
     }
 
-    /** Runs a turn on this thread and returns the bodies of its frames. */
+    /**
+     * Runs a turn on this thread and returns the bodies of its frames.
+     *
+     * @param tenant the tenant the request is made for
+     * @param session the id of the session the turn runs in
+     * @param keyValues additional request parameters, as alternating names and values
+     * @return the bodies of the frames the turn emitted
+     */
     private List<String> send(E2ARequestContext.TenantIdentity tenant, String session, Object... keyValues) {
         List<Object> all = new ArrayList<>(List.of("session_id", session));
         all.addAll(List.of(keyValues));
@@ -302,7 +309,11 @@ class ConversationAssemblyTest {
         return names;
     }
 
-    /** @return the system message of the first model call since the requests were last cleared */
+    /**
+     * Returns the system message of the first model call since the requests were last cleared.
+     *
+     * @return the system message of the first model call since the requests were last cleared
+     */
     static String systemPrompt() {
         return MODEL_REQUESTS.get(0).path("messages").get(0).path("content").asText();
     }

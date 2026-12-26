@@ -342,7 +342,12 @@ class AgentServerHandlerTest {
         assertThat(released).isEmpty();
     }
 
-    /** Rebuilds the handler under test so that a deletion reports the session to the given releaser. */
+    /**
+     * Rebuilds the handler under test so that a deletion reports the session to the given releaser.
+     *
+     * @param releaser the consumer that a session deletion reports the session id to
+     * @return a handler built on the fields of this test
+     */
     private AgentServerHandler handlerWithSessionReleaser(java.util.function.Consumer<String> releaser) {
         return new AgentServerHandler(store, models, routing, orchestrator, commandRuntimes,
                 home.resolve("workspace"), home, null, new ConfigRequestHandler(models), releaser,
@@ -398,6 +403,8 @@ class AgentServerHandlerTest {
     /**
      * The first request of a tenant in the process clears its stale processing flags once; later requests of
      * the same tenant must not reset again, so a session the user deliberately keeps processing stays so.
+     *
+     * @throws IOException if the test cannot read or write the files of its temporary home
      */
     @Test
     void aTenantIsResetOnlyOnItsFirstRequestInTheProcess() throws IOException {
@@ -427,7 +434,12 @@ class AgentServerHandlerTest {
         assertThat(tenantStore.get(firstStuck).orElseThrow().processing()).isTrue();
     }
 
-    /** The session ids of a {@code session.list} answer. */
+    /**
+     * The session ids of a {@code session.list} answer.
+     *
+     * @param listing the {@code result} of a {@code session.list} answer
+     * @return the session ids, in the order of the listing
+     */
     private static List<String> ids(List<Map<?, ?>> listing) {
         return listing.stream().map(entry -> String.valueOf(entry.get("session_id"))).toList();
     }
@@ -1185,12 +1197,23 @@ class AgentServerHandlerTest {
         return (List<Map<?, ?>>) result.getResult().get("sessions");
     }
 
-    /** The business code of an error frame, which the protocol layer nests under {@code body.details}. */
+    /**
+     * The business code of an error frame, which the protocol layer nests under {@code body.details}.
+     *
+     * @param frame the error frame to read
+     * @return the business code of the frame
+     */
     private static Object businessCode(E2AResponse frame) {
         return ((Map<?, ?>) frame.body().get(E2AResponse.BODY_DETAILS)).get(E2AResponse.BODY_CODE);
     }
 
-    /** The {@code permission_selection} object of an answer; {@code Map.of} refuses the {@code null} revision. */
+    /**
+     * The {@code permission_selection} object of an answer; {@code Map.of} refuses the {@code null} revision.
+     *
+     * @param profile the profile of the selection
+     * @param revision the revision of the selection, or {@code null} when the answer carries none
+     * @return the {@code permission_selection} object of the answer
+     */
     private static Map<String, Object> selection(String profile, Integer revision) {
         Map<String, Object> expected = new LinkedHashMap<>();
         expected.put("profile", profile);
@@ -1198,13 +1221,24 @@ class AgentServerHandlerTest {
         return expected;
     }
 
-    /** The visible event of a {@code custom} chunk frame, which the protocol layer places under {@code body.delta}. */
+    /**
+     * The visible event of a {@code custom} chunk frame, which the protocol layer places under {@code body.delta}.
+     *
+     * @param frame the chunk frame to read
+     * @return the event the frame carries
+     */
     @SuppressWarnings("unchecked")
     private static Map<String, Object> event(E2AResponse frame) {
         return (Map<String, Object>) frame.body().get(E2AResponse.BODY_DELTA);
     }
 
-    /** The {@code event_type} of any frame: the event under {@code body.delta}, or the closing event under {@code body.result}. */
+    /**
+     * The {@code event_type} of any frame: the event under {@code body.delta}, or the closing event under {@code
+     *     body.result}.
+     *
+     * @param frame the frame to read
+     * @return the event type of the frame
+     */
     private static Object eventType(E2AResponse frame) {
         Map<?, ?> source = frame.finalFrame()
                 ? (Map<?, ?>) frame.body().get(E2AResponse.BODY_RESULT)
@@ -1212,13 +1246,23 @@ class AgentServerHandlerTest {
         return source.get("event_type");
     }
 
-    /** The history record of a {@code history.message} chunk frame, which the handler puts under {@code message}. */
+    /**
+     * The history record of a {@code history.message} chunk frame, which the handler puts under {@code message}.
+     *
+     * @param frame the chunk frame to read
+     * @return the history record the frame carries
+     */
     @SuppressWarnings("unchecked")
     private static Map<String, Object> message(E2AResponse frame) {
         return (Map<String, Object>) event(frame).get("message");
     }
 
-    /** The {@code chat.processing_status} event of a chat stream, which a finished turn sends before its closing frame. */
+    /**
+     * The {@code chat.processing_status} event of a chat stream, which a finished turn sends before its closing frame.
+     *
+     * @param channel the channel that received the stream
+     * @return the last {@code chat.processing_status} event of the stream
+     */
     private static Map<String, Object> lastStatusEvent(RecordingChannel channel) {
         return event(channel.frames.get(channel.frames.size() - 2));
     }
@@ -1227,7 +1271,14 @@ class AgentServerHandlerTest {
         return forUser(null, method, keyValues);
     }
 
-    /** A permission request: the envelope and the params carry the same {@code session_id}, as the gateway sends it. */
+    /**
+     * A permission request: the envelope and the params carry the same {@code session_id}, as the gateway sends it.
+     *
+     * @param method the method of the request
+     * @param sessionId the session id that both the envelope and the params carry
+     * @param keyValues additional request parameters, as alternating names and values
+     * @return the permission request
+     */
     private static E2ARequestContext permission(String method, String sessionId, Object... keyValues) {
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("session_id", sessionId);
@@ -1251,6 +1302,13 @@ class AgentServerHandlerTest {
     /**
      * A request that arrived over the enterprise HTTP ingress: it carries the raw identity triple, so the
      * handler resolves the tenant's directories instead of the personal ones (design D11, section 5.15).
+     *
+     * @param groupId the group of the tenant the request belongs to
+     * @param botId the bot of the tenant the request belongs to
+     * @param userId the user the request is made for
+     * @param method the method of the request
+     * @param keyValues additional request parameters, as alternating names and values
+     * @return the request context
      */
     private static E2ARequestContext forTenant(String groupId, String botId, String userId, String method,
             Object... keyValues) {

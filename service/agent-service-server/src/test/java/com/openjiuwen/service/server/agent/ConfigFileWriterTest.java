@@ -635,7 +635,17 @@ class ConfigFileWriterTest {
         return entry(index, client, request, isDefault, alias, ConfigFileWriter.UNCHANGED);
     }
 
-    /** An entry whose model_id is left as it is in the file, or left out of a new entry. */
+    /**
+     * An entry whose model_id is left as it is in the file, or left out of a new entry.
+     *
+     * @param index the position of the entry in the file, or {@code null} for an entry that is not in the file yet
+     * @param client the fields of the {@code client} section of the entry
+     * @param request the fields of the {@code request} section of the entry
+     * @param isDefault whether the entry is the default model, or {@code null} to leave the file as it is
+     * @param alias the alias of the entry, or {@code null} to remove it
+     * @param modelId the model id to write, or {@code ConfigFileWriter.UNCHANGED} to leave the file as it is
+     * @return the entry
+     */
     private static ConfigFileWriter.Entry entry(Integer index, Map<String, Object> client, Map<String, Object> request,
         Object isDefault, Object alias, Object modelId) {
         return new ConfigFileWriter.Entry(index, client, request, isDefault, alias, modelId);

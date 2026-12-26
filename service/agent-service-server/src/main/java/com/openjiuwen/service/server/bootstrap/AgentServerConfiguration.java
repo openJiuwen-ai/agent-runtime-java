@@ -378,6 +378,9 @@ public class AgentServerConfiguration {
     /**
      * The environment the definitions of MCP servers refer to: that of the process, then the {@code .env} file of the
      * gateway, as for the model configuration.
+     *
+     * @param properties the startup parameters that name the {@code .env} file of the gateway
+     * @return the environment the definitions of MCP servers refer to
      */
     private static Function<String, String> environment(AgentServerProperties properties) {
         DotEnv dotenv = new DotEnv(properties.resolveConfigFile().getParent().resolve(".env"));
@@ -405,13 +408,13 @@ public class AgentServerConfiguration {
 
     /**
      * Creates the process-wide handler the SDK orchestrator talks to.
-     *
-     * <p>Each turn runs on an agent built from the model, the skills and the MCP servers the request resolved to, in the
+     * <p>Each turn runs on an agent built from the model, the skills and the MCP servers the request resolved to, in
+     *         the
      * workspace of its session. The personal edition builds a fresh agent for every turn and releases it when the turn
      * ends; the enterprise edition borrows one from the {@link AgentPool} unless the turn uses MCP servers of its user,
-     * see {@link PooledTurnFactory}. The command runtime an agent borrows and its use of the MCP connections are released
+     * see {@link PooledTurnFactory}. The command runtime an agent borrows and its use of the MCP connections are
+     *     released
      * with the agent.
-     *
      * <p>An enterprise request assembles its agent with the configuration the instance resolved to: the MCP
      * servers and the permission policy of its templates replace the local ones, and the timeout of its model
      * template replaces the default request time. The MCP servers a user selected for the session are added to those of
@@ -424,6 +427,7 @@ public class AgentServerConfiguration {
      * @param enterpriseOptions the enterprise configuration source, absent for the personal edition
      * @param pool the pool that lends agents to requests
      * @param workspace the workspace interface, which installs prebuilt skills and checks the write quota
+     * @param permissionLayers the permission layers the agents of the requests are built with
      * @return the routing handler
      */
     @Bean
@@ -537,7 +541,12 @@ public class AgentServerConfiguration {
         }
     }
 
-    /** Applies the react keys the harness has: the iteration cap and the task loop switch. */
+    /**
+     * Applies the react keys the harness has: the iteration cap and the task loop switch.
+     *
+     * @param options the builder that receives the react keys
+     * @param react the react block of the configuration
+     */
     private static void applyReact(HarnessOptions.Builder options, Map<String, Object> react) {
         Object maxIterations = react.get("max_iterations");
         if (maxIterations instanceof Number number && number.intValue() > 0) {
@@ -549,18 +558,34 @@ public class AgentServerConfiguration {
         }
     }
 
-    /** @return the routing block the E2A handler put into the metadata, or {@code null} */
+    /**
+     * Returns the routing block the E2A handler put into the metadata, or {@code null}.
+     *
+     * @param request the request whose metadata is read
+     * @return the routing block the E2A handler put into the metadata, or {@code null}
+     */
     private static Map<?, ?> routingOf(ServeRequest request) {
         return request.getMetadata() == null ? null
                 : request.getMetadata().get("routing") instanceof Map<?, ?> values ? values : null;
     }
 
-    /** A metadata value of any shape as text, empty when it carries none. */
+    /**
+     * A metadata value of any shape as text, empty when it carries none.
+     *
+     * @param value the metadata value that is read
+     * @return the value as text, empty when it carries none
+     */
     private static String textOfObject(Object value) {
         return value instanceof String text ? text : "";
     }
 
-    /** A metadata value of the request as text, empty when the request carries none. */
+    /**
+     * A metadata value of the request as text, empty when the request carries none.
+     *
+     * @param request the request whose metadata is read
+     * @param key the key of the metadata value
+     * @return the metadata value as text, empty when the request carries none
+     */
     private static String textOf(ServeRequest request, String key) {
         Object value = request.getMetadata() == null ? null : request.getMetadata().get(key);
         return value instanceof String text ? text : "";

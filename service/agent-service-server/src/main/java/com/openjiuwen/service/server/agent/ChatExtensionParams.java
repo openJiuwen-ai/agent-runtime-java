@@ -60,7 +60,11 @@ record ChatExtensionParams(SessionEquipment equipment, boolean equipmentSent, Li
                 scene(request, params.get(KEY_METADATA)));
     }
 
-    /** @return names of the MCP servers this turn uses */
+    /**
+     * Returns names of the MCP servers this turn uses.
+     *
+     * @return names of the MCP servers this turn uses
+     */
     List<String> mcpNames() {
         return equipment == null ? List.of() : equipment.mcp();
     }
@@ -110,7 +114,13 @@ record ChatExtensionParams(SessionEquipment equipment, boolean equipmentSent, Li
         return scene;
     }
 
-    /** Returns the usable names of a list, or {@code null} when the field is absent or not a list. */
+    /**
+     * Returns the usable names of a list, or {@code null} when the field is absent or not a list.
+     *
+     * @param request the request whose params are read
+     * @param key the key of the list
+     * @return the usable names of the list, or {@code null} when the field is absent or not a list
+     */
     private static List<String> names(E2ARequestContext request, String key) {
         List<?> items = usable(request, key, List.class);
         if (items == null) {
@@ -143,6 +153,9 @@ record ChatExtensionParams(SessionEquipment equipment, boolean equipmentSent, Li
 
     /**
      * Escapes text for XML. Control characters that XML 1.0 forbids are written as a backslash escape, as Python does.
+     *
+     * @param text the text that is escaped
+     * @return the text with the characters XML forbids escaped
      */
     private static String escape(String text) {
         StringBuilder out = new StringBuilder(text.length());

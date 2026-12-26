@@ -107,7 +107,9 @@ public interface AgentPool extends AutoCloseable {
      */
     <T> void release(Lease<T> lease, Disposer<T> disposer);
 
-    /** Releases every agent the pool keeps. */
+    /**
+     * Releases every agent the pool keeps.
+     */
     @Override
     void close();
 }

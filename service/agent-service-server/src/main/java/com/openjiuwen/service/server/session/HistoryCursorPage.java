@@ -26,7 +26,9 @@ public record HistoryCursorPage(List<HistoryRecord> records, String nextCursor, 
     /** An empty history, as Python returns it when the session has no history file yet. */
     public static final HistoryCursorPage EMPTY = new HistoryCursorPage(List.of(), null, false, null, 0);
 
-    /** Freezes the list. */
+    /**
+     * Freezes the list.
+     */
     public HistoryCursorPage {
         records = List.copyOf(records);
     }
@@ -39,7 +41,9 @@ public record HistoryCursorPage(List<HistoryRecord> records, String nextCursor, 
 
         private static final long serialVersionUID = 1L;
 
-        /** Creates the exception. */
+        /**
+         * Creates the exception.
+         */
         public SnapshotChangedException() {
             super("history snapshot changed during restore");
         }

@@ -95,22 +95,38 @@ final class ChatExecution {
         this.onPaused = onPaused;
     }
 
-    /** @return the request identifier */
+    /**
+     * Returns the request identifier.
+     *
+     * @return the request identifier
+     */
     String requestId() {
         return requestId;
     }
 
-    /** @return whether this execution resumes a paused approval */
+    /**
+     * Returns whether this execution resumes a paused approval.
+     *
+     * @return whether this execution resumes a paused approval
+     */
     boolean isResume() {
         return isResumed;
     }
 
-    /** @return the interaction this execution paused on, null unless it paused */
+    /**
+     * Returns the interaction this execution paused on, {@code null} unless it paused.
+     *
+     * @return the interaction this execution paused on, {@code null} unless it paused
+     */
     PendingInteraction pendingInteraction() {
         return pendingInteraction;
     }
 
-    /** @return whether a terminal transition already happened */
+    /**
+     * Returns whether a terminal transition already happened.
+     *
+     * @return whether a terminal transition already happened
+     */
     boolean isTerminal() {
         return terminal.get();
     }
@@ -146,7 +162,11 @@ final class ChatExecution {
         }
     }
 
-    /** Ends the turn after a failure. What fails after the user cancelled is a consequence of that, not an error. */
+    /**
+     * Ends the turn after a failure. What fails after the user cancelled is a consequence of that, not an error.
+     *
+     * @param error the text that reports the failure
+     */
     private void fail(String error) {
         if (outbound.isCancelled()) {
             finish(true, null);

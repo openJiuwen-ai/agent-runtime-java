@@ -52,7 +52,12 @@ public final class EnterpriseLogging {
         return "INFO";
     }
 
-    /** @return whether the name is one the management plane may write */
+    /**
+     * Returns whether the name is one the management plane may write.
+     *
+     * @param name the level name to check
+     * @return whether the name is one the management plane may write
+     */
     public static boolean isKnownLevel(String name) {
         return name != null && Set.copyOf(LEVELS.values()).contains(name.toUpperCase(Locale.ROOT));
     }

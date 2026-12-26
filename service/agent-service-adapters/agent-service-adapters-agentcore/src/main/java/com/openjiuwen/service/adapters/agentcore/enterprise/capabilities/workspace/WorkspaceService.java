@@ -85,12 +85,20 @@ public final class WorkspaceService {
             this.details = Map.copyOf(details);
         }
 
-        /** @return the error code */
+        /**
+         * Returns the error code.
+         *
+         * @return the error code
+         */
         public String code() {
             return code;
         }
 
-        /** @return the details of the failure */
+        /**
+         * Returns the details of the failure.
+         *
+         * @return the details of the failure
+         */
         public Map<String, Object> details() {
             return details;
         }
@@ -164,6 +172,9 @@ public final class WorkspaceService {
      * The location with every existing symbolic link resolved; parts that do not exist yet are kept as
      * written. A directory that was never created therefore still resolves to its lexical location under the
      * profile, the way the Python {@code Path.resolve()} does.
+     *
+     * @param path the path to resolve
+     * @return the path with every existing part resolved to its real location
      */
     private static Path realPath(Path path) {
         Path existing = path;
@@ -384,7 +395,11 @@ public final class WorkspaceService {
         return total;
     }
 
-    /** The profile directory with its own links resolved; the base of every containment check. */
+    /**
+     * The profile directory with its own links resolved; the base of every containment check.
+     *
+     * @return the real location of the profile directory
+     */
     private Path profileRoot() {
         try {
             return Files.exists(tenantRoot) ? tenantRoot.toRealPath() : tenantRoot;
@@ -493,7 +508,11 @@ public final class WorkspaceService {
     /**
      * Checks that the deletion stays within its limits and returns the bytes it frees.
      *
-     * @throws WorkspaceException {@code BAD_REQUEST} with {@code delete_too_deep} or {@code delete_too_many}
+     * @param directory the directory the deletion starts at
+     * @return the bytes the deletion frees
+     * @throws IOException when the directory cannot be walked
+     * @throws WorkspaceException {@code BAD_REQUEST} with {@code delete_too_deep} or {@code delete_too_many} when a
+     *         limit is exceeded
      */
     private long assertDeleteBudget(Path directory) throws IOException {
         long freed = 0;
@@ -522,7 +541,12 @@ public final class WorkspaceService {
         return freed;
     }
 
-    /** Removes a directory tree from the leaves up, without following a symbolic link. */
+    /**
+     * Removes a directory tree from the leaves up, without following a symbolic link.
+     *
+     * @param directory the directory to remove
+     * @throws IOException when a file or directory cannot be removed
+     */
     private static void removeTree(Path directory) throws IOException {
         List<Path> paths = new ArrayList<>();
         try (Stream<Path> stream = Files.walk(directory)) {
@@ -549,7 +573,12 @@ public final class WorkspaceService {
         return result;
     }
 
-    /** Python's rule: a NUL byte, or many unprintable control characters, make a binary file. */
+    /**
+     * Python's rule: a NUL byte, or many unprintable control characters, make a binary file.
+     *
+     * @param sample the leading bytes of the file
+     * @return whether the file is taken to be binary
+     */
     private static boolean looksBinary(byte[] sample) {
         if (sample.length == 0) {
             return false;

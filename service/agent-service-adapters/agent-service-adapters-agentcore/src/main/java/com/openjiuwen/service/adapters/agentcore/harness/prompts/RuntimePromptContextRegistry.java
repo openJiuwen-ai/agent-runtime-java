@@ -70,7 +70,9 @@ public final class RuntimePromptContextRegistry {
         }
     }
 
-    /** Remove every conversation, for example when the server shuts down. */
+    /**
+     * Remove every conversation, for example when the server shuts down.
+     */
     public static void clear() {
         CONTEXTS.clear();
     }

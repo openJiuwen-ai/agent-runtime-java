@@ -70,7 +70,11 @@ class SkillRequestHandlerTest {
         handler = new SkillRequestHandler(request -> store(), tokens, new UploadedPackages(List.of(temporary)));
     }
 
-    /** Resolves the store like the assembly does; what a test puts in front runs after the token was resolved. */
+    /**
+     * Resolves the store like the assembly does; what a test puts in front runs after the token was resolved.
+     *
+     * @return the store, resolved the way the assembly does
+     */
     private SkillStore store() {
         beforeStore.run();
         return fixture.store.inLanguage(language);

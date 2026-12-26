@@ -286,7 +286,13 @@ class ProjectRequestHandlerTest {
         assertThat(result.getCode()).isEqualTo("CONFLICT");
     }
 
-    /** Builds a request context with alternating parameter name and value arguments. */
+    /**
+     * Builds a request context with alternating parameter name and value arguments.
+     *
+     * @param method the method of the request
+     * @param pairs the request parameters, as alternating names and values
+     * @return the request context
+     */
     private static E2ARequestContext request(String method, Object... pairs) {
         java.util.LinkedHashMap<String, Object> params = new java.util.LinkedHashMap<>();
         for (int index = 0; index + 1 < pairs.length; index += 2) {
@@ -305,7 +311,14 @@ class ProjectRequestHandlerTest {
         return entries.stream().map(entry -> String.valueOf(entry.get("project_id"))).toList();
     }
 
-    /** Creates one session bound to the project, stamps it with a user message, answers its id. */
+    /**
+     * Creates one session bound to the project, stamps it with a user message, answers its id.
+     *
+     * @param project the project the session is bound to
+     * @param token the token that identifies the session in this test; also the text of its user message
+     * @param at the timestamp of the user message
+     * @return the id of the session
+     */
     private String sessionIn(ProjectMetadata project, String token, double at) {
         SessionCreateRequest createRequest = new SessionCreateRequest(token, "web", "u1", "", "agent",
                 project.workMode(), "", project.projectId(), project.projectDir());

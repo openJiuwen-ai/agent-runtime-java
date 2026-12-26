@@ -49,7 +49,9 @@ public interface GatewayStore extends AutoCloseable {
      */
     List<Map<String, Object>> findEnabledTemplates(TemplateSlot slot, Collection<String> templateIds);
 
-    /** Releases the underlying connections; the store is unusable afterwards. */
+    /**
+     * Releases the underlying connections; the store is unusable afterwards.
+     */
     @Override
     void close();
 }

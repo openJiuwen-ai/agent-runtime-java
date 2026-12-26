@@ -176,7 +176,13 @@ final class McpCards {
         return result;
     }
 
-    /** Any other field leaves the order of the file. */
+    /**
+     * Any other field leaves the order of the file.
+     *
+     * @param cards the cards that are sorted
+     * @param field the field the cards are sorted by, {@code name} or {@code update_time}
+     * @param isAscending whether the order is ascending
+     */
     private static void sort(List<Map<String, Object>> cards, String field, boolean isAscending) {
         Comparator<Map<String, Object>> byName = Comparator.comparing(McpCards::nameOf,
                 String.CASE_INSENSITIVE_ORDER);

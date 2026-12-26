@@ -59,12 +59,18 @@ public final class HarnessMcpServers {
 
     private final Function<String, String> environment;
 
-    /** Creates a builder that resolves placeholders against the process environment. */
+    /**
+     * Creates a builder that resolves placeholders against the process environment.
+     */
     public HarnessMcpServers() {
         this(System::getenv);
     }
 
-    /** Creates a builder that resolves placeholders against the given environment, for tests. */
+    /**
+     * Creates a builder that resolves placeholders against the given environment, for tests.
+     *
+     * @param environment the environment the placeholders are resolved against, for tests
+     */
     public HarnessMcpServers(Function<String, String> environment) {
         this.environment = environment;
     }
@@ -142,7 +148,13 @@ public final class HarnessMcpServers {
                 .build();
     }
 
-    /** The process parameters of a stdio server, or {@code null} when the entry has no command. */
+    /**
+     * The process parameters of a stdio server, or {@code null} when the entry has no command.
+     *
+     * @param entry the server entry of the configuration
+     * @param name the name of the server, for messages
+     * @return the process parameters of the stdio server, {@code null} when the entry has no command
+     */
     private Map<String, Object> stdioParams(Map<String, Object> entry, String name) {
         String command = resolve(text(entry.get("command")));
         if (command.isEmpty()) {
@@ -168,7 +180,12 @@ public final class HarnessMcpServers {
         return params;
     }
 
-    /** The client type of a remote transport, or {@code null} for stdio and for a transport nobody knows. */
+    /**
+     * The client type of a remote transport, or {@code null} for stdio and for a transport nobody knows.
+     *
+     * @param transport the transport name of the entry, {@code null} for stdio
+     * @return the client type of the remote transport, {@code null} for stdio or an unknown transport
+     */
     private static String remoteTransport(String transport) {
         if ("sse".equals(transport)) {
             return "sse";
@@ -195,6 +212,14 @@ public final class HarnessMcpServers {
     /**
      * Derives the stable server id: the scope and the name in clear text, then a digest of the connection
      * settings, so that a changed setting yields another id.
+     *
+     * @param ownerScope the scope that owns the server
+     * @param name the name of the server
+     * @param clientType the client type of the connection
+     * @param serverPath the path of the server, {@code null} when the transport has none
+     * @param params the parameters of the connection
+     * @param headers the headers of the connection
+     * @return the stable id of the server
      */
     static String stableId(String ownerScope, String name, String clientType, String serverPath,
             Map<String, Object> params, Map<String, String> headers) {

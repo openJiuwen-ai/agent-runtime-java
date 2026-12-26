@@ -97,12 +97,22 @@ public final class PreferredLanguage {
         }
     }
 
-    /** {@code zh} is the {@code zh-CN} prompt language the Java side uses; anything else is {@code en-US}. */
+    /**
+     * {@code zh} is the {@code zh-CN} prompt language the Java side uses; anything else is {@code en-US}.
+     *
+     * @param language the language of the request
+     * @return the name of the prompt file of the language
+     */
     private static String promptName(String language) {
         return "zh".equals(language) ? "zh-CN" : "en-US";
     }
 
-    /** Convenience for one row: the normalized language of a user preference row, {@code null} when none. */
+    /**
+     * Convenience for one row: the normalized language of a user preference row, {@code null} when none.
+     *
+     * @param row a user preference row
+     * @return the normalized language, {@code null} when the row names none
+     */
     public static String fromRow(Map<String, Object> row) {
         return row == null ? null : normalize(row.get("preferred_language"));
     }

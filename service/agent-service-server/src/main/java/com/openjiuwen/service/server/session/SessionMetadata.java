@@ -56,6 +56,30 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
 
     /**
      * Creates the metadata of a session without a recorded equipment.
+     *
+     * @param sessionId the identifier of the session
+     * @param channelId the channel the session was opened on
+     * @param userId the user the session belongs to
+     * @param title the title of the session
+     * @param mode the mode of the session
+     * @param workMode the work mode of the session
+     * @param model the model the session uses
+     * @param projectId the project the session is bound to
+     * @param projectDir the directory of the project the session is bound to
+     * @param status the status of the session
+     * @param messageCount the number of messages of the session
+     * @param createdAt the stamp of the creation of the session
+     * @param updatedAt the stamp of the last change of the session
+     * @param lastMessageAt the stamp of the last message of the session
+     * @param lastUserMessageAt the stamp of the last user message of the session
+     * @param processing whether a turn of the session is running
+     * @param pinned whether the session is pinned
+     * @param pinOrder the position of the session among the pinned ones
+     * @param cronId the identifier of the schedule that drives the session, may be {@code null}
+     * @param teamName the name of the team the session belongs to, may be {@code null}
+     * @param teamTemplateId the identifier of the template the team was made from, may be {@code null}
+     * @param permissionSelection the permission profile the session selected
+     * @param runtimeStateRevision the revision of the runtime state of the session
      */
     public SessionMetadata(String sessionId, String channelId, String userId, String title, String mode,
             String workMode, String model, String projectId, String projectDir, String status, int messageCount,
@@ -167,7 +191,9 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         /** Equipment of a session that uses nothing. */
         public static final SessionEquipment EMPTY = new SessionEquipment("", List.of(), List.of(), List.of());
 
-        /** Trims the names and drops blanks and duplicates, keeping the order. */
+        /**
+         * Trims the names and drops blanks and duplicates, keeping the order.
+         */
         public SessionEquipment {
             agentTemplateName = string(agentTemplateName);
             pluginNames = names(pluginNames);

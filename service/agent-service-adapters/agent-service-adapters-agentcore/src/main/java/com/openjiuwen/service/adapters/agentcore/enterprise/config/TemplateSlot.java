@@ -62,17 +62,29 @@ public enum TemplateSlot {
         this.idColumn = idColumn;
     }
 
-    /** @return the JSON key inside {@code agent_template.template_ref} */
+    /**
+     * Returns the JSON key inside {@code agent_template.template_ref}.
+     *
+     * @return the JSON key inside {@code agent_template.template_ref}
+     */
     public String wireName() {
         return wireName;
     }
 
-    /** @return the entity table the slot references point at */
+    /**
+     * Returns the entity table the slot references point at.
+     *
+     * @return the entity table the slot references point at
+     */
     public String table() {
         return table;
     }
 
-    /** @return the column that carries the referenced template ids */
+    /**
+     * Returns the column that carries the referenced template ids.
+     *
+     * @return the column that carries the referenced template ids
+     */
     public String idColumn() {
         return idColumn;
     }

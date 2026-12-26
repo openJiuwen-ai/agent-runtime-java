@@ -17,7 +17,9 @@ public record TenantIdentity(String groupId, String botId, String userId, String
     /** Value a missing or blank identity part normalizes to. */
     public static final String DEFAULT_PART = "default";
 
-    /** Normalizes the parts the way the tenant key does. */
+    /**
+     * Normalizes the parts the way the tenant key does.
+     */
     public TenantIdentity {
         groupId = normalizePart(groupId);
         botId = normalizePart(botId);
@@ -25,7 +27,11 @@ public record TenantIdentity(String groupId, String botId, String userId, String
         agentId = agentId == null ? "" : agentId.strip();
     }
 
-    /** @return the identity of a request that names no tenant */
+    /**
+     * Returns the identity of a request that names no tenant.
+     *
+     * @return the identity of a request that names no tenant
+     */
     public static TenantIdentity defaultIdentity() {
         return new TenantIdentity(DEFAULT_PART, DEFAULT_PART, DEFAULT_PART, "");
     }

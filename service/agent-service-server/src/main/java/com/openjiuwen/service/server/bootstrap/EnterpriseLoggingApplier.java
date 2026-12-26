@@ -40,7 +40,9 @@ public final class EnterpriseLoggingApplier {
         this.gateway = gateway;
     }
 
-    /** Reads the logging configuration and applies it; called once, when the context assembles. */
+    /**
+     * Reads the logging configuration and applies it; called once, when the context assembles.
+     */
     public void applyNow() {
         if (!edition.isEnterprise()) {
             return;

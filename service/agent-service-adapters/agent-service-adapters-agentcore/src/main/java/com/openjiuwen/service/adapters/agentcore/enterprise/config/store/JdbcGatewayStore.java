@@ -67,12 +67,21 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
     private final GatewayConnectionPool pool;
     private final boolean sqlite;
 
-    /** Wraps a pool; closing the store closes the pool, so the two share one lifecycle. */
+    /**
+     * Wraps a pool; closing the store closes the pool, so the two share one lifecycle.
+     *
+     * @param pool the connection pool the store reads and writes through
+     */
     public JdbcGatewayStore(GatewayConnectionPool pool) {
         this(pool, false);
     }
 
-    /** SQLite writes ISO timestamps just as the Python/SQLAlchemy gateway does. */
+    /**
+     * SQLite writes ISO timestamps just as the Python/SQLAlchemy gateway does.
+     *
+     * @param pool the connection pool the store reads and writes through
+     * @param sqlite whether the database is SQLite
+     */
     private JdbcGatewayStore(GatewayConnectionPool pool, boolean sqlite) {
         this.pool = java.util.Objects.requireNonNull(pool, "pool is required");
         this.sqlite = sqlite;
@@ -225,7 +234,15 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
                 });
     }
 
-    /** Reads every row a statement selects. */
+    /**
+     * Reads every row a statement selects.
+     *
+     * @param table the table the statement reads from
+     * @param sql the SQL statement to run
+     * @param setting the statement setting applied before the statement runs
+     * @return every row the statement selects
+     * @throws IllegalStateException when the statement fails
+     */
     private List<Map<String, Object>> query(String table, String sql, SqlSetting setting) {
         Set<String> jsonColumns = JSON_COLUMNS.getOrDefault(table, Set.of());
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -247,7 +264,13 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
         return List.copyOf(rows);
     }
 
-    /** Runs one write. */
+    /**
+     * Runs one write.
+     *
+     * @param sql the SQL statement to run
+     * @param setting the statement setting applied before the statement runs
+     * @throws IllegalStateException when the statement fails
+     */
     private void update(String sql, SqlSetting setting) {
         try {
             withConnection(connection -> {
@@ -272,6 +295,10 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
      * Runs one unit of work on a borrowed connection and hands the connection back afterwards, whether the
      * work succeeded or failed: the pool is small, and a connection that is not returned is lost to every
      * later query.
+     *
+     * @param work the unit of work to run
+     * @return the result of the work
+     * @throws SQLException when borrowing a connection or running the work fails
      */
     private <T> T withConnection(SqlWork<T> work) throws SQLException {
         Connection connection = pool.borrow();

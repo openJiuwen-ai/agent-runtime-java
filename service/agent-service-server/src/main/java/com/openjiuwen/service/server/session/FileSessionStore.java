@@ -105,7 +105,11 @@ public final class FileSessionStore implements SessionStore {
         }
     }
 
-    /** @return the canonical session root */
+    /**
+     * Returns the canonical session root.
+     *
+     * @return the canonical session root
+     */
     public Path root() {
         return root;
     }
@@ -404,6 +408,8 @@ public final class FileSessionStore implements SessionStore {
     /**
      * Reads every valid session, newest first. A session whose metadata cannot be read is skipped: a listing
      * must not fail because one file is damaged (design section 5.6).
+     *
+     * @return every valid session, newest first
      */
     private List<SessionMetadata> listAll() {
         List<SessionMetadata> all = new ArrayList<>();
@@ -419,7 +425,11 @@ public final class FileSessionStore implements SessionStore {
         return List.copyOf(all);
     }
 
-    /** @return directory names under the root that are plausible session identifiers */
+    /**
+     * Returns the directory names under the root that are plausible session identifiers.
+     *
+     * @return directory names under the root that are plausible session identifiers
+     */
     private List<String> sessionDirectoryNames() {
         List<String> names = new ArrayList<>();
         try (DirectoryStream<Path> entries = Files.newDirectoryStream(root)) {
@@ -440,6 +450,9 @@ public final class FileSessionStore implements SessionStore {
     /**
      * Reads the whole history. Blank lines and lines that do not parse are skipped: the last line may have
      * been cut short when the process died mid-append (design section 5.6).
+     *
+     * @param sessionId the session whose history is read
+     * @return the history records of the session
      */
     private List<HistoryRecord> readHistory(String sessionId) {
         Path history = resolveSessionDirectory(sessionId, false).resolve(HISTORY_FILE);
@@ -521,7 +534,12 @@ public final class FileSessionStore implements SessionStore {
     /** One line of the history file and the byte offsets it occupies. */
     private record LineRange(byte[] bytes, int start, int end) {
 
-        /** @return the parsed record, {@code null} for a blank or damaged line */
+        /**
+         * Returns the parsed record, {@code null} for a blank or damaged line.
+         *
+         * @param mapper the mapper that parses the line
+         * @return the parsed record, {@code null} for a blank or damaged line
+         */
         HistoryRecord decode(ObjectMapper mapper) {
             String line = new String(bytes, start, end - start, StandardCharsets.UTF_8);
             if (line.isBlank()) {
@@ -662,6 +680,10 @@ public final class FileSessionStore implements SessionStore {
      * Replaces the destination with the temporary file, preferring an atomic move but falling back to a plain
      * replace where the atomic variant is unavailable or transiently denied: Windows rejects
      * {@code ATOMIC_MOVE} with {@code AccessDeniedException} while another handle holds the file.
+     *
+     * @param source the temporary file that replaces the destination
+     * @param destination the file that is replaced
+     * @throws IOException when neither the atomic move nor the plain replace can be done
      */
     private static void moveAtomically(Path source, Path destination) throws IOException {
         try {
@@ -677,7 +699,11 @@ public final class FileSessionStore implements SessionStore {
         }
     }
 
-    /** Rejects any symbolic link below the canonical session root. */
+    /**
+     * Rejects any symbolic link below the canonical session root.
+     *
+     * @param path the path whose chain of directories is checked
+     */
     private static void rejectSymbolicLinkChain(Path path) {
         Path absolute = path.toAbsolutePath().normalize();
         Path current = absolute.getRoot();
@@ -691,7 +717,12 @@ public final class FileSessionStore implements SessionStore {
         return sha256Of(value);
     }
 
-    /** @return lowercase hex SHA-256 of the UTF-8 bytes of the value */
+    /**
+     * Returns lowercase hex SHA-256 of the UTF-8 bytes of the value.
+     *
+     * @param value the value that is digested
+     * @return lowercase hex SHA-256 of the UTF-8 bytes of the value
+     */
     static String sha256Of(String value) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));

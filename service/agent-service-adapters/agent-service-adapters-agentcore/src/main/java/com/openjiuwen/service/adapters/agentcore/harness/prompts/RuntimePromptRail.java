@@ -32,7 +32,9 @@ public final class RuntimePromptRail extends DeepAgentRail {
 
     private final ZoneId zoneId;
 
-    /** Create a rail that reads the host clock and time zone. */
+    /**
+     * Create a rail that reads the host clock and time zone.
+     */
     public RuntimePromptRail() {
         this(Clock.systemDefaultZone(), ZoneId.systemDefault());
     }

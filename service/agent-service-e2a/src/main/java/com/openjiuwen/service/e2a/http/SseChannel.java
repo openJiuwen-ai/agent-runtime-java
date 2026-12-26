@@ -33,7 +33,9 @@ final class SseChannel implements ResponseChannel {
         this.keepalive = new SseKeepalive(keepaliveScheduler, this::writeKeepalive);
     }
 
-    /** Start the idle timer once the emitter has been handed to the container. */
+    /**
+     * Start the idle timer once the emitter has been handed to the container.
+     */
     void start() {
         keepalive.start();
     }
@@ -76,7 +78,11 @@ final class SseChannel implements ResponseChannel {
         }
     }
 
-    /** The gateway went away. The stream is over; the dispatcher releases the request when it closes. */
+    /**
+     * The gateway went away. The stream is over; the dispatcher releases the request when it closes.
+     *
+     * @param cause the exception that reports that the gateway went away
+     */
     private void abort(Exception cause) {
         log.debug("SSE stream closed by the peer: {}", cause.getMessage());
         ended = true;

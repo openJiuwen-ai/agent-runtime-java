@@ -123,37 +123,65 @@ public final class LinkMtlsProfile {
         }
     }
 
-    /** @return whether the TLS material is configured and requests are identified */
+    /**
+     * Returns whether the TLS material is configured and requests are identified.
+     *
+     * @return whether the TLS material is configured and requests are identified
+     */
     public boolean enabled() {
         return mode != Mode.OFF;
     }
 
-    /** @return whether a request from an unknown peer is refused */
+    /**
+     * Returns whether a request from an unknown peer is refused.
+     *
+     * @return whether a request from an unknown peer is refused
+     */
     public boolean enforcing() {
         return mode == Mode.ENFORCE;
     }
 
-    /** @return the role of this process, empty in the off mode */
+    /**
+     * Returns the role of this process, empty in the off mode.
+     *
+     * @return the role of this process, empty in the off mode
+     */
     public String role() {
         return role;
     }
 
-    /** @return the CA file, {@code null} in the off mode */
+    /**
+     * Returns the CA file, {@code null} in the off mode.
+     *
+     * @return the CA file, {@code null} in the off mode
+     */
     public Path caFile() {
         return caFile;
     }
 
-    /** @return the certificate file, {@code null} in the off mode */
+    /**
+     * Returns the certificate file, {@code null} in the off mode.
+     *
+     * @return the certificate file, {@code null} in the off mode
+     */
     public Path certFile() {
         return certFile;
     }
 
-    /** @return the private key file, {@code null} in the off mode */
+    /**
+     * Returns the private key file, {@code null} in the off mode.
+     *
+     * @return the private key file, {@code null} in the off mode
+     */
     public Path keyFile() {
         return keyFile;
     }
 
-    /** @return the fingerprints per peer role */
+    /**
+     * Returns the fingerprints per peer role.
+     *
+     * @return the fingerprints per peer role
+     */
     public Map<String, Set<String>> peers() {
         return peers;
     }
@@ -188,7 +216,12 @@ public final class LinkMtlsProfile {
         return roles == null ? Set.of() : roles;
     }
 
-    /** The peers inverted: a certificate fingerprint to the roles it belongs to. */
+    /**
+     * The peers inverted: a certificate fingerprint to the roles it belongs to.
+     *
+     * @param peers the roles with their certificate fingerprints
+     * @return the peers inverted, a certificate fingerprint to the roles it belongs to
+     */
     private static Map<String, Set<String>> invert(Map<String, Set<String>> peers) {
         Map<String, Set<String>> byFingerprint = new java.util.LinkedHashMap<>();
         peers.forEach((role, fingerprints) -> fingerprints.forEach(fingerprint ->
@@ -213,7 +246,12 @@ public final class LinkMtlsProfile {
         };
     }
 
-    /** The {@code peers} object: a role per entry, its certificate fingerprints as the value. */
+    /**
+     * The {@code peers} object: a role per entry, its certificate fingerprints as the value.
+     *
+     * @param raw the {@code peers} object of the configuration
+     * @return a role per entry with its certificate fingerprints as the value
+     */
     private static Map<String, Set<String>> peers(Object raw) {
         Map<String, Set<String>> peers = new LinkedHashMap<>();
         if (!(raw instanceof Map<?, ?> values)) {

@@ -174,9 +174,11 @@ public final class SensitiveDataFilter {
     }
 
     /**
-     * Apply the patterns in order: data-image base64, the two-part {@code Authorization} value, key-value pairs,
-     * quoted key-value pairs, Bearer tokens, credential prefixes (with fingerprint), then personal data (plain
-     * mask).
+     * Apply the patterns in order: data-image base64, the two-part {@code Authorization} value, key-value pairs, quoted
+     *       key-value pairs, Bearer tokens, credential prefixes (with fingerprint), then personal data (plain mask).
+     *
+     * @param text the text that may contain sensitive data
+     * @return the text with every match of the patterns masked
      */
     static String sanitizeLogText(String text) {
         if (text == null || text.isEmpty()) {

@@ -38,12 +38,20 @@ public final class TenantContext {
         return new Scope(previous);
     }
 
-    /** @return the bound tenant of the calling thread, {@code null} when none is bound */
+    /**
+     * Returns the bound tenant of the calling thread, {@code null} when none is bound.
+     *
+     * @return the bound tenant of the calling thread, {@code null} when none is bound
+     */
     public static Bound current() {
         return CURRENT.get();
     }
 
-    /** @return the Agent id of the bound tenant, empty when none is bound */
+    /**
+     * Returns the Agent id of the bound tenant, empty when none is bound.
+     *
+     * @return the Agent id of the bound tenant, empty when none is bound
+     */
     public static String currentAgentId() {
         Bound bound = CURRENT.get();
         return bound == null ? "" : bound.identity().agentId();

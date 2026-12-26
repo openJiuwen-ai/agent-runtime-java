@@ -86,6 +86,11 @@ class LifecycleInterruptHandlerTest {
     /**
      * Puts a thread under a conversation the way {@code streamQuery} does. The routing handler keeps its runner
      * table private and only a real stream would populate it, so the test enters the table directly.
+     *
+     * @param routing the routing handler whose runner table is entered
+     * @param conversationId the conversation to put the thread under
+     * @param runner the thread to register
+     * @throws Exception if the runner table of the routing handler cannot be accessed by reflection
      */
     @SuppressWarnings("unchecked")
     private static void registerRunner(RoutingAgentHandler routing, String conversationId, Thread runner)

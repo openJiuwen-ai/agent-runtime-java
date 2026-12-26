@@ -47,13 +47,24 @@ class ConfigRequestHandlerTest {
         return new YamlModelConfigReader(configFile(), name -> null);
     }
 
-    /** A handler whose probe answers as told and whose provider list is fixed for the test. */
+    /**
+     * A handler whose probe answers as told and whose provider list is fixed for the test.
+     *
+     * @param probeOk whether the probe of the handler answers that the model is reachable
+     * @param probeDetail the detail the probe of the handler answers with
+     * @return a handler whose probe answers as told
+     */
     private ConfigRequestHandler handler(boolean probeOk, String probeDetail) {
         return new ConfigRequestHandler(reader(), probe -> new HarnessModelProbe.Outcome(probeOk, probeDetail),
                 () -> List.of("OpenAI", "DeepSeek"));
     }
 
-    /** A handler whose reader resolves {@code ${API_KEY}} to the given key, as the personal edition's .env does. */
+    /**
+     * A handler whose reader resolves {@code ${API_KEY}} to the given key, as the personal edition's .env does.
+     *
+     * @param resolvedKey the key the reader resolves {@code ${API_KEY}} to
+     * @return a handler whose reader resolves {@code ${API_KEY}} to the given key
+     */
     private ConfigRequestHandler handlerWithKey(String resolvedKey) {
         Map<String, String> environment = Map.of("API_KEY", resolvedKey);
         return new ConfigRequestHandler(new YamlModelConfigReader(configFile(), environment::get),
@@ -403,7 +414,15 @@ class ConfigRequestHandlerTest {
 
     // ------------------------------------------------------------------ models.replace_all: validation
 
-    /** A submitted entry as the page sends it after a models.list: every echoed field, back. */
+    /**
+     * A submitted entry as the page sends it after a models.list: every echoed field, back.
+     *
+     * @param model the {@code model_name} of the entry
+     * @param provider the {@code model_provider} of the entry
+     * @param key the {@code api_key} of the entry
+     * @param origin the {@code origin_index} of the entry, or {@code null} to leave the field out
+     * @return the submitted entry
+     */
     private static Map<String, Object> submitted(String model, String provider, String key, Integer origin) {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("model_name", model);
@@ -772,7 +791,11 @@ class ConfigRequestHandlerTest {
 
     // ------------------------------------------------------------------ models.get
 
-    /** The first entry of the file, as the reader reads it. */
+    /**
+     * The first entry of the file, as the reader reads it.
+     *
+     * @return the first entry of the file
+     */
     private Map<String, Object> firstEntry() {
         return reader().entries().get(0).raw();
     }
@@ -877,7 +900,16 @@ class ConfigRequestHandlerTest {
 
     // ------------------------------------------------------------------ models.upsert
 
-    /** A model in the shape the dialog submits: nested, with the optional fields present but blank. */
+    /**
+     * A model in the shape the dialog submits: nested, with the optional fields present but blank.
+     *
+     * @param modelId the {@code model_id} of the model
+     * @param name the {@code model_name} of the model
+     * @param provider the {@code client_provider} of the model
+     * @param key the {@code api_key} of the model
+     * @param alias the alias of the model
+     * @return the model in the shape the dialog submits
+     */
     private static Map<String, Object> dialogModel(String modelId, String name, String provider, String key,
         String alias) {
         Map<String, Object> client = new LinkedHashMap<>();

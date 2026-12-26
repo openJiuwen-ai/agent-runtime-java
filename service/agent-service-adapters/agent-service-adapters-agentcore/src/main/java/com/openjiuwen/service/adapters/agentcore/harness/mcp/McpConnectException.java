@@ -31,12 +31,20 @@ public final class McpConnectException extends RuntimeException {
         this.details = details == null ? Map.of() : Map.copyOf(details);
     }
 
-    /** @return the code the WebUI knows */
+    /**
+     * Returns the code the WebUI knows.
+     *
+     * @return the code the WebUI knows
+     */
     public String code() {
         return code;
     }
 
-    /** @return further fields of the answer, never {@code null} */
+    /**
+     * Returns further fields of the answer, never {@code null}.
+     *
+     * @return further fields of the answer, never {@code null}
+     */
     public Map<String, Object> details() {
         return details == null ? Map.of() : details;
     }

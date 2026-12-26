@@ -17,7 +17,9 @@ import java.util.List;
  */
 public record HistoryPage(String sessionId, int pageIndex, int totalPages, List<HistoryRecord> records) {
 
-    /** Freezes the list. */
+    /**
+     * Freezes the list.
+     */
     public HistoryPage {
         records = List.copyOf(records);
     }

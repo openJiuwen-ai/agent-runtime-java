@@ -183,8 +183,10 @@ public final class ToolDisplay {
     // ---- schema injection ----
 
     /**
-     * Inject the optional {@code call_goal} parameter into a tool's JSON
-     * Schema, for the main model to produce alongside the tool_call.
+     * Inject the optional {@code call_goal} parameter into a tool's JSON Schema, for the main model to produce
+     *        alongside the tool_call.
+     *
+     * @param parameters the JSON Schema of the tool parameters that receives {@code call_goal}
      */
     @SuppressWarnings("unchecked")
     public static void injectCallGoalSchema(Object parameters) {
@@ -217,8 +219,11 @@ public final class ToolDisplay {
     // ---- call_goal extraction ----
 
     /**
-     * Extract {@code call_goal} from arguments and return it with the cleaned
-     * arguments (preserving the original type style).
+     * Extract {@code call_goal} from arguments and return it with the cleaned arguments (preserving the original type
+     *         style).
+     *
+     * @param arguments the tool arguments that may carry {@code call_goal}
+     * @return the extracted goal together with the arguments without it
      */
     public static ExtractResult extractCallGoal(Object arguments) {
         if (arguments instanceof Map) {
@@ -290,8 +295,12 @@ public final class ToolDisplay {
     // ---- main display name builder ----
 
     /**
-     * Rule-based fallback: build a readable display name from the tool name
-     * and arguments. Returns an empty string when nothing reliable can be built.
+     * Rule-based fallback: build a readable display name from the tool name and arguments. Returns an empty string when
+     *            nothing reliable can be built.
+     *
+     * @param name the name of the tool that was called
+     * @param arguments the arguments the tool was called with
+     * @return a readable display name, or an empty string when nothing reliable can be built
      */
     @SuppressWarnings("unchecked")
     public static String buildToolDisplayName(String name, Object arguments) {

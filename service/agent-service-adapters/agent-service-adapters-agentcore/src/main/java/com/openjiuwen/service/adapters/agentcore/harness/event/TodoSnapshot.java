@@ -38,7 +38,12 @@ public final class TodoSnapshot {
     private static final Set<String> CANCELLED_STATUSES = Set.of(
             "cancelled", "canceled", "deleted");
 
-    /** Status → frontend status normalization. */
+    /**
+     * Normalizes a frontend status value to the status used by the todo snapshot.
+     *
+     * @param raw the status value as the frontend sent it
+     * @return the normalized status
+     */
     private static String normalizeFrontendStatus(Object raw) {
         if (raw == null) {
             return "pending";

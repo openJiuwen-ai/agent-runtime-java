@@ -172,6 +172,10 @@ public final class AgentTemplateHubInstaller {
     /**
      * Records a Hub-installed package in {@code marketplace.json}: {@code installed=false, source=hub} with
      * the content update time of the asset, matching the Python {@code write_marketplace} callback.
+     *
+     * @param packageId the id of the installed package
+     * @param updateTime the content update time of the asset
+     * @throws IOException when the marketplace file cannot be read or written
      */
     private void upsertMarketplace(String packageId, long updateTime) throws IOException {
         Path file = kindRoot.resolve("marketplace.json");
@@ -267,7 +271,12 @@ public final class AgentTemplateHubInstaller {
         }
     }
 
-    /** Keeps the runtime marketplace contract: id, source, installed, updated_at_ns, update_time. */
+    /**
+     * Keeps the runtime marketplace contract: id, source, installed, updated_at_ns, update_time.
+     *
+     * @param entry the marketplace entry as stored
+     * @return the entry reduced to the fields of the runtime contract
+     */
     private static Map<String, Object> slimEntry(Map<String, Object> entry) {
         Map<String, Object> slim = new LinkedHashMap<>();
         slim.put("id", entry.get("id"));
@@ -289,7 +298,12 @@ public final class AgentTemplateHubInstaller {
         return value == null ? "" : String.valueOf(value).strip();
     }
 
-    /** A local package is always allowed; a Hub package needs a grant of the request. */
+    /**
+     * A local package is always allowed; a Hub package needs a grant of the request.
+     *
+     * @param packageId the id of the package the request names
+     * @return whether the package may be installed for this request
+     */
     private boolean allowed(String packageId) {
         if (Files.isDirectory(localRoot.resolve(packageId))) {
             return true;
@@ -298,7 +312,13 @@ public final class AgentTemplateHubInstaller {
                 && item.id().equals(packageId));
     }
 
-    /** The package root of an extracted archive: the staging directory itself or its single top directory. */
+    /**
+     * Finds the package root of an extracted archive.
+     *
+     * @param staging the staging directory the archive was extracted to
+     * @return the package root, the staging directory itself or its single top-level directory
+     * @throws IOException when the staging directory cannot be read
+     */
     private static Path packageRoot(Path staging) throws IOException {
         if (Files.isRegularFile(staging.resolve("manifest.json"))) {
             return staging;

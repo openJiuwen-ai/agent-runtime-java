@@ -47,7 +47,11 @@ public final class DotEnv {
         this.file = file.toAbsolutePath().normalize();
     }
 
-    /** @return the file this reader consults */
+    /**
+     * Returns the file this reader consults.
+     *
+     * @return the file this reader consults
+     */
     public Path file() {
         return file;
     }

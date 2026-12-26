@@ -103,7 +103,12 @@ public final class EnterpriseConfigAppliers {
                 Duration.ofSeconds(timeoutSeconds), definition));
     }
 
-    /** Converts every usable row, keeping the caller's order. */
+    /**
+     * Converts every usable row, keeping the caller's order.
+     *
+     * @param rows the rows to convert, in the caller's order
+     * @return the model entries of every usable row
+     */
     public static List<ModelEntry> modelEntries(List<Map<String, Object>> rows) {
         List<ModelEntry> entries = new java.util.ArrayList<>();
         for (Map<String, Object> row : rows) {
@@ -278,7 +283,11 @@ public final class EnterpriseConfigAppliers {
         }
     }
 
-    /** @return the code default execution guard body, the same values the Python applier uses */
+    /**
+     * Returns the code default execution guard body.
+     *
+     * @return the code default execution guard body, the same values the Python applier uses
+     */
     public static Map<String, Object> defaultExecutionGuardBody() {
         Map<String, Object> compact = new LinkedHashMap<>();
         compact.put("enabled", true);
@@ -307,7 +316,13 @@ public final class EnterpriseConfigAppliers {
         return body;
     }
 
-    /** Validates an execution guard body and answers only its allowed fields; throws on any violation. */
+    /**
+     * Validates an execution guard body and answers only its allowed fields; throws on any violation.
+     *
+     * @param raw the execution guard body to validate
+     * @return the allowed fields of the body
+     * @throws IllegalArgumentException when the body violates a rule
+     */
     static Map<String, Object> validateExecutionGuardBody(Object raw) {
         Map<String, Object> body = requireObject(raw, "body");
         requireExactFields(body, Set.of("model_anomaly_detection_rail", "circuit_breaker"), "body");
@@ -443,7 +458,13 @@ public final class EnterpriseConfigAppliers {
         return (int) parsed;
     }
 
-    /** Python's {@code bool()}: a non-empty string is true, a non-zero number is true. */
+    /**
+     * Python's {@code bool()}: a non-empty string is true, a non-zero number is true.
+     *
+     * @param value the value to interpret
+     * @param fallback the value used when {@code value} is not a string or a number
+     * @return whether the value is true
+     */
     static boolean pythonBool(Object value, boolean fallback) {
         if (value == null) {
             return fallback;

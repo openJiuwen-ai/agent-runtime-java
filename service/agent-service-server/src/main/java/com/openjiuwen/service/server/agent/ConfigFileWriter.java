@@ -105,7 +105,12 @@ public final class ConfigFileWriter {
         return new ConfigFileEditor(original).apply(entries);
     }
 
-    /** Writes the text to a temporary file next to the target, then replaces the target atomically. */
+    /**
+     * Writes the text to a temporary file next to the target, then replaces the target atomically.
+     *
+     * @param file the file that is replaced
+     * @param text the text that is written
+     */
     private static void writeAtomically(Path file, String text) {
         Path temporary = file.resolveSibling(file.getFileName() + "." + UUID.randomUUID() + ".tmp");
         boolean moved = false;

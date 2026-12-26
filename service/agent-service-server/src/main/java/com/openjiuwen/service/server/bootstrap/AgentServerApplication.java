@@ -31,13 +31,19 @@ public class AgentServerApplication {
 
     private static final Logger log = LoggerFactory.getLogger(AgentServerApplication.class);
 
-    /** Starts the AgentServer. */
+    /**
+     * Starts the AgentServer.
+     *
+     * @param args the command line arguments of the process
+     */
     public static void main(String[] args) {
         SpringApplication.run(AgentServerApplication.class, args);
         log.info("AgentServer started");
     }
 
-    /** Non-public so the application is only started through {@link #main}. */
+    /**
+     * Non-public so the application is only started through {@link #main}.
+     */
     AgentServerApplication() {
     }
 

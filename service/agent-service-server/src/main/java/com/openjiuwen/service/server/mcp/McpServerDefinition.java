@@ -214,6 +214,10 @@ final class McpServerDefinition {
 
     /**
      * Without explicit arguments the command field may hold the whole call, for example {@code npx -y server}.
+     *
+     * @param definition the definition that receives the command and its arguments
+     * @param command the command that starts the server, which may hold the whole call
+     * @param args the explicit arguments of the command, may be absent
      */
     private static void putCommand(Map<String, Object> definition, String command, Object args) {
         if (command.isEmpty()) {

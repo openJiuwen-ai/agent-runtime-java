@@ -129,7 +129,11 @@ public final class WorkspaceQuota {
         this.policiesReadAt = clock.instant().minus(POLICY_TTL);
     }
 
-    /** @return whether writes are checked against a quota */
+    /**
+     * Returns whether writes are checked against a quota.
+     *
+     * @return whether writes are checked against a quota
+     */
     public boolean enabled() {
         return enabled;
     }
@@ -192,7 +196,12 @@ public final class WorkspaceQuota {
         return Math.max(0, newSize - Math.max(0, oldSize));
     }
 
-    /** The bytes of a text written with UTF-8. */
+    /**
+     * The bytes of a text written with UTF-8.
+     *
+     * @param text the text to encode
+     * @return the bytes of the text
+     */
     public static byte[] utf8(String text) {
         return text.getBytes(StandardCharsets.UTF_8);
     }
@@ -227,7 +236,9 @@ public final class WorkspaceQuota {
                 hard, false);
     }
 
-    /** Drops the policies read so far; the next snapshot reads them again. */
+    /**
+     * Drops the policies read so far; the next snapshot reads them again.
+     */
     public void invalidate() {
         synchronized (reload) {
             cachedPolicies = List.of();
@@ -235,7 +246,12 @@ public final class WorkspaceQuota {
         }
     }
 
-    /** The policy that applies to an identity: of those it matches, the one with the smallest priority. */
+    /**
+     * The policy that applies to an identity: of those it matches, the one with the smallest priority.
+     *
+     * @param identity the identity of a request, as {@link #identityOf} writes it
+     * @return the policy that applies, {@code null} when none matches
+     */
     private Map<String, Object> pickPolicy(Map<String, String> identity) {
         Map<String, Object> best = null;
         long bestPriority = 0;
@@ -260,7 +276,11 @@ public final class WorkspaceQuota {
         return best;
     }
 
-    /** The policies read at most two seconds ago; a failed read keeps the policies read before. */
+    /**
+     * The policies read at most two seconds ago; a failed read keeps the policies read before.
+     *
+     * @return the policies read so far, empty when the quota is off
+     */
     private List<Map<String, Object>> currentPolicies() {
         if (!enabled) {
             return List.of();
@@ -298,7 +318,12 @@ public final class WorkspaceQuota {
         return DEFAULT_FALLBACK_LIMIT_BYTES;
     }
 
-    /** An unset variable keeps the feature on; only an explicit false turns it off. */
+    /**
+     * An unset variable keeps the feature on; only an explicit false turns it off.
+     *
+     * @param raw the raw value of the environment variable, {@code null} when unset
+     * @return whether the feature is on
+     */
     private static boolean switchOn(String raw) {
         return raw == null || raw.strip().isEmpty() || TRUTHY.contains(raw.strip().toLowerCase(Locale.ROOT));
     }
@@ -319,7 +344,12 @@ public final class WorkspaceQuota {
         return fallback;
     }
 
-    /** An integer column that may arrive as a number or as text; anything else is the default. */
+    /**
+     * An integer column that may arrive as a number or as text; anything else is the default.
+     *
+     * @param value the column value as read
+     * @return the value as a whole number, the default when it is neither a number nor numeric text
+     */
     private static long whole(Object value, long fallback) {
         if (value instanceof Number number) {
             return number.longValue();
@@ -339,7 +369,14 @@ public final class WorkspaceQuota {
         return value == null ? "" : String.valueOf(value);
     }
 
-    /** The fields of the identity of a request, as a policy expression names them. */
+    /**
+     * The fields of the identity of a request, as a policy expression names them.
+     *
+     * @param userId the user id of the request
+     * @param groupId the group id of the request
+     * @param botId the bot id of the request
+     * @return the identity fields keyed by the names a policy expression uses
+     */
     public static Map<String, String> identityOf(String userId, String groupId, String botId) {
         Map<String, String> identity = new java.util.LinkedHashMap<>();
         identity.put("user_id", userId == null ? "" : userId);

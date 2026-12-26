@@ -41,7 +41,11 @@ final class SkillPackageLimits {
         }
     }
 
-    /** Checks the number of all entries, before a list of them fills the memory. */
+    /**
+     * Checks the number of all entries, before a list of them fills the memory.
+     *
+     * @param entries the number of entries the package holds
+     */
     static void checkEntries(int entries) {
         if (entries > MAX_ENTRIES) {
             checkCount(entries);
@@ -55,13 +59,20 @@ final class SkillPackageLimits {
         }
     }
 
-    /** Counts one directory entry. Python has no limit here; without one the entry table could fill the memory. */
+    /**
+     * Counts one directory entry. Python has no limit here; without one the entry table could fill the memory.
+     */
     void addDirectory() {
         directories++;
         checkCount(directories);
     }
 
-    /** Counts one file with its declared size. */
+    /**
+     * Counts one file with its declared size.
+     *
+     * @param name the name of the file that is counted
+     * @param declaredSize the size the entry declares for the file
+     */
     void addFile(String name, long declaredSize) {
         files++;
         checkCount(files);
@@ -75,7 +86,13 @@ final class SkillPackageLimits {
         addBytes(Math.max(declaredSize, 0));
     }
 
-    /** Counts bytes that were really read for one file. */
+    /**
+     * Counts bytes that were really read for one file.
+     *
+     * @param name the name of the file that is counted
+     * @param fileBytesSoFar the number of bytes read for the file so far
+     * @param count the number of bytes that are added
+     */
     void addInflated(String name, long fileBytesSoFar, int count) {
         if (fileBytesSoFar > MAX_FILE_BYTES) {
             throw SkillPackageErrors.tooLarge("The file " + SkillPackageErrors.shown(name)
@@ -86,7 +103,12 @@ final class SkillPackageLimits {
         addBytes(count);
     }
 
-    /** Megabytes with one decimal, the form the WebUI texts expect. */
+    /**
+     * Megabytes with one decimal, the form the WebUI texts expect.
+     *
+     * @param bytes the number of bytes that is converted
+     * @return the number of megabytes with one decimal, as text
+     */
     static String megabytes(long bytes) {
         return String.format(Locale.ROOT, "%.1f", bytes / (1024.0 * 1024.0));
     }

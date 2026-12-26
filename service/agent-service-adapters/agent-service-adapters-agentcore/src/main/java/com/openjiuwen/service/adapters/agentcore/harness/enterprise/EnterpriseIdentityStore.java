@@ -141,7 +141,12 @@ public final class EnterpriseIdentityStore {
         }
     }
 
-    /** @return the record file of a tenant */
+    /**
+     * Returns the record file of the tenant.
+     *
+     * @param tenantAgentRoot the agent root of the tenant
+     * @return the record file of the tenant
+     */
     public static Path identityFile(Path tenantAgentRoot) {
         return tenantAgentRoot.resolve("workspace").resolve(FILE_NAME);
     }
@@ -161,7 +166,13 @@ public final class EnterpriseIdentityStore {
         }
     }
 
-    /** @return the recorded entry of an agent, or {@code null} when the record has none */
+    /**
+     * Returns the recorded entry of the agent, or {@code null} when the record has none.
+     *
+     * @param agents the recorded entries to search
+     * @param agentId the id of the agent to find
+     * @return the recorded entry of the agent, or {@code null} when the record has none
+     */
     private static Map<String, String> findAgent(List<Map<String, String>> agents, String agentId) {
         for (Map<String, String> agent : agents) {
             if (agentId.equals(agent.get("agent_id"))) {

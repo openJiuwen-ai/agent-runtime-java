@@ -72,7 +72,12 @@ public final class ManagedCommandRuntime implements AutoCloseable {
     private final AtomicBoolean closed = new AtomicBoolean();
     private final Object lifecycleLock = new Object();
 
-    /** Create a process owner confined to an existing canonical project directory. */
+    /**
+     * Create a process owner confined to an existing canonical project directory.
+     *
+     * @param workspaceRoot the canonical directory every process works in
+     * @param environment the environment variables every process is started with
+     */
     public ManagedCommandRuntime(Path workspaceRoot, Map<String, String> environment) {
         this(workspaceRoot, environment, Clock.systemUTC(), locateBubblewrap());
     }
@@ -93,7 +98,16 @@ public final class ManagedCommandRuntime implements AutoCloseable {
         }, new ThreadPoolExecutor.AbortPolicy());
     }
 
-    /** Execute one command synchronously with timeout and cancellation tracking. */
+    /**
+     * Execute one command synchronously with timeout and cancellation tracking.
+     *
+     * @param sessionId the session that owns the command
+     * @param command the command that is executed
+     * @param timeout the time the command may run before it is terminated
+     * @param outputLimit the maximum number of output characters that is kept
+     * @param writablePaths the paths the command may write to
+     * @return the result of the command, including its exit state and bounded output
+     */
     public CommandResult execute(String sessionId, String command, Duration timeout, int outputLimit,
             List<String> writablePaths) {
         requireOpen();
@@ -115,14 +129,28 @@ public final class ManagedCommandRuntime implements AutoCloseable {
         return finish(managed, managed.timedOut.get(), managed.cancelled.get());
     }
 
-    /** Start a background service and return an opaque managed handle, never a PID. */
+    /**
+     * Start a background service and return an opaque managed handle, never a PID.
+     *
+     * @param sessionId the session that owns the service
+     * @param command the command that starts the service
+     * @param outputLimit the maximum number of output characters that is kept
+     * @param writablePaths the paths the service may write to
+     * @return the initial state of the service, including the opaque handle that identifies it
+     */
     public CommandResult start(String sessionId, String command, int outputLimit, List<String> writablePaths) {
         requireOpen();
         ManagedProcess managed = startProcess(owner(sessionId), command, outputLimit, writablePaths, true);
         return snapshot(managed, false, false);
     }
 
-    /** Return the latest state and bounded output for an owned process. */
+    /**
+     * Return the latest state and bounded output for an owned process.
+     *
+     * @param sessionId the session that owns the process
+     * @param handleId the opaque handle of the process
+     * @return the latest state and bounded output of the process
+     */
     public CommandResult status(String sessionId, String handleId) {
         ManagedProcess managed = owned(owner(sessionId), handleId);
         if (!managed.process.isAlive()) {
@@ -131,7 +159,13 @@ public final class ManagedCommandRuntime implements AutoCloseable {
         return snapshot(managed, false, false);
     }
 
-    /** Stop an owned background service and all of its descendants. */
+    /**
+     * Stop an owned background service and all of its descendants.
+     *
+     * @param sessionId the session that owns the service
+     * @param handleId the opaque handle of the service
+     * @return the final state of the service
+     */
     public CommandResult stop(String sessionId, String handleId) {
         ManagedProcess managed = owned(owner(sessionId), handleId);
         if (managed.process.isAlive()) {
@@ -141,7 +175,11 @@ public final class ManagedCommandRuntime implements AutoCloseable {
         return finish(managed, false, managed.cancelled.get());
     }
 
-    /** Cancel foreground commands for the interrupted Agent turn without stopping explicit services. */
+    /**
+     * Cancel foreground commands for the interrupted Agent turn without stopping explicit services.
+     *
+     * @param sessionId the session whose foreground commands are cancelled
+     */
     public void cancelActive(String sessionId) {
         activeProcesses(sessionId).forEach(process -> {
             process.cancelled.set(true);
@@ -149,7 +187,12 @@ public final class ManagedCommandRuntime implements AutoCloseable {
         });
     }
 
-    /** Whether the session still owns a live foreground command that an interrupt would cancel. */
+    /**
+     * Whether the session still owns a live foreground command that an interrupt would cancel.
+     *
+     * @param sessionId the session that is checked
+     * @return {@code true} when the session still owns a live foreground command
+     */
     public boolean hasActive(String sessionId) {
         return !activeProcesses(sessionId).isEmpty();
     }
@@ -162,7 +205,9 @@ public final class ManagedCommandRuntime implements AutoCloseable {
                 .toList();
     }
 
-    /** Stop every owned process and release output workers. */
+    /**
+     * Stop every owned process and release output workers.
+     */
     @Override
     public void close() {
         List<ManagedProcess> owned;
@@ -181,7 +226,11 @@ public final class ManagedCommandRuntime implements AutoCloseable {
         outputWorkers.shutdownNow();
     }
 
-    /** Project root used for every process working directory. */
+    /**
+     * Returns the project root used for every process working directory.
+     *
+     * @return project root used for every process working directory
+     */
     public Path workspaceRoot() {
         return workspaceRoot;
     }
@@ -495,7 +544,11 @@ public final class ManagedCommandRuntime implements AutoCloseable {
     /** Safe process result exposed by command tools. */
     public record CommandResult(String handleId, String state, Integer exitCode, String stdout, String stderr,
             boolean outputTruncated, boolean timedOut, boolean cancelled, Instant startedAt, Instant finishedAt) {
-        /** Convert to stable JSON-compatible snake-case keys. */
+        /**
+         * Convert to stable JSON-compatible snake-case keys.
+         *
+         * @return the command result as a map with stable JSON-compatible snake-case keys
+         */
         public Map<String, Object> toMap() {
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("handle_id", handleId);

@@ -200,8 +200,11 @@ public final class E2ADispatcher {
     }
 
     /**
-     * Run {@code history.get}. The handler streams the records and closes the channel itself; when it returns
-     * without closing, the answer is closed here so the transport never waits for a frame that will not come.
+     * Run {@code history.get}. The handler streams the records and closes the channel itself; when it returns without
+     *     closing, the answer is closed here so the transport never waits for a frame that will not come.
+     *
+     * @param channel the channel that carries the streamed records
+     * @param request the request that asked for the history
      */
     private void history(ResponseChannel channel, E2ARequestContext request) {
         handler.history(request, channel);
@@ -350,7 +353,11 @@ public final class E2ADispatcher {
             return active.cancelled().get();
         }
 
-        /** @return whether the answer has been closed and no further frame will leave this channel */
+        /**
+         * Returns whether the answer has been closed and no further frame will leave this channel.
+         *
+         * @return whether the answer has been closed and no further frame will leave this channel
+         */
         synchronized boolean isClosed() {
             return closed;
         }
@@ -370,7 +377,9 @@ public final class E2ADispatcher {
         }
     }
 
-    /** Cancel every in-flight request and clear the bookkeeping. Called on shutdown. */
+    /**
+     * Cancel every in-flight request and clear the bookkeeping. Called on shutdown.
+     */
     public void shutdown() {
         if (!closed.compareAndSet(false, true)) {
             return;

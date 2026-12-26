@@ -131,7 +131,12 @@ public final class WorkspaceUsage implements AutoCloseable {
         }
     }
 
-    /** @return the last measurement of a profile, {@code 0} when there is none */
+    /**
+     * Returns the last measurement of a profile.
+     *
+     * @param profileRoot the root directory of the profile
+     * @return the last measurement of a profile, {@code 0} when there is none
+     */
     public long cached(Path profileRoot) {
         Entry entry = entries.get(key(profileRoot));
         if (entry == null) {
@@ -142,7 +147,12 @@ public final class WorkspaceUsage implements AutoCloseable {
         }
     }
 
-    /** @return whether a profile was measured at least once */
+    /**
+     * Tells whether a profile was measured at least once.
+     *
+     * @param profileRoot the root directory of the profile
+     * @return whether a profile was measured at least once
+     */
     public boolean hasValue(Path profileRoot) {
         Entry entry = entries.get(key(profileRoot));
         if (entry == null) {

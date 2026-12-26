@@ -36,7 +36,9 @@ public class EnterpriseConfiguration {
 
     private static final Logger log = LoggerFactory.getLogger(EnterpriseConfiguration.class);
 
-    /** Creates the configuration. */
+    /**
+     * Creates the configuration.
+     */
     public EnterpriseConfiguration() {
     }
 

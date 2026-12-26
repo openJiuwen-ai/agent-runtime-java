@@ -49,7 +49,11 @@ public final class WorkspaceZones {
             this.wireName = wireName;
         }
 
-        /** @return the name the gateway and the web console expect */
+        /**
+         * Returns the name the gateway and the web console expect.
+         *
+         * @return the name the gateway and the web console expect
+         */
         public String wireName() {
             return wireName;
         }
@@ -77,7 +81,9 @@ public final class WorkspaceZones {
 
     private final String sessionsDirectory;
 
-    /** Creates the rules for a profile whose sessions live in {@link #DEFAULT_SESSIONS_DIRECTORY}. */
+    /**
+     * Creates the rules for a profile whose sessions live in {@link #DEFAULT_SESSIONS_DIRECTORY}.
+     */
     public WorkspaceZones() {
         this(DEFAULT_SESSIONS_DIRECTORY);
     }
@@ -174,7 +180,12 @@ public final class WorkspaceZones {
         return DELETABLE.contains(classify(relativePath));
     }
 
-    /** {@code agent/<sessions>/<session id>/uploads} and everything below it. */
+    /**
+     * {@code agent/<sessions>/<session id>/uploads} and everything below it.
+     *
+     * @param path a workspace-relative path
+     * @return whether the path is below a session's chat uploads directory
+     */
     private boolean isSessionChatUploads(String path) {
         String[] parts = path.split("/");
         if (parts.length < 4 || !parts[0].equals("agent") || !parts[1].equals(sessionsDirectory)

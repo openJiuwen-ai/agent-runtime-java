@@ -102,6 +102,7 @@ public class MultimodalImageRail extends DeepAgentRail {
     /**
      * Strip image content blocks from all messages in the model context.
      *
+     * @param context the model context whose messages are cleaned
      * @return total number of blocks removed
      */
     static int stripImageContentFromModelContext(ModelContext context) {

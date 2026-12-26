@@ -79,6 +79,9 @@ class DependencyRuleTest {
     /**
      * True for every package agent-core owns. The list is by name rather than by one prefix because agent-core
      * spreads its modules over several top-level packages.
+     *
+     * @param type the fully qualified name of the type to check
+     * @return whether the type belongs to a package agent-core owns
      */
     private static boolean isAgentCore(String type) {
         return Stream.of("com.openjiuwen.core.", "com.openjiuwen.harness.", "com.openjiuwen.deepagents.",

@@ -83,7 +83,14 @@ public final class PackageSkillToolProvider implements HarnessToolProvider {
         }
     }
 
-    /** Resolves the draft with the rules of the workspace file tools: relative, existing, no link out. */
+    /**
+     * Resolves the draft with the rules of the workspace file tools: relative, existing, no link out.
+     *
+     * @param root the workspace root the draft must stay below
+     * @param value the value of {@code skill_dir} as the model gave it
+     * @return the real path of the draft
+     * @throws IOException when the draft cannot be resolved to an existing directory
+     */
     private static Path draft(Path root, String value) throws IOException {
         Path relative = Path.of(value);
         if (relative.isAbsolute()) {
@@ -111,7 +118,12 @@ public final class PackageSkillToolProvider implements HarnessToolProvider {
 
     /**
      * Names the package below the workspace as the tools were given it. {@code send_file_to_user} compares spellings,
-     * and a directory junction on the way makes the real path look foreign to it.
+     *       and a directory junction on the way makes the real path look foreign to it.
+     *
+     * @param workspace the workspace as the tools were given it
+     * @param root the real path of the workspace
+     * @param file the file that is named
+     * @return the file below the workspace, spelled as the tools were given it
      */
     private static Path spelledLikeTheWorkspace(Path workspace, Path root, Path file) {
         return WorkspacePaths.sameDirectory(workspace, root) ? workspace.resolve(root.relativize(file)) : file;

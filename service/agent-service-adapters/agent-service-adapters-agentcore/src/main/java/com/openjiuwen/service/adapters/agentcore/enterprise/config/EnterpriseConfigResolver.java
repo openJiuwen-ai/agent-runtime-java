@@ -33,7 +33,11 @@ public final class EnterpriseConfigResolver implements EnterpriseAgentOptions {
     private final EffectiveConfigLoader loader;
     private final boolean refreshAgentTemplate;
 
-    /** Creates a resolver over a loader. */
+    /**
+     * Creates a resolver over a loader.
+     *
+     * @param loader the loader the resolver reads configuration through
+     */
     public EnterpriseConfigResolver(EffectiveConfigLoader loader) {
         this(loader, false);
     }
@@ -48,7 +52,11 @@ public final class EnterpriseConfigResolver implements EnterpriseAgentOptions {
         return refreshAgentTemplate ? this : new EnterpriseConfigResolver(loader, true);
     }
 
-    /** @return the loader, for the assembly that owns cache invalidation */
+    /**
+     * Returns the loader, for the assembly that owns cache invalidation.
+     *
+     * @return the loader, for the assembly that owns cache invalidation
+     */
     public EffectiveConfigLoader loader() {
         return loader;
     }

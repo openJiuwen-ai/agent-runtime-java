@@ -37,7 +37,9 @@ public record ProjectMetadata(String projectId, String name, String projectDir, 
     private static final Set<String> OWN_FIELDS = Set.of("project_id", "name", "project_dir", "pinned",
             "pin_order", "hidden", "created_at", "updated_at", "work_mode", "git");
 
-    /** Normalizes mutable input and makes nested metadata immutable. */
+    /**
+     * Normalizes mutable input and makes nested metadata immutable.
+     */
     public ProjectMetadata {
         projectId = text(projectId);
         name = text(name);
@@ -88,19 +90,38 @@ public record ProjectMetadata(String projectId, String name, String projectDir, 
                 WorkMode.normalizeWorkMode(value.get("work_mode")), map(value.get("git")), extras);
     }
 
-    /** Returns a copy with a changed display name. */
+    /**
+     * Returns a copy with a changed display name.
+     *
+     * @param value the new display name
+     * @param now the stamp of the change
+     * @return a copy with the changed display name
+     */
     public ProjectMetadata withName(String value, double now) {
         return new ProjectMetadata(projectId, value, projectDir, pinned, pinOrder, hidden,
                 createdAt, now, workMode, git, extras);
     }
 
-    /** Returns a copy with a changed visibility. */
+    /**
+     * Returns a copy with a changed visibility.
+     *
+     * @param value the new visibility
+     * @param now the stamp of the change
+     * @return a copy with the changed visibility
+     */
     public ProjectMetadata withHidden(boolean value, double now) {
         return new ProjectMetadata(projectId, name, projectDir, value ? false : pinned,
                 value ? 0 : pinOrder, value, createdAt, now, workMode, git, extras);
     }
 
-    /** Returns a copy with a changed pin state. */
+    /**
+     * Returns a copy with a changed pin state.
+     *
+     * @param value the new pin state
+     * @param order the position among the pinned projects, when the project is pinned
+     * @param now the stamp of the change
+     * @return a copy with the changed pin state
+     */
     public ProjectMetadata withPin(boolean value, int order, double now) {
         return new ProjectMetadata(projectId, name, projectDir, value, value ? order : 0,
                 hidden, createdAt, now, workMode, git, extras);

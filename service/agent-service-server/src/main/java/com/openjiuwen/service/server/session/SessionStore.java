@@ -191,7 +191,9 @@ public interface SessionStore {
 
         private static final long serialVersionUID = 1L;
 
-        /** Creates the exception. */
+        /**
+         * Creates the exception.
+         */
         public RevisionMismatchException() {
             super("permission revision does not match the current revision");
         }

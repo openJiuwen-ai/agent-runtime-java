@@ -47,12 +47,21 @@ public final class EffectiveConfigLoader {
     private final TtlCache agentTemplates;
     private final TtlCache templateEntities;
 
-    /** Creates a loader over a store. */
+    /**
+     * Creates a loader over a store.
+     *
+     * @param store the store the configuration is read from
+     */
     public EffectiveConfigLoader(GatewayStore store) {
         this(store, Clock.systemUTC());
     }
 
-    /** Creates a loader with a caller-supplied clock, for tests. */
+    /**
+     * Creates a loader with a caller-supplied clock, for tests.
+     *
+     * @param store the store the configuration is   read from
+     * @param clock the clock the cache expiry is measured with
+     */
     public EffectiveConfigLoader(GatewayStore store, Clock clock) {
         this.store = java.util.Objects.requireNonNull(store, "store is required");
         this.clock = java.util.Objects.requireNonNull(clock, "clock is required");
@@ -129,6 +138,9 @@ public final class EffectiveConfigLoader {
      * Reads the Agent template row past its cache and keeps the cache in step with what was read: a row
      * that came back replaces the cached copy and a row that is gone removes it, so a later request without
      * an agent identity does not fall back to the row cached before.
+     *
+     * @param refTemplateId the id of the Agent template to read
+     * @return the template row, empty when the row is gone
      */
     private Optional<Map<String, Object>> refreshAgentTemplate(String refTemplateId) {
         String key = "at:" + refTemplateId;
@@ -141,7 +153,9 @@ public final class EffectiveConfigLoader {
         return row;
     }
 
-    /** Drops every cache; the next load reads the database again. */
+    /**
+     * Drops every cache; the next load reads the database again.
+     */
     public void invalidate() {
         instanceResources.invalidate();
         agentTemplates.invalidate();
@@ -161,6 +175,10 @@ public final class EffectiveConfigLoader {
     /**
      * Ports the protocol package's {@code normalize_template_ref}: the value must be a JSON object of
      * {@code slot: [id, ...]}, empty and blank ids are dropped, duplicates keep their first position.
+     *
+     * @param raw the value to normalize
+     * @return the slot to its list of ids, with blank and duplicate ids removed
+     * @throws IllegalStateException when the value is a string that is not valid JSON
      */
     private Map<String, List<String>> normalizeTemplateRef(Object raw) {
         if (raw == null) {

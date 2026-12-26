@@ -65,7 +65,13 @@ public final class PooledTurnFactory implements RoutingAgentHandler.EquippedFact
                 : lease.agent();
     }
 
-    /** A metadata value of the request as text, empty when the request carries none. */
+    /**
+     * A metadata value of the request as text, empty when the request carries none.
+     *
+     * @param request the request whose metadata is read
+     * @param key the key of the metadata value
+     * @return the metadata value as text, empty when the request carries none
+     */
     private static String textOf(ServeRequest request, String key) {
         Object value = request.getMetadata() == null ? null : request.getMetadata().get(key);
         return value instanceof String text ? text : "";

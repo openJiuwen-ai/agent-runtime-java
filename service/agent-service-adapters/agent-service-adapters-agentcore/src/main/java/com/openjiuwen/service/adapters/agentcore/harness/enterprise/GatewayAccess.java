@@ -117,7 +117,9 @@ public interface GatewayAccess extends AutoCloseable {
     void updateWorkspaceQuotaUsage(String userId, String groupId, String botId, long usedBytes,
             LocalDateTime reportedAt);
 
-    /** Releases the connections the access holds. */
+    /**
+     * Releases the connections the access holds.
+     */
     @Override
     void close();
 }

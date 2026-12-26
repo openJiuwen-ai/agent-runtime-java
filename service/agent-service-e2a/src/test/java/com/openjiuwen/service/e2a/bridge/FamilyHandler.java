@@ -26,17 +26,27 @@ public class FamilyHandler implements E2ARequestHandler {
 
     private final Function<E2ARequestContext, HandlerResult> answer;
 
-    /** Create a handler that answers every call with an empty result. */
+    /**
+     * Create a handler that answers every call with an empty result.
+     */
     public FamilyHandler() {
         this(request -> HandlerResult.ok(Map.of()));
     }
 
-    /** @param answer computes the answer of a call of the two families */
+    /**
+     * Create a handler that computes every answer with the given function.
+     *
+     * @param answer computes the answer of a call of the two families
+     */
     public FamilyHandler(Function<E2ARequestContext, HandlerResult> answer) {
         this.answer = answer;
     }
 
-    /** @return the most recent call of the two families */
+    /**
+     * Returns the most recent call of the two families.
+     *
+     * @return the most recent call of the two families
+     */
     public Call last() {
         return calls.get(calls.size() - 1);
     }

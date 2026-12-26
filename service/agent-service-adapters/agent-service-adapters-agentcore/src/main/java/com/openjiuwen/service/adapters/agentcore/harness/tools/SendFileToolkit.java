@@ -33,7 +33,11 @@ public final class SendFileToolkit {
     private final Path workspace;
     private final String channelId;
 
-    /** Create a toolkit bound to one project directory. */
+    /**
+     * Create a toolkit bound to one project directory.
+     *
+     * @param workspace the project directory the toolkit is bound to
+     */
     public SendFileToolkit(Path workspace) {
         this(workspace, "web");
     }
@@ -43,7 +47,13 @@ public final class SendFileToolkit {
         this.channelId = channelId;
     }
 
-    /** Validate the entire batch before publishing any file; no partial or empty success. */
+    /**
+     * Validate the entire batch before publishing any file; no partial or empty success.
+     *
+     * @param paths the paths of the files that are delivered
+     * @param targetChannels the channels the files are delivered to
+     * @return the result of the delivery, either the published files or one failure for the whole batch
+     */
     public Map<String, Object> prepareFiles(Object paths, Object targetChannels) {
         if (Thread.currentThread().isInterrupted()) {
             return failure("CANCELLED", "File delivery was cancelled.");
@@ -83,7 +93,11 @@ public final class SendFileToolkit {
         }
     }
 
-    /** Build the model-visible delivery tool. */
+    /**
+     * Build the model-visible delivery tool.
+     *
+     * @return the model-visible delivery tool
+     */
     public List<Tool> getTools() {
         Map<String, Object> properties = new LinkedHashMap<>();
         properties.put("abs_file_path_list", Map.of("type", "string", "description",

@@ -192,7 +192,12 @@ public final class AgentTemplates {
         return name;
     }
 
-    /** A user's own or built-in package is always allowed; a Hub id needs the request's grant. */
+    /**
+     * A user's own or built-in package is always allowed; a Hub id needs the request's grant.
+     *
+     * @param packageId the id of the package the request names
+     * @return whether the package may be shown or installed for this request
+     */
     private boolean allowed(String packageId) {
         if (ExpertPackages.hiddenFromEnterprise(packageId)) {
             return false;
@@ -210,7 +215,13 @@ public final class AgentTemplates {
         return false;
     }
 
-    /** The card of one package directory, {@code null} when the manifest is missing or names another type. */
+    /**
+     * The card of one package directory, {@code null} when the manifest is missing or names another type.
+     *
+     * @param directory the package directory to read
+     * @param source the value written as the {@code source} of the card
+     * @return the card of the package, {@code null} when it has no usable manifest
+     */
     private Map<String, Object> card(Path directory, String source) {
         Path manifestFile = directory.resolve("manifest.json");
         if (!Files.isRegularFile(manifestFile, LinkOption.NOFOLLOW_LINKS)) {
@@ -249,7 +260,13 @@ public final class AgentTemplates {
         return card;
     }
 
-    /** Ports {@code _map_mcps}: the manifest mcps entries from connector, id, file or dir references. */
+    /**
+     * Ports {@code _map_mcps}: the manifest mcps entries from connector, id, file or dir references.
+     *
+     * @param directory the package directory the references are relative to
+     * @param manifest the parsed {@code manifest.json}
+     * @return the MCP entries of the manifest as the protocol writes them, empty when there are none
+     */
     private List<Map<String, Object>> mapMcps(Path directory, Map<String, Object> manifest) {
         if (!(manifest.get("mcps") instanceof List<?> specs)) {
             return List.of();
@@ -345,7 +362,13 @@ public final class AgentTemplates {
         cards.add(card);
     }
 
-    /** Reads one package-relative text file, {@code null} when it is missing or outside the package. */
+    /**
+     * Reads one package-relative text file, {@code null} when it is missing or outside the package.
+     *
+     * @param directory the package directory the path is relative to
+     * @param relative the package-relative path of the file
+     * @return the text of the file, {@code null} when it is missing or outside the package
+     */
     private static String readPackageText(Path directory, String relative) {
         Path target = directory.resolve(relative.replace('\\', '/')).normalize();
         if (!target.startsWith(directory) || !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
@@ -358,7 +381,13 @@ public final class AgentTemplates {
         }
     }
 
-    /** Ports {@code _resolve_package_avatar}: the manifest avatar file inlined as a data URL. */
+    /**
+     * Ports {@code _resolve_package_avatar}: the manifest avatar file inlined as a data URL.
+     *
+     * @param directory the package directory the avatar is relative to
+     * @param manifest the parsed {@code manifest.json}
+     * @return the avatar as a data URL, an empty string when the manifest names none
+     */
     private static String avatarDataUrl(Path directory, Map<String, Object> manifest) {
         Object reference = manifest.get("avatar");
         if (!(reference instanceof String text) || text.isBlank()) {
@@ -393,7 +422,14 @@ public final class AgentTemplates {
         }
     }
 
-    /** Ports {@code _plugin_update_time}: the marketplace entry first, then the manifest file time. */
+    /**
+     * Ports {@code _plugin_update_time}: the marketplace entry first, then the manifest file time.
+     *
+     * @param id the id of the package as the marketplace names it
+     * @param directory the package directory
+     * @param manifestFile the manifest file of the package
+     * @return the update time in the unit the marketplace uses
+     */
     private long marketplaceUpdateTime(String id, Path directory, Path manifestFile) {
         Map<String, Object> entry = marketplaceIndex().get(id);
         if (entry != null && entry.get("update_time") instanceof Number number) {
@@ -406,7 +442,11 @@ public final class AgentTemplates {
         }
     }
 
-    /** The {@code marketplace.json} entries of the kind, indexed by id. */
+    /**
+     * The {@code marketplace.json} entries of the kind, indexed by id.
+     *
+     * @return the entries of the marketplace of this kind, keyed by id
+     */
     private Map<String, Map<String, Object>> marketplaceIndex() {
         Path file = pluginsRoot.resolve("marketplace.json");
         Map<String, Map<String, Object>> index = new LinkedHashMap<>();
@@ -432,7 +472,13 @@ public final class AgentTemplates {
         return index;
     }
 
-    /** The manifest skills mapped to ability cards, named by the frontmatter of their SKILL.md. */
+    /**
+     * The manifest skills mapped to ability cards, named by the frontmatter of their SKILL.md.
+     *
+     * @param directory the package directory the skills are relative to
+     * @param manifest the parsed {@code manifest.json}
+     * @return the ability cards of the manifest skills, in manifest order
+     */
     private List<Map<String, Object>> mapSkills(Path directory, Map<String, Object> manifest) {
         if (!(manifest.get("skills") instanceof List<?> specs)) {
             return List.of();
@@ -456,7 +502,13 @@ public final class AgentTemplates {
         return cards;
     }
 
-    /** The manifest tools and rails mapped to ability cards: a class or an id names the ability. */
+    /**
+     * The manifest tools and rails mapped to ability cards: a class or an id names the ability.
+     *
+     * @param manifest the parsed {@code manifest.json}
+     * @param key the manifest key that lists the entries, {@code tools} or {@code rails}
+     * @return the ability cards of the entries, in manifest order
+     */
     private List<Map<String, Object>> mapClassEntries(Map<String, Object> manifest, String key) {
         if (!(manifest.get(key) instanceof List<?> specs)) {
             return List.of();
@@ -480,7 +532,12 @@ public final class AgentTemplates {
         return cards;
     }
 
-    /** The skill id is the base name of the directory the entry names. */
+    /**
+     * The skill id is the base name of the directory the entry names.
+     *
+     * @param spec a skill entry, a path or an object that names one
+     * @return the id of the skill, {@code null} when the entry names none
+     */
     private static String skillIdFromSpec(Object spec) {
         String raw = null;
         if (spec instanceof String text && !text.isBlank()) {
@@ -496,7 +553,13 @@ public final class AgentTemplates {
         return base.isEmpty() ? null : base;
     }
 
-    /** The {@code name} and {@code description} of a SKILL.md frontmatter block. */
+    /**
+     * The {@code name} and {@code description} of a SKILL.md frontmatter block.
+     *
+     * @param directory the package directory the skill file is relative to
+     * @param relative the package-relative path of the {@code SKILL.md}
+     * @return the frontmatter fields that could be read, empty when the file has none
+     */
     private Map<String, Object> frontmatter(Path directory, String relative) {
         Map<String, Object> meta = new LinkedHashMap<>();
         try {
@@ -522,7 +585,13 @@ public final class AgentTemplates {
         return meta;
     }
 
-    /** An i18n value: a string as it is, an object by its zh value, else the fallback. */
+    /**
+     * An i18n value: a string as it is, an object by its zh value, else the fallback.
+     *
+     * @param value the value as the manifest writes it
+     * @param fallback the value to use when the object names no usable language
+     * @return the text of the value
+     */
     private static Object i18n(Object value, String fallback) {
         if (value instanceof String text) {
             return text;
@@ -537,7 +606,12 @@ public final class AgentTemplates {
         return value instanceof String text && !text.isBlank() ? text : fallback;
     }
 
-    /** Python's rule: a NUL byte, or many unprintable control characters, make a binary file. */
+    /**
+     * Python's rule: a NUL byte, or many unprintable control characters, make a binary file.
+     *
+     * @param sample the leading bytes of the file
+     * @return whether the bytes look like text rather than a binary file
+     */
     private static boolean looksText(byte[] sample) {
         if (sample.length == 0) {
             return true;

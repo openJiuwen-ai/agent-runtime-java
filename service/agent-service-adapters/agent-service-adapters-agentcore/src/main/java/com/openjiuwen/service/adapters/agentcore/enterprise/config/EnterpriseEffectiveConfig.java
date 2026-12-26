@@ -25,12 +25,21 @@ public record EnterpriseEffectiveConfig(String resourceId, String agentTemplateI
     /** The empty answer: the instance carries no enterprise configuration. */
     public static final EnterpriseEffectiveConfig EMPTY = new EnterpriseEffectiveConfig("", "", Map.of());
 
-    /** @return the rows of one slot, empty when the slot resolved to nothing */
+    /**
+     * Returns the rows of the slot, empty when the slot resolved to nothing.
+     *
+     * @param slot the slot to read
+     * @return the rows of the slot, empty when the slot resolved to nothing
+     */
     public List<Map<String, Object>> slot(TemplateSlot slot) {
         return entities.getOrDefault(slot, List.of());
     }
 
-    /** @return whether any row resolved at all */
+    /**
+     * Tells whether any row resolved at all.
+     *
+     * @return whether any row resolved at all
+     */
     public boolean isEmpty() {
         return entities.isEmpty();
     }

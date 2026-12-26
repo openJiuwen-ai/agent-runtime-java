@@ -24,7 +24,11 @@ public final class HarnessToolRegistry {
 
     private final Map<String, HarnessToolProvider> providers = new LinkedHashMap<>();
 
-    /** Create the registry used by the single-agent runtime. */
+    /**
+     * Create the registry used by the single-agent runtime.
+     *
+     * @return the registry used by the single-agent runtime
+     */
     public static HarnessToolRegistry defaults() {
         return new HarnessToolRegistry()
                 .register(new WorkspaceToolProvider())

@@ -81,13 +81,23 @@ public final class EnterpriseWorkspace implements AutoCloseable {
                 edition.isEnterprise() ? WorkspaceUsage.reconcileInterval(environment) : null);
     }
 
-    /** The profile directory a request works on: the tenant's, or the personal one when it names no tenant. */
+    /**
+     * The profile directory a request works on: the tenant's, or the personal one when it names no tenant.
+     *
+     * @param tenantKey the tenant key of the request, {@code null} when the request names no tenant
+     * @return the profile directory the request works on
+     */
     public Path profileRoot(String tenantKey) {
         return tenantKey == null || tenantKey.isBlank() ? dataRoot.resolve("profile")
                 : EnterprisePaths.tenantProfileDirectory(dataRoot, tenantKey);
     }
 
-    /** The file operations on the profile of a request. */
+    /**
+     * The file operations on the profile of a request.
+     *
+     * @param tenantKey the tenant key of the request, {@code null} when the request names no tenant
+     * @return the file operations on the profile of the request
+     */
     public WorkspaceService service(String tenantKey) {
         return new WorkspaceService(profileRoot(tenantKey));
     }
@@ -272,7 +282,11 @@ public final class EnterpriseWorkspace implements AutoCloseable {
         return ExpertPackages.of(Map.of(ExpertPackages.METADATA_KEY, normalized == null ? List.of() : normalized));
     }
 
-    /** @return the quota that decides whether a write fits */
+    /**
+     * Returns the quota that decides whether a write fits.
+     *
+     * @return the quota that decides whether a write fits
+     */
     public WorkspaceQuota quota() {
         return quota;
     }
@@ -394,7 +408,13 @@ public final class EnterpriseWorkspace implements AutoCloseable {
         return templates(tenantKey, expertPackages).readFile(text(name), text(path));
     }
 
-    /** The template access of one profile, with the grants the request carries. */
+    /**
+     * The template access of one profile, with the grants the request carries.
+     *
+     * @param tenantKey the tenant key of the request, {@code null} when the request names no tenant
+     * @param expertPackages the expert packages the request carries grants for
+     * @return the template access of the profile
+     */
     private AgentTemplates templates(String tenantKey, Object expertPackages) {
         Object normalized = expertPackages instanceof Map<?, ?> metadata
                 ? metadata.get("expert_packages") : expertPackages;
@@ -413,7 +433,14 @@ public final class EnterpriseWorkspace implements AutoCloseable {
         usage.close();
     }
 
-    /** Runs a capability call and answers its failure as the entry exception of this package. */
+    /**
+     * Runs a capability call and answers its failure as the entry exception of this package.
+     *
+     * @param call the capability call to run
+     * @return the result of the call
+     * @throws EnterpriseCapabilityException when the call fails; the failure is translated into the entry exception of
+     *         this package
+     */
     private static <T> T translate(java.util.function.Supplier<T> call) {
         try {
             return call.get();
@@ -431,13 +458,24 @@ public final class EnterpriseWorkspace implements AutoCloseable {
         return used;
     }
 
-    /** @return the identity as the usage cache names it, {@code null} when the request named none */
+    /**
+     * Returns the identity as the usage cache names it, {@code null} when the request named none.
+     *
+     * @param identity the identity of the request
+     * @return the identity as the usage cache names it, {@code null} when the request named none
+     */
     private static WorkspaceUsage.Identity usageIdentity(Identity identity) {
         return identity == null ? null : new WorkspaceUsage.Identity(identity.userId(), identity.groupId(),
                 identity.botId());
     }
 
-    /** Stores the usage of an identity the way the gateway does: a row per identity, updated when it exists. */
+    /**
+     * Stores the usage of an identity the way the gateway does: a row per identity, updated when it exists.
+     *
+     * @param gateway the gateway the usage is stored through
+     * @param identity the identity whose usage is stored
+     * @param usedBytes the bytes the identity uses
+     */
     static void report(GatewayAccess gateway, Identity identity, long usedBytes) {
         if (identity == null || identity.userId().isBlank() || identity.botId().isBlank()) {
             return;

@@ -28,7 +28,12 @@ final class TtlCache {
     private final Duration ttl;
     private final Clock clock;
 
-    /** Creates a cache whose entries live for the given duration. */
+    /**
+     * Creates a cache whose entries live for the given duration.
+     *
+     * @param ttl how long an entry stays valid
+     * @param clock the clock the expiry is measured with
+     */
     TtlCache(Duration ttl, Clock clock) {
         this.ttl = java.util.Objects.requireNonNull(ttl, "ttl is required");
         this.clock = java.util.Objects.requireNonNull(clock, "clock is required");
@@ -50,7 +55,12 @@ final class TtlCache {
         return Optional.of((T) entry.value());
     }
 
-    /** Stores one value under the key, replacing whatever was there. */
+    /**
+     * Stores one value under the key, replacing whatever was there.
+     *
+     * @param key the key of the entry
+     * @param value the value to store
+     */
     void put(String key, Object value) {
         entries.put(key, new Entry(value, clock.millis()));
     }
@@ -73,12 +83,18 @@ final class TtlCache {
         return loaded;
     }
 
-    /** Drops one entry; the next lookup of the key loads again. */
+    /**
+     * Drops one entry; the next lookup of the key loads again.
+     *
+     * @param key the key of the entry to remove
+     */
     void remove(String key) {
         entries.remove(key);
     }
 
-    /** Drops every entry; the next lookup loads again. */
+    /**
+     * Drops every entry; the next lookup loads again.
+     */
     void invalidate() {
         entries.clear();
     }

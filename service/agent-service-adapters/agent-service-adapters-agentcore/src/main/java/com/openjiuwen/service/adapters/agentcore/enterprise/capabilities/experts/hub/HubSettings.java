@@ -104,7 +104,11 @@ public record HubSettings(String baseUrl, String userToken, String systemToken, 
                 text(environment.apply(SYSTEM_TOKEN_ENVIRONMENT)), timeout, verifySsl, List.copyOf(hosts));
     }
 
-    /** @return the headers that carry the configured credential; empty when no token is configured */
+    /**
+     * Returns the headers that carry the configured credential.
+     *
+     * @return the headers that carry the configured credential; empty when no token is configured
+     */
     public java.util.Map<String, String> authHeaders() {
         if (!systemToken.isEmpty()) {
             return java.util.Map.of("X-System-Token", systemToken);

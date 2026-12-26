@@ -80,7 +80,9 @@ public final class HistoryAwareCoreAgentHandler extends JiuwenCoreAgentHandler {
         }
     }
 
-    /** Releases only this agent's tools; hosted Runner shutdown belongs to the process owner. */
+    /**
+     * Releases only this agent's tools; hosted Runner shutdown belongs to the process owner.
+     */
     @Override
     public void stop() {
         if (closed.compareAndSet(false, true)) {

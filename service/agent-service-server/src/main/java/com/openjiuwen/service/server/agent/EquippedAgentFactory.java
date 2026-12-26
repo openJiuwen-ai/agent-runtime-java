@@ -133,6 +133,10 @@ public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedF
     /**
      * Returns the workspace the E2A handler attached to the request, or the process workspace when the request
      * carries none.
+     *
+     * @param request the request whose workspace is read
+     * @return the workspace the E2A handler attached to the request, or the process workspace when the request carries
+     *         none
      */
     private Path workspaceOf(ServeRequest request) {
         Object directory = request.getMetadata() == null ? null : request.getMetadata().get("workspace_dir");
@@ -142,6 +146,10 @@ public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedF
     /**
      * Reads the permission profile the E2A handler attached to the request, defaulting to the profile that
      * applies the built-in policy.
+     *
+     * @param request the request whose permission profile is read
+     * @return the permission profile the E2A handler attached to the request, or the profile that applies the built-in
+     *         policy
      */
     private static String permissionProfileOf(ServeRequest request) {
         Object value = request.getMetadata() == null ? null

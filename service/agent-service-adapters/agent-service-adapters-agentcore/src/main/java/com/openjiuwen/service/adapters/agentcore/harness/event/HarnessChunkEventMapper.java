@@ -87,7 +87,9 @@ public final class HarnessChunkEventMapper implements ChunkEventMapper {
 
     private boolean actualUsageSeen;
 
-    /** Create a mapper without context accounting, for callers that do not track context usage. */
+    /**
+     * Create a mapper without context accounting, for callers that do not track context usage.
+     */
     public HarnessChunkEventMapper() {
         this(0, "");
     }
@@ -283,7 +285,11 @@ public final class HarnessChunkEventMapper implements ChunkEventMapper {
         return toolEvents.stream().map(LinkedHashMap::new).map(Collections::unmodifiableMap).toList();
     }
 
-    /** @return all visible model reasoning observed so far */
+    /**
+     * Returns all visible model reasoning observed so far.
+     *
+     * @return all visible model reasoning observed so far
+     */
     public String reasoning() {
         return reasoning.toString();
     }
@@ -374,7 +380,12 @@ public final class HarnessChunkEventMapper implements ChunkEventMapper {
         return event;
     }
 
-    /** Extract text from the String and Map chunk forms the orchestrator delivers. */
+    /**
+     * Extract text from the String and Map chunk forms the orchestrator delivers.
+     *
+     * @param data the chunk delivered by the orchestrator, in its String or Map form
+     * @return the text carried by the chunk, or an empty string when it carries none
+     */
     public static String extractText(Object data) {
         if (data instanceof String value) {
             return value;
@@ -561,7 +572,12 @@ public final class HarnessChunkEventMapper implements ChunkEventMapper {
         return event;
     }
 
-    /** Leaves the descriptor as it is when no token can be issued for the file. */
+    /**
+     * Leaves the descriptor as it is when no token can be issued for the file.
+     *
+     * @param descriptor the file descriptor that receives the token
+     * @param path the path of the file the descriptor refers to
+     */
     private void addDownloadToken(Map<String, Object> descriptor, String path) {
         if (fileDownloadTokens == null) {
             return;

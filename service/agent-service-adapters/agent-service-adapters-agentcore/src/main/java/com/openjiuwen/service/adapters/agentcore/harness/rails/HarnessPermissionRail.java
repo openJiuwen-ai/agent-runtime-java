@@ -139,7 +139,11 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
         this(FixedPolicy.of(permissions), permissions, workspaceRoot, null);
     }
 
-    /** Create a rail that applies the built-in policy for one workspace. */
+    /**
+     * Create a rail that applies the built-in policy for one workspace.
+     *
+     * @param workspaceRoot the root of the workspace the rail applies the policy to
+     */
     public HarnessPermissionRail(Path workspaceRoot) {
         this(builtInPermissions(), workspaceRoot);
     }
@@ -186,7 +190,11 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
         this.decisionSink = decisionSink;
     }
 
-    /** Load the built-in policy from the classpath. */
+    /**
+     * Load the built-in policy from the classpath.
+     *
+     * @return the built-in policy
+     */
     public static Map<String, Object> builtInPermissions() {
         try (InputStream stream = HarnessPermissionRail.class.getResourceAsStream(DEFAULT_POLICY_RESOURCE)) {
             if (stream == null) {

@@ -69,7 +69,12 @@ public final class CommandRiskClassifier {
     private CommandRiskClassifier() {
     }
 
-    /** Return a reason when a command is forbidden even in full-access mode. */
+    /**
+     * Return a reason when a command is forbidden even in full-access mode.
+     *
+     * @param command the command to check
+     * @return the reason the command is forbidden, {@code null} when it is allowed even in full-access mode
+     */
     public static String prohibitedReason(String command) {
         String value = command == null ? "" : command.strip();
         if (value.isEmpty()) {
@@ -93,7 +98,12 @@ public final class CommandRiskClassifier {
         return "";
     }
 
-    /** Determine the independent approval categories represented by tool arguments. */
+    /**
+     * Determine the independent approval categories represented by tool arguments.
+     *
+     * @param arguments the arguments of the tool call
+     * @return the independent approval categories the arguments fall into
+     */
     public static List<Risk> classify(Map<String, Object> arguments) {
         Map<String, Object> values = arguments == null ? Map.of() : arguments;
         String command = String.valueOf(values.getOrDefault("command", ""));
@@ -114,7 +124,12 @@ public final class CommandRiskClassifier {
         return List.copyOf(risks);
     }
 
-    /** Stable lower-case values used in WebUI interrupt context. */
+    /**
+     * Stable lower-case values used in WebUI interrupt context.
+     *
+     * @param arguments the arguments of the tool call
+     * @return the stable lower-case labels of the categories, as the WebUI interrupt context uses them
+     */
     public static List<String> labels(Map<String, Object> arguments) {
         return classify(arguments).stream().map(risk -> risk.name().toLowerCase(Locale.ROOT)).toList();
     }

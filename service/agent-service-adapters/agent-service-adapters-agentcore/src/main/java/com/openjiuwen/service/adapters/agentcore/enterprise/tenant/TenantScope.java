@@ -60,7 +60,9 @@ public final class TenantScope implements EnterpriseRequestScope {
         return new TenantScope(previous);
     }
 
-    /** Restores the binding the thread carried before this scope; closing twice keeps the first restore. */
+    /**
+     * Restores the binding the thread carried before this scope; closing twice keeps the first restore.
+     */
     @Override
     public void close() {
         if (!closed.compareAndSet(false, true)) {

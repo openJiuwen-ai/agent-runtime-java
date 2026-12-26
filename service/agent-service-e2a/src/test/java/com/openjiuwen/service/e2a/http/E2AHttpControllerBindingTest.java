@@ -374,9 +374,12 @@ class E2AHttpControllerBindingTest {
     }
 
     /**
-     * Builds the controller behind a {@link org.springframework.web.filter.RequestContextFilter}, so the
-     * servlet request is visible to the controller the way the {@code DispatcherServlet} makes it in
-     * production and the enterprise headers are collected.
+     * Builds the controller behind a {@link org.springframework.web.filter.RequestContextFilter}, so the servlet
+     *        request is visible to the controller the way the {@code DispatcherServlet} makes it in production and the
+     *        enterprise headers are collected.
+     *
+     * @param handler the handler that answers the requests of the test
+     * @return the MockMvc that serves the controller behind the filter
      */
     private static MockMvc enterpriseMvc(RecordingHandler handler) {
         Executor executor = Executors.newSingleThreadExecutor();

@@ -67,27 +67,47 @@ public final class HandlerResult {
         return new HandlerResult(false, null, code, message, details == null ? Map.of() : details);
     }
 
-    /** True when the handler succeeded. */
+    /**
+     * Returns whether the handler succeeded.
+     *
+     * @return whether the handler succeeded
+     */
     public boolean isSuccess() {
         return success;
     }
 
-    /** The business result, never null on success. */
+    /**
+     * Returns the business result, never {@code null} on success.
+     *
+     * @return the business result, never {@code null} on success
+     */
     public Map<String, Object> getResult() {
         return result;
     }
 
-    /** The business code, null on success. */
+    /**
+     * Returns the business code, {@code null} on success.
+     *
+     * @return the business code, {@code null} on success
+     */
     public String getCode() {
         return code;
     }
 
-    /** The human readable text, null on success. */
+    /**
+     * Returns the human readable text, {@code null} on success.
+     *
+     * @return the human readable text, {@code null} on success
+     */
     public String getMessage() {
         return message;
     }
 
-    /** Further fields of a failure, never null. */
+    /**
+     * Returns the further fields of a failure, never {@code null}.
+     *
+     * @return the further fields of a failure, never {@code null}
+     */
     public Map<String, Object> getDetails() {
         return details;
     }

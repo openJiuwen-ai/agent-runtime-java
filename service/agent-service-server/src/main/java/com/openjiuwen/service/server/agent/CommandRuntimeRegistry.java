@@ -52,7 +52,9 @@ public final class CommandRuntimeRegistry implements AutoCloseable {
     private final Object lifecycleLock = new Object();
     private volatile boolean closed;
 
-    /** Creates the registry with the production runtime factory. */
+    /**
+     * Creates the registry with the production runtime factory.
+     */
     public CommandRuntimeRegistry() {
         this(workspace -> new ManagedCommandRuntime(workspace, Map.of()));
     }
@@ -116,7 +118,9 @@ public final class CommandRuntimeRegistry implements AutoCloseable {
         runtimes.values().forEach(entry -> entry.runtime.cancelActive(sessionId));
     }
 
-    /** Closes every runtime, terminating every process they own. */
+    /**
+     * Closes every runtime, terminating every process they own.
+     */
     @Override
     public void close() {
         synchronized (lifecycleLock) {

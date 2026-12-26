@@ -54,6 +54,10 @@ final class McpFunctionNames {
     /**
      * Shortens and cleans a name that does not fit. The added hash of the original keeps {@code a.b} and {@code a b}
      * apart, and depends on the name only, so that names in an old conversation stay valid after a restart.
+     *
+     * @param name the name to fit
+     * @param limit the maximum length of the name
+     * @return the name shortened and cleaned to fit the limit
      */
     private static String fit(String name, int limit) {
         if (name.length() <= limit && VALID.matcher(name).matches()) {

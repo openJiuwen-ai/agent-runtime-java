@@ -17,7 +17,9 @@ import java.util.List;
  */
 public record SessionPage(List<SessionMetadata> sessions, int total, int limit, int offset) {
 
-    /** Freezes the list. */
+    /**
+     * Freezes the list.
+     */
     public SessionPage {
         sessions = List.copyOf(sessions);
     }

@@ -83,7 +83,11 @@ public final class HubPackageDownloader {
         return body;
     }
 
-    /** Refuses a download URL outside the configured host whitelist, matching the Python host rules. */
+    /**
+     * Refuses a download URL outside the configured host whitelist, matching the Python host rules.
+     *
+     * @param url the download URL to check
+     */
     public void assertHostAllowed(String url) {
         java.net.URI uri;
         try {

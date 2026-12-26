@@ -198,7 +198,13 @@ final class SkillFrontMatter {
         return lines;
     }
 
-    /** JSON is valid YAML, so every value fits on one line whatever its structure. */
+    /**
+     * JSON is valid YAML, so every value fits on one line whatever its structure.
+     *
+     * @param sections the parts of the file, which provide the line break of the entries
+     * @param values the value of every entry
+     * @param replacements the complete line of an entry, by key, when it is written in place of the generated one
+     */
     private static String everyEntryOnOneLine(Sections sections, Map<String, Object> values,
             Map<String, String> replacements) {
         StringBuilder result = new StringBuilder();

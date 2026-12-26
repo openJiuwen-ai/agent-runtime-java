@@ -23,6 +23,8 @@ public final class TenantKeys {
     }
 
     /**
+     * Derives the tenant key of a request identity from the group, bot and user ids.
+     *
      * @param identity the identity of a request
      * @return the tenant key, 32 lower-case hex digits
      */

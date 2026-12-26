@@ -168,7 +168,13 @@ public final class PrebuiltSkillInstaller {
         }
     }
 
-    /** A recorded skill stays when its origin, checksum and version still match the row. */
+    /**
+     * A recorded skill stays when its origin, checksum and version still match the row.
+     *
+     * @param record the installed record of the skill
+     * @param item the skill as the template lists it
+     * @return whether the installed skill may stay in place
+     */
     private boolean reusable(Map<String, Object> record, Item item) {
         if (!"prebuilt".equals(text(record.get("source_type")))) {
             return false;
@@ -219,7 +225,11 @@ public final class PrebuiltSkillInstaller {
         state.put(record);
     }
 
-    /** Removes the prebuilt skills of the workspace that the template no longer references. */
+    /**
+     * Removes the prebuilt skills of the workspace that the template no longer references.
+     *
+     * @param referenced the ids of the skills the template still references
+     */
     private void removeStale(Set<String> referenced) {
         for (Map<String, Object> record : state.records()) {
             if (!"prebuilt".equals(text(record.get("source_type")))) {

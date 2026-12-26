@@ -41,7 +41,12 @@ public record GatewayDbSettings(String type, String host, int port, String user,
     private static final int DEFAULT_MYSQL_PORT = 3306;
     private static final int DEFAULT_POSTGRESQL_PORT = 5432;
 
-    /** Reads the settings without resolving an absent SQLite file relative to an unrelated process directory. */
+    /**
+     * Reads the settings without resolving an absent SQLite file relative to an unrelated process directory.
+     *
+     * @param environment the source of the environment variables
+     * @return the settings as the environment names them
+     */
     public static GatewayDbSettings fromEnvironment(Function<String, String> environment) {
         String rawType = text(environment.apply(TYPE_ENVIRONMENT));
         String type = rawType.toLowerCase(Locale.ROOT);
@@ -70,7 +75,11 @@ public record GatewayDbSettings(String type, String host, int port, String user,
         return "sqlite".equals(type);
     }
 
-    /** A Lite path must be absolute and must not select an in-memory/private database. */
+    /**
+     * A Lite path must be absolute and must not select an in-memory/private database.
+     *
+     * @return whether the settings name a usable database
+     */
     public boolean isUsable() {
         if (isSqlite()) {
             return sqlitePath != null && sqlitePath.isAbsolute();

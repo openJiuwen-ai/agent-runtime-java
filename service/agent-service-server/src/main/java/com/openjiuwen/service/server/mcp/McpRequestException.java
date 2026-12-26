@@ -56,12 +56,20 @@ final class McpRequestException extends RuntimeException {
         return new McpRequestException("bad_request", BAD_REQUEST, message, null);
     }
 
-    /** @return the code the WebUI knows */
+    /**
+     * Returns the code the WebUI knows.
+     *
+     * @return the code the WebUI knows
+     */
     String code() {
         return code;
     }
 
-    /** @return the answer of the request */
+    /**
+     * Returns the answer of the request.
+     *
+     * @return the answer of the request
+     */
     HandlerResult toResult() {
         Map<String, Object> details = new LinkedHashMap<>();
         details.put("type", type);

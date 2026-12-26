@@ -107,7 +107,11 @@ public final class YamlModelConfigReader {
         };
     }
 
-    /** @return the file this reader consults */
+    /**
+     * Returns the file this reader consults.
+     *
+     * @return the file this reader consults
+     */
     public Path configFile() {
         return configFile;
     }
@@ -209,6 +213,8 @@ public final class YamlModelConfigReader {
      * call, which is what makes a configuration change visible without a restart even when the rewrite keeps
      * the size and lands in the same millisecond as the previous write: the model file is a few kilobytes, so
      * re-reading it is cheaper than the risk of serving a model the user has just replaced.
+     *
+     * @return the raw mapping of the file
      */
     private Map<String, Object> load() {
         if (!exists()) {
@@ -261,6 +267,10 @@ public final class YamlModelConfigReader {
      * Turns the raw mapping into entries. Entries live under models.defaults (a list) or models.default
      * (a single entry). When the file yields nothing meaningful, the environment variables alone may still
      * describe one model, as they do in a container that receives its credentials through env.
+     *
+     * @param config the raw mapping that was loaded
+     * @param env the environment the placeholders are resolved against
+     * @return the entries of the configuration
      */
     @SuppressWarnings("unchecked")
     private static List<ModelEntry> resolveEntries(Map<String, Object> config, Function<String, String> env) {
@@ -353,7 +363,13 @@ public final class YamlModelConfigReader {
         return target;
     }
 
-    /** Expands ${NAME} and ${NAME:-default} placeholders against the environment. */
+    /**
+     * Expands ${NAME} and ${NAME:-default} placeholders against the environment.
+     *
+     * @param value the value whose placeholders are expanded
+     * @param env the environment the placeholders are resolved against
+     * @return the value with every placeholder expanded
+     */
     private static String resolvePlaceholders(Object value, Function<String, String> env) {
         String text = text(value);
         if (text.isEmpty()) {
@@ -387,7 +403,12 @@ public final class YamlModelConfigReader {
         return "";
     }
 
-    /** True for the documentation base URL and for any host under the example domains. */
+    /**
+     * True for the documentation base URL and for any host under the example domains.
+     *
+     * @param apiBase the base URL that is checked
+     * @return {@code true} for the documentation base URL and for any host under the example domains
+     */
     static boolean isPlaceholderApiBase(String apiBase) {
         String value = apiBase == null ? "" : apiBase.strip();
         if (value.isEmpty()) {

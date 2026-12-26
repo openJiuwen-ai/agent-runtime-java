@@ -27,7 +27,11 @@ public final class ProjectStoreException extends RuntimeException {
         this.code = code;
     }
 
-    /** @return the stable public error code */
+    /**
+     * Returns the stable public error code.
+     *
+     * @return the stable public error code
+     */
     public String code() {
         return code;
     }

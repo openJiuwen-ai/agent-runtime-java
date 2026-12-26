@@ -352,7 +352,12 @@ public final class ProjectRequestHandler {
         return HandlerResult.ok(payload);
     }
 
-    /** Generates the virtual default project of a work mode. It is never stored. */
+    /**
+     * Generates the virtual default project of a work mode. It is never stored.
+     *
+     * @param workMode the work mode whose default project is generated
+     * @return the virtual default project of the work mode
+     */
     private ProjectMetadata defaultProject(String workMode) {
         String projectId = WorkMode.resolveDefaultProjectId(workMode);
         Path directory = agentRoot.resolve("workspace").resolve(workMode);
@@ -362,13 +367,24 @@ public final class ProjectRequestHandler {
                 0.0D, 0.0D, workMode, DISABLED_GIT, extras);
     }
 
-    /** The default project for a given identifier, which must be one of the two defaults. */
+    /**
+     * The default project for a given identifier, which must be one of the two defaults.
+     *
+     * @param projectId the identifier of the default project
+     * @return the default project of the identifier
+     */
     private ProjectMetadata defaultProjectOfWorkMode(String projectId) {
         return defaultProject(WorkMode.DEFAULT_PROJECT_ID_CODE.equals(projectId)
                 ? WorkMode.DEFAULT_TUI_WORK_MODE : WorkMode.DEFAULT_WEB_WORK_MODE);
     }
 
-    /** One entry of the {@code project.list} answer. */
+    /**
+     * One entry of the {@code project.list} answer.
+     *
+     * @param project the project the entry describes
+     * @param lastUse the stamp of the newest user message of the project's sessions
+     * @return one entry of the {@code project.list} answer
+     */
     private static Map<String, Object> listEntry(ProjectMetadata project, double lastUse) {
         Map<String, Object> entry = new LinkedHashMap<>(project.toMap());
         entry.put("last_user_message_at", lastUse);
@@ -379,6 +395,8 @@ public final class ProjectRequestHandler {
      * The newest user message of each project's sessions, the stamp the list orders unpinned projects by.
      * A session written before the project binding existed carries the identifier {@code default}; the
      * default project of its work mode claims it.
+     *
+     * @return the newest user message of each project's sessions, by project identifier
      */
     private Map<String, Double> lastUseByProject() {
         Map<String, Double> usage = new LinkedHashMap<>();
@@ -390,7 +408,14 @@ public final class ProjectRequestHandler {
         return usage;
     }
 
-    /** Whether a session is attributed to a project, following the binding rules of design section 5.13. */
+    /**
+     * Whether a session is attributed to a project, following the binding rules of design section 5.13.
+     *
+     * @param session the session that is attributed
+     * @param projectId the identifier of the project
+     * @param isDefault whether the project is the virtual default project
+     * @return whether the session is attributed to the project
+     */
     private static boolean belongsTo(SessionMetadata session, String projectId, boolean isDefault) {
         return belongsToStatic(session, projectId) || (isDefault
                 && WorkMode.resolveDefaultProjectId(session.workMode()).equals(projectId)
@@ -401,7 +426,11 @@ public final class ProjectRequestHandler {
         return session.projectId() != null && session.projectId().equals(projectId);
     }
 
-    /** All visible sessions, paged through the store at full page size. */
+    /**
+     * All visible sessions, paged through the store at full page size.
+     *
+     * @return all visible sessions
+     */
     private List<SessionMetadata> allSessions() {
         List<SessionMetadata> all = new ArrayList<>();
         int offset = 0;
@@ -414,7 +443,12 @@ public final class ProjectRequestHandler {
         return all;
     }
 
-    /** Every absolute existing directory inside {@code additional_dirs} is accepted; anything else is not. */
+    /**
+     * Every absolute existing directory inside {@code additional_dirs} is accepted; anything else is not.
+     *
+     * @param raw the submitted {@code additional_dirs} value
+     * @return the answer of the call
+     */
     private HandlerResult validateAdditionalDirs(Object raw) {
         if (raw == null) {
             return null;

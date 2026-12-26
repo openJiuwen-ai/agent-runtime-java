@@ -41,7 +41,13 @@ final class SkillPackageWriter {
     private SkillPackageWriter() {
     }
 
-    /** Implements {@link SkillPackages#pack(Path, Path)}. */
+    /**
+     * Implements {@link SkillPackages#pack(Path, Path)}.
+     *
+     * @param skillDirectory the directory that holds the draft of the skill
+     * @param targetDirectory the directory that receives the package
+     * @return the path of the written package
+     */
     static Path pack(Path skillDirectory, Path targetDirectory) {
         if (!Files.isRegularFile(skillDirectory.resolve(SkillPackages.SKILL_FILE), LinkOption.NOFOLLOW_LINKS)) {
             throw SkillPackageErrors.missingSkillMd();
@@ -73,7 +79,13 @@ final class SkillPackageWriter {
         }
     }
 
-    /** Lists the files by their path in the skill, sorted, so that equal drafts give equal packages. */
+    /**
+     * Lists the files by their path in the skill, sorted, so that equal drafts give equal packages.
+     *
+     * @param root the root directory of the skill
+     * @return the path of every file by its path in the skill, sorted
+     * @throws IOException when the directory tree cannot be walked
+     */
     private static Map<String, Path> collect(Path root) throws IOException {
         Map<String, Path> files = new TreeMap<>();
         SkillPackageLimits limits = new SkillPackageLimits();
@@ -107,7 +119,11 @@ final class SkillPackageWriter {
         return files;
     }
 
-    /** {@code send_file_to_user} refuses these files; a package must not carry them past that check. */
+    /**
+     * {@code send_file_to_user} refuses these files; a package must not carry them past that check.
+     *
+     * @param path the path of the file that is checked
+     */
     private static void requireNoSecret(String path) {
         for (String segment : path.toLowerCase(Locale.ROOT).split("/")) {
             if (segment.startsWith(".env") || ".ssh".equals(segment) || segment.endsWith(".pem")

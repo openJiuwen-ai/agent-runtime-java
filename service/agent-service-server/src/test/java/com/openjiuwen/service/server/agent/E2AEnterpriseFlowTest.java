@@ -327,7 +327,11 @@ class E2AEnterpriseFlowTest {
         }
     }
 
-    /** Answers one enterprise model template with a timeout of 900 seconds. */
+    /**
+     * Answers one enterprise model template with a timeout of 900 seconds.
+     *
+     * @return the options that answer one enterprise model template
+     */
     private static EnterpriseAgentOptions templateModel() {
         return new EnterpriseAgentOptions() {
             @Override

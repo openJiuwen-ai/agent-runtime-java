@@ -49,7 +49,11 @@ public final class GatewayConnectionPool implements AutoCloseable {
     private final LinkedBlockingQueue<Connection> idle = new LinkedBlockingQueue<>();
     private final AtomicBoolean closed = new AtomicBoolean();
 
-    /** Creates a pool with the default capacity and borrow timeout over the settings' JDBC URL. */
+    /**
+     * Creates a pool with the default capacity and borrow timeout over the settings' JDBC URL.
+     *
+     * @param settings the settings whose JDBC URL, capacity and timeout configure the pool
+     */
     public GatewayConnectionPool(GatewayDbSettings settings) {
         this(openerOf(settings), DEFAULT_MAX_CONNECTIONS, DEFAULT_BORROW_TIMEOUT);
     }
@@ -84,7 +88,12 @@ public final class GatewayConnectionPool implements AutoCloseable {
         };
     }
 
-    /** SQLite readers share the gateway's file with Python and other pods: bounded lock waits, no long writes. */
+    /**
+     * SQLite readers share the gateway's file with Python and other pods: bounded lock waits, no long writes.
+     *
+     * @param connection the connection to configure
+     * @throws SQLException when a statement cannot be executed on the connection
+     */
     private static void configureSqlite(Connection connection) throws SQLException {
         try (Statement statement = connection.createStatement()) {
             statement.execute("PRAGMA busy_timeout=5000");
@@ -136,7 +145,11 @@ public final class GatewayConnectionPool implements AutoCloseable {
         }
     }
 
-    /** Returns a borrowed connection to the pool, or closes it when the pool is gone. */
+    /**
+     * Returns a borrowed connection to the pool, or closes it when the pool is gone.
+     *
+     * @param connection the connection to return, {@code null} is ignored
+     */
     public void release(Connection connection) {
         if (connection == null) {
             return;
@@ -147,7 +160,9 @@ public final class GatewayConnectionPool implements AutoCloseable {
         }
     }
 
-    /** Closes the idle connections; connections still in use are closed by their holders. */
+    /**
+     * Closes the idle connections; connections still in use are closed by their holders.
+     */
     @Override
     public void close() {
         closed.set(true);

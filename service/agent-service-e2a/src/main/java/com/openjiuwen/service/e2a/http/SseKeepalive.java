@@ -62,7 +62,9 @@ final class SseKeepalive {
         arm();
     }
 
-    /** Stop the timer. No further comment is written after this call. */
+    /**
+     * Stop the timer. No further comment is written after this call.
+     */
     synchronized void stop() {
         stopped = true;
         if (timer != null) {

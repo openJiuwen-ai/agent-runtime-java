@@ -103,7 +103,11 @@ public final class FileProjectStore implements ProjectStore {
         }
     }
 
-    /** @return the canonical registry file */
+    /**
+     * Returns the canonical registry file.
+     *
+     * @return the canonical registry file
+     */
     public Path dataFile() {
         return dataFile;
     }
@@ -375,12 +379,23 @@ public final class FileProjectStore implements ProjectStore {
         }
     }
 
-    /** The directory a project without an explicit one gets: {@code <workspace>/<work_mode>/<name>}. */
+    /**
+     * The directory a project without an explicit one gets: {@code <workspace>/<work_mode>/<name>}.
+     *
+     * @param name the name of the project
+     * @param workMode the work mode of the project
+     * @return the directory the project gets when it names no explicit one
+     */
     private Path generatedDirectory(String name, String workMode) {
         return workspaceRoot.resolve(workMode).resolve(name).normalize();
     }
 
-    /** The canonical path of a directory that already exists, empty when it does not. */
+    /**
+     * The canonical path of a directory that already exists, empty when it does not.
+     *
+     * @param directory the directory whose canonical path is read
+     * @return the canonical path of the directory, or an empty string when it does not exist
+     */
     private static String realPathIfPresent(Path directory) {
         if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
             return "";

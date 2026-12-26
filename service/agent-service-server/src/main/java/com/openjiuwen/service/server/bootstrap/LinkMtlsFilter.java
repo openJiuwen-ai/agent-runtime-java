@@ -74,7 +74,12 @@ public final class LinkMtlsFilter implements Filter {
         chain.doFilter(request, response);
     }
 
-    /** @return the fingerprint of the authenticated client certificate, {@code null} without one */
+    /**
+     * Returns the fingerprint of the authenticated client certificate, {@code null} without one.
+     *
+     * @param request the request that carries the client certificate
+     * @return the fingerprint of the authenticated client certificate, {@code null} without one
+     */
     static String fingerprintOf(HttpServletRequest request) {
         if (!(request.getAttribute(CERTIFICATE_ATTRIBUTE) instanceof X509Certificate[] certificates)
                 || certificates.length == 0) {

@@ -152,7 +152,14 @@ class ChatCancellationTest {
                 "agent", "work", "", "", "")).metadata().sessionId();
     }
 
-    /** Registers a server and records it as connected, as if this process had been restarted since. */
+    /**
+     * Registers a server and records it as connected, as if this process had been restarted since.
+     *
+     * @param name the name to register the server under
+     * @param url the url of the server
+     * @throws Exception if the registration does not finish within the limit of the test or the state file cannot be
+     *         handled
+     */
     private void registerAsConnected(String name, String url) throws Exception {
         RecordingChannel channel = new RecordingChannel();
         dispatcher.dispatch(request("mcp.register_custom", "name", name, "transport", TRANSPORT, "url", url), channel,

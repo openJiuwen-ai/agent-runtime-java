@@ -20,11 +20,17 @@ public interface McpLease extends AutoCloseable {
      */
     void attachTo(Object agent);
 
-    /** Ends the use. Closing twice has no effect. */
+    /**
+     * Ends the use. Closing twice has no effect.
+     */
     @Override
     void close();
 
-    /** @return a lease without servers */
+    /**
+     * Returns a lease without servers.
+     *
+     * @return a lease without servers
+     */
     static McpLease none() {
         return new McpLease() {
             @Override
