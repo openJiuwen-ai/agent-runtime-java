@@ -12,16 +12,12 @@ package com.openjiuwen.service.spec.goal;
  * @param tenantId tenant the goal belongs to; may be {@code null}
  * @param userId user the goal belongs to
  * @param description what the user asked for
- * @param spaceId space boundary, if present
+ * @param spaceId optional space of the owner
+ * @param projectId optional project of the owner
  * @since 0.1.6
  */
 public record CreateGoal(String agentId, String sessionId, String tenantId, String userId, String description,
-        String spaceId) {
-    /** Compatibility constructor for callers without a space. */
-    public CreateGoal(String agentId, String sessionId, String tenantId, String userId, String description) {
-        this(agentId, sessionId, tenantId, userId, description, null);
-    }
-
+        String spaceId, String projectId) {
 
     public CreateGoal {
         require(agentId, "agentId");

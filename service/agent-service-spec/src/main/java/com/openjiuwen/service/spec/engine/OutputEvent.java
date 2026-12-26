@@ -4,6 +4,8 @@
 
 package com.openjiuwen.service.spec.engine;
 
+import java.util.Map;
+
 /**
  * One event the runtime emits while it works on a goal or a run.
  *
@@ -31,6 +33,14 @@ public record OutputEvent(String goalId, String runId, String messageId, long se
         if (sequence < 0) {
             throw new IllegalArgumentException("sequence must not be negative");
         }
+    }
+
+    /** Extract formal MESSAGE text without losing whitespace or treating display notices as answers. */
+    public static String answerChunk(Object payload) {
+        if (payload instanceof Map<?, ?> fields && "final_answer_chunk".equals(fields.get("event"))) {
+            payload = fields.get("content");
+        }
+        return payload instanceof String text ? text : null;
     }
 
     /**

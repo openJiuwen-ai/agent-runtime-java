@@ -113,8 +113,9 @@ final class GoalTransitions {
         }
         // How the goal stands is part of what all goals of the session share.
         sessions.goal(record, context, null);
-        record.events().emit(record.currentRunId(), null, EventType.GOAL_STATE, new GoalStateChange(context.getGoalId(),
-                kind, context.getDescription(), context.getWaitReason(), context.getSuspendReason(), context.getOutcome(),
-                context.getCloseReason(), context.getConclusionDescription()));
+        record.events().emit(record.currentRunId(), record.currentMessageId(), EventType.GOAL_STATE,
+                new GoalStateChange(context.getGoalId(), kind, context.getDescription(), context.getWaitReason(),
+                        context.getSuspendReason(), context.getOutcome(), context.getCloseReason(),
+                        context.getConclusionDescription()));
     }
 }

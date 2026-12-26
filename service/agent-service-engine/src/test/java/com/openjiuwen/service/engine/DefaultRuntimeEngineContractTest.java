@@ -14,7 +14,6 @@ import com.openjiuwen.service.spec.engine.EventType;
 import com.openjiuwen.service.spec.engine.GoalAgentRegistration;
 import com.openjiuwen.service.spec.engine.GoalInputClassifier;
 import com.openjiuwen.service.spec.spi.AgentHandler;
-import com.openjiuwen.service.spec.engine.GoalRunObserver;
 import com.openjiuwen.service.spec.engine.GoalStateChange;
 import com.openjiuwen.service.spec.engine.InboundMessage;
 import com.openjiuwen.service.spec.engine.InputContext;
@@ -28,7 +27,9 @@ import com.openjiuwen.service.spec.engine.RemoteInvoker;
 import com.openjiuwen.service.spec.engine.RemoteOutcome;
 import com.openjiuwen.service.spec.engine.RemoteResult;
 import com.openjiuwen.service.spec.engine.RemoteResultSink;
+import com.openjiuwen.service.spec.engine.RuntimeError;
 import com.openjiuwen.service.spec.engine.RuntimeErrorCode;
+import com.openjiuwen.service.spec.engine.EngineRequestException;
 import com.openjiuwen.service.spec.engine.SubscriptionRequest;
 import com.openjiuwen.service.spec.engine.Target;
 import com.openjiuwen.service.spec.engine.Trigger;
@@ -48,7 +49,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -70,9 +70,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 class DefaultRuntimeEngineContractTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
 
-    private static final TrustedSubject USER = new TrustedSubject("tenant-1", "user-1", "space-1");
+    private static final TrustedSubject USER = new TrustedSubject("tenant-1", "user-1", "space-1", null);
 
-    private static final TrustedSubject OTHER = new TrustedSubject("tenant-1", "user-2", "space-1");
+    private static final TrustedSubject OTHER = new TrustedSubject("tenant-1", "user-2", "space-1", null);
 
     private final Agent agent = new Agent();
 
@@ -188,7 +188,7 @@ class DefaultRuntimeEngineContractTest {
                     List.of(), Target.goal(id), Trigger.CONTROL, Map.of("runtime.control", "CANCEL_GOAL")))
                     .block(TIMEOUT);
             assertThat(receipt.status()).isEqualTo(ReceiptStatus.ACCEPTED);
-            var events = engine.subscribe(SubscriptionRequest.goal(id)).collectList().block(TIMEOUT);
+            var events = engine.subscribe(SubscriptionRequest.goal("agent-1", id, USER)).collectList().block(TIMEOUT);
             assertThat(events).anyMatch(event -> "stop".equals(event.messageId()) && event.type() == EventType.ERROR);
             assertThat(agent.requests).hasSize(1);
             assertThat(agent.released).containsExactly(id);
@@ -352,7 +352,7 @@ class DefaultRuntimeEngineContractTest {
 
             // When
             Receipt receipt = engine.submit(user("s", "m1", "that one", USER)).block(TIMEOUT);
-            List<OutputEvent> events = engine.subscribe(SubscriptionRequest.run(receipt.runId())).collectList()
+            List<OutputEvent> events = engine.subscribe(SubscriptionRequest.run("agent-1", receipt.runId(), USER)).collectList()
                     .block(TIMEOUT);
 
             // Then: the question is the whole outcome; the agent is not asked to run
@@ -368,7 +368,7 @@ class DefaultRuntimeEngineContractTest {
 
             // When
             Receipt receipt = engine.submit(user("s", "m1", "hi", USER)).block(TIMEOUT);
-            List<OutputEvent> events = engine.subscribe(SubscriptionRequest.run(receipt.runId())).collectList()
+            List<OutputEvent> events = engine.subscribe(SubscriptionRequest.run("agent-1", receipt.runId(), USER)).collectList()
                     .block(TIMEOUT);
 
             // Then
@@ -502,7 +502,7 @@ class DefaultRuntimeEngineContractTest {
             String goalId = turn(engine, user("s", "m1", "book", USER)).get(0).goalId();
 
             // When + Then
-            StepVerifier.create(engine.subscribe(new SubscriptionRequest(goalId, null, null, OTHER)))
+            StepVerifier.create(engine.subscribe(new SubscriptionRequest("agent-1", goalId, null, null, OTHER)))
                     .expectErrorSatisfies(error -> assertThat(((EngineRequestException) error).getError().code())
                             .isEqualTo(RuntimeErrorCode.TARGET_FORBIDDEN)).verify(TIMEOUT);
         }
@@ -515,7 +515,7 @@ class DefaultRuntimeEngineContractTest {
             turn(engine, user("s", "m1", "book", USER));
 
             // When: a tenant that shares the user identifier sends an input
-            turn(engine, user("s", "m2", "and a flight", new TrustedSubject("tenant-2", "user-1", "space-1")));
+            turn(engine, user("s", "m2", "and a flight", new TrustedSubject("tenant-2", "user-1", "space-1", null)));
 
             // Then: the goal of the other tenant is not offered to the placement
             assertThat(agent.decisions.get(1).openGoals()).isEmpty();
@@ -546,6 +546,52 @@ class DefaultRuntimeEngineContractTest {
             assertThat(String.valueOf(results.get("call-2"))).contains("\"success\":false", "seat taken");
         }
 
+        private String pendingRemoteAfterRejectedInput(DefaultRuntimeEngine engine) {
+            agent.withGoals = true;
+            agent.remoteOnFirstRun = true;
+            agent.decision = context -> context.openGoals().isEmpty() ? InputDecision.newGoal()
+                    : InputDecision.continueGoal(context.openGoals().get(0).goal().goalId());
+            String goal = engine.submit(user("s", "m1", "book", USER)).block(TIMEOUT).goalId();
+            awaitRemoteCall();
+            assertThat(turn(engine, user("s", "m2", "extra", USER))).singleElement().satisfies(event -> {
+                assertThat(event.messageId()).isEqualTo("m2");
+                assertThat(event.type()).isEqualTo(EventType.ERROR);
+                assertThat(((RuntimeError) event.payload()).code()).isEqualTo(RuntimeErrorCode.INVALID_INPUT);
+            });
+            return goal;
+        }
+
+        @Test
+        void remoteQuestionBelongsToOriginalInputAndAnswerStartsANewTurn() {
+            DefaultRuntimeEngine engine = engine(4);
+            String goal = pendingRemoteAfterRejectedInput(engine);
+            var question = new RemoteResult(remote.open.get(0), RemoteOutcome.INPUT_REQUIRED, null, "price?");
+            assertThat(remote.sink.accept(question)).isTrue();
+            assertThat(remote.sink.accept(question)).isFalse();
+            var event = engine.subscribe(SubscriptionRequest.goal("agent-1", goal, USER))
+                    .filter(e -> e.type() == EventType.INTERACTION_REQUIRED).blockFirst(TIMEOUT);
+            assertThat(event.messageId()).isEqualTo("m1");
+            assertThat(turn(engine, user("s", "m3", "yes", USER)))
+                    .filteredOn(e -> e.type() == EventType.RESULT)
+                    .extracting(OutputEvent::messageId).containsExactly("m3");
+            assertThat(remote.sink.accept(question)).isFalse();
+            assertThat(remote.answers).containsExactly("yes");
+        }
+
+        @Test
+        void delayedResultReentersWithOriginalInputOnce() {
+            DefaultRuntimeEngine engine = engine(4);
+            String goal = pendingRemoteAfterRejectedInput(engine);
+            var result = new RemoteResult(remote.open.get(0), RemoteOutcome.COMPLETED, "confirmed", null);
+            assertThat(remote.sink.accept(result)).isTrue();
+            assertThat(remote.sink.accept(result)).isFalse();
+            var reply = engine.subscribe(SubscriptionRequest.goal("agent-1", goal, USER))
+                    .filter(e -> e.type() == EventType.RESULT).blockFirst(TIMEOUT);
+            assertThat(reply.messageId()).isEqualTo("m1");
+            assertThat(agent.requests).hasSize(2);
+            assertThat(agent.requests.get(1).lastUserQuery()).isEqualTo("book");
+        }
+
         @Test
         void secondQuestionOfARemoteCapability_isReleasedWhileTheFirstWaits() {
             // Given
@@ -564,7 +610,7 @@ class DefaultRuntimeEngineContractTest {
             remote.sink.accept(new RemoteResult(operations.get(1), RemoteOutcome.INPUT_REQUIRED, null, "second?"));
 
             // Then: the second question is not left open behind the first
-            List<OutputEvent> events = engine.subscribe(SubscriptionRequest.goal(goalIdOf(agent)))
+            List<OutputEvent> events = engine.subscribe(SubscriptionRequest.goal("agent-1", goalIdOf(agent), USER))
                     .take(Duration.ofMillis(600)).collectList().block(TIMEOUT);
             assertThat(events.stream().filter(event -> event.type() == EventType.INTERACTION_REQUIRED).count())
                     .isEqualTo(1);
@@ -583,10 +629,14 @@ class DefaultRuntimeEngineContractTest {
             awaitRemoteCall();
             String goalId = goalIdOf(agent);
 
+            // The invoker can be called just before the waiting revision is committed.
+            engine.subscribe(SubscriptionRequest.goal("agent-1", goalId, USER))
+                    .filter(event -> event.payload() instanceof GoalStateChange state
+                            && state.kind() == GoalStateChange.Kind.WAITING).next().block(TIMEOUT);
             // When: the agent closes the goal while the capability has not answered
             goals.commit(closed(goals.read(goalId)));
             // Closing an idle goal must not depend on the next user message.
-            engine.subscribe(SubscriptionRequest.goal(goalId)).then().block(TIMEOUT);
+            engine.subscribe(SubscriptionRequest.goal("agent-1", goalId, USER)).then().block(TIMEOUT);
             assertThat(agent.requests).hasSize(1);
 
             // Then: nothing of the goal waits for the remote capability any more
@@ -608,7 +658,7 @@ class DefaultRuntimeEngineContractTest {
             remote.sink.accept(new RemoteResult(remote.open.get(0), RemoteOutcome.INPUT_REQUIRED, null, "price?"));
 
             // Questions and results are serialized with controls on the goal queue.
-            engine.subscribe(SubscriptionRequest.goal(goalId))
+            engine.subscribe(SubscriptionRequest.goal("agent-1", goalId, USER))
                     .filter(event -> event.type() == EventType.INTERACTION_REQUIRED).next().block(TIMEOUT);
             // Then: the stored reason is the one the engine knows, without another change of state
             assertThat(goals.read(goalId).getStatus()).isEqualTo(GoalStatus.WAITING);

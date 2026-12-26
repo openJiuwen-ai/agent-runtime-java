@@ -149,12 +149,7 @@ final class RemoteCoordinator {
      * @return {@code true} when a goal was waiting for the operation
      */
     boolean deliver(RemoteResult result) {
-        if (!operationById.containsKey(result.operationId())) {
-            log.warn("Remote result without a waiting goal operationId={}", result.operationId());
-            return false;
-        }
-        settle(result.operationId(), result);
-        return true;
+        return settle(result.operationId(), result);
     }
 
     /**
@@ -197,21 +192,24 @@ final class RemoteCoordinator {
         batch.goal.setRemoteAwaitingAnswer(null);
     }
 
-    private void settle(String operationId, RemoteResult result) {
+    private boolean settle(String operationId, RemoteResult result) {
         Operation operation = operationById.get(operationId);
         if (operation == null) {
             log.warn("Remote result arrived twice or late operationId={}", operationId);
-            return;
+            return false;
         }
         Batch batch = operation.batch();
         synchronized (batch) {
             if (batchByGoal.get(batch.goal.goalId()) != batch
-                    || batch.resultsByToolCall.containsKey(operation.toolCallId())) {
-                return;
+                    || batch.resultsByToolCall.containsKey(operation.toolCallId())
+                    || (result.outcome() == RemoteOutcome.INPUT_REQUIRED
+                    && operationId.equals(batch.goal.remoteAwaitingAnswer()))) {
+                return false;
             }
             settleOperation(operationId, result, operation, batch);
         }
         finishIfSettled(batch);
+        return true;
     }
 
     private void settleOperation(String operationId, RemoteResult result, Operation operation, Batch batch) {

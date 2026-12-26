@@ -38,7 +38,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * @since 0.1.6
  */
 class A2aRemoteInvokerTest {
-    private static final TrustedSubject USER = new TrustedSubject("t", "u", "s");
+    private static final TrustedSubject USER = new TrustedSubject("t", "u", "s", null);
 
     private final A2ARemoteAgentCardRegistry catalog = new A2ARemoteAgentCardRegistry();
 

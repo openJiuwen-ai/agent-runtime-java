@@ -21,7 +21,7 @@ public enum EventType {
     INTERACTION_REQUIRED,
     /** An artifact produced by the task. Retained. */
     ARTIFACT,
-    /** The final result of the task. Retained. */
+    /** Public answer text (String) for this turn. Retained. A goal may remain open. */
     RESULT,
     /** A run started or ended. Retained. */
     RUN_STATE,

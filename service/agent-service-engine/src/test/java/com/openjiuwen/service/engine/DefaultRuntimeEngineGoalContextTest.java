@@ -33,7 +33,6 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -46,7 +45,7 @@ class DefaultRuntimeEngineGoalContextTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
 
-    private static final TrustedSubject USER = new TrustedSubject("tenant-1", "user-1", "space-1");
+    private static final TrustedSubject USER = new TrustedSubject("tenant-1", "user-1", "space-1", null);
 
     private final GoalService goals = new InMemoryGoalService();
 
@@ -126,7 +125,6 @@ class DefaultRuntimeEngineGoalContextTest {
     void goalsOfOneSession_eachHasAHandlerOfItsOwn() {
         // Given
         start();
-        Handler.answer = request -> "please confirm";
         Handler.asks = true;
         try {
             runForWhomTheGoalWaits();
@@ -168,8 +166,6 @@ class DefaultRuntimeEngineGoalContextTest {
     /** A handler that answers what the test sets, and knows when it was let go of. */
     private static final class Handler implements AgentHandler, AutoCloseable {
 
-        private static volatile Function<ServeRequest, String> answer = request -> "done";
-
         private static volatile boolean asks;
 
         private static volatile boolean closesOnRun;
@@ -192,12 +188,12 @@ class DefaultRuntimeEngineGoalContextTest {
         @Override
         public void streamQuery(ServeRequest request, QueryStreamObserver observer) {
             requests.add(request);
-            String reply = answer.apply(request);
             if (asks) {
                 observer.onNext(new QueryChunk(QueryChunk.TYPE_INTERRUPT, Map.of("type", "__interaction__",
-                        "message", reply, "toolCallId", "call-1", "toolName", "ask")));
+                        "message", "please confirm", "toolCallId", "call-1", "toolName", "ask")));
                 return;
             }
+            String reply = "done";
             observer.onNext(new QueryChunk(QueryChunk.TYPE_CHUNK, reply));
             if (closesOnRun) {
                 GoalContext goal = goals.read(String.valueOf(request.getMetadata().get("runtime.goalId")));
@@ -282,8 +278,8 @@ class DefaultRuntimeEngineGoalContextTest {
         assertThat(shared.agentData()).containsEntry("city", "Shanghai");
         assertThat(shared.history()).extracting(SessionContext.Message::seq).isSorted().doesNotHaveDuplicates();
         assertThat(shared.history().get(0).seq()).isPositive();
-        for (TrustedSubject other : List.of(new TrustedSubject("tenant-2", USER.userId(), USER.spaceId()),
-                new TrustedSubject(USER.tenantId(), USER.userId(), "space-2"))) {
+        for (TrustedSubject other : List.of(new TrustedSubject("tenant-2", USER.userId(), USER.spaceId(), null),
+                new TrustedSubject(USER.tenantId(), USER.userId(), "space-2", null))) {
             SessionContext isolated = goals.readSharedContext(other.sessionKey("agent-1", "session-1"));
             assertThat(isolated.agentData()).isEmpty();
             assertThat(isolated.history()).isEmpty();

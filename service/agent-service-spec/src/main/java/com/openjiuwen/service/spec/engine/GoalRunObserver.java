@@ -4,7 +4,10 @@
 
 package com.openjiuwen.service.spec.engine;
 
+import com.openjiuwen.service.spec.output.OutputPublisher;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
+
+import java.util.Optional;
 
 /**
  * What the runtime engine gives an agent to report on a run, with the requests the agent may
@@ -31,4 +34,9 @@ public interface GoalRunObserver extends QueryStreamObserver {
      * @return the context of the run
      */
     RunContext context();
+
+    /** Returns the publisher bound to this call, when supported by the host. */
+    default Optional<OutputPublisher> outputPublisher() {
+        return Optional.empty();
+    }
 }
