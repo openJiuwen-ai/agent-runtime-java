@@ -1,0 +1,15 @@
+# Documenting an AgentServer change
+
+> Source · openJiuwen contributors, [agent-runtime-java @ dd1d4de9](https://gitcode.com/fujilie/agent-runtime-java/tree/dd1d4de9), GitCode, 2026 (code repository). Layout adapted from [agent-core-java @ 05258711e558](https://gitcode.com/openJiuwen/agent-core-java/tree/05258711e55872ab90a31bece3f782298c81c8f3/.agents), GitCode, 2026 (code repository).
+
+Start in the [architecture map](../../../agent-docs/architecture/INDEX.md). Establish which module owns the change from the class package, and check the dependency direction: `spec` → `adapters` → `app`, with `agent-service-e2a` and `agent-service-server` outside that chain and reachable only through the server's own wiring. A module that must not depend on agent-core never imports it; its `DependencyRuleTest` enforces that.
+
+| Change | Follow it through |
+| --- | --- |
+| A query field, a rejected request or a reset endpoint | Validation order and the exact 400 messages in [Query request validation](../../../agent-docs/specs/query_ingress/S_01_query-request-validation.md), header filtering in [Metadata construction and header filtering](../../../agent-docs/specs/query_ingress/S_02_metadata-and-header-filtering.md), and [Reset conversation](../../../agent-docs/specs/query_ingress/S_03_reset-conversation.md). The walkthrough is [Follow a query request](../../../agent-docs/architecture/query-ingress/overview.md). |
+| A controller annotation or what an authorizer receives | The extensions the resolver produces in [Authorization material assembly](../../../agent-docs/specs/security/S_01_authorization-request-assembly.md). The walkthrough is [Follow an authorization check](../../../agent-docs/architecture/security/overview.md). |
+| Startup validation, handler readiness or shutdown | [Model configuration resolution](../../../agent-docs/specs/lifecycle/S_01_model-configuration.md). |
+| A protocol method, frame kind or transport | The session rules that run before a handler in [E2A protocol dispatch](../../../agent-docs/specs/e2a_protocol/S_01_e2a-protocol-dispatch.md), then the handler side in [AgentServer request handling](../../../agent-docs/specs/agentserver/S_01_request-handling.md). |
+| A tool-call decision, an approval action or a permission configuration RPC | The three layers in [Permission layer composition](../../../agent-docs/specs/harness_permissions/S_01_permission-layer-composition.md), the rail's decisions in [Permission rail decisions](../../../agent-docs/specs/harness_permissions/S_02_permission-rail-decisions.md) and the settings-page RPCs in [Permission configuration RPCs](../../../agent-docs/specs/harness_permissions/S_03_permission-configuration-rpcs.md). The walkthrough is [Follow a tool call through the permission policy](../../../agent-docs/architecture/harness-permissions/overview.md); its boundaries table names the owner and the forbidden action for each responsibility. |
+
+When user-visible behavior changes, align the relevant page under `documents/zh/` and run the [specification reference check](../../jw-design/tests/README.md) from the repository root.
