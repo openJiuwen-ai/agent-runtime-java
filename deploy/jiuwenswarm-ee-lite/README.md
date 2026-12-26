@@ -72,26 +72,20 @@ Maven 3.9.9 / Node 22.23.4 + npm 10.9.9。
    | `agent-runtime-java` | Java(JDK 21 + Maven) | 构建 `agent-lite-server.jar`,Java Pod 运行入口 |
    | `agent-core-java` | Java(JDK 21 + Maven) | Maven 库依赖 `com.openjiuwen:agent-core-java:0.1.19`,`mvn install` 进本地 m2 后打进主 JAR |
 
-   Python 三仓的依赖由开发者自行 `uv sync` 维护;Java 两仓由 `05-build-java.sh`
-   调用 Maven 构建(工具链见 `.env.custom` 的 `JAVA_HOME` / `MAVEN_CMD`)。
+   - Python 三仓的依赖由开发者自行 `uv sync` 维护，可参考脚本;
+      ```
+      cd /d/.../agent-gateway
+      uv sync --extra enterprise --extra a2a
+   
+      cd ../agent-runtime/applications/agent_runtime
+      uv sync
+   
+      cd ../../../jiuwenswarm
+      uv sync
+      ```
+   - Java 两仓由 `05-build-java.sh` 调用 Maven 构建(工具链见 `.env.custom` 的 `JAVA_HOME` / `MAVEN_CMD`)，后续流程会自动创建。
 
-2. **确认 `agent-runtime` 白名单含 Java Pod 环境变量**(该改动尚未合入上游分支,
-   dev 用宿主机原仓时必须手工核对):打开
-   `agent-runtime\applications\agent_runtime\src\agent_runtime\resource_manager\subprocess_client.py`,
-   在 `_SUBPROCESS_BOOTSTRAP_KEYS` 元组末尾确认有这 2 行,没有就补上:
-
-   ```python
-       "JAVA_HOME",
-       "JAVA_LITE_AGENT_JAR",
-   ```
-
-   原因:Runtime 拉起 Pod 时只把白名单内的环境变量透传给子进程,而
-   `lib/services.sh` 导出的 `JAVA_HOME` / `JAVA_LITE_AGENT_JAR` 是
-   `tools/java_agent_launcher.py` 执行 `java -jar agent-lite-server.jar` 的必需变量;
-   缺这两行会被过滤,首个 Java Pod 报 `code 5`、空 `agent.log`。
-   后续若 `git pull` 覆盖或重新克隆 `agent-runtime`,需重新确认这两行。
-
-3. **修改 `.env.custom`**:确认以下配置项(默认已开启):
+2. **修改 `.env.custom`**:确认以下配置项(默认已开启):
 
    ```bash
    MODE=dev
@@ -119,10 +113,10 @@ Maven 3.9.9 / Node 22.23.4 + npm 10.9.9。
    | `0`(默认) | 按 core 源码指纹增量构建,未变则跳过;改了 core 源码会自动识别并重建 |
    | `1` | 忽略指纹基线,强制 `mvn install agent-core-java` 并重打 `agent-lite-server.jar`(仅调试时用) |
 
-4. **关闭浏览器里打开的前端页面**(轮询 `/api/session/route` 会与重启时的
+3. **关闭浏览器里打开的前端页面**(轮询 `/api/session/route` 会与重启时的
    autoscale/leader deploy 竞争,导致首个 Pod `code 5`)。
 
-5. **按顺序执行**:
+4. **按顺序执行**:
 
    ```bash
    cd agent-runtime-java/deploy/jiuwenswarm-ee-lite
@@ -136,7 +130,7 @@ Maven 3.9.9 / Node 22.23.4 + npm 10.9.9。
    `30-start.sh` 启动时若该文件缺失或字段不全,会自动调用 `10-sync.sh` 生成(dev 下
    跳过三仓 `uv sync`,只写路径)。
 
-6. **打开页面**:
+5. **打开页面**:
    
    - 用户面 `http://127.0.0.1:19012`(user1/user1),
    - 管理面 `http://127.0.0.1:19003`(admin/admin)。
