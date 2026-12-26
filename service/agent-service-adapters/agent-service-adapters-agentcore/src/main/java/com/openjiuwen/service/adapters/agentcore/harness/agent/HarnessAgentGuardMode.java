@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.agent;
@@ -33,10 +33,13 @@ import java.util.Map;
 public final class HarnessAgentGuardMode {
     /** Environment variable that names the mode when the options do not. */
     public static final String ENVIRONMENT_VARIABLE = "AGENT_GUARD_MODE";
+
     /** The rail is not added to the agent. */
     public static final String OFF = "off";
+
     /** The rail detects and reports, but never blocks or rewrites. */
     public static final String OBSERVE = "observe";
+
     /** The rail detects and acts. */
     public static final String ENFORCE = "enforce";
 

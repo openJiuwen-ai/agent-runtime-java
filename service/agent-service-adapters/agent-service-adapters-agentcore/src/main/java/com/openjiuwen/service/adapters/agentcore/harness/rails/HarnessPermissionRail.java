@@ -7,8 +7,6 @@ package com.openjiuwen.service.adapters.agentcore.harness.rails;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import com.openjiuwen.core.foundation.llm.schema.ToolCall;
 import com.openjiuwen.core.foundation.llm.schema.ToolMessage;
 import com.openjiuwen.core.singleagent.interrupt.InterruptRequest;
@@ -24,6 +22,9 @@ import com.openjiuwen.harness.security.PermissionResult;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessOptions.RememberedPermission;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.CommandRiskClassifier;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessJson;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -72,21 +73,29 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
     public static final String COMMAND_TOOL = "bash";
     /** Classpath location of the built-in policy. */
     public static final String DEFAULT_POLICY_RESOURCE = "/harness/harness-permissions.yaml";
+
     /** Key of the callback context extra that carries the remembered action of an approval, {@code session_allow}
      *  or {@code always_allow}. The instance reads it to persist the decision. */
     public static final String REMEMBER_KEY = "permission_remember";
+
     /** Key of the callback context extra that carries the name of the tool a remembered action is about. */
     public static final String REMEMBER_TOOL_KEY = "permission_remember_tool";
+
     /** Key of the interrupt request extra that carries the digest of the tool arguments the user is asked about. */
     public static final String ARGUMENTS_DIGEST_KEY = "permission_arguments_sha256";
+
     /** Key of the interrupt request extra that lists the file accesses the call would make; empty in this phase. */
     public static final String ASK_ACCESSES_KEY = "permission_ask_accesses";
+
     /** The action that lets one call through. */
     public static final String ALLOW_ONCE = "allow_once";
+
     /** The action that lets the tool through for the rest of the conversation. */
     public static final String SESSION_ALLOW = "session_allow";
+
     /** The action that lets the tool through in every conversation. */
     public static final String ALWAYS_ALLOW = "always_allow";
+
     /** The action that refuses the call. */
     public static final String REJECT = "reject";
     private static final String DEFAULT_POLICY_KEY = "permissions";
@@ -112,7 +121,8 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
             Map.entry("\u6c38\u4e45\u8bb0\u4f4f", ALWAYS_ALLOW), Map.entry("\u603b\u662f\u5141\u8bb8", ALWAYS_ALLOW),
             Map.entry("reject", REJECT), Map.entry("reject_once", REJECT), Map.entry("deny", REJECT),
             Map.entry("denied", REJECT), Map.entry("no", REJECT), Map.entry("false", REJECT),
-            Map.entry("\u62d2\u7edd", REJECT), Map.entry("\u4e0d\u540c\u610f", REJECT), Map.entry("\u53d6\u6d88", REJECT));
+            Map.entry("\u62d2\u7edd", REJECT), Map.entry("\u4e0d\u540c\u610f", REJECT),
+                    Map.entry("\u53d6\u6d88", REJECT));
 
     private final Function<AgentCallbackContext, Map<String, Object>> permissionsSupplier;
     private final Path workspaceRoot;
@@ -310,6 +320,10 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
     /**
      * Tells the sink of a remembered decision. The sink belongs to the instance and may write a file; a
      * failure there must not turn the allowed call into a refused one, so it is logged and swallowed.
+     *
+     * @param context the callback context of the call; names the session the decision is for, may be null
+     * @param action the remembered action
+     * @param toolName the name of the tool the action was decided for
      */
     private void reportRemembered(AgentCallbackContext context, String action, String toolName) {
         if (decisionSink == null) {
@@ -367,9 +381,10 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
             out.append("null");
         } else if (value instanceof String text) {
             writeCanonicalString(text, out);
-        } else if (value instanceof Boolean flag) {
-            out.append(flag);
-        } else if (value instanceof Integer || value instanceof Long || value instanceof Short || value instanceof Byte) {
+        } else if (value instanceof Boolean isFlagged) {
+            out.append(isFlagged);
+        } else if (value instanceof Integer || value instanceof Long || value instanceof Short
+                || value instanceof Byte) {
             out.append(value);
         } else if (value instanceof java.math.BigDecimal decimal) {
             // A decimal keeps its scale: 1.50 and 1.5 are different JSON texts.
@@ -388,12 +403,12 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
             out.append(integer);
         } else if (value instanceof Map<?, ?> map) {
             out.append('{');
-            boolean first = true;
+            boolean isFirst = true;
             for (Map.Entry<?, ?> entry : map.entrySet()) {
-                if (!first) {
+                if (!isFirst) {
                     out.append(", ");
                 }
-                first = false;
+                isFirst = false;
                 writeCanonicalString(String.valueOf(entry.getKey()), out);
                 out.append(": ");
                 if (!writeCanonical(entry.getValue(), out)) {
@@ -445,8 +460,17 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
         out.append('"');
     }
 
+    private HarnessPermissionRail(Function<AgentCallbackContext, Map<String, Object>> supplier,
+            Map<String, Object> interceptedFrom, Path workspaceRoot, Consumer<RememberedPermission> decisionSink) {
+        super(interceptedTools(interceptedFrom));
+        this.permissionsSupplier = supplier;
+        this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
+        this.decisionSink = decisionSink;
+    }
+
     /** A policy that does not depend on the conversation. */
-    private record FixedPolicy(Map<String, Object> snapshot) implements Function<AgentCallbackContext, Map<String, Object>> {
+    private record FixedPolicy(Map<String, Object> snapshot)
+            implements Function<AgentCallbackContext, Map<String, Object>> {
         static FixedPolicy of(Map<String, Object> permissions) {
             Map<String, Object> normalized = new HashMap<>();
             if (permissions != null) {
@@ -463,14 +487,6 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
         public Map<String, Object> apply(AgentCallbackContext context) {
             return snapshot;
         }
-    }
-
-    private HarnessPermissionRail(Function<AgentCallbackContext, Map<String, Object>> supplier,
-            Map<String, Object> interceptedFrom, Path workspaceRoot, Consumer<RememberedPermission> decisionSink) {
-        super(interceptedTools(interceptedFrom));
-        this.permissionsSupplier = supplier;
-        this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
-        this.decisionSink = decisionSink;
     }
 
     private static String normalizeOption(Object value) {
@@ -499,7 +515,8 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
                 toolCall.getName()));
     }
 
-    private static InterruptRequest buildInterruptRequest(ToolCall toolCall, String matchedRule, List<String> commandRisks) {
+    private static InterruptRequest buildInterruptRequest(ToolCall toolCall, String matchedRule,
+            List<String> commandRisks) {
         Map<String, Object> interruptContext = new LinkedHashMap<>();
         interruptContext.put("source", "permission_interrupt");
         interruptContext.put("tool_name", toolCall.getName());
@@ -550,7 +567,8 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
             return decision;
         }
         String normalized = String.valueOf(value).strip().toLowerCase(Locale.ROOT);
-        return Set.of("true", "yes", "approve", "allow", "approved", "\u5141\u8bb8", "\u540c\u610f").contains(normalized);
+        return Set.of("true", "yes", "approve", "allow", "approved", "\u5141\u8bb8", "\u540c\u610f")
+                .contains(normalized);
     }
 
     private PermissionEngine permissionEngine(Map<String, Object> permissions) {

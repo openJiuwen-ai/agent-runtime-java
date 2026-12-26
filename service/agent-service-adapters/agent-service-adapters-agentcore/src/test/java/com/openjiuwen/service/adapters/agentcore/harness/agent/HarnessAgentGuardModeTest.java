@@ -1,21 +1,22 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.agent;
-
-import com.openjiuwen.harness.rails.security.AgentGuardConfig;
-import com.openjiuwen.harness.rails.security.DefenseMode;
-import org.junit.jupiter.api.Test;
-
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.openjiuwen.harness.rails.security.AgentGuardConfig;
+import com.openjiuwen.harness.rails.security.DefenseMode;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
  * Unit tests for the mapping between the three run modes and the rail's configuration.
@@ -24,7 +25,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * mapping is verified through the rail's own {@link AgentGuardConfig}, not by looking at the tree.
  */
 class HarnessAgentGuardModeTest {
-
     /** The five defense ids of the rail; its constants are package private in agent-core. */
     private static final List<String> DEFENSES = List.of("prompt_injection_direct", "script_provenance",
             "exfiltration_guard", "secret_redaction", "prompt_guard_injection");

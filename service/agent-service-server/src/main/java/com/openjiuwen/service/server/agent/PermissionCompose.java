@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.agent;
@@ -36,7 +36,11 @@ import java.util.TreeSet;
 public final class PermissionCompose {
     /** The three levels a tool can be at. */
     public static final Set<String> TOOL_LEVELS = Set.of("allow", "ask", "deny");
-    /** Session layer keys that are dropped before the policy is composed: the session cannot tighten or switch the engine off. */
+
+    /**
+     * Session layer keys that are dropped before the policy is composed: the session cannot tighten or
+     * switch the engine off.
+     */
     private static final Set<String> SESSION_DROP = Set.of("deny_tools", "ask_tools", "enabled");
     private static final List<String> FALSE_STRINGS = List.of("false", "0", "no", "off");
 
@@ -51,8 +55,8 @@ public final class PermissionCompose {
      * @param sessionPermissions the session layer; may be {@code null}
      * @return the effective policy, never {@code null}
      */
-    public static Map<String, Object> compose(Map<String, Object> globalPermissions, Map<String, Object> userPermissions,
-            Map<String, Object> sessionPermissions) {
+    public static Map<String, Object> compose(Map<String, Object> globalPermissions,
+            Map<String, Object> userPermissions, Map<String, Object> sessionPermissions) {
         Map<String, Object> global = mapOrEmpty(globalPermissions);
         Map<String, Object> user = mapOrEmpty(userPermissions);
         Map<String, Object> session = new LinkedHashMap<>();
@@ -97,7 +101,8 @@ public final class PermissionCompose {
         Map<String, Object> fileGuard = global.get("file_guard") instanceof Map<?, ?> guard ? deepCopy(section(guard))
                 : new LinkedHashMap<>();
         for (Map<String, Object> layer : List.of(user, session)) {
-            if (!(layer.get("file_guard") instanceof Map<?, ?> overlay) || !(overlay.get("paths") instanceof List<?> extra)) {
+            if (!(layer.get("file_guard") instanceof Map<?, ?> overlay)
+                    || !(overlay.get("paths") instanceof List<?> extra)) {
                 continue;
             }
             List<Object> paths = fileGuard.get("paths") instanceof List<?> existing ? new ArrayList<>(existing)
@@ -207,8 +212,8 @@ public final class PermissionCompose {
         if (value == null) {
             return false;
         }
-        if (value instanceof Boolean flag) {
-            return flag;
+        if (value instanceof Boolean isFlagged) {
+            return isFlagged;
         }
         if (value instanceof Number number) {
             return number.doubleValue() != 0d;
@@ -225,21 +230,24 @@ public final class PermissionCompose {
         return true;
     }
 
-    /** The levels of every tool a layer names; with {@code dropTighten}, only its {@code allow} entries are kept. */
-    private static Map<String, String> namedLevels(Map<String, Object> layer, boolean dropTighten) {
+    /**
+     * The levels of every tool a layer names; with {@code shouldDropTighten}, only its {@code allow} entries are kept.
+     */
+    private static Map<String, String> namedLevels(Map<String, Object> layer, boolean shouldDropTighten) {
         Map<String, String> out = new LinkedHashMap<>();
         if (layer.get("tools") instanceof Map<?, ?> tools) {
             tools.forEach((key, value) -> {
                 String name = String.valueOf(key).strip();
                 String level = scalarLevel(value);
-                if (name.isEmpty() || level == null || (dropTighten && !"allow".equals(level))) {
+                if (name.isEmpty() || level == null || (shouldDropTighten && !"allow".equals(level))) {
                     return;
                 }
                 out.put(name, level);
             });
         }
-        List<Map.Entry<String, String>> lists = dropTighten ? List.of(Map.entry("allow_tools", "allow"))
-                : List.of(Map.entry("deny_tools", "deny"), Map.entry("ask_tools", "ask"), Map.entry("allow_tools", "allow"));
+        List<Map.Entry<String, String>> lists = shouldDropTighten ? List.of(Map.entry("allow_tools", "allow"))
+                : List.of(Map.entry("deny_tools", "deny"), Map.entry("ask_tools", "ask"),
+                        Map.entry("allow_tools", "allow"));
         for (Map.Entry<String, String> entry : lists) {
             for (String name : stringList(layer.get(entry.getKey()))) {
                 out.put(name, entry.getValue());
@@ -251,7 +259,6 @@ public final class PermissionCompose {
     private static Map<String, Object> composeNetGuard(Map<String, Object> global, Map<String, Object> user) {
         Map<String, Object> globalGuard = section(global.get("net_guard"));
         Map<String, Object> userGuard = section(user.get("net_guard"));
-        boolean enabled = globalGuard.containsKey("enabled") ? truth(globalGuard.get("enabled")) : true;
         String globalDefault = netAction(globalGuard.get("defaults"));
         String userDefault = netAction(userGuard.get("defaults"));
         String defaults;
@@ -265,7 +272,8 @@ public final class PermissionCompose {
             defaults = "allow";
         }
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("enabled", enabled);
+        boolean isEnabled = globalGuard.containsKey("enabled") ? truth(globalGuard.get("enabled")) : true;
+        out.put("enabled", isEnabled);
         out.put("defaults", defaults);
         out.put("urls", mergeNetUrls(globalGuard.get("urls"), userGuard.get("urls")));
         return out;
@@ -280,10 +288,12 @@ public final class PermissionCompose {
             return null;
         }
         String action = text.strip().toLowerCase(java.util.Locale.ROOT);
-        return action.equals("allow") || action.equals("deny") ? action : null;
+        return "allow".equals(action) || "deny".equals(action) ? action : null;
     }
 
-    /** Merges URL rules; a deny is never lifted by a later allow. */
+    /**
+     * Merges URL rules; a deny is never lifted by a later allow.
+     */
     private static Map<String, String> mergeNetUrls(Object globalUrls, Object userUrls) {
         Map<String, String> merged = new LinkedHashMap<>();
         for (Object layer : new Object[] {globalUrls, userUrls}) {
@@ -306,7 +316,9 @@ public final class PermissionCompose {
         return merged;
     }
 
-    /** Global and user only; the user flag wins, and a flag that is missing or not a boolean is on. */
+    /**
+     * Global and user only; the user flag wins, and a flag that is missing or not a boolean is on.
+     */
     private static Map<String, Object> composeShellGuard(Map<String, Object> global, Map<String, Object> user) {
         Map<String, Object> globalGuard = section(global.get("shell_guard"));
         Map<String, Object> userGuard = section(user.get("shell_guard"));
@@ -342,7 +354,9 @@ public final class PermissionCompose {
         return out;
     }
 
-    /** A value that is a list of strings, each stripped, in order; anything else is an empty list. */
+    /**
+     * A value that is a list of strings, each stripped, in order; anything else is an empty list.
+     */
     public static List<String> stringList(Object raw) {
         List<String> out = new ArrayList<>();
         if (raw instanceof List<?> list) {
@@ -355,7 +369,9 @@ public final class PermissionCompose {
         return out;
     }
 
-    /** The value as a string-keyed copy, or an empty map when it is not a map. */
+    /**
+     * The value as a string-keyed copy, or an empty map when it is not a map.
+     */
     private static Map<String, Object> section(Object raw) {
         return raw instanceof Map<?, ?> map ? section(map) : new LinkedHashMap<>();
     }
@@ -369,7 +385,9 @@ public final class PermissionCompose {
         return out;
     }
 
-    /** A copy in which every nested map is copied as well, so the caller may change it freely. */
+    /**
+     * A copy in which every nested map is copied as well, so the caller may change it freely.
+     */
     @SuppressWarnings("unchecked")
     public static Map<String, Object> deepCopy(Map<?, ?> raw) {
         Map<String, Object> out = new LinkedHashMap<>();

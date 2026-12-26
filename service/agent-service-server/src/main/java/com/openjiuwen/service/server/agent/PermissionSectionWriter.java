@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.agent;
@@ -35,7 +35,6 @@ import java.util.Map;
  * @since 2026-12-24
  */
 final class PermissionSectionWriter {
-
     private static final String KEY_PERMISSIONS = "permissions";
 
     private final String eol;
@@ -102,7 +101,9 @@ final class PermissionSectionWriter {
         return String.join(eol, out);
     }
 
-    /** The text for a file that has no {@code permissions} key yet: the section goes at the end. */
+    /**
+     * The text for a file that has no {@code permissions} key yet: the section goes at the end.
+     */
     private String append(String rendered) {
         List<String> out = new ArrayList<>(lines);
         // Drop the empty element that stands for the final line break; it is put back below.
@@ -137,7 +138,8 @@ final class PermissionSectionWriter {
     private Location locate() {
         Node root;
         try {
-            root = new Yaml(new LoaderOptions().setProcessComments(true)).compose(new StringReader(String.join(eol, lines)));
+            root = new Yaml(new LoaderOptions().setProcessComments(true))
+                    .compose(new StringReader(String.join(eol, lines)));
         } catch (RuntimeException error) {
             throw new ConfigWriteException("config.yaml is not valid YAML: " + error.getMessage());
         }
@@ -151,8 +153,9 @@ final class PermissionSectionWriter {
         ScalarNode key = null;
         Node value = null;
         for (NodeTuple tuple : mapping.getValue()) {
-            if (KEY_PERMISSIONS.equals(scalar(tuple.getKeyNode()))) {
-                key = (ScalarNode) tuple.getKeyNode();
+            if (tuple.getKeyNode() instanceof ScalarNode candidate
+                    && KEY_PERMISSIONS.equals(candidate.getValue())) {
+                key = candidate;
                 value = tuple.getValueNode();
             }
         }
@@ -199,6 +202,9 @@ final class PermissionSectionWriter {
      * Renders the section in block style at indentation zero. A null value is written as an empty map, the
      * way the overlay rule reads a deleted key; an empty list is written as {@code []} and an empty map as
      * {@code {}} so that the key keeps a value of the right kind.
+     *
+     * @param section the section to render; a null value is rendered as an empty map
+     * @return the rendered section, or an empty string when there is nothing to render
      */
     private static String render(Map<String, Object> section) {
         if (section == null || section.isEmpty()) {
@@ -249,7 +255,9 @@ final class PermissionSectionWriter {
         out.add(pad + renderedKey + ": " + YamlScalars.format(value));
     }
 
-    /** Renders one item of a sequence. An item that is a mapping starts on the dash line. */
+    /**
+     * Renders one item of a sequence. An item that is a mapping starts on the dash line.
+     */
     private static void renderItem(Object item, int indent, List<String> out) {
         String pad = " ".repeat(indent);
         if (item instanceof Map<?, ?> map) {

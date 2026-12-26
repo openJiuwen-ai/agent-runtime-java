@@ -455,7 +455,7 @@ public class AgentServerConfiguration {
      */
     private static void applyInstance(HarnessOptions.Builder options, ServeRequest request, Path agentWorkspace,
             EnterpriseAgentOptions enterprise, EnterpriseWorkspace workspace, PermissionLayers permissionLayers) {
-        boolean fullAccess = SessionMetadata.PermissionSelection.PROFILE_FULL_ACCESS
+        boolean isFullAccess = SessionMetadata.PermissionSelection.PROFILE_FULL_ACCESS
                 .equals(permissionProfileOf(request));
         String botId = botIdOf(request);
         String tenantKey = textOf(request, AgentServerHandler.TENANT_KEY_KEY);
@@ -465,7 +465,7 @@ public class AgentServerConfiguration {
             // off, whatever the layers say: the choice is the session's and nothing below it lifts it.
             options.permissionPolicyFactory(sessionId -> {
                 Map<String, Object> effective = new LinkedHashMap<>(permissionLayers.effective(sessionId));
-                if (!fullAccess) {
+                if (!isFullAccess) {
                     return effective;
                 }
                 effective.put("enabled", false);
@@ -477,7 +477,7 @@ public class AgentServerConfiguration {
         } else {
             // The permission engine asks before a restricted tool runs unless the session chose full access;
             // the E2A handler writes the choice of the session into the request.
-            options.permissionPolicy(!fullAccess);
+            options.permissionPolicy(!isFullAccess);
             // The scope keeps the server ids of two instances apart that name a server alike.
             EnterpriseAgentOptions source = EnterpriseIdentityStore.namesAnAgent(request.getMetadata())
                     ? enterprise.forAgentIdentity() : enterprise;

@@ -159,6 +159,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
     /** The enterprise configuration source; {@code EMPTY} for the personal edition and unwired tests. */
     private final EnterpriseAgentOptions enterpriseOptions;
     private final EnterpriseWorkspace workspace;
+
     /** Handler of the thirteen permission configuration RPCs; {@code null} leaves them at {@code METHOD_NOT_FOUND}. */
     private final PermissionRequestHandler permissionHandler;
 
@@ -1523,7 +1524,9 @@ public final class AgentServerHandler implements E2ARequestHandler {
         return results;
     }
 
-    /** The action the first answer names; {@code reject} when the answer names none. */
+    /**
+     * The action the first answer names; {@code reject} when the answer names none.
+     */
     private static String approvalAction(Object rawAnswers) {
         if (!(rawAnswers instanceof List<?> answers) || answers.isEmpty()) {
             return HarnessPermissionRail.REJECT;

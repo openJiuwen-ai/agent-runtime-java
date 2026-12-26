@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.agent;
@@ -22,7 +22,6 @@ import java.util.Map;
  * @since 2026-12-24
  */
 final class YamlScalars {
-
     /** Loads a candidate value in the position of a mapping value to find out whether YAML reads it back unchanged. */
     private static final Yaml PLAIN_CHECKER = new Yaml();
 

@@ -339,9 +339,9 @@ public final class HarnessAgentFactory {
         if (policyFactory != null) {
             return new HarnessPermissionRail(policyFactory, workspaceRoot, options.permissionDecisionSink());
         }
-        boolean enabled = options.isPermissionPolicyEnabled();
+        boolean isEnabled = options.isPermissionPolicyEnabled();
         Map<String, Object> policyBody = options.permissionPolicyBody();
-        if (enabled && policyBody == null) {
+        if (isEnabled && policyBody == null) {
             return new HarnessPermissionRail(workspaceRoot);
         }
         if (policyBody != null && !(policyBody.get("enabled") instanceof Boolean)) {
@@ -353,7 +353,7 @@ public final class HarnessAgentFactory {
         }
         Map<String, Object> policy = new LinkedHashMap<>(
                 policyBody == null ? HarnessPermissionRail.builtInPermissions() : policyBody);
-        if (!enabled) {
+        if (!isEnabled) {
             policy.put("enabled", false);
         }
         return new HarnessPermissionRail(policy, workspaceRoot);

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.agent;
@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermissionRail;
 import com.openjiuwen.service.server.session.SessionPaths;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -52,11 +53,14 @@ import java.util.function.UnaryOperator;
 public final class PermissionLayers {
     /** Name of the user layer file. */
     public static final String USER_FILE = "user_permissions.yaml";
+
     /** Name of the session layer file. */
     public static final String SESSION_FILE = "session_permissions.yaml";
+
     /** Keys a user or session overlay may carry. */
     public static final Set<String> OVERLAY_KEYS = Set.of("allow_tools", "ask_tools", "deny_tools",
             "approval_overrides", "file_guard", "tools", "rules", "net_guard", "shell_guard");
+
     /** Keys that belong to the composed policy only and are never stored in an overlay. */
     private static final Set<String> ENGINE_ONLY_KEYS = Set.of("net_guard", "shell_guard", "defaults", "tools",
             "enabled");
@@ -71,10 +75,6 @@ public final class PermissionLayers {
     private final Path sessionsRoot;
     private final Map<String, Object> base;
     private final Map<Path, CachedLayer> cache = new ConcurrentHashMap<>();
-
-    /** One layer document and the stamp of the file it was read from. */
-    private record CachedLayer(String stamp, Map<String, Object> layer) {
-    }
 
     /**
      * Creates the layers of a session root over the built-in policy. The user layer file lies beside the
@@ -92,6 +92,10 @@ public final class PermissionLayers {
         this(paths, configFile, HarnessPermissionRail.builtInPermissions());
     }
 
+    /** One layer document and the stamp of the file it was read from. */
+    private record CachedLayer(String stamp, Map<String, Object> layer) {
+    }
+
     /**
      * Creates the layers over a given base policy.
      *
@@ -107,12 +111,16 @@ public final class PermissionLayers {
         this.base = PermissionCompose.deepCopy(base);
     }
 
-    /** @return the path of the user layer file */
+    /**
+     * @return the path of the user layer file
+     */
     public Path userFile() {
         return userFile;
     }
 
-    /** @return the path of the session layer file of a session */
+    /**
+     * @return the path of the session layer file of a session
+     */
     public Path sessionFile(String sessionId) {
         return sessionsRoot.resolve(requireSessionId(sessionId)).resolve(SESSION_FILE);
     }
@@ -148,7 +156,9 @@ public final class PermissionLayers {
         return overlayBase(base, section);
     }
 
-    /** Puts a section over a base policy, merging the keys that hold entries and replacing the others. */
+    /**
+     * Puts a section over a base policy, merging the keys that hold entries and replacing the others.
+     */
     static Map<String, Object> overlayBase(Map<String, Object> base, Map<String, Object> section) {
         Map<String, Object> out = PermissionCompose.deepCopy(base);
         for (Map.Entry<String, Object> entry : PermissionCompose.deepCopy(section).entrySet()) {
@@ -168,7 +178,9 @@ public final class PermissionLayers {
         return out;
     }
 
-    /** Merges two tool maps entry by entry; the overlay's level wins for a tool both name. */
+    /**
+     * Merges two tool maps entry by entry; the overlay's level wins for a tool both name.
+     */
     private static Map<String, Object> mergeMaps(Object base, Object overlay) {
         Map<String, Object> out = new LinkedHashMap<>();
         for (Object layer : new Object[] {base, overlay}) {
@@ -179,7 +191,9 @@ public final class PermissionLayers {
         return out;
     }
 
-    /** Concatenates two lists of entries, the base's first; an entry the overlay names by id replaces the base's. */
+    /**
+     * Concatenates two lists of entries, the base's first; an entry the overlay names by id replaces the base's.
+     */
     private static List<Object> mergeLists(Object base, Object overlay) {
         List<Object> out = new ArrayList<>();
         Set<String> replaced = new HashSet<>();
@@ -189,7 +203,8 @@ public final class PermissionLayers {
             }
         }
         for (Object item : listOfMaps(base)) {
-            if (item instanceof Map<?, ?> map && map.get("id") != null && replaced.contains(String.valueOf(map.get("id")))) {
+            if (item instanceof Map<?, ?> map && map.get("id") != null
+                    && replaced.contains(String.valueOf(map.get("id")))) {
                 continue;
             }
             out.add(item);
@@ -198,7 +213,9 @@ public final class PermissionLayers {
         return out;
     }
 
-    /** Merges two file guards; the paths of both are kept, the base's first, the other keys of the overlay win. */
+    /**
+     * Merges two file guards; the paths of both are kept, the base's first, the other keys of the overlay win.
+     */
     private static Map<String, Object> mergeFileGuard(Object base, Object overlay) {
         Map<String, Object> out = new LinkedHashMap<>();
         List<Object> paths = new ArrayList<>();
@@ -217,12 +234,16 @@ public final class PermissionLayers {
         return out;
     }
 
-    /** @return the user layer */
+    /**
+     * @return the user layer
+     */
     public Map<String, Object> user() {
         return load(userFile);
     }
 
     /**
+     * Returns the session layer of a session, or an empty layer when the session has none.
+     *
      * @param sessionId the session
      * @return the session layer, or an empty layer when the session has none
      */
@@ -230,12 +251,16 @@ public final class PermissionLayers {
         return sessionId == null || sessionId.isBlank() ? new LinkedHashMap<>() : load(sessionFile(sessionId));
     }
 
-    /** Replaces the user layer. */
+    /**
+     * Replaces the user layer.
+     */
     public void saveUser(Map<String, Object> layer) {
         write(userFile, ignored -> layer);
     }
 
-    /** Replaces the session layer of a session. */
+    /**
+     * Replaces the session layer of a session.
+     */
     public void saveSession(String sessionId, Map<String, Object> layer) {
         write(sessionFile(sessionId), ignored -> layer);
     }
@@ -301,7 +326,9 @@ public final class PermissionLayers {
         return changed;
     }
 
-    /** @return the ids of the sessions that have a session layer, sorted */
+    /**
+     * @return the ids of the sessions that have a session layer, sorted
+     */
     public List<String> sessionIdsWithLayer() {
         if (!Files.isDirectory(sessionsRoot)) {
             return List.of();
@@ -319,16 +346,14 @@ public final class PermissionLayers {
      * The overlay one layer adds over the layers below it: what a composed policy holds beyond them.
      *
      * @param effective the composed policy
-     * @param session {@code true} for the session overlay, {@code false} for the user overlay
+     * @param isSession {@code true} for the session overlay, {@code false} for the user overlay
      * @return the overlay, possibly empty
      */
-    public Map<String, Object> overlayFromEffective(Map<String, Object> effective, boolean session) {
+    public Map<String, Object> overlayFromEffective(Map<String, Object> effective, boolean isSession) {
         Map<String, Object> global = global();
-        Map<String, Object> user = session ? user() : Map.of();
+        Map<String, Object> user = isSession ? user() : Map.of();
         Set<String> baseAllow = new HashSet<>(PermissionCompose.namesAtLevel(global, "allow"));
         baseAllow.addAll(PermissionCompose.namesAtLevel(user, "allow"));
-        Set<String> baseAsk = new HashSet<>(PermissionCompose.namesAtLevel(global, "ask"));
-        Set<String> baseDeny = new HashSet<>(PermissionCompose.namesAtLevel(global, "deny"));
         Set<String> baseOverrides = new HashSet<>();
         for (Map<String, Object> layer : List.of(global, user)) {
             baseOverrides.addAll(overrideKeys(layer.get("approval_overrides")));
@@ -342,7 +367,9 @@ public final class PermissionLayers {
         List<String> allow = new ArrayList<>(sourceAllow);
         allow.removeAll(baseAllow);
         putIfNotEmpty(out, "allow_tools", allow);
-        if (!session) {
+        if (!isSession) {
+            Set<String> baseAsk = new HashSet<>(PermissionCompose.namesAtLevel(global, "ask"));
+            Set<String> baseDeny = new HashSet<>(PermissionCompose.namesAtLevel(global, "deny"));
             List<String> ask = new ArrayList<>(PermissionCompose.namesAtLevel(effective, "ask"));
             ask.removeIf(name -> baseAsk.contains(name) || allowSet.contains(name));
             List<String> deny = new ArrayList<>(PermissionCompose.namesAtLevel(effective, "deny"));
@@ -360,7 +387,8 @@ public final class PermissionLayers {
         List<Object> paths = new ArrayList<>();
         for (Object item : listOfMaps(effective.get("file_guard") instanceof Map<?, ?> guard
                 ? guard.get("paths") : null)) {
-            if (item instanceof Map<?, ?> map && !"builtin".equals(map.get("layer")) && !basePathKeys.contains(pathKey(map))) {
+            if (item instanceof Map<?, ?> map && !"builtin".equals(map.get("layer"))
+                    && !basePathKeys.contains(pathKey(map))) {
                 paths.add(PermissionCompose.deepCopy(map));
             }
         }
@@ -368,13 +396,17 @@ public final class PermissionLayers {
         return out;
     }
 
-    /** Forgets every layer read so far; the next access reads the files again. */
+    /**
+     * Forgets every layer read so far; the next access reads the files again.
+     */
     public void invalidate() {
         cache.clear();
     }
 
-    /** Merges an overlay over a stored layer, dropping the keys the stored layer must not keep. */
-    static Map<String, Object> mergeOverlay(Map<String, Object> current, Map<String, Object> overlay, boolean session) {
+    /**
+     * Merges an overlay over a stored layer, dropping the keys the stored layer must not keep.
+     */
+    static Map<String, Object> mergeOverlay(Map<String, Object> current, Map<String, Object> overlay, boolean isSession) {
         Map<String, Object> out = new LinkedHashMap<>(current);
         for (String key : ENGINE_ONLY_KEYS) {
             out.remove(key);
@@ -393,7 +425,7 @@ public final class PermissionLayers {
             }
         }
         out.putAll(PermissionCompose.deepCopy(overlay));
-        if (session) {
+        if (isSession) {
             out.remove("deny_tools");
             out.remove("ask_tools");
             out.remove("enabled");
@@ -401,9 +433,11 @@ public final class PermissionLayers {
         return out;
     }
 
-    /** Keeps the tool in exactly one level list and tells whether an {@code allow} entry was removed. */
+    /**
+     * Keeps the tool in exactly one level list and tells whether an {@code allow} entry was removed.
+     */
     static boolean setToolLevel(Map<String, Object> layer, String tool, String level) {
-        boolean removedAllow = PermissionCompose.stringList(layer.get("allow_tools")).contains(tool)
+        boolean hasRemovedAllow = PermissionCompose.stringList(layer.get("allow_tools")).contains(tool)
                 && !"allow".equals(level);
         for (Map.Entry<String, String> entry : LEVEL_LISTS) {
             List<String> kept = new ArrayList<>(PermissionCompose.stringList(layer.get(entry.getKey())));
@@ -418,12 +452,14 @@ public final class PermissionLayers {
             }
         }
         removeToolEntries(layer, tool, null);
-        return removedAllow;
+        return hasRemovedAllow;
     }
 
-    /** Removes a remembered {@code allow} of one tool from a session layer and tells whether something changed. */
+    /**
+     * Removes a remembered {@code allow} of one tool from a session layer and tells whether something changed.
+     */
     static boolean dropSessionAllow(Map<String, Object> layer, String tool) {
-        boolean changed = false;
+        boolean isChanged = false;
         List<String> allowed = PermissionCompose.stringList(layer.get("allow_tools"));
         if (allowed.contains(tool)) {
             List<String> kept = new ArrayList<>(allowed);
@@ -433,9 +469,9 @@ public final class PermissionLayers {
             } else {
                 layer.put("allow_tools", kept);
             }
-            changed = true;
+            isChanged = true;
         }
-        return removeToolEntries(layer, tool, "allow") || changed;
+        return removeToolEntries(layer, tool, "allow") || isChanged;
     }
 
     /**
@@ -466,7 +502,8 @@ public final class PermissionLayers {
             if (rest.isEmpty()) {
                 continue;
             }
-            Map<String, Object> updated = item instanceof Map<?, ?> map ? PermissionCompose.deepCopy(map) : new LinkedHashMap<>();
+            Map<String, Object> updated = item instanceof Map<?, ?> map ? PermissionCompose.deepCopy(map)
+                    : new LinkedHashMap<>();
             updated.put("tools", rest);
             kept.add(updated);
         }
@@ -490,20 +527,16 @@ public final class PermissionLayers {
      */
     public Map<String, Object> updateUserToolLevel(String tool, String level) {
         requireLevel(level);
-        Map<String, Object> revoked = new LinkedHashMap<>();
-        revoked.put("user_allow", 0);
-        revoked.put("session_allow", 0);
-        revoked.put("approval_overrides", 0);
-        if (setUserToolLevel(tool, level)) {
-            revoked.put("user_allow", 1);
-        }
+        int userAllow = setUserToolLevel(tool, level) ? 1 : 0;
+        int sessionAllow = 0;
+        int approvalOverrides = 0;
         if ("ask".equals(level)) {
             int[] overrides = new int[1];
             write(userFile, layer -> {
                 overrides[0] = stripToolOverrides(layer, tool);
                 return overrides[0] > 0 ? layer : null;
             });
-            revoked.put("approval_overrides", overrides[0]);
+            approvalOverrides = overrides[0];
             int total = overrides[0];
             for (String sessionId : sessionIdsWithLayer()) {
                 Path file = sessionFile(sessionId);
@@ -516,11 +549,15 @@ public final class PermissionLayers {
                 });
                 total += sessionOverrides[0];
                 if (dropped[0]) {
-                    revoked.put("session_allow", (Integer) revoked.get("session_allow") + 1);
+                    sessionAllow++;
                 }
             }
-            revoked.put("approval_overrides", total);
+            approvalOverrides = total;
         }
+        Map<String, Object> revoked = new LinkedHashMap<>();
+        revoked.put("user_allow", userAllow);
+        revoked.put("session_allow", sessionAllow);
+        revoked.put("approval_overrides", approvalOverrides);
         Map<String, Object> effective = PermissionCompose.compose(global(), user(), Map.of());
         Object effectiveLevel = effective.get("tools") instanceof Map<?, ?> tools ? tools.get(tool) : null;
         Map<String, Object> result = new LinkedHashMap<>();
@@ -545,22 +582,22 @@ public final class PermissionLayers {
         }
         // The map is copied before it is changed: a caller may hand in an unmodifiable one.
         Map<String, Object> kept = PermissionCompose.deepCopy(tools);
-        boolean changed = false;
+        boolean isChanged = false;
         for (String key : new ArrayList<>(kept.keySet())) {
-            boolean atLevel = onlyLevel == null || onlyLevel.equals(PermissionCompose.scalarLevel(kept.get(key)));
-            if (key.strip().equals(tool) && atLevel) {
+            boolean isAtLevel = onlyLevel == null || onlyLevel.equals(PermissionCompose.scalarLevel(kept.get(key)));
+            if (key.strip().equals(tool) && isAtLevel) {
                 kept.remove(key);
-                changed = true;
+                isChanged = true;
             }
         }
-        if (changed) {
+        if (isChanged) {
             if (kept.isEmpty()) {
                 layer.remove("tools");
             } else {
                 layer.put("tools", kept);
             }
         }
-        return changed;
+        return isChanged;
     }
 
     private static void putIfNotEmpty(Map<String, Object> out, String key, Object value) {
@@ -587,7 +624,9 @@ public final class PermissionLayers {
         return keys;
     }
 
-    /** A rule is identified by what it matches, or by its id when it matches nothing specific. */
+    /**
+     * A rule is identified by what it matches, or by its id when it matches nothing specific.
+     */
     private static String overrideKey(Map<?, ?> item) {
         String tools = String.join(",", PermissionCompose.stringList(item.get("tools")).stream().sorted().toList());
         String matchType = text(item.get("match_type")).toLowerCase(Locale.ROOT);
@@ -625,7 +664,9 @@ public final class PermissionLayers {
         }
     }
 
-    /** The session id as a directory name; an id that would leave the session root is refused. */
+    /**
+     * The session id as a directory name; an id that would leave the session root is refused.
+     */
     private static String requireSessionId(String sessionId) {
         String id = sessionId == null ? "" : sessionId.strip();
         if (id.isEmpty()) {
@@ -639,7 +680,9 @@ public final class PermissionLayers {
         return id;
     }
 
-    /** Reads a layer, from the cache while its file has not changed. */
+    /**
+     * Reads a layer, from the cache while its file has not changed.
+     */
     private Map<String, Object> load(Path file) {
         String stamp = stampOf(file);
         CachedLayer cached = cache.get(file);
@@ -651,7 +694,9 @@ public final class PermissionLayers {
         return layer;
     }
 
-    /** Reads a document as it is, without unwrapping a {@code permissions} section. */
+    /**
+     * Reads a document as it is, without unwrapping a {@code permissions} section.
+     */
     private static Map<String, Object> readDocument(Path file) {
         if (!Files.isRegularFile(file)) {
             return new LinkedHashMap<>();
@@ -668,23 +713,30 @@ public final class PermissionLayers {
         }
     }
 
-    /** Reads a layer file as a layer, unwrapping a {@code permissions} section when the document has one. */
+    /**
+     * Reads a layer file as a layer, unwrapping a {@code permissions} section when the document has one.
+     */
     private static Map<String, Object> readLayer(Path file) {
         return asPermissionsSection(readDocument(file));
     }
 
-    /** A document may wrap its keys in a {@code permissions} section, the way the configuration file does. */
+    /**
+     * A document may wrap its keys in a {@code permissions} section, the way the configuration file does.
+     */
     private static Map<String, Object> asPermissionsSection(Map<String, Object> document) {
         if (document == null) {
             return new LinkedHashMap<>();
         }
-        if (document.get("permissions") instanceof Map<?, ?> inner && OVERLAY_KEYS.stream().noneMatch(document::containsKey)) {
+        if (document.get("permissions") instanceof Map<?, ?> inner
+                && OVERLAY_KEYS.stream().noneMatch(document::containsKey)) {
             return PermissionCompose.deepCopy(inner);
         }
         return PermissionCompose.deepCopy(document);
     }
 
-    /** A missing file has its own stamp, so that creating it is seen as a change. */
+    /**
+     * A missing file has its own stamp, so that creating it is seen as a change.
+     */
     private static String stampOf(Path file) {
         try {
             BasicFileAttributes attributes = Files.readAttributes(file, BasicFileAttributes.class);
@@ -697,6 +749,9 @@ public final class PermissionLayers {
     /**
      * Changes one layer file under {@code config.lock}. The change receives the file as it is now, not the
      * cached copy, and returns the layer to store; {@code null} leaves the file as it is.
+     *
+     * @param file the layer file to change
+     * @param change the change to apply to the file as it is now
      */
     private void write(Path file, UnaryOperator<Map<String, Object>> change) {
         ConfigFileLock.withLock(userFile.getParent(), () -> {
@@ -722,7 +777,7 @@ public final class PermissionLayers {
         try {
             Files.createDirectories(file.toAbsolutePath().getParent());
             Path temporary = file.resolveSibling(file.getFileName() + "." + UUID.randomUUID() + ".tmp");
-            boolean moved = false;
+            boolean isMoved = false;
             try {
                 Files.writeString(temporary, text, StandardCharsets.UTF_8);
                 try {
@@ -730,9 +785,9 @@ public final class PermissionLayers {
                 } catch (AtomicMoveNotSupportedException unsupported) {
                     Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
                 }
-                moved = true;
+                isMoved = true;
             } finally {
-                if (!moved) {
+                if (!isMoved) {
                     Files.deleteIfExists(temporary);
                 }
             }

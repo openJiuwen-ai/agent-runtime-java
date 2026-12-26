@@ -277,9 +277,12 @@ class HarnessPermissionRailTest {
         // implementation's approval_arguments_digest, so a call that paused there resumes here, and the
         // other way round. Sorted keys, ", " and ": " separators, and non-ASCII characters as escapes.
         Map<Map<String, Object>, String> expected = new java.util.LinkedHashMap<>();
-        expected.put(Map.of("command", "rm -rf build"), "43ddc5e469614cf4cdbfe1146a65ea1da57d3582e814f24df265d9722578a933");
-        expected.put(Map.of("command", "date", "timeout", 30), "889fbf822f4691fcd928a6df16601a5ea7b3e78e332e9375d74ed8c7e8cb5084");
-        expected.put(Map.of("command", "echo '\u4f60\u597d'"), "c4dfdf2fa70337d7f20bf96686ca6f4d5660ef1fb36dbb57666007703d8294e3");
+        expected.put(Map.of("command", "rm -rf build"),
+                "43ddc5e469614cf4cdbfe1146a65ea1da57d3582e814f24df265d9722578a933");
+        expected.put(Map.of("command", "date", "timeout", 30),
+                "889fbf822f4691fcd928a6df16601a5ea7b3e78e332e9375d74ed8c7e8cb5084");
+        expected.put(Map.of("command", "echo '\u4f60\u597d'"),
+                "c4dfdf2fa70337d7f20bf96686ca6f4d5660ef1fb36dbb57666007703d8294e3");
         expected.put(Map.of("path", "a.txt", "content", "line1\nline2\ttab"),
                 "2fc6333801668bd4ecd0b67207632ac3557f71d5e7c4ff85f16b7dfda0ac87cc");
         expected.put(Map.of(), "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a");
@@ -330,7 +333,7 @@ class HarnessPermissionRailTest {
     }
 
     @Test
-    void sessionAllowLetsTheCallThroughAndReportsTheDecisionToBeRemembered() {
+    void sessionAllowPassesTheCallAndReportsTheDecision() {
         HarnessPermissionRail rail = new HarnessPermissionRail(root);
         AgentCallbackContext resumed = resumedWith("session_allow");
 
@@ -410,8 +413,9 @@ class HarnessPermissionRailTest {
         // The hard refusal is checked before the user's answer is applied, so no answer lets it through.
         HarnessPermissionRail rail = new HarnessPermissionRail(root);
         AgentCallbackContext resumed = resumedWith("always_allow");
-        ((ToolCall) ((ToolCallInputs) resumed.getInputs()).getToolCall())
-                .setArguments("{\"command\":\"sudo rm -rf /\"}");
+        ToolCall call = assertInstanceOf(ToolCall.class,
+                assertInstanceOf(ToolCallInputs.class, resumed.getInputs()).getToolCall());
+        call.setArguments("{\"command\":\"sudo rm -rf /\"}");
 
         fire(rail, resumed);
 
@@ -431,7 +435,8 @@ class HarnessPermissionRailTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static Map<String, Object> interruptContext(com.openjiuwen.core.singleagent.interrupt.InterruptRequest request) {
+    private static Map<String, Object> interruptContext(
+            com.openjiuwen.core.singleagent.interrupt.InterruptRequest request) {
         return (Map<String, Object>) request.getExtraFields().get("context");
     }
 

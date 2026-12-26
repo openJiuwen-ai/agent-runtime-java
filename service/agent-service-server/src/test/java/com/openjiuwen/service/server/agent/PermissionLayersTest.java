@@ -1,11 +1,17 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.agent;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermissionRail;
 import com.openjiuwen.service.server.session.SessionPaths;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -18,22 +24,17 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
  * Unit tests for the files behind the three permission layers: where they are read from, when they are read
  * again, and what is written back to them.
  */
 class PermissionLayersTest {
-
     @TempDir
     Path root;
 
     private Path configDir;
     private Path configFile;
+
     /** Layers without a base: what the files hold is the whole policy, so the file rules can be tested alone. */
     private PermissionLayers layers;
 
@@ -51,7 +52,7 @@ class PermissionLayersTest {
         Map<String, Object> effective = layers.effective("session-1");
 
         assertEquals(false, effective.get("enabled"));
-        assertTrue(effective.get("tools").toString().equals("{}"), "tools: " + effective.get("tools"));
+        assertTrue("{}".equals(effective.get("tools").toString()), "tools: " + effective.get("tools"));
     }
 
     @Test
@@ -129,7 +130,8 @@ class PermissionLayersTest {
         Map<String, Object> effective = layers.effective("session-1");
         assertEquals("allow", PermissionCompose.levelOf(effective, "bash"), "a session allow is applied");
         assertEquals("allow", PermissionCompose.levelOf(effective, "email"), "a session ask cannot tighten");
-        assertEquals("ask", PermissionCompose.levelOf(layers.effective("session-2"), "bash"), "another session is not affected");
+        assertEquals("ask", PermissionCompose.levelOf(layers.effective("session-2"), "bash"),
+                "another session is not affected");
     }
 
     @Test

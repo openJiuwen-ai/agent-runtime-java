@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.agent;
@@ -27,7 +27,7 @@ import java.util.function.Supplier;
  */
 public final class ConfigFileLock {
     /** How long to wait for either lock before giving up. */
-    public static final long WAIT_SECONDS = 10;
+    public static final long WAIT_SECONDS = 10L;
 
     private static final ReentrantLock PROCESS_LOCK = new ReentrantLock();
 

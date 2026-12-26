@@ -78,14 +78,14 @@ public record PendingInteraction(String requestId, List<String> toolCallIds, Str
      * recognized and would count as a rejection. The enterprise edition leaves {@code always_allow} out, the
      * way the reference implementation does: a decision for every conversation is not stored there.</p>
      *
-     * @param enterprise whether the session belongs to the enterprise edition
+     * @param isEnterprise whether the session belongs to the enterprise edition
      * @return the ask-user-question event
      */
-    public Map<String, Object> visibleEvent(boolean enterprise) {
+    public Map<String, Object> visibleEvent(boolean isEnterprise) {
         List<Map<String, Object>> options = new ArrayList<>();
         options.add(option(HarnessPermissionRail.ALLOW_ONCE, "本次允许", "仅本次授权执行"));
         options.add(option(HarnessPermissionRail.SESSION_ALLOW, "会话内记住", "本次会话内自动放行同类操作"));
-        if (!enterprise) {
+        if (!isEnterprise) {
             options.add(option(HarnessPermissionRail.ALWAYS_ALLOW, "永久记住", "写回磁盘，所有会话均自动放行"));
         }
         options.add(option(HarnessPermissionRail.REJECT, "拒绝", "拒绝执行此工具"));

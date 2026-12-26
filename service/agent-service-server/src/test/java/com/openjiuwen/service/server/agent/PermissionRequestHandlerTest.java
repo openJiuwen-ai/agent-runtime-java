@@ -1,13 +1,18 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.agent;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.openjiuwen.service.e2a.bridge.E2ARequestContext;
 import com.openjiuwen.service.e2a.bridge.HandlerResult;
 import com.openjiuwen.service.e2a.wire.E2AConstants;
 import com.openjiuwen.service.server.session.SessionPaths;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -22,17 +27,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
  * Unit tests for the thirteen permission configuration RPCs: what each answers, and what each write leaves
  * in {@code config.yaml} and in the user layer.
  */
 class PermissionRequestHandlerTest {
-
     @TempDir
     Path root;
 
@@ -114,7 +113,7 @@ class PermissionRequestHandlerTest {
     }
 
     @Test
-    void toolsUpdateWithALevelThatIsNotAllowedIsABadRequestAndChangesNothing() {
+    void toolsUpdateWithAnUnknownLevelIsABadRequestAndChangesNothing() {
         HandlerResult result = handler.updatePermissionTool(
                 request("permissions.tools.update", Map.of("tool", "bash", "level", "sometimes")));
 

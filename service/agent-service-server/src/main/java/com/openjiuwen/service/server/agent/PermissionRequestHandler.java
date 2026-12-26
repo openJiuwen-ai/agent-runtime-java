@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.agent;
@@ -7,17 +7,11 @@ package com.openjiuwen.service.server.agent;
 import com.openjiuwen.service.e2a.bridge.E2ARequestContext;
 import com.openjiuwen.service.e2a.bridge.HandlerResult;
 import com.openjiuwen.service.e2a.wire.E2AConstants;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.yaml.snakeyaml.LoaderOptions;
-import org.yaml.snakeyaml.Yaml;
-import org.yaml.snakeyaml.nodes.MappingNode;
-import org.yaml.snakeyaml.nodes.Node;
-import org.yaml.snakeyaml.nodes.NodeTuple;
-import org.yaml.snakeyaml.nodes.ScalarNode;
 
 import java.io.IOException;
-import java.io.StringReader;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -50,9 +44,9 @@ import java.util.function.UnaryOperator;
  * @since 2026-12-24
  */
 public class PermissionRequestHandler {
-
     /** Error code of a {@code permissions.policy.get} that carries configuration fields. */
     public static final String CODE_INVALID_PARAMS = "INVALID_PARAMS";
+
     /** Error code of a policy write that touches a read-only built-in entry. */
     public static final String CODE_BUILTIN_READONLY = "BUILTIN_READONLY";
 
@@ -75,7 +69,20 @@ public class PermissionRequestHandler {
 
     private final PermissionLayers layers;
     private final Path configFile;
-    private final boolean enterprise;
+    private final boolean isEnterprise;
+
+    /**
+     * Creates the handler.
+     *
+     * @param layers the three permission layers
+     * @param configFile the {@code config.yaml} whose {@code permissions} section is the file part of the global layer
+     * @param isEnterprise whether the AgentServer runs for the enterprise edition
+     */
+    public PermissionRequestHandler(PermissionLayers layers, Path configFile, boolean isEnterprise) {
+        this.layers = layers;
+        this.configFile = configFile;
+        this.isEnterprise = isEnterprise;
+    }
 
     /** A rejected request: the code and message the caller gets, and the file is not touched. */
     private static final class Rejected extends RuntimeException {
@@ -87,22 +94,11 @@ public class PermissionRequestHandler {
         }
     }
 
-    /**
-     * Creates the handler.
-     *
-     * @param layers the three permission layers
-     * @param configFile the {@code config.yaml} whose {@code permissions} section is the file part of the global layer
-     * @param enterprise whether the AgentServer runs for the enterprise edition
-     */
-    public PermissionRequestHandler(PermissionLayers layers, Path configFile, boolean enterprise) {
-        this.layers = layers;
-        this.configFile = configFile;
-        this.enterprise = enterprise;
-    }
-
     // ---------- tools ----------
 
-    /** {@code permissions.tools.get}: the level of every tool after the three layers are composed. */
+    /**
+     * {@code permissions.tools.get}: the level of every tool after the three layers are composed.
+     */
     public HandlerResult getPermissionTools(E2ARequestContext request) {
         try {
             Map<String, Object> effective = PermissionCompose.compose(layers.global(), layers.user(), Map.of());
@@ -113,7 +109,9 @@ public class PermissionRequestHandler {
         }
     }
 
-    /** {@code permissions.tools.set}: replaces the three level lists of the user layer as a whole. */
+    /**
+     * {@code permissions.tools.set}: replaces the three level lists of the user layer as a whole.
+     */
     public HandlerResult setPermissionTools(E2ARequestContext request) {
         Map<String, Object> params = paramsOf(request);
         if (params == null) {
@@ -143,7 +141,9 @@ public class PermissionRequestHandler {
         return HandlerResult.ok(result("ok", true));
     }
 
-    /** {@code permissions.tools.update}: merges one tool level into the file part of the global layer. */
+    /**
+     * {@code permissions.tools.update}: merges one tool level into the file part of the global layer.
+     */
     public HandlerResult updatePermissionTool(E2ARequestContext request) {
         Map<String, Object> params = paramsOf(request);
         if (params == null) {
@@ -168,7 +168,9 @@ public class PermissionRequestHandler {
         });
     }
 
-    /** {@code permissions.tools.update_user}: sets one user tool level, revoking remembered allows at {@code ask}. */
+    /**
+     * {@code permissions.tools.update_user}: sets one user tool level, revoking remembered allows at {@code ask}.
+     */
     public HandlerResult updateUserPermissionTool(E2ARequestContext request) {
         Map<String, Object> params = paramsOf(request);
         if (params == null) {
@@ -193,7 +195,9 @@ public class PermissionRequestHandler {
         }
     }
 
-    /** {@code permissions.tools.delete}: removes one tool from the file part of the global layer. */
+    /**
+     * {@code permissions.tools.delete}: removes one tool from the file part of the global layer.
+     */
     public HandlerResult deletePermissionTool(E2ARequestContext request) {
         Map<String, Object> params = paramsOf(request);
         if (params == null) {
@@ -217,12 +221,16 @@ public class PermissionRequestHandler {
 
     // ---------- rules and approval overrides ----------
 
-    /** {@code permissions.rules.get}: the rules of the file part of the global layer. */
+    /**
+     * {@code permissions.rules.get}: the rules of the file part of the global layer.
+     */
     public HandlerResult getPermissionRules(E2ARequestContext request) {
         return readSection(section -> result("rules", mapsOf(section.get("rules"))));
     }
 
-    /** {@code permissions.rules.create}: appends one rule to the file part of the global layer. */
+    /**
+     * {@code permissions.rules.create}: appends one rule to the file part of the global layer.
+     */
     public HandlerResult createPermissionRule(E2ARequestContext request) {
         Map<String, Object> params = paramsOf(request);
         if (params == null) {
@@ -261,7 +269,7 @@ public class PermissionRequestHandler {
             if (toolNames.isEmpty()) {
                 throw new Rejected(E2AConstants.CODE_BAD_REQUEST, "tools must be a non-empty list");
             }
-            if (stored.get("pattern").equals("")) {
+            if ("".equals(stored.get("pattern"))) {
                 throw new Rejected(E2AConstants.CODE_BAD_REQUEST, "pattern must be non-empty");
             }
             rules.add(stored);
@@ -270,7 +278,9 @@ public class PermissionRequestHandler {
         });
     }
 
-    /** {@code permissions.rules.update}: merges a patch into one rule of the file part of the global layer. */
+    /**
+     * {@code permissions.rules.update}: merges a patch into one rule of the file part of the global layer.
+     */
     public HandlerResult updatePermissionRule(E2ARequestContext request) {
         Map<String, Object> params = paramsOf(request);
         if (params == null) {
@@ -328,7 +338,9 @@ public class PermissionRequestHandler {
         });
     }
 
-    /** {@code permissions.rules.delete}: removes one rule from the file part of the global layer. */
+    /**
+     * {@code permissions.rules.delete}: removes one rule from the file part of the global layer.
+     */
     public HandlerResult deletePermissionRule(E2ARequestContext request) {
         Map<String, Object> params = paramsOf(request);
         if (params == null) {
@@ -340,8 +352,8 @@ public class PermissionRequestHandler {
         }
         return writeGlobal(section -> {
             List<Object> rules = new ArrayList<>(mapsOf(section.get("rules")));
-            boolean removed = rules.removeIf(rule -> id.equals(text(((Map<?, ?>) rule).get("id"))));
-            if (!removed) {
+            boolean isRemoved = rules.removeIf(rule -> id.equals(text(((Map<?, ?>) rule).get("id"))));
+            if (!isRemoved) {
                 throw new Rejected(E2AConstants.CODE_NOT_FOUND, "rule not found");
             }
             section.put("rules", rules);
@@ -349,12 +361,17 @@ public class PermissionRequestHandler {
         });
     }
 
-    /** {@code permissions.approval_overrides.get}: the approval overrides of the file part of the global layer. */
+    /**
+     * {@code permissions.approval_overrides.get}: the approval overrides of the file part of the global layer.
+     */
     public HandlerResult getApprovalOverrides(E2ARequestContext request) {
         return readSection(section -> result("approval_overrides", mapsOf(section.get("approval_overrides"))));
     }
 
-    /** {@code permissions.approval_overrides.delete}: removes one approval override from the file part of the global layer. */
+    /**
+     * {@code permissions.approval_overrides.delete}:
+     * removes one approval override from the file part of the global layer.
+     */
     public HandlerResult deleteApprovalOverride(E2ARequestContext request) {
         Map<String, Object> params = paramsOf(request);
         if (params == null) {
@@ -366,8 +383,8 @@ public class PermissionRequestHandler {
         }
         return writeGlobal(section -> {
             List<Object> overrides = new ArrayList<>(mapsOf(section.get("approval_overrides")));
-            boolean removed = overrides.removeIf(item -> id.equals(text(((Map<?, ?>) item).get("id"))));
-            if (!removed) {
+            boolean isRemoved = overrides.removeIf(item -> id.equals(text(((Map<?, ?>) item).get("id"))));
+            if (!isRemoved) {
                 throw new Rejected(E2AConstants.CODE_NOT_FOUND, "approval_override not found");
             }
             section.put("approval_overrides", overrides);
@@ -377,7 +394,9 @@ public class PermissionRequestHandler {
 
     // ---------- policy ----------
 
-    /** {@code permissions.policy.get}: the policy view of the global layer, split into writable and read-only parts. */
+    /**
+     * {@code permissions.policy.get}: the policy view of the global layer, split into writable and read-only parts.
+     */
     public HandlerResult getPermissionPolicy(E2ARequestContext request) {
         Map<String, Object> params = request.params();
         if (params != null && !businessParams(params).isEmpty()) {
@@ -391,9 +410,11 @@ public class PermissionRequestHandler {
         }
     }
 
-    /** {@code permissions.policy.set}: replaces the submitted sections of the file part of the global layer. */
+    /**
+     * {@code permissions.policy.set}: replaces the submitted sections of the file part of the global layer.
+     */
     public HandlerResult setPermissionPolicy(E2ARequestContext request) {
-        if (enterprise) {
+        if (isEnterprise) {
             return HandlerResult.fail(E2AConstants.CODE_FORBIDDEN,
                 "enterprise permissions are managed by the permissions template");
         }
@@ -410,7 +431,9 @@ public class PermissionRequestHandler {
 
     // ---------- reading and writing the section ----------
 
-    /** Answers from the current section without taking the lock; a read never changes the file. */
+    /**
+     * Answers from the current section without taking the lock; a read never changes the file.
+     */
     private HandlerResult readSection(UnaryOperator<Map<String, Object>> view) {
         try {
             return HandlerResult.ok(view.apply(PermissionSectionWriter.sectionOf(
@@ -425,6 +448,9 @@ public class PermissionRequestHandler {
      * Changes the {@code permissions} section under {@code config.lock}. The file is read under the lock,
      * so a write that ended while this one waited is not lost. The change answers with the view to
      * return, or throws {@link Rejected} to refuse the request; a refusal leaves the file as it is.
+     *
+     * @param change the change to apply to the {@code permissions} section as it is under the lock
+     * @return the view the change answered with
      */
     private HandlerResult writeGlobal(UnaryOperator<Map<String, Object>> change) {
         try {
@@ -444,7 +470,8 @@ public class PermissionRequestHandler {
                     Files.createDirectories(temporary.getParent());
                     Files.writeString(temporary, text, StandardCharsets.UTF_8);
                     try {
-                        Files.move(temporary, configFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                        Files.move(temporary, configFile, StandardCopyOption.REPLACE_EXISTING,
+                                StandardCopyOption.ATOMIC_MOVE);
                     } catch (IOException atomicMoveUnsupported) {
                         Files.move(temporary, configFile, StandardCopyOption.REPLACE_EXISTING);
                     }
@@ -478,7 +505,9 @@ public class PermissionRequestHandler {
         return result;
     }
 
-    /** The tool named by {@code tool} or {@code name}, or null when neither names one. */
+    /**
+     * The tool named by {@code tool} or {@code name}, or null when neither names one.
+     */
     private static String toolOf(Map<String, Object> params) {
         String tool = text(params.get("tool"));
         return tool.isEmpty() ? text(params.get("name")) : tool;
@@ -488,23 +517,30 @@ public class PermissionRequestHandler {
         return value == null ? "" : String.valueOf(value).strip();
     }
 
-    /** The raw level of a submitted tool value, which may be a string or a {@code {"*": level}} object. */
+    /**
+     * The raw level of a submitted tool value, which may be a string or a {@code {"*": level}} object.
+     */
     private static String levelOfRaw(Object value) {
         Object level = value instanceof Map<?, ?> map ? map.get("*") : value;
         return level == null ? "" : String.valueOf(level).strip().toLowerCase(Locale.ROOT);
     }
 
-    /** The level of a submitted tool value, or null when it is not one of the three. */
+    /**
+     * The level of a submitted tool value, or null when it is not one of the three.
+     */
     private static String validatedLevel(Object value) {
         String level = levelOfRaw(value);
         return PermissionCompose.TOOL_LEVELS.contains(level) ? level : null;
     }
 
     private static Map<String, Object> toolsOf(Map<String, Object> section) {
-        return section.get("tools") instanceof Map<?, ?> tools ? PermissionCompose.deepCopy(tools) : new LinkedHashMap<>();
+        return section.get("tools") instanceof Map<?, ?> tools ? PermissionCompose.deepCopy(tools)
+                : new LinkedHashMap<>();
     }
 
-    /** The key of {@code tools} that names the tool, compared after stripping; null when there is none. */
+    /**
+     * The key of {@code tools} that names the tool, compared after stripping; null when there is none.
+     */
     private static String keyOf(Map<String, Object> tools, String tool) {
         for (String key : tools.keySet()) {
             if (key.strip().equals(tool)) {
@@ -514,7 +550,9 @@ public class PermissionRequestHandler {
         return null;
     }
 
-    /** Only the mappings of a list, in order; anything else in the list is left out, as the reference does. */
+    /**
+     * Only the mappings of a list, in order; anything else in the list is left out, as the reference does.
+     */
     private static List<Object> mapsOf(Object raw) {
         List<Object> out = new ArrayList<>();
         if (raw instanceof List<?> list) {
@@ -535,7 +573,9 @@ public class PermissionRequestHandler {
         return layer;
     }
 
-    /** The rule's {@code tools} as a list of stripped names; null when it is neither a string nor a list. */
+    /**
+     * The rule's {@code tools} as a list of stripped names; null when it is neither a string nor a list.
+     */
     private static List<String> ruleTools(Object raw) {
         if (raw instanceof String single) {
             String stripped = single.strip();
@@ -553,7 +593,9 @@ public class PermissionRequestHandler {
         return null;
     }
 
-    /** Normalizes {@code severity} and {@code action} of a rule in place, rejecting values that are not allowed. */
+    /**
+     * Normalizes {@code severity} and {@code action} of a rule in place, rejecting values that are not allowed.
+     */
     private static void normalizeRuleSeverityAction(Map<String, Object> rule) {
         if (rule.containsKey("severity")) {
             String severity = text(rule.get("severity")).toUpperCase(Locale.ROOT);
@@ -573,7 +615,9 @@ public class PermissionRequestHandler {
 
     // ---------- the policy view and its validation ----------
 
-    /** The parameters minus the gateway's routing identity. */
+    /**
+     * The parameters minus the gateway's routing identity.
+     */
     private static Map<String, Object> businessParams(Map<String, Object> params) {
         Map<String, Object> out = new LinkedHashMap<>();
         for (Map.Entry<String, Object> entry : params.entrySet()) {
@@ -588,6 +632,9 @@ public class PermissionRequestHandler {
      * The policy view of one permissions section: the writable parts as they are stored, and the
      * read-only floors. Java has no package of built-in rules, paths or urls outside agent-core, so the
      * three floor fields are empty.
+     *
+     * @param section the permissions section to read the policy view of
+     * @return the policy view of the section
      */
     static Map<String, Object> readPolicy(Map<String, Object> section) {
         Map<String, Object> out = new LinkedHashMap<>();
@@ -621,7 +668,8 @@ public class PermissionRequestHandler {
         Map<String, Object> netView = new LinkedHashMap<>();
         netView.put("enabled", Boolean.TRUE.equals(netGuard.get("enabled")));
         Object netDefaults = netGuard.get("defaults");
-        netView.put("defaults", netDefaults instanceof String text ? displayLevel(text, Set.of("allow", "deny")) : "allow");
+        netView.put("defaults",
+                netDefaults instanceof String text ? displayLevel(text, Set.of("allow", "deny")) : "allow");
         Map<String, Object> urls = new LinkedHashMap<>();
         if (netGuard.get("urls") instanceof Map<?, ?> rawUrls) {
             for (Map.Entry<?, ?> entry : rawUrls.entrySet()) {
@@ -634,7 +682,9 @@ public class PermissionRequestHandler {
         return out;
     }
 
-    /** Validates a submitted policy and returns the sections to replace; rejects what the reference rejects. */
+    /**
+     * Validates a submitted policy and returns the sections to replace; rejects what the reference rejects.
+     */
     private static Map<String, Object> validatePolicyPatch(Map<String, Object> params, Map<String, Object> current) {
         Map<String, Object> payload = businessParams(params);
         if (payload.isEmpty()) {
@@ -886,7 +936,8 @@ public class PermissionRequestHandler {
             }
             String action = text(entry.getValue()).toLowerCase(Locale.ROOT);
             if (!Set.of("allow", "deny").contains(action)) {
-                throw new Rejected(CODE_INVALID_PARAMS, "net_guard.urls." + pattern.strip() + " must be one of allow, deny");
+                throw new Rejected(CODE_INVALID_PARAMS,
+                        "net_guard.urls." + pattern.strip() + " must be one of allow, deny");
             }
             urls.put(pattern.strip(), action);
         }
@@ -925,7 +976,9 @@ public class PermissionRequestHandler {
         return out;
     }
 
-    /** The rules a user may edit: those neither marked built-in nor carrying a built-in id. Java has no built-in ids. */
+    /**
+     * The rules a user may edit: those neither marked built-in nor carrying a built-in id. Java has no built-in ids.
+     */
     private static List<Object> userRules(Object raw) {
         List<Object> out = new ArrayList<>();
         for (Object item : mapsOf(raw)) {

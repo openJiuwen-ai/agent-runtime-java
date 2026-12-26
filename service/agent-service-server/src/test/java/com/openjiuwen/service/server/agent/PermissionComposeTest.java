@@ -1,8 +1,13 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.agent;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
@@ -10,11 +15,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Unit tests for the composition of the three permission layers.
@@ -25,7 +25,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * its own engine, which the permission engine of this kernel does not read.
  */
 class PermissionComposeTest {
-
     /** Keys of the reference implementation's own engine, absent from this kernel's policy. */
     private static final Set<String> ENGINE_FACTS = Set.of("categories", "package_builtin_rules", "shell_allowlist");
 
@@ -48,12 +47,14 @@ class PermissionComposeTest {
         assertEquals(List.of("bash"), effective.get("deny_tools"));
         assertEquals(List.of("web_free_search"), effective.get("ask_tools"));
         assertEquals(List.of("extra", "write_file"), effective.get("allow_tools"));
-        assertEquals(List.of(Map.of("id", "g1"), Map.of("id", "u1")), effective.get("rules"), "rules follow layer order");
+        assertEquals(List.of(Map.of("id", "g1"), Map.of("id", "u1")), effective.get("rules"),
+                "rules follow layer order");
     }
 
     @Test
     void aUserAllowRelaxesAGlobalAsk() {
-        Map<String, Object> effective = PermissionCompose.compose(layer("enabled", true, "tools", Map.of("bash", "ask")),
+        Map<String, Object> effective = PermissionCompose.compose(
+                layer("enabled", true, "tools", Map.of("bash", "ask")),
                 layer("tools", Map.of("bash", "allow")), Map.of());
 
         assertEquals("allow", levels(effective).get("bash"));
@@ -63,7 +64,8 @@ class PermissionComposeTest {
 
     @Test
     void aSessionAllowRelaxesAGlobalAsk() {
-        Map<String, Object> effective = PermissionCompose.compose(layer("enabled", true, "tools", Map.of("bash", "ask")),
+        Map<String, Object> effective = PermissionCompose.compose(
+                layer("enabled", true, "tools", Map.of("bash", "ask")),
                 Map.of(), layer("tools", Map.of("bash", "allow")));
 
         assertEquals("allow", levels(effective).get("bash"));
@@ -81,7 +83,8 @@ class PermissionComposeTest {
 
     @Test
     void aPolicyWithoutTheEnabledKeyIsOff() {
-        Map<String, Object> effective = PermissionCompose.compose(layer("tools", Map.of("bash", "ask")), Map.of(), Map.of());
+        Map<String, Object> effective = PermissionCompose.compose(layer("tools", Map.of("bash", "ask")),
+                Map.of(), Map.of());
 
         assertEquals(false, effective.get("enabled"));
         assertEquals("ask", levels(effective).get("bash"), "the levels are composed even when the engine is off");
@@ -100,7 +103,8 @@ class PermissionComposeTest {
     void theNetGuardIsComposedFromTheGlobalAndUserLayerOnly() {
         Map<String, Object> effective = PermissionCompose.compose(
                 layer("enabled", true, "net_guard",
-                        layer("enabled", false, "defaults", "deny", "urls", Map.of("example.com", "deny", "a.com", "allow")),
+                        layer("enabled", false, "defaults", "deny",
+                                "urls", Map.of("example.com", "deny", "a.com", "allow")),
                         "shell_guard", Map.of("unknown_structure", false)),
                 layer("net_guard", layer("defaults", "allow", "urls", Map.of("example.com", "allow", "b.com", "deny"))),
                 layer("net_guard", Map.of("enabled", true), "shell_guard", Map.of("unknown_structure", true)));
@@ -131,7 +135,8 @@ class PermissionComposeTest {
     @Test
     void theLevelListsAreMirrorsOfTheToolsMap() {
         Map<String, Object> effective = PermissionCompose.compose(
-                layer("enabled", true, "deny_tools", List.of("x"), "ask_tools", List.of("y"), "allow_tools", List.of("z")),
+                layer("enabled", true, "deny_tools", List.of("x"), "ask_tools", List.of("y"),
+                        "allow_tools", List.of("z")),
                 layer("ask_tools", List.of("y", "w")), layer("allow_tools", List.of("y")));
 
         assertEquals(Map.of("w", "ask", "x", "deny", "y", "allow", "z", "allow"), effective.get("tools"),
@@ -163,7 +168,8 @@ class PermissionComposeTest {
 
     @Test
     void theLayersAreNotChangedByTheComposition() {
-        Map<String, Object> global = layer("enabled", true, "rules", new java.util.ArrayList<>(List.of(Map.of("id", "g1"))),
+        Map<String, Object> global = layer("enabled", true, "rules",
+                new java.util.ArrayList<>(List.of(Map.of("id", "g1"))),
                 "file_guard", new LinkedHashMap<>(Map.of("paths", new java.util.ArrayList<>())));
         Map<String, Object> user = layer("rules", new java.util.ArrayList<>(List.of(Map.of("id", "u1"))));
 
@@ -173,7 +179,8 @@ class PermissionComposeTest {
         ((List<Object>) section(effective, "file_guard").get("paths")).add(Map.of("path", "/later"));
         assertEquals(1, ((List<?>) global.get("rules")).size(), "the global layer keeps its rules");
         assertEquals(1, ((List<?>) user.get("rules")).size(), "the user layer keeps its rules");
-        assertTrue(((List<?>) section(Map.of("file_guard", global.get("file_guard")), "file_guard").get("paths")).isEmpty(),
+        assertTrue(((List<?>) section(Map.of("file_guard", global.get("file_guard")), "file_guard").get("paths"))
+                .isEmpty(),
                 "the global layer keeps its paths");
     }
 
@@ -196,7 +203,8 @@ class PermissionComposeTest {
 
     @Test
     void theLevelOfAToolIsReadFromItsMapOrFromItsLists() {
-        Map<String, Object> layer = layer("tools", Map.of("a", "ask"), "ask_tools", List.of("b"), "allow_tools", List.of("c"));
+        Map<String, Object> layer = layer("tools", Map.of("a", "ask"), "ask_tools", List.of("b"),
+                "allow_tools", List.of("c"));
 
         assertEquals("ask", PermissionCompose.levelOf(layer, "a"));
         assertEquals("ask", PermissionCompose.levelOf(layer, "b"));

@@ -1,30 +1,29 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.agent;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermissionRail;
+
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Unit tests for the approval question the gateway relays to the user: the choices it offers and the way the
  * answers come back.
  */
 class PendingInteractionTest {
-
     private static final PendingInteraction PENDING = new PendingInteraction("request-1", List.of("call-1"),
             "bash", "run the tests?");
 
     @Test
-    void thePersonalEditionOffersTheFourActionsInTheVocabularyOfTheReferenceImplementation() {
+    void thePersonalEditionOffersTheFourReferenceActions() {
         List<?> options = options(PENDING.visibleEvent(false));
 
         assertEquals(List.of(HarnessPermissionRail.ALLOW_ONCE, HarnessPermissionRail.SESSION_ALLOW,

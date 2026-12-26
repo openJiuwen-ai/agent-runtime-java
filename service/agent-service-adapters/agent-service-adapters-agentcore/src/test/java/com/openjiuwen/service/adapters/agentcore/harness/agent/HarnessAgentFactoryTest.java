@@ -234,7 +234,7 @@ class HarnessAgentFactoryTest {
     }
 
     @Test
-    void theAgentGuardRailFollowsTheSecurityRailAndPrecedesThePermissionRail() {
+    void theAgentGuardRailSitsBetweenSecurityAndPermissionRails() {
         try (DeepAgent agent = HarnessAgentFactory.build(MODEL, workspace)) {
             List<Class<?>> types = agent.getRails().stream().map(Object::getClass).toList();
             int security = types.indexOf(SecurityRail.class);
@@ -294,9 +294,10 @@ class HarnessAgentFactoryTest {
     }
 
     @Test
-    void aPermissionPolicyProviderNamesTheToolsThePermissionRailIntercepts() {
+    void aPermissionPolicyProviderNamesTheInterceptedTools() {
         HarnessOptions options = HarnessOptions.builder()
-                .permissionPolicyFactory(sessionId -> Map.of("enabled", true, "tools", Map.of("a_restricted_tool", "ask")))
+                .permissionPolicyFactory(
+                        sessionId -> Map.of("enabled", true, "tools", Map.of("a_restricted_tool", "ask")))
                 .build();
         try (DeepAgent agent = HarnessAgentFactory.build(MODEL, workspace, options)) {
             HarnessPermissionRail rail = agent.getRails().stream().filter(HarnessPermissionRail.class::isInstance)
