@@ -27,7 +27,6 @@ import com.openjiuwen.service.spec.engine.SubscriptionRequest;
 import com.openjiuwen.service.spec.engine.Target;
 import com.openjiuwen.service.spec.engine.Trigger;
 import com.openjiuwen.service.spec.engine.TrustedSubject;
-import com.openjiuwen.service.spec.goal.SessionKey;
 import com.openjiuwen.service.spec.output.OutputPublisher;
 import com.openjiuwen.service.spec.output.PublishReceipt;
 import com.openjiuwen.service.spec.security.AuthorizationResult;
@@ -116,9 +115,8 @@ class EngineEntryContractTest {
         String second = turn(input("a", "c", "m", OTHER, Target.none())).get(0).goalId();
         assertThat(second).isNotEqualTo(first);
         assertThat(handler.calls).hasValue(2);
-        SessionKey key = SessionKey.of(goals.read(first));
-        goals.writeSessionRecord(key, Map.of("private", "first"));
-        assertThat(goals.readSessionRecord(SessionKey.of(goals.read(second)))).doesNotContainKey("private");
+        goals.writeSessionRecord(goals.read(first).sessionKey(), Map.of("private", "first"));
+        assertThat(goals.readSessionRecord(goals.read(second).sessionKey())).doesNotContainKey("private");
     }
 
     @Test

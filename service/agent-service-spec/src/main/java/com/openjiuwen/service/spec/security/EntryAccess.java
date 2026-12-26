@@ -42,7 +42,7 @@ public final class EntryAccess {
         if (attribute != null || principal == null || principal.getName() == null || principal.getName().isBlank()) {
             return Optional.empty();
         }
-        return Optional.of(new TrustedSubject(null, principal.getName(), null));
+        return Optional.of(new TrustedSubject(null, principal.getName(), null, null));
     }
 
     /**

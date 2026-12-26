@@ -19,7 +19,7 @@ import java.util.Map;
  */
 class InboundMessageTest {
 
-    private static final TrustedSubject SUBJECT = new TrustedSubject("tenant-1", "user-1", "space-1");
+    private static final TrustedSubject SUBJECT = new TrustedSubject("tenant-1", "user-1", "space-1", null);
 
     @Test
     void constructor_blankAgentId_throws() {
