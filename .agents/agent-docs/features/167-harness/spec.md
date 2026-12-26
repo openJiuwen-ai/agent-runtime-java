@@ -7,8 +7,8 @@
 | 类型 | AR |
 | ID | 167 |
 | 所属组件 | `service/agent-service-adapters/agent-service-adapters-agentcore` 的 `agentcore.harness` 包（新增，runtime 仓 `feat-workswarm` 分支） |
-| 上游追溯 | 《Java 内核接入 JiuwenSwarm：Agent 适配层设计》v1.3（工作区 `docs/java-kernel-integration-agentcore-harness-design.md`）；总设计 v3.4 决策 D3/D11、不变量 I8/I9 |
-| 状态 | 开发完成待检视（五子包 39 个主源文件、23 个测试类 168 用例全部通过；四项装配决策与两项缺陷修复由吉烈于 2026-12-18 确认） |
+| 上游追溯 | 《Java 内核接入 JiuwenSwarm：Agent 适配层设计》v1.9（工作区 `docs/java-kernel-integration-agentcore-harness-design.md`，个人资料库，不在仓内）；总设计 v3.4 决策 D3/D11、不变量 I8/I9。权限 rail 的现行契约已晋升到仓内：[Permission rail decisions](../../specs/harness_permissions/S_02_permission-rail-decisions.md) |
+| 状态 | 开发完成待检视。12-24 追加 AgentGuardRail 接线、策略提供方与决定回调、`HarnessAgentGuardMode` 后：adapters-agentcore 72 个测试类 686 用例通过（12-18 基线为 23 类 168 例）。本目录的 spec/design 正文停在 12-18 的范围，权限相关行为以上述仓内规约为准 |
 
 ## 背景与目标
 

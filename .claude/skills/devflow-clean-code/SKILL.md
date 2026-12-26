@@ -11,7 +11,7 @@ description: 在编写、修改或重构任何实现代码与测试代码时使�
 
 人能持续低成本地审查 AI 的产出（human-on-the-loop 能成立），靠的就是这一层。所以"整洁"不是美学偏好，是协作姿态的前提。
 
-本文是语言无关的共享地板，不是某个框架的详细剧本；TDD implementer 的 REFACTOR 证据与 `clean_code_check` 以本文为通用基准。语言细则在对应的 `<language>-coding-standards` 技能中，领域或框架规则由命中 description 的专项技能承载；它们叠加在本文之上而不是替代本文。示例用 C/C++ 写，原则通用；遇到特定语言、框架或工程领域时，再加载适用的扩展技能。
+本文是语言无关的共享地板，不是某个框架的详细剧本；TDD implementer 的 REFACTOR 证据与 `clean_code_check` 以本文为通用基准。语言细则在对应的 `<language>-coding-standards` 技能中（本仓为 Java，对应 `.claude/skills/coding-standard-full/`），领域或框架规则由命中 description 的专项技能承载；它们叠加在本文之上而不是替代本文。示例用 C/C++ 写，原则通用；遇到特定语言、框架或工程领域时，再加载适用的扩展技能。
 
 Robert C. Martin 的 Clean Code 在 DevFlow 中落成一个操作准则：**通过测试、消除重复、表达设计意图、保留最少必要实体**。这不是追求漂亮代码；这是让代码在正确、可读、可改、可测和可长期持有之间保持平衡。
 
@@ -354,7 +354,7 @@ const stats = await fetchStats();
 - [ ] 数据与契约：默认不可变；外部输入已在边界校验；类型/schema/错误对象表达公共契约；没有无理由 `any`/裸 map
 - [ ] 可测试：测试名说明行为；测试快速、独立、可重复；无 test-only 生产后门；mock/fake 边界合理
 - [ ] 高性能：热路径无明显 N+1、无界读取、重复重计算、无理由串行 I/O 或资源泄漏；性能取舍有证据
-- [ ] 注释与死代码：注释解释 why；[SKILL.md](../automotive-development/SKILL.md)无注释掉的代码、未使用符号、复述型注释
+- [ ] 注释与死代码：注释解释 why；无注释掉的代码、未使用符号、复述型注释
 - [ ] 范围纪律：diff 单一目的；行为变更、重构、格式化分开；路过问题有债务去向
 - [ ] 适用语言的 `<language>-coding-standards` 与领域技能已叠加检查
 

@@ -1,6 +1,6 @@
 # 167 E2A 协议层 测试设计与实现记录
 
-> 工作项：[issue #167](https://gitcode.com/openJiuwen/agent-runtime-java/issues/167) · 组件：`service/agent-service-e2a` · 上游设计：`docs/java-kernel-integration-e2a-protocol-design.md` v1.6（工作区资料库）
+> 工作项：[issue #167](https://gitcode.com/openJiuwen/agent-runtime-java/issues/167) · 组件：`service/agent-service-e2a` · 上游设计：`docs/java-kernel-integration-e2a-protocol-design.md` v1.20（工作区资料库）
 >
 > 状态：**代码与单元测试已完成，未提交**。按提交纪律，commit hash 与 Git 证据在提交后补入；本文件中的路径均为仓库相对路径。
 

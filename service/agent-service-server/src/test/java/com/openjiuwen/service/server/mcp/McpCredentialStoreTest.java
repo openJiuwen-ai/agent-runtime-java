@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.stream.Stream;
 
@@ -140,8 +141,27 @@ class McpCredentialStoreTest {
         start.countDown();
 
         // Then: nobody's tokens were written with a key that was replaced.
-        for (FutureTask<String> save : saves) {
-            assertThat(new McpCredentialStore(shared).load(save.get())).containsEntry("K", SECRET);
+        for (int i = 0; i < processes; i++) {
+            // The cause is reported in full: the message of the storage failure alone does not name the file operation.
+            assertThat(saved(saves.get(i))).as("save-%d", i).isNull();
+            assertThat(new McpCredentialStore(shared).load("server-" + i)).containsEntry("K", SECRET);
+        }
+    }
+
+    /** Returns the failure of a save with its whole chain of causes, or {@code null} when it succeeded. */
+    private static String saved(FutureTask<String> save) {
+        try {
+            save.get();
+            return null;
+        } catch (ExecutionException e) {
+            StringBuilder chain = new StringBuilder();
+            for (Throwable cause = e.getCause(); cause != null; cause = cause.getCause()) {
+                chain.append(chain.length() == 0 ? "" : " <- ").append(cause);
+            }
+            return chain.toString();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "interrupted: " + e;
         }
     }
 

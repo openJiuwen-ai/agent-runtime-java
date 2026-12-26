@@ -15,5 +15,6 @@ This register is reserved for service decisions and proposals with a traceable s
 | Status | Note | Question it answers |
 | --- | --- | --- |
 | Proposal | [Enterprise capability migration](proposals/enterprise-migration/design.md) | How `jiuwenswarm/enterprise` moves into `agent-service-adapters-agentcore`, and how the gateway and runtime links behave on Java. |
+| Active | [Permission policy of the AgentServer: three layers, a stateless rail and a section writer](active/D_20261224_agentserver-permission-policy.md) | Where the permission policy lives, who reads it and who writes it: the rail decides from a policy handed to it per tool call and reports remembered decisions to a sink; the instance owns the three layer files and replaces the `permissions` section of `config.yaml` as text. Issue #167. |
 
 Use the [authoring guide](README.md) and [template](../../skills/jw-design/assets/templates/design.md). Link a real issue or pull request when one exists.

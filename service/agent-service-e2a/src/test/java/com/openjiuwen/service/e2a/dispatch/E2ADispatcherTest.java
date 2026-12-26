@@ -168,6 +168,72 @@ class E2ADispatcherTest {
         public HandlerResult restoreProject(E2ARequestContext request) {
             return results.getOrDefault("project.restore", HandlerResult.ok(Map.of()));
         }
+
+        @Override
+        public HandlerResult getPermissionTools(E2ARequestContext request) {
+            return results.getOrDefault("permissions.tools.get", HandlerResult.ok(Map.of("tools", Map.of())));
+        }
+
+        @Override
+        public HandlerResult setPermissionTools(E2ARequestContext request) {
+            return results.getOrDefault("permissions.tools.set", HandlerResult.ok(Map.of("ok", true)));
+        }
+
+        @Override
+        public HandlerResult updatePermissionTool(E2ARequestContext request) {
+            return results.getOrDefault("permissions.tools.update", HandlerResult.ok(Map.of("tools", Map.of())));
+        }
+
+        @Override
+        public HandlerResult updateUserPermissionTool(E2ARequestContext request) {
+            return results.getOrDefault("permissions.tools.update_user", HandlerResult.ok(Map.of("level", "ask")));
+        }
+
+        @Override
+        public HandlerResult deletePermissionTool(E2ARequestContext request) {
+            return results.getOrDefault("permissions.tools.delete", HandlerResult.ok(Map.of("tools", Map.of())));
+        }
+
+        @Override
+        public HandlerResult getPermissionRules(E2ARequestContext request) {
+            return results.getOrDefault("permissions.rules.get", HandlerResult.ok(Map.of("rules", List.of())));
+        }
+
+        @Override
+        public HandlerResult createPermissionRule(E2ARequestContext request) {
+            return results.getOrDefault("permissions.rules.create", HandlerResult.ok(Map.of("rule", Map.of())));
+        }
+
+        @Override
+        public HandlerResult updatePermissionRule(E2ARequestContext request) {
+            return results.getOrDefault("permissions.rules.update", HandlerResult.ok(Map.of("rule", Map.of())));
+        }
+
+        @Override
+        public HandlerResult deletePermissionRule(E2ARequestContext request) {
+            return results.getOrDefault("permissions.rules.delete", HandlerResult.ok(Map.of("ok", true)));
+        }
+
+        @Override
+        public HandlerResult getApprovalOverrides(E2ARequestContext request) {
+            return results.getOrDefault("permissions.approval_overrides.get",
+                    HandlerResult.ok(Map.of("approval_overrides", List.of())));
+        }
+
+        @Override
+        public HandlerResult deleteApprovalOverride(E2ARequestContext request) {
+            return results.getOrDefault("permissions.approval_overrides.delete", HandlerResult.ok(Map.of("ok", true)));
+        }
+
+        @Override
+        public HandlerResult getPermissionPolicy(E2ARequestContext request) {
+            return results.getOrDefault("permissions.policy.get", HandlerResult.ok(Map.of("tools", Map.of())));
+        }
+
+        @Override
+        public HandlerResult setPermissionPolicy(E2ARequestContext request) {
+            return results.getOrDefault("permissions.policy.set", HandlerResult.ok(Map.of("tools", Map.of())));
+        }
     }
 
     /** Channel that records frames and whether it was closed. */
@@ -370,6 +436,19 @@ class E2ADispatcherTest {
             rpcs.put("project.pin", HandlerResult.ok(Map.of()));
             rpcs.put("project.remove", HandlerResult.ok(Map.of("hidden", true)));
             rpcs.put("project.restore", HandlerResult.ok(Map.of()));
+            rpcs.put("permissions.tools.get", HandlerResult.ok(Map.of("tools", Map.of())));
+            rpcs.put("permissions.tools.set", HandlerResult.ok(Map.of("ok", true)));
+            rpcs.put("permissions.tools.update", HandlerResult.ok(Map.of("tools", Map.of("bash", "ask"))));
+            rpcs.put("permissions.tools.update_user", HandlerResult.ok(Map.of("level", "ask")));
+            rpcs.put("permissions.tools.delete", HandlerResult.ok(Map.of("tools", Map.of())));
+            rpcs.put("permissions.rules.get", HandlerResult.ok(Map.of("rules", List.of())));
+            rpcs.put("permissions.rules.create", HandlerResult.ok(Map.of("rule", Map.of("id", "ui_rule_1"))));
+            rpcs.put("permissions.rules.update", HandlerResult.ok(Map.of("rule", Map.of("id", "ui_rule_1"))));
+            rpcs.put("permissions.rules.delete", HandlerResult.ok(Map.of("ok", true)));
+            rpcs.put("permissions.approval_overrides.get", HandlerResult.ok(Map.of("approval_overrides", List.of())));
+            rpcs.put("permissions.approval_overrides.delete", HandlerResult.ok(Map.of("ok", true)));
+            rpcs.put("permissions.policy.get", HandlerResult.ok(Map.of("tools", Map.of())));
+            rpcs.put("permissions.policy.set", HandlerResult.ok(Map.of("tools", Map.of("bash", "ask"))));
             return rpcs;
         }
 

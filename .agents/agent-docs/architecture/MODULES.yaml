@@ -20,3 +20,15 @@ modules:
     name: Enterprise
     description: Edition switch, tenant isolation, enterprise configuration, team control plane and quotas, and workspace capabilities of the AgentServer.
     parent: null
+  e2a-protocol:
+    name: E2A protocol
+    description: The E2A wire protocol between the gateway and the AgentServer: envelope and frame codecs, method routing, in-flight bookkeeping and the WebSocket and HTTP transports.
+    parent: null
+  agentserver:
+    name: AgentServer
+    description: The AgentServer instance: session ownership and tenant isolation, chat turns, the session permission profile, and the configuration and project RPCs.
+    parent: null
+  harness-permissions:
+    name: Harness permissions
+    description: The permission policy a tool call is decided under: composition of the global, user and session layers, permission rail decisions and approval actions, and the permission configuration RPCs.
+    parent: null

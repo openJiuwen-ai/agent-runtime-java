@@ -3,8 +3,9 @@
 Same Huawei CodeArts Check rule set as agent-core-java: 124 base rules
 (`G.*`) + extensions (`X.*`). Security rules (marked `[S]`) carry higher
 risk — prioritize them. The full rule text with OK/BAD examples lives in
-agent-core-java `.claude/skills/coding-standard-full/` (same standard,
-both repos); this file stays the quick reference for runtime work.
+this repo's `.claude/skills/coding-standard-full/` (same standard as
+agent-core-java, with runtime-specific extensions); this file stays the
+quick reference for runtime work.
 
 ## Quick Self-Check (covers 80% of common issues)
 

@@ -122,7 +122,7 @@ class ChatExecutionTest {
 
     private void run(Consumer<QueryStreamObserver> turn) {
         ChatExecution execution = new ChatExecution(session, "req-1", "web", store, new ScriptedOrchestrator(turn),
-                new HarnessChunkEventMapper(), channel, false, paused -> { });
+                new HarnessChunkEventMapper(), channel, false, false, paused -> { });
         execution.run(new ServeRequest());
         assertThat(execution.isTerminal()).isTrue();
     }

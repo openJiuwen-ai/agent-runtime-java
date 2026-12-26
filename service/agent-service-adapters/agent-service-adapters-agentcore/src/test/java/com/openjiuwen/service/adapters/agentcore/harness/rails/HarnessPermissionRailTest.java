@@ -6,6 +6,7 @@ package com.openjiuwen.service.adapters.agentcore.harness.rails;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessOptions;
 import com.openjiuwen.core.foundation.llm.schema.ToolCall;
 import com.openjiuwen.core.singleagent.interrupt.InterruptConstants;
 import com.openjiuwen.core.singleagent.interrupt.ToolInterruptException;
@@ -22,6 +23,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -213,6 +215,255 @@ class HarnessPermissionRailTest {
         Map<String, Object> disabled = new java.util.LinkedHashMap<>(HarnessPermissionRail.builtInPermissions());
         disabled.put("enabled", false);
         return new HarnessPermissionRail(disabled, root);
+    }
+
+    @Test
+    void aPolicyProviderIsAskedForThePolicyOfTheCallingConversation() {
+        // One pooled agent serves several conversations, so the policy cannot be fixed when the rail is built.
+        Map<String, Object> asking = new java.util.LinkedHashMap<>(HarnessPermissionRail.builtInPermissions());
+        Map<String, Object> notAsking = new java.util.LinkedHashMap<>(asking);
+        notAsking.put("enabled", false);
+        HarnessPermissionRail rail = new HarnessPermissionRail(sessionId -> "session-a".equals(sessionId) ? asking
+                : notAsking, root);
+
+        AgentCallbackContext asked = withSession("session-a", context("bash", Map.of("command", "rm -rf build")));
+        assertThrows(ToolInterruptException.class, () -> fire(rail, asked));
+
+        AgentCallbackContext notAsked = withSession("session-b", context("bash", Map.of("command", "rm -rf build")));
+        fire(rail, notAsked);
+        assertFalse(Boolean.TRUE.equals(notAsked.getExtra().get("_skip_tool")));
+        assertNull(toolResult(notAsked));
+    }
+
+    @Test
+    void aPolicyProviderNamesTheToolsTheRailIntercepts() {
+        Map<String, Object> policy = Map.of("enabled", true, "tools", Map.of("a_restricted_tool", "ask"));
+        HarnessPermissionRail rail = new HarnessPermissionRail(sessionId -> policy, root);
+
+        assertTrue(rail.getTools().contains("a_restricted_tool"), "intercepted: " + rail.getTools());
+        // A tool outside every policy is left alone: the policy engine is not consulted for it.
+        AgentCallbackContext ctx = withSession("session-a", context("unknown_tool", Map.of("command", "sudo ls")));
+        fire(rail, ctx);
+        assertFalse(Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool")));
+        assertNull(toolResult(ctx));
+    }
+
+    @Test
+    void anInterruptCarriesTheDigestOfTheArgumentsAndNoFileAccess() {
+        HarnessPermissionRail rail = new HarnessPermissionRail(root);
+        AgentCallbackContext ctx = context("bash", Map.of("command", "rm -rf build"));
+        Map<String, Object> interruptContext = interruptContext(interruptThrownBy(rail, ctx).getRequest());
+
+        String expected = HarnessPermissionRail.argumentsDigest(Map.of("command", "rm -rf build"));
+        assertFalse(expected.isEmpty());
+        assertEquals(expected, interruptContext.get(HarnessPermissionRail.ARGUMENTS_DIGEST_KEY));
+        assertEquals(List.of(), interruptContext.get(HarnessPermissionRail.ASK_ACCESSES_KEY));
+    }
+
+    @Test
+    void theArgumentsDigestDoesNotDependOnTheOrderOfTheKeys() {
+        // The digest lets the instance tell whether the call that resumes is the call the user saw.
+        String first = HarnessPermissionRail.argumentsDigest(Map.of("command", "date", "timeout", 30));
+        String second = HarnessPermissionRail.argumentsDigest(Map.of("timeout", 30, "command", "date"));
+        String asJson = HarnessPermissionRail.argumentsDigest("{\"timeout\":30,\"command\":\"date\"}");
+        assertEquals(first, second);
+        assertEquals(first, asJson);
+        assertNotEquals(first, HarnessPermissionRail.argumentsDigest(Map.of("command", "date", "timeout", 60)));
+    }
+
+    @Test
+    void theArgumentsDigestIsTheDigestOfTheReferenceImplementation() {
+        // The digest is stored with a pending approval. These values were produced by the reference
+        // implementation's approval_arguments_digest, so a call that paused there resumes here, and the
+        // other way round. Sorted keys, ", " and ": " separators, and non-ASCII characters as escapes.
+        Map<Map<String, Object>, String> expected = new java.util.LinkedHashMap<>();
+        expected.put(Map.of("command", "rm -rf build"),
+                "43ddc5e469614cf4cdbfe1146a65ea1da57d3582e814f24df265d9722578a933");
+        expected.put(Map.of("command", "date", "timeout", 30),
+                "889fbf822f4691fcd928a6df16601a5ea7b3e78e332e9375d74ed8c7e8cb5084");
+        expected.put(Map.of("command", "echo '\u4f60\u597d'"),
+                "c4dfdf2fa70337d7f20bf96686ca6f4d5660ef1fb36dbb57666007703d8294e3");
+        expected.put(Map.of("path", "a.txt", "content", "line1\nline2\ttab"),
+                "2fc6333801668bd4ecd0b67207632ac3557f71d5e7c4ff85f16b7dfda0ac87cc");
+        expected.put(Map.of(), "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a");
+        Map<String, Object> mixed = new java.util.LinkedHashMap<>();
+        mixed.put("n", 1.5d);
+        mixed.put("b", true);
+        mixed.put("z", null);
+        mixed.put("l", List.of(3, 1, Map.of("k", "v")));
+        expected.put(mixed, "4143d3f12e60550d3802c79cffbfd0cee5669281b07e7c3aaf91dd02337f02f9");
+
+        for (Map.Entry<Map<String, Object>, String> sample : expected.entrySet()) {
+            assertEquals(sample.getValue(), HarnessPermissionRail.argumentsDigest(sample.getKey()),
+                    "arguments " + sample.getKey());
+        }
+    }
+
+    @Test
+    void unreadableArgumentsAreDigestedAsNoArguments() {
+        // Arguments that cannot be read carry nothing, the same as a call without arguments.
+        String none = HarnessPermissionRail.argumentsDigest(Map.of());
+        assertEquals(none, HarnessPermissionRail.argumentsDigest("not json"));
+        assertEquals(none, HarnessPermissionRail.argumentsDigest(null));
+    }
+
+    @Test
+    void theFourActionsResolveFromTheirAliases() {
+        assertEquals(HarnessPermissionRail.ALLOW_ONCE, HarnessPermissionRail.resolveAction("Allow Once"));
+        assertEquals(HarnessPermissionRail.ALLOW_ONCE, HarnessPermissionRail.resolveAction("allow-once"));
+        assertEquals(HarnessPermissionRail.ALLOW_ONCE, HarnessPermissionRail.resolveAction("approve"));
+        assertEquals(HarnessPermissionRail.SESSION_ALLOW, HarnessPermissionRail.resolveAction("session-allow"));
+        assertEquals(HarnessPermissionRail.ALWAYS_ALLOW, HarnessPermissionRail.resolveAction("allow_always"));
+        assertEquals(HarnessPermissionRail.REJECT, HarnessPermissionRail.resolveAction("reject_once"));
+        assertEquals(HarnessPermissionRail.REJECT, HarnessPermissionRail.resolveAction(false));
+        assertEquals(HarnessPermissionRail.ALLOW_ONCE, HarnessPermissionRail.resolveAction(true));
+        assertNull(HarnessPermissionRail.resolveAction("maybe later"));
+    }
+
+    @Test
+    void allowOnceLetsTheCallThroughWithoutRememberingTheDecision() {
+        HarnessPermissionRail rail = new HarnessPermissionRail(root);
+        AgentCallbackContext resumed = resumedWith("allow_once");
+
+        fire(rail, resumed);
+
+        assertFalse(Boolean.TRUE.equals(resumed.getExtra().get("_skip_tool")));
+        assertNull(toolResult(resumed));
+        assertNull(resumed.getExtra().get(HarnessPermissionRail.REMEMBER_KEY));
+    }
+
+    @Test
+    void sessionAllowPassesTheCallAndReportsTheDecision() {
+        HarnessPermissionRail rail = new HarnessPermissionRail(root);
+        AgentCallbackContext resumed = resumedWith("session_allow");
+
+        fire(rail, resumed);
+
+        assertFalse(Boolean.TRUE.equals(resumed.getExtra().get("_skip_tool")));
+        assertNull(toolResult(resumed));
+        assertEquals(HarnessPermissionRail.SESSION_ALLOW, resumed.getExtra().get(HarnessPermissionRail.REMEMBER_KEY));
+        assertEquals("bash", resumed.getExtra().get(HarnessPermissionRail.REMEMBER_TOOL_KEY));
+    }
+
+    @Test
+    void alwaysAllowLetsTheCallThroughAndReportsTheDecisionToBeRemembered() {
+        HarnessPermissionRail rail = new HarnessPermissionRail(root);
+        AgentCallbackContext resumed = resumedWith("always_allow");
+
+        fire(rail, resumed);
+
+        assertFalse(Boolean.TRUE.equals(resumed.getExtra().get("_skip_tool")));
+        assertEquals(HarnessPermissionRail.ALWAYS_ALLOW, resumed.getExtra().get(HarnessPermissionRail.REMEMBER_KEY));
+    }
+
+    @Test
+    void theSinkReceivesARememberedDecisionWithTheConversationAndTheTool() {
+        List<HarnessOptions.RememberedPermission> reported = new java.util.ArrayList<>();
+        HarnessPermissionRail rail = new HarnessPermissionRail(sessionId -> HarnessPermissionRail.builtInPermissions(),
+                root, reported::add);
+        AgentCallbackContext resumed = withSession("conversation-7", resumedWith("always_allow"));
+
+        fire(rail, resumed);
+
+        assertEquals(List.of(new HarnessOptions.RememberedPermission("conversation-7",
+                HarnessPermissionRail.ALWAYS_ALLOW, "bash")), reported);
+    }
+
+    @Test
+    void theSinkIsNotToldOfADecisionThatIsNotRemembered() {
+        List<HarnessOptions.RememberedPermission> reported = new java.util.ArrayList<>();
+        HarnessPermissionRail rail = new HarnessPermissionRail(sessionId -> HarnessPermissionRail.builtInPermissions(),
+                root, reported::add);
+
+        fire(rail, resumedWith("allow_once"));
+
+        assertTrue(reported.isEmpty());
+    }
+
+    @Test
+    void aFailingSinkDoesNotTurnAnAllowedCallIntoARefusedOne() {
+        HarnessPermissionRail rail = new HarnessPermissionRail(sessionId -> HarnessPermissionRail.builtInPermissions(),
+                root, remembered -> {
+                    throw new IllegalStateException("disk full");
+                });
+        AgentCallbackContext resumed = resumedWith("session_allow");
+
+        fire(rail, resumed);
+
+        assertFalse(Boolean.TRUE.equals(resumed.getExtra().get("_skip_tool")));
+        assertNull(toolResult(resumed));
+        assertEquals(HarnessPermissionRail.SESSION_ALLOW, resumed.getExtra().get(HarnessPermissionRail.REMEMBER_KEY));
+    }
+
+    @Test
+    void aRememberedDecisionIsReportedEvenWhenThePolicyIsOff() {
+        // The answer of the user is honored before the policy is read, so it is also reported under full access.
+        Map<String, Object> off = new java.util.LinkedHashMap<>(HarnessPermissionRail.builtInPermissions());
+        off.put("enabled", false);
+        HarnessPermissionRail rail = new HarnessPermissionRail(off, root);
+        AgentCallbackContext resumed = resumedWith("session_allow");
+
+        fire(rail, resumed);
+
+        assertEquals(HarnessPermissionRail.SESSION_ALLOW, resumed.getExtra().get(HarnessPermissionRail.REMEMBER_KEY));
+    }
+
+    @Test
+    void aRememberedDecisionDoesNotOverrideAProhibitedCommand() {
+        // The hard refusal is checked before the user's answer is applied, so no answer lets it through.
+        HarnessPermissionRail rail = new HarnessPermissionRail(root);
+        AgentCallbackContext resumed = resumedWith("always_allow");
+        ToolCall call = assertInstanceOf(ToolCall.class,
+                assertInstanceOf(ToolCallInputs.class, resumed.getInputs()).getToolCall());
+        call.setArguments("{\"command\":\"sudo rm -rf /\"}");
+
+        fire(rail, resumed);
+
+        assertTrue(Boolean.TRUE.equals(resumed.getExtra().get("_skip_tool")));
+        assertNull(resumed.getExtra().get(HarnessPermissionRail.REMEMBER_KEY));
+    }
+
+    private AgentCallbackContext resumedWith(String action) {
+        AgentCallbackContext ctx = context("bash", Map.of("command", "rm -rf build"));
+        ctx.getExtra().put(InterruptConstants.RESUME_USER_INPUT_KEY, Map.of(CALL_ID, action));
+        return ctx;
+    }
+
+    private static AgentCallbackContext withSession(String sessionId, AgentCallbackContext ctx) {
+        return AgentCallbackContext.builder().inputs(ctx.getInputs()).extra(ctx.getExtra())
+                .session(new NamedSession(sessionId)).build();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> interruptContext(
+            com.openjiuwen.core.singleagent.interrupt.InterruptRequest request) {
+        return (Map<String, Object>) request.getExtraFields().get("context");
+    }
+
+    /** A session that only knows its id, the one thing the rail asks of it. */
+    private record NamedSession(String id) implements com.openjiuwen.core.session.AgentSessionApi {
+        @Override
+        public String getSessionId() {
+            return id;
+        }
+
+        @Override
+        public Object getState(String key) {
+            return null;
+        }
+
+        @Override
+        public void updateState(Map<String, Object> data) {
+        }
+
+        @Override
+        public void writeStream(Object data) {
+        }
+
+        @Override
+        public java.util.Iterator<Object> streamIterator() {
+            return java.util.List.<Object>of().iterator();
+        }
     }
 
     private static void fire(HarnessPermissionRail rail, AgentCallbackContext ctx) {

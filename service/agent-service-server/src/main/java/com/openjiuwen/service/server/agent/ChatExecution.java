@@ -57,7 +57,8 @@ final class ChatExecution {
     private final ChunkEventMapper mapper;
     private final ResponseChannel outbound;
     private final Consumer<ChatExecution> onPaused;
-    private final boolean resume;
+    private final boolean isResumed;
+    private final boolean isEnterprise;
     private final AtomicBoolean terminal = new AtomicBoolean();
     private volatile PendingInteraction pendingInteraction;
     private volatile long runtimeStateRevision;
@@ -73,12 +74,15 @@ final class ChatExecution {
      *                     from the routing handler and releases it when the turn ends
      * @param mapper event mapper of this request
      * @param outbound channel the frames are written to
-     * @param resume whether this request resumes a paused approval
+     * @param isResumed whether this request resumes a paused approval
+     * @param isEnterprise whether the session belongs to the enterprise edition, which decides the choices an
+     *                   approval offers
      * @param onPaused receives this execution when it pauses on an approval, so the caller can record the
      *                  pending interaction and resume it with the next request
      */
     ChatExecution(String sessionId, String requestId, String channel, SessionStore store, ServeOrchestrator orchestrator,
-            ChunkEventMapper mapper, ResponseChannel outbound, boolean resume, Consumer<ChatExecution> onPaused) {
+            ChunkEventMapper mapper, ResponseChannel outbound, boolean isResumed, boolean isEnterprise,
+            Consumer<ChatExecution> onPaused) {
         this.sessionId = sessionId;
         this.requestId = requestId;
         this.channel = channel;
@@ -86,7 +90,8 @@ final class ChatExecution {
         this.orchestrator = orchestrator;
         this.mapper = mapper;
         this.outbound = outbound;
-        this.resume = resume;
+        this.isResumed = isResumed;
+        this.isEnterprise = isEnterprise;
         this.onPaused = onPaused;
     }
 
@@ -97,7 +102,7 @@ final class ChatExecution {
 
     /** @return whether this execution resumes a paused approval */
     boolean isResume() {
-        return resume;
+        return isResumed;
     }
 
     /** @return the interaction this execution paused on, null unless it paused */
@@ -233,7 +238,7 @@ final class ChatExecution {
         clearInterrupt();
         PendingInteraction pending = PendingInteraction.from(interruptData, mapper, requestId);
         this.pendingInteraction = pending;
-        sendTerminal(pending.visibleEvent());
+        sendTerminal(pending.visibleEvent(isEnterprise));
         try {
             persistToolEvents();
             store.markProcessing(sessionId, false);

@@ -116,7 +116,7 @@ class AgentServerHandlerExtensionsTest {
         }, tokens);
         handler = new AgentServerHandler(store, models, routing,
                 new DefaultServeOrchestrator(routing, new ActiveStreamRegistry()), runtimes, home.resolve("workspace"),
-                home, null, null, null, EnterpriseAgentOptions.EMPTY, null, extensions);
+                home, null, null, null, EnterpriseAgentOptions.EMPTY, null, null, extensions);
     }
 
     @AfterEach
