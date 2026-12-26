@@ -1,0 +1,55 @@
+.cluster-create-header-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.wizard-workspace [hidden] { display: none !important; }
+.cluster-entry-methods { display: grid; gap: 12px; padding: 24px; }
+.cluster-entry-method {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 20px 16px;
+  text-align: left;
+  border: 1px solid color-mix(in srgb, var(--brand-blue) 12%, var(--border));
+  border-radius: var(--brand-radius);
+  background: var(--card);
+  color: var(--text);
+  box-shadow: var(--brand-shadow-sm);
+  transition: border-color .15s, background .15s, box-shadow .15s, transform .15s;
+}
+.cluster-entry-method:hover {
+  border-color: color-mix(in srgb, var(--brand-blue) 35%, var(--border));
+  background: linear-gradient(135deg, rgba(10, 89, 247, 0.08), rgba(115, 38, 255, 0.06));
+  box-shadow: var(--brand-shadow);
+  transform: translateY(-1px);
+}
+.cluster-entry-method > span:nth-child(2) { flex: 1; min-width: 0; }
+.cluster-entry-method strong { display: block; font-size: 15px; color: var(--text-strong); }
+.cluster-entry-method small { display: block; margin-top: 6px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.cluster-entry-method__icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  color: #fff;
+  background: var(--brand-gradient);
+  border-radius: 12px;
+  font-size: 20px;
+  box-shadow: 0 6px 14px rgba(10, 89, 247, 0.28);
+}
+
+@media (max-width: 760px) {
+  .cluster-create-header-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    width: 100%;
+  }
+}
