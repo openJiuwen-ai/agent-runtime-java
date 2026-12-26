@@ -61,7 +61,7 @@ class A2aEndpointTest {
             {"messageId":"m1","contextId":"C1","role":"ROLE_USER","parts":[{"text":"book"}]}}}""";
     private static final String QUERY = """
             {"jsonrpc":"2.0","id":2,"method":"GetTask","params":{"id":"%s"}}""";
-    private static final TrustedSubject USER = new TrustedSubject("t", "u", "s");
+    private static final TrustedSubject USER = new TrustedSubject("t", "u", "s", null);
     private final ObjectMapper json = new ObjectMapper();
     private final A2aProtocolIntegrationTest.Script engine = new A2aProtocolIntegrationTest.Script();
     private final WebApplicationContextRunner runner = new WebApplicationContextRunner()
@@ -102,7 +102,8 @@ class A2aEndpointTest {
                     ProtoUtils.ToProto.getTaskRequest(new TaskQueryParams(waiting.id())));
             String cancel = QUERY.formatted(waiting.id()).replace("GetTask", "CancelTask");
             assertThat(json.readTree(rpc(mvc, cancel)).at("/error/code").asInt()).isEqualTo(-32002);
-            var unauthorized = post(PATH).requestAttr(EntryAccess.SUBJECT, new TrustedSubject("t", "u", "elsewhere"))
+            var unauthorized = post(PATH)
+                    .requestAttr(EntryAccess.SUBJECT, new TrustedSubject("t", "u", "elsewhere", null))
                     .contentType(MediaType.APPLICATION_JSON).content(cancel);
             assertThat(json.readTree(perform(mvc, unauthorized)).at("/error/code").asInt()).isEqualTo(-32001);
             String other = perform(mvc, post("/engine/a2a/other").requestAttr(EntryAccess.SUBJECT, USER)

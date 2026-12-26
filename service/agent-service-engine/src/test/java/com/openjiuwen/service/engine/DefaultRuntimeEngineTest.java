@@ -78,7 +78,7 @@ class DefaultRuntimeEngineTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
 
-    private static final TrustedSubject USER = new TrustedSubject("tenant-1", "user-1", "space-1");
+    private static final TrustedSubject USER = new TrustedSubject("tenant-1", "user-1", "space-1", null);
 
     private final ScriptHandler handler = new ScriptHandler();
 
@@ -366,7 +366,7 @@ class DefaultRuntimeEngineTest {
             // Given
             handler.withGoals = true;
             String goalId = runTurn(userInput("m1", "hello")).get(0).goalId();
-            TrustedSubject other = new TrustedSubject("tenant-1", "user-2", "space-1");
+            TrustedSubject other = new TrustedSubject("tenant-1", "user-2", "space-1", null);
             InboundMessage input = new InboundMessage("agent-1", "session-1", "m2", other, List.of(), Target.goal(goalId),
                     Trigger.USER_INPUT, Map.of());
 

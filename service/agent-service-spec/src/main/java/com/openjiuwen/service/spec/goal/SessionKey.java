@@ -18,22 +18,6 @@ package com.openjiuwen.service.spec.goal;
 public record SessionKey(String agentId, String sessionId, String userId, String tenantId, String spaceId,
         String projectId) {
 
-    /** For hosts without project isolation. */
-    public SessionKey(String agentId, String sessionId, String userId, String tenantId, String spaceId) {
-        this(agentId, sessionId, userId, tenantId, spaceId, null);
-    }
-
-    /** For unscoped session records only. */
-    public SessionKey(String agentId, String sessionId, String userId) {
-        this(agentId, sessionId, userId, null, null, null);
-    }
-
-    /** Uses the original, immutable ownership fields carried by the goal. */
-    public static SessionKey of(GoalContext goal) {
-        return new SessionKey(goal.getAgentId(), goal.getSessionId(), goal.getUserId(), goal.getTenantId(),
-                goal.getSpaceId(), goal.getProjectId());
-    }
-
     public SessionKey {
         if (agentId == null || agentId.isBlank() || sessionId == null || sessionId.isBlank() || userId == null
                 || userId.isBlank()) {

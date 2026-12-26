@@ -70,9 +70,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 class DefaultRuntimeEngineContractTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
 
-    private static final TrustedSubject USER = new TrustedSubject("tenant-1", "user-1", "space-1");
+    private static final TrustedSubject USER = new TrustedSubject("tenant-1", "user-1", "space-1", null);
 
-    private static final TrustedSubject OTHER = new TrustedSubject("tenant-1", "user-2", "space-1");
+    private static final TrustedSubject OTHER = new TrustedSubject("tenant-1", "user-2", "space-1", null);
 
     private final Agent agent = new Agent();
 
@@ -515,7 +515,7 @@ class DefaultRuntimeEngineContractTest {
             turn(engine, user("s", "m1", "book", USER));
 
             // When: a tenant that shares the user identifier sends an input
-            turn(engine, user("s", "m2", "and a flight", new TrustedSubject("tenant-2", "user-1", "space-1")));
+            turn(engine, user("s", "m2", "and a flight", new TrustedSubject("tenant-2", "user-1", "space-1", null)));
 
             // Then: the goal of the other tenant is not offered to the placement
             assertThat(agent.decisions.get(1).openGoals()).isEmpty();

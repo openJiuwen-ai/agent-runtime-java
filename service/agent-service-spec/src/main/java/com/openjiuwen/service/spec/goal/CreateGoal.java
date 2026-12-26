@@ -19,17 +19,6 @@ package com.openjiuwen.service.spec.goal;
 public record CreateGoal(String agentId, String sessionId, String tenantId, String userId, String description,
         String spaceId, String projectId) {
 
-    /** For hosts without project isolation. */
-    public CreateGoal(String agentId, String sessionId, String tenantId, String userId, String description,
-            String spaceId) {
-        this(agentId, sessionId, tenantId, userId, description, spaceId, null);
-    }
-
-    /** For hosts without space or project isolation. */
-    public CreateGoal(String agentId, String sessionId, String tenantId, String userId, String description) {
-        this(agentId, sessionId, tenantId, userId, description, null, null);
-    }
-
     public CreateGoal {
         require(agentId, "agentId");
         require(sessionId, "sessionId");

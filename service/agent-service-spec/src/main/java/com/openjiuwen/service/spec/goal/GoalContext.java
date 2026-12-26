@@ -147,7 +147,7 @@ public final class GoalContext {
 
     /** The session boundary is fixed at goal creation. */
     public SessionKey sessionKey() {
-        return SessionKey.of(this);
+        return new SessionKey(agentId, sessionId, userId, tenantId, spaceId, projectId);
     }
 
     /**

@@ -20,11 +20,6 @@ import com.openjiuwen.service.spec.goal.SessionKey;
  */
 public record TrustedSubject(String tenantId, String userId, String spaceId, String projectId) {
 
-    /** For hosts without project isolation. */
-    public TrustedSubject(String tenantId, String userId, String spaceId) {
-        this(tenantId, userId, spaceId, null);
-    }
-
     public TrustedSubject {
         if (userId == null || userId.isBlank()) {
             throw new IllegalArgumentException("userId is required");
