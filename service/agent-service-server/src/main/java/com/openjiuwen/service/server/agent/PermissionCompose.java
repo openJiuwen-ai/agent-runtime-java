@@ -405,6 +405,10 @@ public final class PermissionCompose {
 
     /**
      * A copy in which every nested map is copied as well, so the caller may change it freely.
+     *
+     * @param raw the document to copy; it may be null
+     * @return a copy in which every nested map and list is copied, with the other values kept as they are; an empty
+     *         map if the document is null
      */
     @SuppressWarnings("unchecked")
     public static Map<String, Object> deepCopy(Map<?, ?> raw) {

@@ -57,7 +57,13 @@ final class McpFiles {
         return LOCKS.computeIfAbsent(sameDirectory(directory), ignored -> new ReentrantLock());
     }
 
-    /** The path with every existing part resolved to the real directory; a path that cannot be resolved is its key. */
+    /**
+     * The path with every existing part resolved to the real directory.
+     *
+     * @param directory absolute, normalized directory; it does not have to exist yet
+     * @return the path whose existing part is resolved to the real directory, with the missing part appended; the
+     *         given directory itself if it has no existing part or cannot be resolved now
+     */
     private static Path sameDirectory(Path directory) {
         Deque<Path> missing = new ArrayDeque<>();
         Path existing = directory;
