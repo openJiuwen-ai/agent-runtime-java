@@ -37,6 +37,10 @@ import java.util.concurrent.ConcurrentMap;
  */
 final class RemoteCoordinator {
 
+    /** Keeps response fields separate from tool text while the input waits in the goal queue. */
+    record Results(Map<String, String> text, Map<String, Object> responseMetadata) {
+    }
+
     /** Receives what the coordinator cannot handle by itself. */
     interface Listener {
 
@@ -44,10 +48,10 @@ final class RemoteCoordinator {
          * Called when every remote call of a run is settled.
          *
          * @param goal the goal
-         * @param results results keyed by tool call identifier, as text for the agent
+         * @param results text and response metadata keyed by tool call identifier
          * @param failed whether at least one call failed
          */
-        void onResults(GoalRecord goal, Map<String, String> results, boolean failed);
+        void onResults(GoalRecord goal, Results results, boolean failed);
 
         /**
          * Called when a remote capability asks the user to answer.
@@ -74,6 +78,7 @@ final class RemoteCoordinator {
         private final GoalRecord goal;
         private final Map<String, String> operationByToolCall = new LinkedHashMap<>();
         private final Map<String, String> resultsByToolCall = new LinkedHashMap<>();
+        private final Map<String, Object> metadataByToolCall = new LinkedHashMap<>();
         private boolean failed;
         private boolean reported;
 
@@ -216,7 +221,12 @@ final class RemoteCoordinator {
 
     private void settleOperation(String operationId, RemoteResult result, Operation operation, Batch batch) {
         switch (result.outcome()) {
-            case COMPLETED -> batch.settle(operation.toolCallId(), textOf(result.result()), false);
+            case COMPLETED -> {
+                batch.settle(operation.toolCallId(), textOf(result.result()), false);
+                if (!result.responseMetadata().isEmpty()) {
+                    batch.metadataByToolCall.put(operation.toolCallId(), result.responseMetadata());
+                }
+            }
             case FAILED -> batch.settle(operation.toolCallId(),
                     failedResult(result.result() == null ? NO_REASON : textOf(result.result())), true);
             case INPUT_REQUIRED -> {
@@ -252,10 +262,10 @@ final class RemoteCoordinator {
         if (!batch.takeReported()) {
             return;
         }
-        Map<String, String> results;
+        Results results;
         boolean failed;
         synchronized (batch) {
-            results = Map.copyOf(batch.resultsByToolCall);
+            results = new Results(Map.copyOf(batch.resultsByToolCall), Map.copyOf(batch.metadataByToolCall));
             failed = batch.failed;
         }
         batch.operationByToolCall.values().forEach(operationById::remove);

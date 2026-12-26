@@ -239,7 +239,8 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
         TaskState state = outcome.remoteState() == null ? TaskState.TASK_STATE_FAILED : outcome.remoteState();
         if (state == TaskState.TASK_STATE_COMPLETED) {
             forget(operationId);
-            return new RemoteResult(operationId, RemoteOutcome.COMPLETED, outcome.result(), null);
+            return new RemoteResult(operationId, RemoteOutcome.COMPLETED, outcome.result(), null,
+                    outcome.responseMetadata());
         }
         if (state.isInterrupted()) {
             return new RemoteResult(operationId, RemoteOutcome.INPUT_REQUIRED, null,
@@ -264,7 +265,8 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
             }
             return new RemoteCallOutcome(task.id(), state, null, null, prompt.toString(), null);
         }
-        return new RemoteCallOutcome(task.id(), state, null, A2aPartContent.extractTaskResult(task), null, null);
+        return new RemoteCallOutcome(task.id(), state, null, A2aPartContent.extractTaskResult(task), null, null,
+                A2aPartContent.extractTaskResponseMetadata(task));
     }
 
     private void rememberTask(String operationId, RemoteCallOutcome outcome) {
