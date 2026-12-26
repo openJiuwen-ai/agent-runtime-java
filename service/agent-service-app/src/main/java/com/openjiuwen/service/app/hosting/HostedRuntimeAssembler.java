@@ -79,6 +79,7 @@ public final class HostedRuntimeAssembler {
     }
 
     HostedAgentRuntime assemble(String applicationName, HostedAgentDefinitions.Entry entry) {
+        validateDelegationMode(dependencies.properties());
         RuntimeRedisClient scoped = dependencies.redisClient() == null
                 ? null
                 : new ScopedRuntimeRedisClient(dependencies.redisClient(),
@@ -116,6 +117,23 @@ public final class HostedRuntimeAssembler {
         }
     }
 
+    static void validateDelegationMode(A2AProperties properties) {
+        if (properties != null) {
+            properties.validateDelegation();
+        }
+        String mode = properties == null || properties.getDelegation() == null ? "sync"
+                : properties.getDelegation().getMode();
+        String normalized = mode == null ? "sync" : mode.trim();
+        if ("sync".equals(normalized)) {
+            return;
+        }
+        if ("async".equals(normalized)) {
+            throw new IllegalStateException(
+                    "Hosted mode does not support openjiuwen.service.a2a.delegation.mode=async");
+        }
+        throw new IllegalStateException("Unsupported openjiuwen.service.a2a.delegation.mode: " + mode);
+    }
+
     private void buildExecution(Assembly assembly) {
         TaskStore store = assembly.taskStore;
         var bus = new MainEventBus();
@@ -142,6 +160,7 @@ public final class HostedRuntimeAssembler {
                 assembly.agentId(), dependencies.dispatcher(), continuation, dependencies.remoteProjectionHook(),
                 dependencies.remoteTaskResultHook());
         assembly.onClose(orchestrator::stopDispatching);
+        assembly.onClose(orchestrator::close);
         var listener = assembly.component(TaskAdmissionListener.class).orElse(null);
         var executor = new A2AAgentExecutor(orchestrator, dependencies.protocol(), dependencies.admissionGate(),
                 listener, dependencies.admissionCoordinator());

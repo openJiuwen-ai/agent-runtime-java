@@ -13,6 +13,10 @@ import com.openjiuwen.service.app.controller.a2a.client.RemoteCallOutcome;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteProjectionContext;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteProjectionHook;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteTaskResultHook;
+import com.openjiuwen.service.app.orchestrator.RemoteAsyncDelegationSink.AsyncDelegationReceipt;
+import com.openjiuwen.service.app.orchestrator.RemoteAsyncDelegationSink.AsyncMemberSnapshot;
+import com.openjiuwen.service.app.orchestrator.RemoteAsyncDelegationSink.AsyncParentGate;
+import com.openjiuwen.service.app.orchestrator.RemoteAsyncDelegationSink.AsyncRoundSnapshot;
 import com.openjiuwen.service.app.orchestrator.RemoteInvocationBatch.Member;
 import com.openjiuwen.service.app.orchestrator.RemoteInvocationBatch.MemberState;
 import com.openjiuwen.service.app.orchestrator.RemoteInvocationCoordinatorState.Dispatch;
@@ -24,8 +28,11 @@ import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
 
 import org.a2aproject.sdk.server.tasks.TaskStore;
+import org.a2aproject.sdk.server.tasks.TaskStoreException;
+import org.a2aproject.sdk.spec.A2AError;
 import org.a2aproject.sdk.spec.Artifact;
 import org.a2aproject.sdk.spec.ListTasksParams;
+import org.a2aproject.sdk.spec.Message;
 import org.a2aproject.sdk.spec.Part;
 import org.a2aproject.sdk.spec.StreamingEventKind;
 import org.a2aproject.sdk.spec.Task;
@@ -40,15 +47,31 @@ import org.slf4j.LoggerFactory;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BiPredicate;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import java.util.stream.IntStream;
 
 /**
@@ -57,10 +80,31 @@ import java.util.stream.IntStream;
  * <p>The dispatcher is shared by all batches in this coordinator instance. It
  * starts remote calls only when a concurrency slot is available and never owns
  * a thread pool; completion callbacks release slots and advance the FIFO.
+ * {@code maxConcurrency} bounds only the number of remote call attempts that
+ * execute concurrently in this Runtime process (the dispatcher running limit).
+ * Once an async delegation receives a pending outcome, the local attempt slot is
+ * released and the remote task may keep running; pending remote tasks are not
+ * counted against {@code maxConcurrency}, consistent with the HTTP callback
+ * delegation mode. No upper bound is enforced on the total number of remote
+ * tasks still running after a pending outcome.</p>
+ *
+ * <p>Recovery reliability is out of scope for iteration 1: process restarts,
+ * coordinator rebuilds, cross-instance correlation lookup, and compound-failure
+ * retries of an in-flight advance are not guaranteed. Durable state relies on
+ * the persisted batch shadow in the shared task store plus the in-memory
+ * correlation index and resume claims owned by this coordinator instance.</p>
  *
  * @since 0.1.0
  */
 final class RemoteInvocationBatchCoordinator {
+    static final String CORRELATION_METADATA_KEY = "runtime.a2a.correlationId";
+
+    static final String PREVIOUS_CORRELATION_METADATA_KEY = "runtime.a2a.previousCorrelationId";
+
+    static final String PRE_CLAIMED_METADATA_KEY = "runtime.a2a.preClaimed";
+
+    static final String ROUND_TOKEN_METADATA_KEY = "runtime.a2a.executionRoundId";
+
     private static final Logger log = LoggerFactory.getLogger(RemoteInvocationBatchCoordinator.class);
 
     private static final String SHADOW_PREFIX = "shadow:";
@@ -71,6 +115,35 @@ final class RemoteInvocationBatchCoordinator {
 
     private static final int SHADOW_LOCK_STRIPES = 64;
 
+    private static final int PER_CORRELATION_LOCK_STRIPES = 64;
+
+    private static final int PER_PARENT_LOCK_STRIPES = 64;
+
+    private static final long ASYNC_TIMEOUT_DISABLED = -1L;
+
+    private static final long DEADLINE_RETRY_INITIAL_DELAY_MS = 100L;
+
+    private static final long DEADLINE_RETRY_MAX_DELAY_MS = 5_000L;
+
+    private static final long INPUT_NOTIFICATION_WAIT_TIMEOUT_MS = 5_000L;
+    private static final long INPUT_NOTIFICATION_RETRY_INITIAL_MS = 100L;
+
+    private static final long INPUT_NOTIFICATION_RETRY_MAX_MS = 5_000L;
+
+    private static final long CLOSED_CORRELATION_TTL_MS = 600_000L;
+
+    private static final int CLOSED_CORRELATION_MAX_ENTRIES = 4_096;
+
+    private static final String ASYNC_MARKER_METADATA_KEY = "runtime.a2a.async";
+
+    private static final String ASYNC_IDEMPOTENCY_KEY_METADATA_KEY = "runtime.a2a.idempotencyKey";
+
+    private static final String ASYNC_PARENT_INVOCATION_METADATA_KEY = "runtime.a2a.parentInvocationId";
+
+    private static final String ASYNC_CHILD_INVOCATION_METADATA_KEY = "runtime.a2a.childInvocationId";
+
+    private static final String INVOCATION_ID_METADATA_KEY = "runtime.a2a.invocationId";
+
     private static final String PARENT_TASK_ID = "runtime.parentTaskId";
 
     private static final String REMOTE_TOOL_INPUTS = "runtime.remoteToolInputs";
@@ -78,7 +151,11 @@ final class RemoteInvocationBatchCoordinator {
     private static final String REMOTE_BATCH_ID = "runtime.remoteBatchId";
 
     private static final Set<String> RESERVED_METADATA = Set.of("_interrupt", PARENT_TASK_ID, REMOTE_TOOL_INPUTS,
-            REMOTE_BATCH_ID, "runtime.remoteToolResults");
+            REMOTE_BATCH_ID, "runtime.remoteToolResults", ASYNC_MARKER_METADATA_KEY, CORRELATION_METADATA_KEY,
+            ASYNC_IDEMPOTENCY_KEY_METADATA_KEY, ASYNC_PARENT_INVOCATION_METADATA_KEY,
+            ASYNC_CHILD_INVOCATION_METADATA_KEY, INVOCATION_ID_METADATA_KEY, PRE_CLAIMED_METADATA_KEY,
+            ROUND_TOKEN_METADATA_KEY, PREVIOUS_CORRELATION_METADATA_KEY,
+            RemoteInvocationBatchMapper.DEADLINE_METADATA_KEY);
 
     private static final QueryStreamObserver NOOP_OBSERVER = new QueryStreamObserver() {
         @Override
@@ -102,6 +179,39 @@ final class RemoteInvocationBatchCoordinator {
     private final List<Object> shadowLocks = IntStream.range(0, SHADOW_LOCK_STRIPES)
             .mapToObj(index -> new Object()).toList();
 
+    private final List<ReentrantLock> perCorrelationLocks = IntStream.range(0, PER_CORRELATION_LOCK_STRIPES)
+            .mapToObj(index -> new ReentrantLock()).toList();
+
+    private final List<ParentGateStripe> perParentStripes = IntStream.range(0, PER_PARENT_LOCK_STRIPES)
+            .mapToObj(index -> new ParentGateStripe()).toList();
+
+    private final ConcurrentHashMap<String, CorrelationBinding> correlationIndex = new ConcurrentHashMap<>();
+
+    private final ConcurrentHashMap<String, Long> scheduledDeadlines = new ConcurrentHashMap<>();
+
+    private final ConcurrentHashMap<String, DeadlineRetry> deadlineRetries = new ConcurrentHashMap<>();
+
+    private final ConcurrentHashMap<String, Long> closedCorrelations = new ConcurrentHashMap<>();
+
+    private final Set<String> resetParents = ConcurrentHashMap.newKeySet();
+
+    private final List<RemoteAsyncDelegationSink.AsyncClosedListener> closedListeners =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    private volatile boolean isAsyncDelegationEnabled;
+
+    private volatile long executionNoticeTimeoutMs = ASYNC_TIMEOUT_DISABLED;
+
+    private volatile long resultTimeoutMs = ASYNC_TIMEOUT_DISABLED;
+
+    private volatile LongSupplier deadlineClock = System::currentTimeMillis;
+
+    private final ConcurrentHashMap<String, ScheduledFuture<?>> inputNotificationRetries =
+            new ConcurrentHashMap<>();
+
+    private final ConcurrentHashMap<String, Integer> inputNotificationRetryAttempts =
+            new ConcurrentHashMap<>();
+
     private final TaskStore taskStore;
 
     private final RemoteAgentCaller client;
@@ -118,7 +228,21 @@ final class RemoteInvocationBatchCoordinator {
 
     private final Consumer<ServeRequest> continuation;
 
+    private final BiPredicate<Task, Message> inputNotifier;
+
     private final RemoteInvocationDispatcher dispatcher;
+
+    private final ScheduledExecutorService scheduler;
+
+    private final ConcurrentHashMap<PendingInvocation, ScheduledFuture<?>> queuedExpiryFutures =
+            new ConcurrentHashMap<>();
+
+    private final ConcurrentHashMap<String, ScheduledFuture<?>> deadlineFutures = new ConcurrentHashMap<>();
+
+    private final AtomicBoolean isClosed = new AtomicBoolean();
+
+    private final ConcurrentHashMap<String, ParentInputNotificationQueue> pendingInputNotifications =
+            new ConcurrentHashMap<>();
 
     /**
      * Creates a coordinator with a global bounded dispatcher.
@@ -126,7 +250,8 @@ final class RemoteInvocationBatchCoordinator {
      * @param taskStore existing A2A task store
      * @param client remote agent caller SPI
      * @param agentId local agent identity used in shadow keys
-     * @param maxConcurrency maximum running remote members
+     * @param maxConcurrency maximum remote call attempts running concurrently in this Runtime process;
+     *        does not limit the number of remote tasks still pending after an async outcome
      * @param maxQueueSize maximum queued remote members
      * @param queueTimeoutSeconds maximum queue wait in seconds
      * @param continuation parent request continuation
@@ -136,14 +261,45 @@ final class RemoteInvocationBatchCoordinator {
     RemoteInvocationBatchCoordinator(TaskStore taskStore, RemoteAgentCaller client, String agentId, int maxConcurrency,
             int maxQueueSize, long queueTimeoutSeconds, Consumer<ServeRequest> continuation,
             RemoteProjectionHook projectionHook, RemoteTaskResultHook taskResultHook) {
+        this(taskStore, client, agentId, maxConcurrency, maxQueueSize, queueTimeoutSeconds, continuation,
+                projectionHook, taskResultHook, null);
+    }
+
+    /**
+     * Creates a coordinator with a global bounded dispatcher and an optional input-required notifier.
+     *
+     * @param taskStore existing A2A task store
+     * @param client remote agent caller SPI
+     * @param agentId local agent identity used in shadow keys
+     * @param maxConcurrency maximum remote call attempts running concurrently in this Runtime process;
+     *        does not limit the number of remote tasks still pending after an async outcome
+     * @param maxQueueSize maximum queued remote members
+     * @param queueTimeoutSeconds maximum queue wait in seconds
+     * @param continuation parent request continuation
+     * @param projectionHook optional presentation projection
+     * @param taskResultHook optional successful Task result extractor
+     * @param inputNotifier optional parent input-required event notifier returning whether the
+     *        status update was persisted; null disables publication
+     */
+    RemoteInvocationBatchCoordinator(TaskStore taskStore, RemoteAgentCaller client, String agentId, int maxConcurrency,
+            int maxQueueSize, long queueTimeoutSeconds, Consumer<ServeRequest> continuation,
+            RemoteProjectionHook projectionHook, RemoteTaskResultHook taskResultHook,
+            BiPredicate<Task, Message> inputNotifier) {
         this(taskStore, client, agentId == null || agentId.isBlank() ? "agent" : agentId,
                 createDispatcher(maxConcurrency, maxQueueSize, queueTimeoutSeconds), continuation,
-                projectionHook, taskResultHook);
+                projectionHook, taskResultHook, inputNotifier);
     }
 
     RemoteInvocationBatchCoordinator(TaskStore taskStore, RemoteAgentCaller client, String agentId,
             RemoteInvocationDispatcher dispatcher, Consumer<ServeRequest> continuation,
             RemoteProjectionHook projectionHook, RemoteTaskResultHook taskResultHook) {
+        this(taskStore, client, agentId, dispatcher, continuation, projectionHook, taskResultHook, null);
+    }
+
+    RemoteInvocationBatchCoordinator(TaskStore taskStore, RemoteAgentCaller client, String agentId,
+            RemoteInvocationDispatcher dispatcher, Consumer<ServeRequest> continuation,
+            RemoteProjectionHook projectionHook, RemoteTaskResultHook taskResultHook,
+            BiPredicate<Task, Message> inputNotifier) {
         this.taskStore = taskStore;
         this.client = client;
         this.agentId = agentId;
@@ -153,6 +309,41 @@ final class RemoteInvocationBatchCoordinator {
         this.continuation = continuation;
         this.projectionHook = projectionHook == null ? new DefaultRemoteProjection() : projectionHook;
         this.batchMapper = new RemoteInvocationBatchMapper(taskResultHook);
+        this.inputNotifier = inputNotifier;
+        this.scheduler = createScheduler();
+    }
+
+    private static ScheduledExecutorService createScheduler() {
+        ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1, runnable -> {
+            Thread thread = Executors.defaultThreadFactory().newThread(runnable);
+            thread.setName("remote-invocation-batch-scheduler");
+            thread.setDaemon(true);
+            thread.setUncaughtExceptionHandler((source, error) ->
+                    log.error("Uncaught remote invocation batch scheduler error thread={}", source.getName(), error));
+            return thread;
+        });
+        executor.setRemoveOnCancelPolicy(true);
+        executor.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+        return executor;
+    }
+
+    /**
+     * Releases coordinator-owned scheduler resources and cancels pending expiry tasks.
+     */
+    void close() {
+        if (!isClosed.compareAndSet(false, true)) {
+            return;
+        }
+        for (PendingInvocation invocation : new ArrayList<>(queuedExpiryFutures.keySet())) {
+            cancelQueuedExpiry(invocation);
+        }
+        for (String key : new ArrayList<>(deadlineFutures.keySet())) {
+            cancelDeadlineFuture(key);
+        }
+        for (String parentTaskId : new ArrayList<>(inputNotificationRetries.keySet())) {
+            cancelInputNotificationRetry(parentTaskId);
+        }
+        scheduler.shutdownNow();
     }
 
     private static RemoteInvocationDispatcher createDispatcher(int maxConcurrency, int maxQueueSize,
@@ -171,6 +362,8 @@ final class RemoteInvocationBatchCoordinator {
 
     void stopDispatching() {
         logExpiredInvocations(dispatcher.stopOwner(this));
+        correlationIndex.clear();
+        clearAllPendingInputNotifications();
     }
 
     /**
@@ -193,6 +386,12 @@ final class RemoteInvocationBatchCoordinator {
         Optional<CompletableFuture<BatchResolution>> conflict = registerBatch(batch);
         if (conflict.isPresent()) {
             return conflict.get();
+        }
+        if (isAsyncDelegationEnabled && isControlledA2AContext(request)) {
+            Optional<CompletableFuture<BatchResolution>> asyncConflict = prepareAsyncBatch(batch);
+            if (asyncConflict.isPresent()) {
+                return asyncConflict.get();
+            }
         }
         for (Member member : batch.members) {
             submit(new PendingInvocation(batch, member, this));
@@ -218,6 +417,57 @@ final class RemoteInvocationBatchCoordinator {
         return Optional.empty();
     }
 
+    private Optional<CompletableFuture<BatchResolution>> prepareAsyncBatch(RemoteInvocationBatch batch) {
+        List<String> createdCorrelations = new ArrayList<>();
+        for (Member member : batch.members) {
+            member.deadlineMillisEpoch = 0L;
+            member.waitPhase = RemoteInvocationBatch.WaitPhase.NONE;
+            member.resultRemainingMillis = -1L;
+            member.isExecutionNoticeReceived = false;
+            member.isSubmissionAccepted = false;
+            member.inputRequiredState = "";
+            String correlationId = member.correlationId == null || member.correlationId.isBlank()
+                    ? UUID.randomUUID().toString() : member.correlationId;
+            if (correlationIndex.putIfAbsent(correlationId,
+                    new CorrelationBinding(correlationId, batch.parentTaskId, batch.batchId,
+                            member.toolCallId)) != null) {
+                createdCorrelations.forEach(correlationIndex::remove);
+                state.removeBatch(batch);
+                return Optional.of(CompletableFuture.failedFuture(
+                        new IllegalStateException("REMOTE_BATCH_CORRELATION_CONFLICT: " + correlationId)));
+            }
+            createdCorrelations.add(correlationId);
+            member.correlationId = correlationId;
+            if (member.invocationId == null || member.invocationId.isBlank()) {
+                member.invocationId = UUID.randomUUID().toString();
+            }
+            if (member.childInvocationId == null || member.childInvocationId.isBlank()) {
+                member.childInvocationId = UUID.randomUUID().toString();
+            }
+        }
+        batch.isAsyncDelegation = true;
+        String requestedRoundToken = batch.request.getMetadata() == null ? ""
+                : stringValue(batch.request.getMetadata().get(ROUND_TOKEN_METADATA_KEY));
+        String roundToken = requestedRoundToken.isBlank() ? UUID.randomUUID().toString() : requestedRoundToken;
+        batch.executionRoundId = roundToken;
+        batch.isRoundExited = false;
+        batch.isResultReady = false;
+        batch.isWaitingPersisted = false;
+        try {
+            saveShadow(batch, RemoteInvocationBatch.SHADOW_STATE_WAITING_REMOTE);
+        } catch (TaskStoreException | IllegalStateException | IllegalArgumentException ex) {
+            createdCorrelations.forEach(correlationIndex::remove);
+            state.removeBatch(batch);
+            return Optional.of(CompletableFuture.failedFuture(ex));
+        }
+        return Optional.empty();
+    }
+
+    private static boolean isControlledA2AContext(ServeRequest request) {
+        return request != null && request.getMetadata() != null
+                && !stringValue(request.getMetadata().get(PARENT_TASK_ID)).isBlank();
+    }
+
     /**
      * Resumes selected members of an existing remote batch shadow.
      *
@@ -226,8 +476,7 @@ final class RemoteInvocationBatchCoordinator {
      * @return empty when no remote batch shadow exists
      */
     Optional<CompletableFuture<BatchResolution>> resume(ServeRequest request, QueryStreamObserver observer) {
-        if (request.getMetadata().get("runtime.remoteToolResults") instanceof Map<?, ?>
-                && !stringValue(request.getMetadata().get(REMOTE_BATCH_ID)).isBlank()) {
+        if (isRemoteToolResultRequest(request)) {
             return Optional.empty();
         }
         String parentTaskId = parentTaskId(request);
@@ -237,37 +486,90 @@ final class RemoteInvocationBatchCoordinator {
         if (located.isEmpty()) {
             return missingBatch(targetedInputs);
         }
-
-        RemoteInvocationBatch batch;
-        synchronized (shadowLock(shadowId)) {
-            Optional<Map<?, ?>> latest = readBatchSnapshot(shadowId);
-            if (latest.isEmpty()) {
-                return missingBatch(targetedInputs);
+        List<String> closedCorrelationIds = new ArrayList<>();
+        ResumeStep step;
+        try {
+            synchronized (shadowLock(shadowId)) {
+                step = prepareResumeStep(request, targetedInputs, located.get(), observer, closedCorrelationIds);
             }
-            Map<?, ?> snapshot = latest.get();
-            String batchId = stringValue(snapshot.get("batchId"));
-            boolean isReady = isReadySnapshot(snapshot);
-            String snapshotParentId = stringValue(snapshot.get("parentTaskId"));
-            if ((!snapshotParentId.isBlank() && !snapshotParentId.equals(parentTaskId))
-                    || !batchId.equals(stringValue(located.get().get("batchId")))) {
-                return rejectResume("REMOTE_BATCH_PARENT_MISMATCH");
-            }
-
-            batch = batchMapper.restore(snapshot, request, parentTaskId, new SerialQueryStreamObserver(observer));
-            if (isReady) {
-                if (state.isResumingBatch(parentTaskId, batchId)) {
-                    return rejectActiveBatch(parentTaskId);
-                }
-                return resumeReadyBatch(batch, targetedInputs);
-            }
-            Optional<CompletableFuture<BatchResolution>> rejected = prepareWaitingBatch(batch, targetedInputs,
-                    parentTaskId, request.lastUserQuery());
-            if (rejected.isPresent()) {
-                return rejected;
-            }
+        } finally {
+            notifyClosedCorrelations(closedCorrelationIds);
         }
+        if (step.batch().isEmpty()) {
+            return step.immediate();
+        }
+        RemoteInvocationBatch batch = step.batch().get();
         batch.resumedMembers.values().forEach(member -> submit(new PendingInvocation(batch, member, this)));
         return Optional.of(batch.completion);
+    }
+
+    private ResumeStep prepareResumeStep(ServeRequest request, Map<String, String> targetedInputs, Map<?, ?> located,
+            QueryStreamObserver observer, List<String> closedCorrelationIds) {
+        String parentTaskId = parentTaskId(request);
+        String shadowId = shadowTaskId(parentTaskId);
+        Optional<Map<?, ?>> latest = readBatchSnapshot(shadowId);
+        if (latest.isEmpty()) {
+            return new ResumeStep(missingBatch(targetedInputs), Optional.empty());
+        }
+        Map<?, ?> snapshot = latest.get();
+        String batchId = stringValue(snapshot.get("batchId"));
+        String snapshotParentId = stringValue(snapshot.get("parentTaskId"));
+        if ((!snapshotParentId.isBlank() && !snapshotParentId.equals(parentTaskId))
+                || !batchId.equals(stringValue(located.get("batchId")))) {
+            return new ResumeStep(rejectResume("REMOTE_BATCH_PARENT_MISMATCH"), Optional.empty());
+        }
+        boolean isAsyncBatchSnapshot = isAsyncSnapshot(snapshot);
+        if (isAsyncBatchSnapshot && !isControlledA2AContext(request)) {
+            return new ResumeStep(Optional.empty(), Optional.empty());
+        }
+        if (isAsyncBatchSnapshot) {
+            Optional<CompletableFuture<BatchResolution>> mismatch = validateAsyncSnapshot(snapshot, request,
+                    parentTaskId, batchId);
+            if (mismatch.isPresent()) {
+                return new ResumeStep(mismatch, Optional.empty());
+            }
+        }
+        RemoteInvocationBatch batch = batchMapper.restore(snapshot, request, parentTaskId,
+                new SerialQueryStreamObserver(observer));
+        boolean isReady = isReadySnapshot(snapshot)
+                || (isResumingSnapshot(snapshot) && hasValidResumeClaim(parentTaskId, batchId));
+        if (isReady) {
+            return new ResumeStep(checkAndResumeReady(batch, parentTaskId, targetedInputs), Optional.empty());
+        }
+        Optional<CompletableFuture<BatchResolution>> rejected = prepareWaitingBatch(batch, targetedInputs,
+                parentTaskId, request.lastUserQuery(), closedCorrelationIds);
+        return new ResumeStep(rejected, rejected.isPresent() ? Optional.empty() : Optional.of(batch));
+    }
+
+    private record ResumeStep(Optional<CompletableFuture<BatchResolution>> immediate,
+            Optional<RemoteInvocationBatch> batch) {
+    }
+
+    private static boolean isRemoteToolResultRequest(ServeRequest request) {
+        return request.getMetadata().get("runtime.remoteToolResults") instanceof Map<?, ?>
+                && !stringValue(request.getMetadata().get(REMOTE_BATCH_ID)).isBlank();
+    }
+
+    private Optional<CompletableFuture<BatchResolution>> validateAsyncSnapshot(Map<?, ?> snapshot,
+            ServeRequest request, String parentTaskId, String batchId) {
+        String requestedRoundToken = stringValue(request.getMetadata().get(ROUND_TOKEN_METADATA_KEY));
+        String snapshotRoundToken = stringValue(snapshot.get("executionRoundId"));
+        if (!requestedRoundToken.isBlank() && !requestedRoundToken.equals(snapshotRoundToken)) {
+            return rejectResume("REMOTE_BATCH_PARENT_MISMATCH");
+        }
+        if (READY_TO_RESUME.equals(stringValue(snapshot.get("state")))
+                && !RemoteAsyncDelegationSink.parentTaskMatchesBatch(taskStore.get(parentTaskId), batchId)) {
+            return rejectResume("REMOTE_BATCH_PARENT_MISMATCH");
+        }
+        return Optional.empty();
+    }
+
+    private Optional<CompletableFuture<BatchResolution>> checkAndResumeReady(RemoteInvocationBatch batch,
+            String parentTaskId, Map<String, String> targetedInputs) {
+        if (state.isResumingBatch(parentTaskId, batch.batchId) && !hasValidResumeClaim(parentTaskId, batch.batchId)) {
+            return rejectActiveBatch(parentTaskId);
+        }
+        return resumeReadyBatch(batch, targetedInputs);
     }
 
     private Optional<Map<?, ?>> readBatchSnapshot(String shadowId) {
@@ -319,6 +621,9 @@ final class RemoteInvocationBatchCoordinator {
                 continue;
             }
             Map<?, ?> rawBatch = (Map<?, ?>) shadow.metadata().get(REMOTE_BATCH);
+            if (isAsyncSnapshot(rawBatch)) {
+                continue;
+            }
             if (containsRemoteTask(rawBatch, task.id()) && recoverShadow(shadow.id(), task)) {
                 return true;
             }
@@ -340,6 +645,9 @@ final class RemoteInvocationBatchCoordinator {
                 return false;
             }
             Map<?, ?> rawBatch = (Map<?, ?>) shadow.metadata().get(REMOTE_BATCH);
+            if (isAsyncSnapshot(rawBatch)) {
+                return false;
+            }
             RemoteInvocationBatch batch = restoreCallbackBatch(shadow, rawBatch);
             Optional<Member> matched = batch.members.stream().filter(member -> task.id().equals(member.remoteTaskId))
                     .findFirst();
@@ -396,7 +704,8 @@ final class RemoteInvocationBatchCoordinator {
     }
 
     private Optional<CompletableFuture<BatchResolution>> prepareWaitingBatch(RemoteInvocationBatch batch,
-            Map<String, String> targetedInputs, String parentTaskId, String lastUserQuery) {
+            Map<String, String> targetedInputs, String parentTaskId, String lastUserQuery,
+            List<String> closedCorrelationIds) {
         List<Member> pending = batch.members.stream().filter(member -> member.state == MemberState.INPUT_REQUIRED)
                 .toList();
         Map<String, String> effectiveInputs;
@@ -425,6 +734,9 @@ final class RemoteInvocationBatchCoordinator {
         Map<String, Member> selected = new LinkedHashMap<>();
         effectiveInputs.forEach((toolCallId, input) -> {
             Member member = membersById.get(toolCallId);
+            if (batch.isAsyncDelegation) {
+                rotateResumedMemberIdentity(batch, member, closedCorrelationIds);
+            }
             member.message = input;
             member.resultCategory = null;
             member.inputPrompt = null;
@@ -436,7 +748,31 @@ final class RemoteInvocationBatchCoordinator {
         if (!state.registerBatch(batch)) {
             return rejectActiveBatch(parentTaskId);
         }
+        if (batch.isAsyncDelegation) {
+            batch.isResultReady = isResultReady(batch);
+            saveShadow(batch, asyncShadowState(batch));
+        }
         return Optional.empty();
+    }
+
+    private void rotateResumedMemberIdentity(RemoteInvocationBatch batch, Member member,
+            List<String> closedCorrelationIds) {
+        String oldCorrelation = member.correlationId;
+        if (oldCorrelation != null && !oldCorrelation.isBlank()) {
+            correlationIndex.remove(oldCorrelation);
+            markClosedCorrelationLocked(oldCorrelation);
+            closedCorrelationIds.add(oldCorrelation);
+            member.previousCorrelationId = oldCorrelation;
+        }
+        String newCorrelation = UUID.randomUUID().toString();
+        correlationIndex.put(newCorrelation,
+                new CorrelationBinding(newCorrelation, batch.parentTaskId, batch.batchId, member.toolCallId));
+        member.correlationId = newCorrelation;
+        member.invocationId = UUID.randomUUID().toString();
+        member.childInvocationId = UUID.randomUUID().toString();
+        member.deadlineMillisEpoch = 0L;
+        member.isCurrentInvocationAccepted = false;
+        member.isSubmissionAccepted = false;
     }
 
     private static boolean isBatchShadow(Task task) {
@@ -455,8 +791,7 @@ final class RemoteInvocationBatchCoordinator {
             return;
         }
         if (submission == Submission.QUEUED) {
-            CompletableFuture.delayedExecutor(queueTimeout.toMillis(), TimeUnit.MILLISECONDS)
-                    .execute(() -> expireQueued(invocation));
+            scheduleQueuedExpiry(invocation);
             return;
         }
         if (submission == Submission.OVERLOADED) {
@@ -464,7 +799,52 @@ final class RemoteInvocationBatchCoordinator {
         }
     }
 
+    private void scheduleQueuedExpiry(PendingInvocation invocation) {
+        ScheduledFuture<?> future;
+        try {
+            future = scheduler.schedule(() -> expireQueued(invocation), queueTimeout.toMillis(),
+                    TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException ex) {
+            log.warn("Queued invocation expiry scheduling rejected; expiring invocation immediately "
+                    + "parentTaskId={} batchId={} toolCallId={}", invocation.batch().parentTaskId,
+                    invocation.batch().batchId, invocation.member().toolCallId, ex);
+            expireQueued(invocation);
+            return;
+        }
+        ScheduledFuture<?> previous = queuedExpiryFutures.put(invocation, future);
+        if (previous != null) {
+            previous.cancel(false);
+        }
+        if (isClosed.get() && queuedExpiryFutures.remove(invocation, future)) {
+            future.cancel(false);
+        }
+    }
+
+    private void cancelQueuedExpiry(PendingInvocation invocation) {
+        ScheduledFuture<?> future = queuedExpiryFutures.remove(invocation);
+        if (future != null) {
+            future.cancel(false);
+        }
+    }
+
+    private void cancelQueuedExpiriesForParent(String parentTaskId) {
+        for (PendingInvocation invocation : new ArrayList<>(queuedExpiryFutures.keySet())) {
+            if (parentTaskId.equals(invocation.batch().parentTaskId)) {
+                cancelQueuedExpiry(invocation);
+            }
+        }
+    }
+
+    private void cancelQueuedExpiriesForBatch(RemoteInvocationBatch batch) {
+        for (PendingInvocation invocation : new ArrayList<>(queuedExpiryFutures.keySet())) {
+            if (invocation.batch() == batch) {
+                cancelQueuedExpiry(invocation);
+            }
+        }
+    }
+
     private void expireQueued(PendingInvocation invocation) {
+        cancelQueuedExpiry(invocation);
         if (!state.expireQueued(invocation)) {
             return;
         }
@@ -477,6 +857,7 @@ final class RemoteInvocationBatchCoordinator {
             invocation.owner().start(invocation);
             return;
         }
+        cancelQueuedExpiry(invocation);
         RemoteInvocationBatch batch = invocation.batch();
         if (!state.prepareStart(invocation)) {
             startNextQueuedAfterReleasedSlot();
@@ -485,7 +866,11 @@ final class RemoteInvocationBatchCoordinator {
         }
         Member member = invocation.member();
         Map<String, Object> metadata = outboundMetadata(batch.request.getMetadata());
-        metadata.putAll(member.requestMetadata);
+        if (batch.isAsyncDelegation && batch.resumedMembers.containsKey(member.toolCallId)) {
+            mergeAsyncOutboundMetadata(metadata, member.requestMetadata);
+        } else {
+            metadata.putAll(member.requestMetadata);
+        }
         // Also filter member metadata and restored batches: remote model selection is not supported.
         metadata.remove("model_name");
 
@@ -494,6 +879,21 @@ final class RemoteInvocationBatchCoordinator {
         // is member.agentName, and a stale declared agentId fails the gateway
         // path-entry consistency check (G3 VALIDATION_AGENT_ID) on gateway legs.
         metadata.remove("agentId");
+        if (batch.isAsyncDelegation && member.correlationId != null && !member.correlationId.isBlank()) {
+            metadata.put(CORRELATION_METADATA_KEY, member.correlationId);
+        }
+        if (batch.isAsyncDelegation) {
+            metadata.put(ASYNC_MARKER_METADATA_KEY, true);
+            metadata.put(PARENT_TASK_ID, batch.parentTaskId);
+            metadata.put(CORRELATION_METADATA_KEY, member.correlationId);
+            if (member.previousCorrelationId != null && !member.previousCorrelationId.isBlank()) {
+                metadata.put(PREVIOUS_CORRELATION_METADATA_KEY, member.previousCorrelationId);
+            }
+            metadata.put(ASYNC_IDEMPOTENCY_KEY_METADATA_KEY, asyncIdempotencyKey(batch, member));
+            metadata.put(ASYNC_PARENT_INVOCATION_METADATA_KEY, batch.batchId);
+            metadata.put(ASYNC_CHILD_INVOCATION_METADATA_KEY, member.childInvocationId);
+            metadata.put(INVOCATION_ID_METADATA_KEY, member.invocationId);
+        }
         String userId = batch.request.getUserId();
         if (userId != null && !userId.isBlank() && !metadata.containsKey("userId")) {
             metadata.put("userId", userId);
@@ -505,6 +905,8 @@ final class RemoteInvocationBatchCoordinator {
         try {
             future = client.callOutcome(call, new MemberEventObserver(batch, member));
         } catch (RuntimeException ex) {
+            // Synchronous caller failures (for example A2AClientException before a Future exists)
+            // must release the running slot and settle the member exactly once.
             finishInvocation(invocation, null, ex);
             return;
         }
@@ -512,10 +914,15 @@ final class RemoteInvocationBatchCoordinator {
     }
 
     private void finishInvocation(PendingInvocation invocation, RemoteCallOutcome outcome, Throwable error) {
+        cancelQueuedExpiry(invocation);
         RemoteInvocationBatch batch = invocation.batch();
         Member member = invocation.member();
-        InvocationCompletion completion = state.finishInvocation(invocation,
-                () -> batchMapper.applyOutcome(member, outcome, error));
+        InvocationCompletion completion = state.finishInvocation(invocation, () -> {
+            batchMapper.applyOutcome(member, outcome, error, batch.isAsyncDelegation);
+            if (batch.isAsyncDelegation) {
+                applyAsyncInvocationOutcome(member, outcome, error);
+            }
+        });
         if (completion.isOutcomeApplied()) {
             logMemberState(batch, member);
         }
@@ -533,12 +940,61 @@ final class RemoteInvocationBatchCoordinator {
         finishBatchIfSettled(batch);
     }
 
+    private void applyAsyncInvocationOutcome(Member member, RemoteCallOutcome outcome, Throwable error) {
+        if (error != null) {
+            member.clearWaitState();
+            return;
+        }
+        if (!RemoteInvocationBatchMapper.isPendingOutcome(outcome)) {
+            if (outcome != null && !"REMOTE_UNAVAILABLE".equals(outcome.resultCategory())) {
+                // Direct terminal/input-required outcomes mean the submission succeeded and the remote answered
+                // immediately; only explicit submit-failure outcomes stay outside the accepted set.
+                member.isSubmissionAccepted = true;
+            }
+            member.clearWaitState();
+            return;
+        }
+        member.isSubmissionAccepted = true;
+        long now = deadlineClock.getAsLong();
+        if (member.waitPhase == RemoteInvocationBatch.WaitPhase.PAUSED_INPUT_REQUIRED) {
+            member.waitPhase = RemoteInvocationBatch.WaitPhase.WAITING_RESULT;
+            member.isExecutionNoticeReceived = true;
+            member.deadlineMillisEpoch = deadlineFor(member.resultRemainingMillis, now);
+            member.resultRemainingMillis = -1L;
+            return;
+        }
+        if (member.waitPhase == RemoteInvocationBatch.WaitPhase.WAITING_RESULT
+                || member.waitPhase == RemoteInvocationBatch.WaitPhase.WAITING_EXECUTION_NOTICE
+                || member.isExecutionNoticeReceived) {
+            return;
+        }
+        member.waitPhase = RemoteInvocationBatch.WaitPhase.WAITING_EXECUTION_NOTICE;
+        member.isExecutionNoticeReceived = false;
+        member.deadlineMillisEpoch = deadlineFor(executionNoticeTimeoutMs, now);
+        member.resultRemainingMillis = -1L;
+    }
+
+    private static long deadlineFor(long timeoutMs, long now) {
+        if (timeoutMs < 0L) {
+            return 0L;
+        }
+        if (timeoutMs == 0L) {
+            return now > 0L ? now : 1L;
+        }
+        try {
+            return Math.addExact(now, timeoutMs);
+        } catch (ArithmeticException overflow) {
+            return Long.MAX_VALUE;
+        }
+    }
+
     private void logExpiredInvocations(List<PendingInvocation> expired) {
         for (PendingInvocation candidate : expired) {
             if (candidate.owner() != this) {
                 candidate.owner().logExpiredInvocations(List.of(candidate));
                 continue;
             }
+            cancelQueuedExpiry(candidate);
             if (state.isResolved(candidate.batch())) {
                 continue;
             }
@@ -551,19 +1007,22 @@ final class RemoteInvocationBatchCoordinator {
         String shadowId = shadowTaskId(batch.parentTaskId);
         try {
             BatchResolution resolution;
+            List<String> closedCorrelationIds = new ArrayList<>();
             synchronized (shadowLock(shadowId)) {
                 if (!state.settle(batch)) {
                     return;
                 }
-                resolution = resolveSettledBatch(batch, shadowId);
+                resolution = resolveSettledBatch(batch, shadowId, closedCorrelationIds);
             }
+            notifyClosedCorrelations(closedCorrelationIds);
             if (!resolution.isReadyToResume() || resolution.shouldResume()) {
                 replayEarlyCallbacks(batch);
             }
             batch.observer.awaitDrained();
             state.removeBatch(batch);
             batch.completion.complete(resolution);
-        } catch (RuntimeException ex) {
+        } catch (A2AError | IllegalStateException | IllegalArgumentException | UnsupportedOperationException
+                | TaskStoreException ex) {
             log.error("Remote invocation batch settlement failed parentTaskId={} conversationId={} batchId={}",
                     batch.parentTaskId, batch.request.getConversationId(), batch.batchId, ex);
             state.removeBatch(batch);
@@ -571,7 +1030,32 @@ final class RemoteInvocationBatchCoordinator {
         }
     }
 
-    private BatchResolution resolveSettledBatch(RemoteInvocationBatch batch, String shadowId) {
+    private BatchResolution resolveSettledBatch(RemoteInvocationBatch batch, String shadowId,
+            List<String> closedCorrelationIds) {
+        if (batch.isAsyncDelegation) {
+            if (resetParents.contains(batch.parentTaskId)) {
+                deleteShadow(batch.parentTaskId);
+                closedCorrelationIds.addAll(removeAsyncBatch(batch.parentTaskId, batch.batchId));
+                clearDeadlineState(batch.parentTaskId, batch.batchId);
+                return batchMapper.resolution(batch);
+            }
+            mergeAsyncShadow(batch, shadowId);
+            batch.isResultReady = isResultReady(batch);
+            BatchResolution resolution = batchMapper.resolution(batch);
+            if (!hasAcceptedSubmission(batch)) {
+                // D-07: every member failed during submission. Do not persist a waiting state or enter
+                // INPUT_REQUIRED; report the member failures directly to the caller.
+                deleteShadow(batch.parentTaskId);
+                closedCorrelationIds.addAll(removeAsyncBatch(batch.parentTaskId, batch.batchId));
+                clearDeadlineState(batch.parentTaskId, batch.batchId);
+                return resolution;
+            }
+            saveShadow(batch, asyncShadowState(batch));
+            if (resolution.isReadyToResume()) {
+                return batchMapper.earlyWaitingResolution(batch);
+            }
+            return resolution;
+        }
         if (!batch.resumedMembers.isEmpty()) {
             mergeCallbackResults(batch, shadowId);
         }
@@ -582,6 +1066,76 @@ final class RemoteInvocationBatchCoordinator {
             deleteShadow(batch.parentTaskId);
         }
         return resolution;
+    }
+
+    private void mergeAsyncShadow(RemoteInvocationBatch batch, String shadowId) {
+        Optional<Map<?, ?>> snapshotOpt = readBatchSnapshot(shadowId)
+                .filter(saved -> batch.batchId.equals(stringValue(saved.get("batchId"))));
+        if (snapshotOpt.isEmpty()) {
+            return;
+        }
+        RemoteInvocationBatch latest;
+        try {
+            latest = batchMapper.restore(snapshotOpt.get(), batch.request, batch.parentTaskId, batch.observer);
+        } catch (IllegalStateException | IllegalArgumentException ex) {
+            log.warn("Async shadow merge restore failed parentTaskId={} batchId={}", batch.parentTaskId,
+                    batch.batchId, ex);
+            return;
+        }
+        batch.executionRoundId = latest.executionRoundId;
+        batch.isRoundExited = latest.isRoundExited;
+        batch.isWaitingPersisted = latest.isWaitingPersisted;
+        batch.isInputProjectionPending = latest.isInputProjectionPending;
+        batch.isResuming = latest.isResuming;
+        batch.isAsyncDelegation = latest.isAsyncDelegation;
+        Map<String, Member> savedMembers = new LinkedHashMap<>();
+        latest.members.forEach(member -> savedMembers.put(member.toolCallId, member));
+        batch.members.replaceAll(local -> mergeAsyncMember(local, savedMembers.get(local.toolCallId)));
+    }
+
+    private static Member mergeAsyncMember(Member local, Member saved) {
+        if (saved == null) {
+            return local;
+        }
+        if (hasText(local.correlationId) && hasText(saved.correlationId)
+                && !local.correlationId.equals(saved.correlationId)) {
+            return local;
+        }
+        int localRank = memberStateRank(local.state);
+        int savedRank = memberStateRank(saved.state);
+        if (savedRank > localRank) {
+            return saved;
+        }
+        if (localRank > savedRank) {
+            return local;
+        }
+        if (localRank == 3) {
+            boolean isSameState = local.state == saved.state;
+            boolean isSameResult = java.util.Objects.equals(local.result, saved.result);
+            boolean hasSavedResult = saved.result != null
+                    && (!(saved.result instanceof String text) || !text.isBlank());
+            // A persisted COMPLETED terminal fact is authoritative even when its result text is
+            // blank; a local submission failure must not overwrite it and drop the accepted batch.
+            boolean isPersistedCompleted = saved.state == MemberState.COMPLETED;
+            return (isSameState && isSameResult) || hasSavedResult || isPersistedCompleted ? saved : local;
+        }
+        if (localRank == 0) {
+            return local;
+        }
+        return saved;
+    }
+
+    private static int memberStateRank(MemberState state) {
+        return switch (state) {
+            case COMPLETED, FAILED, TIMED_OUT -> 3;
+            case INPUT_REQUIRED -> 2;
+            case DELEGATION_PENDING -> 1;
+            case RUNNING, QUEUED -> 0;
+        };
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
     }
 
     private void mergeCallbackResults(RemoteInvocationBatch batch, String shadowId) {
@@ -619,6 +1173,7 @@ final class RemoteInvocationBatchCoordinator {
         taskStore.save(Task.builder().id(shadowTaskId(batch.parentTaskId)).contextId(batch.request.getConversationId())
                 .status(new TaskStatus(TaskState.TASK_STATE_INPUT_REQUIRED, null, OffsetDateTime.now()))
                 .metadata(Map.of(REMOTE_BATCH, snapshot)).build(), true);
+        syncDeadline(batch);
     }
 
     private void replayEarlyCallbacks(RemoteInvocationBatch batch) {
@@ -639,21 +1194,1856 @@ final class RemoteInvocationBatchCoordinator {
         }
         String parentTaskId = parentTaskId(request);
         String shadowId = shadowTaskId(parentTaskId);
-        synchronized (shadowLock(shadowId)) {
-            Task shadow = taskStore.get(shadowId);
-            if (shadow != null && shadow.metadata() != null
-                    && shadow.metadata().get(REMOTE_BATCH) instanceof Map<?, ?> batch
-                    && batchId.equals(stringValue(batch.get("batchId")))) {
-                taskStore.delete(shadow.id());
+        try (AsyncParentGate.Permit permit = parentGate().acquire(parentTaskId)) {
+            synchronized (shadowLock(shadowId)) {
+                Task shadow = taskStore.get(shadowId);
+                if (shadow != null && shadow.metadata() != null
+                        && shadow.metadata().get(REMOTE_BATCH) instanceof Map<?, ?> batch
+                        && batchId.equals(stringValue(batch.get("batchId")))) {
+                    taskStore.delete(shadow.id());
+                    removePendingInputNotification(parentTaskId, batchId);
+                }
             }
         }
+        notifyClosedCorrelations(removeAsyncBatch(parentTaskId, batchId));
+        clearDeadlineState(parentTaskId, batchId);
         releaseCoreResumeClaim(parentTaskId, batchId);
     }
 
     void abortResume(ServeRequest request) {
         Map<String, Object> metadata = request.getMetadata();
         if (metadata.get("runtime.remoteToolResults") instanceof Map<?, ?>) {
-            releaseCoreResumeClaim(parentTaskId(request), stringValue(metadata.get(REMOTE_BATCH_ID)));
+            String parentTaskId = parentTaskId(request);
+            String batchId = stringValue(metadata.get(REMOTE_BATCH_ID));
+            releaseCoreResumeClaim(parentTaskId, batchId);
+        }
+    }
+
+    /**
+     * Cleans up an async {@code resume=false} batch after its direct answer was delivered.
+     *
+     * <p>Only an async batch whose shadow still matches {@code batchId} and carries
+     * {@code shouldResume == false} is removed. Each cleanup step is best-effort and
+     * independent so one failure does not block the others or mask the caller's outcome;
+     * sync batches and {@code shouldResume == true} batches are complete no-ops.</p>
+     *
+     * @param request current request identifying the parent task
+     * @param batchId delivered batch id
+     */
+    void completeDirectDelivery(ServeRequest request, String batchId) {
+        if (request == null || request.getMetadata() == null || batchId == null || batchId.isBlank()) {
+            return;
+        }
+        String parentTaskId = parentTaskId(request);
+        String shadowId = shadowTaskId(parentTaskId);
+        boolean isAsyncDirectBatch = false;
+        try (AsyncParentGate.Permit permit = parentGate().acquire(parentTaskId)) {
+            synchronized (shadowLock(shadowId)) {
+                Task shadow = taskStore.get(shadowId);
+                if (shadow != null && shadow.metadata() != null
+                        && shadow.metadata().get(REMOTE_BATCH) instanceof Map<?, ?> rawBatch
+                        && batchId.equals(stringValue(rawBatch.get("batchId")))) {
+                    RemoteInvocationBatch batch = restoreCallbackBatch(shadow, rawBatch);
+                    isAsyncDirectBatch = !batch.shouldResume && batch.isAsyncDelegation;
+                    if (isAsyncDirectBatch) {
+                        try {
+                            taskStore.delete(shadow.id());
+                        } catch (TaskStoreException | IllegalStateException | IllegalArgumentException
+                                | UnsupportedOperationException ex) {
+                            log.warn("Direct delivery shadow delete failed parentTaskId={} batchId={}",
+                                    parentTaskId, batchId, ex);
+                        }
+                    }
+                }
+            }
+        } catch (RuntimeException ex) {
+            log.warn("Direct delivery cleanup failed parentTaskId={} batchId={}", parentTaskId, batchId, ex);
+            return;
+        }
+        if (!isAsyncDirectBatch) {
+            return;
+        }
+        clearDeadlineState(parentTaskId, batchId);
+        try {
+            notifyClosedCorrelations(removeAsyncBatch(parentTaskId, batchId));
+        } catch (RuntimeException ex) {
+            log.warn("Direct delivery correlation cleanup failed parentTaskId={} batchId={}", parentTaskId,
+                    batchId, ex);
+        }
+        removePendingInputNotification(parentTaskId, batchId);
+        try {
+            releaseCoreResumeClaim(parentTaskId, batchId);
+        } catch (RuntimeException ex) {
+            log.warn("Direct delivery resume claim release failed parentTaskId={} batchId={}", parentTaskId,
+                    batchId, ex);
+        }
+    }
+
+    /**
+     * Releases a pre-claimed async {@code resume=false} direct delivery that was not delivered
+     * (cancelled or failed before delivery) so the retained shadow can be retried.
+     *
+     * <p>The shadow and correlation index are preserved; the batch returns to its natural async
+     * state and only after the shadow save succeeds is the core resume claim released. A failed
+     * save keeps the claim to avoid a RESUMING shadow without a claim.</p>
+     *
+     * @param request current request identifying the parent task
+     * @param batchId pre-claimed batch id
+     */
+    void releaseDirectDeliveryForRetry(ServeRequest request, String batchId) {
+        if (request == null || request.getMetadata() == null || batchId == null || batchId.isBlank()) {
+            return;
+        }
+        String parentTaskId = parentTaskId(request);
+        String shadowId = shadowTaskId(parentTaskId);
+        try (AsyncParentGate.Permit permit = parentGate().acquire(parentTaskId)) {
+            synchronized (shadowLock(shadowId)) {
+                Optional<RemoteInvocationBatch> loaded = loadAsyncBatch(shadowId, parentTaskId, batchId);
+                if (loaded.isEmpty()) {
+                    return;
+                }
+                RemoteInvocationBatch batch = loaded.get();
+                if (batch.shouldResume || !batch.isResuming) {
+                    return;
+                }
+                batch.isResuming = false;
+                try {
+                    saveShadow(batch, asyncShadowState(batch));
+                } catch (TaskStoreException | IllegalStateException | IllegalArgumentException ex) {
+                    log.warn("Direct delivery retry release save failed; keeping claim parentTaskId={} batchId={}",
+                            parentTaskId, batchId, ex);
+                    return;
+                }
+                releaseCoreResumeClaim(parentTaskId, batchId);
+            }
+        } catch (RuntimeException ex) {
+            log.warn("Direct delivery retry release failed parentTaskId={} batchId={}", parentTaskId, batchId, ex);
+        }
+    }
+
+    private List<String> removeAsyncBatch(String parentTaskId, String batchId) {
+        List<String> closed = new ArrayList<>();
+        correlationIndex.forEach((correlationId, binding) -> {
+            if (binding.parentTaskId().equals(parentTaskId) && binding.batchId().equals(batchId)) {
+                closed.add(correlationId);
+            }
+        });
+        correlationIndex.values().removeIf(binding -> binding.parentTaskId().equals(parentTaskId)
+                && binding.batchId().equals(batchId));
+        for (String correlationId : closed) {
+            markClosedCorrelationLocked(correlationId);
+        }
+        return closed;
+    }
+
+    private void markClosedCorrelationLocked(String correlationId) {
+        if (correlationId == null || correlationId.isBlank()) {
+            return;
+        }
+        long now = deadlineClock.getAsLong();
+        closedCorrelations.entrySet().removeIf(entry -> now - entry.getValue() > CLOSED_CORRELATION_TTL_MS);
+        while (closedCorrelations.size() >= CLOSED_CORRELATION_MAX_ENTRIES) {
+            String eldest = closedCorrelations.keySet().stream().findFirst().orElse(null);
+            if (eldest == null) {
+                break;
+            }
+            closedCorrelations.remove(eldest);
+        }
+        closedCorrelations.put(correlationId, now);
+    }
+
+    /**
+     * Dispatches async close notifications without holding shadow/parent/correlation locks.
+     *
+     * @param correlationIds correlations closed by the caller
+     */
+    private void notifyClosedCorrelations(List<String> correlationIds) {
+        if (correlationIds == null || correlationIds.isEmpty()) {
+            return;
+        }
+        for (String correlationId : correlationIds) {
+            if (correlationId == null || correlationId.isBlank()) {
+                continue;
+            }
+            for (RemoteAsyncDelegationSink.AsyncClosedListener listener : closedListeners) {
+                try {
+                    listener.onCorrelationClosed(correlationId);
+                } catch (IllegalStateException | IllegalArgumentException | UnsupportedOperationException
+                        | java.util.concurrent.CompletionException ex) {
+                    log.warn("Async close listener failed correlationId={}", correlationId, ex);
+                }
+            }
+        }
+    }
+
+    private boolean isClosedCorrelation(String correlationId) {
+        if (correlationId == null || correlationId.isBlank()) {
+            return false;
+        }
+        Long closedAt = closedCorrelations.get(correlationId);
+        if (closedAt == null) {
+            return false;
+        }
+        if (deadlineClock.getAsLong() - closedAt > CLOSED_CORRELATION_TTL_MS) {
+            closedCorrelations.remove(correlationId, closedAt);
+            return false;
+        }
+        return true;
+    }
+
+    void enableAsyncDelegation(boolean isEnabled) {
+        this.isAsyncDelegationEnabled = isEnabled;
+    }
+
+    void registerClosedListener(RemoteAsyncDelegationSink.AsyncClosedListener listener) {
+        if (listener != null) {
+            closedListeners.add(listener);
+        }
+    }
+
+    void configureAsyncTimeouts(long executionNoticeTimeoutMs, long resultTimeoutMs) {
+        this.executionNoticeTimeoutMs = executionNoticeTimeoutMs > 0L
+                ? executionNoticeTimeoutMs : ASYNC_TIMEOUT_DISABLED;
+        this.resultTimeoutMs = resultTimeoutMs > 0L ? resultTimeoutMs : ASYNC_TIMEOUT_DISABLED;
+    }
+
+    void configureAsyncDeadlines(long responseTimeoutMs, LongSupplier clock) {
+        if (responseTimeoutMs > 0L) {
+            this.executionNoticeTimeoutMs = responseTimeoutMs;
+            this.resultTimeoutMs = responseTimeoutMs;
+        }
+        if (clock != null) {
+            this.deadlineClock = clock;
+        }
+    }
+
+    private void syncDeadline(RemoteInvocationBatch batch) {
+        if (!batch.isAsyncDelegation) {
+            return;
+        }
+        String key = deadlineKey(batch.parentTaskId, batch.batchId);
+        Member earliest = earliestActiveMember(batch);
+        if (earliest == null || earliest.deadlineMillisEpoch <= 0) {
+            scheduledDeadlines.remove(key);
+            deadlineRetries.remove(key);
+            cancelDeadlineFuture(key);
+            return;
+        }
+        long deadline = earliest.deadlineMillisEpoch;
+        Long previous = scheduledDeadlines.put(key, deadline);
+        if (previous != null && previous == deadline) {
+            return;
+        }
+        scheduleDeadlineTask(batch.parentTaskId, batch.batchId, key, deadline);
+    }
+
+    private void scheduleDeadlineTask(String parentTaskId, String batchId, String key, long deadlineMillisEpoch) {
+        long delay = Math.max(0L, deadlineMillisEpoch - deadlineClock.getAsLong());
+        try {
+            ScheduledFuture<?> future = scheduler.schedule(
+                    () -> expireDeadlines(parentTaskId, batchId, deadlineMillisEpoch), delay, TimeUnit.MILLISECONDS);
+            replaceDeadlineFuture(key, future);
+        } catch (RejectedExecutionException ex) {
+            cancelDeadlineFuture(key);
+            rescheduleDeadlineAfterFailure(parentTaskId, batchId, key, deadlineMillisEpoch, ex);
+        }
+    }
+
+    private void replaceDeadlineFuture(String key, ScheduledFuture<?> future) {
+        ScheduledFuture<?> previous = deadlineFutures.put(key, future);
+        if (previous != null) {
+            previous.cancel(false);
+        }
+        if (isClosed.get() && deadlineFutures.remove(key, future)) {
+            future.cancel(false);
+        }
+    }
+
+    private void cancelDeadlineFuture(String key) {
+        ScheduledFuture<?> future = deadlineFutures.remove(key);
+        if (future != null) {
+            future.cancel(false);
+        }
+    }
+
+    private void clearDeadlineState(String parentTaskId, String batchId) {
+        if (parentTaskId == null || parentTaskId.isBlank() || batchId == null || batchId.isBlank()) {
+            return;
+        }
+        String key = deadlineKey(parentTaskId, batchId);
+        scheduledDeadlines.remove(key);
+        deadlineRetries.remove(key);
+        cancelDeadlineFuture(key);
+    }
+
+    /**
+     * Retains the deadline obligation and schedules a bounded-backoff retry after a transient
+     * persistence or scheduling failure so a member can never be stranded in an active state.
+     *
+     * @param parentTaskId parent task id
+     * @param batchId batch id
+     * @param key deadline tracking key
+     * @param expectedDeadlineMillisEpoch expected earliest active deadline value
+     * @param cause failure that triggered the retry
+     */
+    private void rescheduleDeadlineAfterFailure(String parentTaskId, String batchId, String key,
+            long expectedDeadlineMillisEpoch, Throwable cause) {
+        scheduledDeadlines.putIfAbsent(key, expectedDeadlineMillisEpoch);
+        DeadlineRetry retry = deadlineRetries.compute(key, (ignored, existing) -> {
+            int attempt = existing != null && existing.deadlineMillisEpoch() == expectedDeadlineMillisEpoch
+                    ? existing.attempt() + 1 : 1;
+            return new DeadlineRetry(expectedDeadlineMillisEpoch, attempt);
+        });
+        long remaining = Math.max(0L, expectedDeadlineMillisEpoch - deadlineClock.getAsLong());
+        long delay = Math.max(deadlineRetryDelayMs(retry.attempt()), remaining);
+        log.warn("Deadline scheduling retry parentTaskId={} batchId={} expectedDeadline={} attempt={} delayMs={}",
+                parentTaskId, batchId, expectedDeadlineMillisEpoch, retry.attempt(), delay, cause);
+        try {
+            ScheduledFuture<?> future = scheduler.schedule(
+                    () -> expireDeadlines(parentTaskId, batchId, expectedDeadlineMillisEpoch), delay,
+                    TimeUnit.MILLISECONDS);
+            replaceDeadlineFuture(key, future);
+        } catch (RejectedExecutionException ex) {
+            log.error("Deadline scheduling retry rejected; executor unavailable parentTaskId={} batchId={} "
+                    + "expectedDeadline={}", parentTaskId, batchId, expectedDeadlineMillisEpoch, ex);
+        }
+    }
+
+    private static long deadlineRetryDelayMs(int attempt) {
+        long delay = DEADLINE_RETRY_INITIAL_DELAY_MS;
+        for (int index = 1; index < attempt && delay < DEADLINE_RETRY_MAX_DELAY_MS; index++) {
+            delay = Math.min(delay * 2, DEADLINE_RETRY_MAX_DELAY_MS);
+        }
+        return delay;
+    }
+
+    private void clearDeadlineRetry(String key, long expectedDeadlineMillisEpoch) {
+        deadlineRetries.computeIfPresent(key,
+                (ignored, existing) -> existing.deadlineMillisEpoch() == expectedDeadlineMillisEpoch ? null
+                        : existing);
+    }
+
+    private static String deadlineKey(String parentTaskId, String batchId) {
+        return parentTaskId + "|" + batchId;
+    }
+
+    private static Member earliestActiveMember(RemoteInvocationBatch batch) {
+        Member earliest = null;
+        for (Member member : batch.members) {
+            if (!isActiveMemberState(member.state) || member.deadlineMillisEpoch <= 0) {
+                continue;
+            }
+            if (earliest == null || member.deadlineMillisEpoch < earliest.deadlineMillisEpoch) {
+                earliest = member;
+            }
+        }
+        return earliest;
+    }
+
+    private static boolean isActiveMemberState(MemberState state) {
+        return state == MemberState.QUEUED || state == MemberState.RUNNING || state == MemberState.DELEGATION_PENDING;
+    }
+
+    private static long nextActiveDeadline(RemoteInvocationBatch batch) {
+        Member earliest = earliestActiveMember(batch);
+        return earliest == null ? 0L : earliest.deadlineMillisEpoch;
+    }
+
+    /**
+     * Expires active members whose member deadline is due. Stale callbacks whose expected
+     * deadline no longer matches any active member are discarded without mutation.
+     *
+     * @param parentTaskId parent task id
+     * @param batchId batch id
+     * @param expectedDeadlineMillisEpoch expected earliest active deadline value
+     * @return next earliest active deadline, 0 when none, -1 when the callback is stale
+     */
+    long expireDeadlines(String parentTaskId, String batchId, long expectedDeadlineMillisEpoch) {
+        if (parentTaskId == null || parentTaskId.isBlank() || batchId == null || batchId.isBlank()
+                || expectedDeadlineMillisEpoch <= 0) {
+            return -1;
+        }
+        String shadowId = shadowTaskId(parentTaskId);
+        String key = deadlineKey(parentTaskId, batchId);
+        DeadlineExpiry expiry;
+        try (AsyncParentGate.Permit permit = parentGate().acquire(parentTaskId)) {
+            synchronized (shadowLock(shadowId)) {
+                expiry = expireDeadlinesLocked(parentTaskId, batchId, shadowId, key, expectedDeadlineMillisEpoch);
+            }
+        } catch (RuntimeException ex) {
+            rescheduleDeadlineAfterFailure(parentTaskId, batchId, key, expectedDeadlineMillisEpoch, ex);
+            return -1;
+        }
+        if (!expiry.advanceToken().isEmpty()) {
+            tryAdvance(parentTaskId, batchId, expiry.advanceToken());
+        }
+        return expiry.nextDeadline();
+    }
+
+    private DeadlineExpiry expireDeadlinesLocked(String parentTaskId, String batchId, String shadowId, String key,
+            long expectedDeadlineMillisEpoch) {
+        Optional<RemoteInvocationBatch> loaded = loadAsyncBatch(shadowId, parentTaskId, batchId);
+        if (loaded.isEmpty()) {
+            clearDeadlineTracking(key, expectedDeadlineMillisEpoch);
+            return new DeadlineExpiry(-1L, "");
+        }
+        RemoteInvocationBatch batch = loaded.get();
+        if (!hasMatchedExpectedDeadline(batch, expectedDeadlineMillisEpoch)) {
+            clearDeadlineTracking(key, expectedDeadlineMillisEpoch);
+            // A previous expire may have persisted the terminal deadline state and then thrown before
+            // returning (e.g. lost write acknowledgement). If the durable batch is already result-ready
+            // and round-exited, finish the idempotent continuation instead of stranding the parent.
+            return new DeadlineExpiry(-1L, advanceTokenFor(batch));
+        }
+        scheduledDeadlines.remove(key, expectedDeadlineMillisEpoch);
+        expireActiveMembers(batch, deadlineClock.getAsLong());
+        long nextDeadline = nextActiveDeadline(batch);
+        try {
+            saveShadow(batch, asyncShadowState(batch));
+        } catch (TaskStoreException | IllegalStateException | IllegalArgumentException ex) {
+            rescheduleDeadlineAfterFailure(parentTaskId, batchId, key, expectedDeadlineMillisEpoch, ex);
+            return new DeadlineExpiry(-1L, "");
+        }
+        clearDeadlineRetry(key, expectedDeadlineMillisEpoch);
+        return new DeadlineExpiry(nextDeadline, advanceTokenFor(batch));
+    }
+
+    private static boolean hasMatchedExpectedDeadline(RemoteInvocationBatch batch, long expectedDeadlineMillisEpoch) {
+        return batch.members.stream().anyMatch(member -> isActiveMemberState(member.state)
+                && member.deadlineMillisEpoch == expectedDeadlineMillisEpoch);
+    }
+
+    private static String advanceTokenFor(RemoteInvocationBatch batch) {
+        return batch.isResultReady && batch.isRoundExited && !batch.executionRoundId.isBlank()
+                ? batch.executionRoundId : "";
+    }
+
+    private void clearDeadlineTracking(String key, long expectedDeadlineMillisEpoch) {
+        boolean isRemoved = scheduledDeadlines.remove(key, expectedDeadlineMillisEpoch);
+        clearDeadlineRetry(key, expectedDeadlineMillisEpoch);
+        if (isRemoved || !scheduledDeadlines.containsKey(key)) {
+            cancelDeadlineFuture(key);
+        }
+    }
+
+    private void expireActiveMembers(RemoteInvocationBatch batch, long now) {
+        for (Member member : batch.members) {
+            if (!isActiveMemberState(member.state) || member.deadlineMillisEpoch <= 0
+                    || member.deadlineMillisEpoch > now) {
+                continue;
+            }
+            String reasonCode;
+            String message;
+            String stage;
+            if (member.waitPhase == RemoteInvocationBatch.WaitPhase.WAITING_EXECUTION_NOTICE) {
+                reasonCode = "EXECUTION_NOTICE_TIMEOUT";
+                message = "Remote execution notice timeout";
+                stage = "WAITING_EXECUTION_NOTICE";
+            } else if (member.waitPhase == RemoteInvocationBatch.WaitPhase.WAITING_RESULT) {
+                reasonCode = "RESULT_TIMEOUT";
+                message = "Remote result timeout";
+                stage = "WAITING_RESULT";
+            } else {
+                member.deadlineMillisEpoch = 0L;
+                continue;
+            }
+            member.fail(MemberState.FAILED, "REMOTE_UNAVAILABLE", message);
+            Map<String, Object> fact = new LinkedHashMap<>(member.terminalFact == null ? Map.of()
+                    : member.terminalFact);
+            fact.put("reasonCode", reasonCode);
+            fact.put("lastKnownStage", stage);
+            member.terminalFact = fact;
+        }
+        batch.isResultReady = isResultReady(batch);
+    }
+
+    AsyncParentGate parentGate() {
+        return parentTaskId -> perParentStripes.get(
+                Math.floorMod(parentTaskId == null ? 0 : parentTaskId.hashCode(), perParentStripes.size())).acquire();
+    }
+
+    private ReentrantLock perCorrelationLock(String correlationId) {
+        return perCorrelationLocks.get(
+                Math.floorMod(correlationId == null ? 0 : correlationId.hashCode(), perCorrelationLocks.size()));
+    }
+
+    AsyncDelegationReceipt onAccepted(RemoteAsyncDelegationSink.AsyncAccepted accepted) {
+        return dispatchSink(accepted.correlationId(), new SinkFact(SinkFactKind.ACCEPTED, accepted, null, null,
+                null));
+    }
+
+    AsyncDelegationReceipt onInputRequired(RemoteAsyncDelegationSink.AsyncInputRequired input) {
+        return dispatchSink(input.correlationId(), new SinkFact(SinkFactKind.INPUT_REQUIRED, null, input, null,
+                null));
+    }
+
+    AsyncDelegationReceipt onTerminalTask(RemoteAsyncDelegationSink.AsyncTerminalTask terminal) {
+        return dispatchSink(terminal.correlationId(), new SinkFact(SinkFactKind.TERMINAL, null, null, terminal,
+                null));
+    }
+
+    AsyncDelegationReceipt onRejectedOrFailed(RemoteAsyncDelegationSink.AsyncFailure failure) {
+        return dispatchSink(failure.correlationId(), new SinkFact(SinkFactKind.FAILURE, null, null, null, failure));
+    }
+
+    private AsyncDelegationReceipt dispatchSink(String correlationId, SinkFact fact) {
+        if (correlationId == null || correlationId.isBlank()) {
+            return AsyncDelegationReceipt.CONFLICT;
+        }
+        ReentrantLock correlationLock = perCorrelationLock(correlationId);
+        correlationLock.lock();
+        SinkOutcome outcome;
+        try {
+            CorrelationBinding binding = correlationIndex.get(correlationId);
+            if (binding == null) {
+                if (isClosedCorrelation(correlationId)) {
+                    log.info("Closed correlation for async sink fact correlationId={} reason=CLOSED", correlationId);
+                    return AsyncDelegationReceipt.CLOSED;
+                }
+                log.info("Unknown correlation for async sink fact correlationId={} reason=UNKNOWN_CORRELATION",
+                        correlationId);
+                return AsyncDelegationReceipt.UNKNOWN_CORRELATION;
+            }
+            outcome = applySinkUnderShadowLock(correlationId, binding, fact);
+        } finally {
+            correlationLock.unlock();
+        }
+        runPost(outcome.post());
+        return outcome.receipt();
+    }
+
+    private SinkOutcome applySinkUnderShadowLock(String correlationId, CorrelationBinding binding, SinkFact fact) {
+        String shadowId = shadowTaskId(binding.parentTaskId());
+        synchronized (shadowLock(shadowId)) {
+            Task shadow;
+            try {
+                shadow = taskStore.get(shadowId);
+            } catch (TaskStoreException | IllegalStateException | IllegalArgumentException ex) {
+                log.warn("Sink shadow read failed correlationId={}", correlationId, ex);
+                return new SinkOutcome(AsyncDelegationReceipt.RETRYABLE, SinkPost.none());
+            }
+            if (!isBatchShadow(shadow)) {
+                // Binding exists but the shadow was removed (batch already resumed/cleaned): deterministic unknown.
+                return new SinkOutcome(AsyncDelegationReceipt.UNKNOWN_CORRELATION, SinkPost.none());
+            }
+            Map<?, ?> rawBatch = (Map<?, ?>) shadow.metadata().get(REMOTE_BATCH);
+            if (!binding.batchId().equals(stringValue(rawBatch.get("batchId")))
+                    || !binding.parentTaskId().equals(stringValue(rawBatch.get("parentTaskId")))) {
+                return new SinkOutcome(AsyncDelegationReceipt.CONFLICT, SinkPost.none());
+            }
+            Optional<RemoteInvocationBatch> restored = restoreSinkBatch(correlationId, shadow, rawBatch);
+            if (restored.isEmpty()) {
+                return new SinkOutcome(AsyncDelegationReceipt.RETRYABLE, SinkPost.none());
+            }
+            return applySinkFactToBatch(correlationId, restored.get(), binding, fact);
+        }
+    }
+
+    private Optional<RemoteInvocationBatch> restoreSinkBatch(String correlationId, Task shadow,
+            Map<?, ?> rawBatch) {
+        try {
+            return Optional.of(restoreCallbackBatch(shadow, rawBatch));
+        } catch (IllegalStateException | IllegalArgumentException ex) {
+            log.warn("Sink shadow restore failed correlationId={}", correlationId, ex);
+            return Optional.empty();
+        }
+    }
+
+    private SinkOutcome applySinkFactToBatch(String correlationId, RemoteInvocationBatch batch,
+            CorrelationBinding binding, SinkFact fact) {
+        Member member = batch.members.stream()
+                .filter(candidate -> binding.toolCallId().equals(candidate.toolCallId))
+                .findFirst().orElse(null);
+        if (member == null) {
+            return new SinkOutcome(AsyncDelegationReceipt.CONFLICT, SinkPost.none());
+        }
+        if (member.correlationId == null || member.correlationId.isBlank()) {
+            member.correlationId = correlationId;
+        } else if (!member.correlationId.equals(correlationId)) {
+            return new SinkOutcome(AsyncDelegationReceipt.CONFLICT, SinkPost.none());
+        } else {
+            member.correlationId = correlationId;
+        }
+        AsyncDelegationReceipt receipt = applySinkFact(batch, member, fact);
+        if (receipt == AsyncDelegationReceipt.PERSISTED) {
+            batch.isResultReady = isResultReady(batch);
+            if (!saveSinkShadow(correlationId, batch)) {
+                return new SinkOutcome(AsyncDelegationReceipt.RETRYABLE, SinkPost.none());
+            }
+        }
+        SinkPost post = planSinkPost(correlationId, batch, binding, fact, receipt);
+        return new SinkOutcome(receipt, post);
+    }
+
+    private boolean saveSinkShadow(String correlationId, RemoteInvocationBatch batch) {
+        if (resetParents.contains(batch.parentTaskId)) {
+            return false;
+        }
+        try {
+            saveShadow(batch, asyncShadowState(batch));
+            return true;
+        } catch (TaskStoreException | IllegalStateException | IllegalArgumentException ex) {
+            log.warn("Sink shadow save failed correlationId={}", correlationId, ex);
+            return false;
+        }
+    }
+
+    private SinkPost planSinkPost(String correlationId, RemoteInvocationBatch batch, CorrelationBinding binding,
+            SinkFact fact, AsyncDelegationReceipt receipt) {
+        if (receipt != AsyncDelegationReceipt.PERSISTED && receipt != AsyncDelegationReceipt.IDEMPOTENT) {
+            return SinkPost.none();
+        }
+        try {
+            return postFor(batch, binding, fact);
+        } catch (IllegalStateException | IllegalArgumentException ex) {
+            log.warn("Sink post planning failed correlationId={}", correlationId, ex);
+            return SinkPost.none();
+        }
+    }
+
+    private void runPost(SinkPost post) {
+        try {
+            if (post.kind() == SinkPostKind.NONE) {
+                return;
+            }
+            if (post.kind() == SinkPostKind.PROJECT) {
+                projectPendingInput(post.parentTaskId(), post.batchId());
+            } else {
+                tryAdvance(post.parentTaskId(), post.batchId(), post.roundToken());
+            }
+        } catch (A2AError | IllegalStateException | IllegalArgumentException | UnsupportedOperationException
+                | TaskStoreException ex) {
+            log.warn("Async sink post action failed kind={} parentTaskId={} batchId={}", post.kind(),
+                    post.parentTaskId(), post.batchId(), ex);
+        }
+    }
+
+    private SinkPost postFor(RemoteInvocationBatch batch, CorrelationBinding binding, SinkFact fact) {
+        if (fact.kind() == SinkFactKind.INPUT_REQUIRED && batch.isInputProjectionPending) {
+            return new SinkPost(SinkPostKind.PROJECT, binding.parentTaskId(), binding.batchId(), "");
+        }
+        if (batch.isResultReady && batch.isRoundExited && !batch.executionRoundId.isBlank()) {
+            return new SinkPost(SinkPostKind.ADVANCE, binding.parentTaskId(), binding.batchId(),
+                    batch.executionRoundId);
+        }
+        return SinkPost.none();
+    }
+
+    private AsyncDelegationReceipt applySinkFact(RemoteInvocationBatch batch, Member member, SinkFact fact) {
+        return switch (fact.kind()) {
+            case ACCEPTED -> applyAcceptedFact(member, fact.accepted());
+            case INPUT_REQUIRED -> applyInputRequiredFact(batch, member, fact.input());
+            case TERMINAL -> applyTerminalFact(batch, member, fact.terminal());
+            case FAILURE -> applyFailureFact(member, fact.failure());
+        };
+    }
+
+    private AsyncDelegationReceipt applyAcceptedFact(Member member, RemoteAsyncDelegationSink.AsyncAccepted accepted) {
+        if (member.isTerminal()) {
+            return hasText(member.remoteTaskId) && member.remoteTaskId.equals(accepted.remoteTaskId())
+                    ? AsyncDelegationReceipt.IDEMPOTENT : AsyncDelegationReceipt.CONFLICT;
+        }
+        if (member.remoteTaskId != null && !member.remoteTaskId.isBlank()
+                && !member.remoteTaskId.equals(accepted.remoteTaskId())) {
+            return AsyncDelegationReceipt.CONFLICT;
+        }
+        boolean isSameRemote = hasText(member.remoteTaskId) && member.remoteTaskId.equals(accepted.remoteTaskId());
+        if (!accepted.isExecutionNotice()) {
+            if (isSameRemote) {
+                member.isCurrentInvocationAccepted = true;
+                member.isSubmissionAccepted = true;
+                return AsyncDelegationReceipt.IDEMPOTENT;
+            }
+            try {
+                batchMapper.applyAccepted(member, accepted);
+            } catch (IllegalArgumentException ex) {
+                return AsyncDelegationReceipt.CONFLICT;
+            }
+            member.isCurrentInvocationAccepted = true;
+            member.isSubmissionAccepted = true;
+            return AsyncDelegationReceipt.PERSISTED;
+        }
+        if (member.isExecutionNoticeReceived && isSameRemote) {
+            member.isCurrentInvocationAccepted = true;
+            member.isSubmissionAccepted = true;
+            return AsyncDelegationReceipt.IDEMPOTENT;
+        }
+        try {
+            batchMapper.applyAccepted(member, accepted);
+        } catch (IllegalArgumentException ex) {
+            return AsyncDelegationReceipt.CONFLICT;
+        }
+        member.isCurrentInvocationAccepted = true;
+        member.isSubmissionAccepted = true;
+        member.isExecutionNoticeReceived = true;
+        long now = deadlineClock.getAsLong();
+        if (member.waitPhase == RemoteInvocationBatch.WaitPhase.PAUSED_INPUT_REQUIRED) {
+            return AsyncDelegationReceipt.PERSISTED;
+        }
+        if (member.waitPhase == RemoteInvocationBatch.WaitPhase.WAITING_RESULT) {
+            return AsyncDelegationReceipt.PERSISTED;
+        }
+        member.waitPhase = RemoteInvocationBatch.WaitPhase.WAITING_RESULT;
+        member.deadlineMillisEpoch = deadlineFor(resultTimeoutMs, now);
+        member.resultRemainingMillis = -1L;
+        return AsyncDelegationReceipt.PERSISTED;
+    }
+
+    private AsyncDelegationReceipt applyInputRequiredFact(RemoteInvocationBatch batch, Member member,
+            RemoteAsyncDelegationSink.AsyncInputRequired input) {
+        if (member.isTerminal()) {
+            return AsyncDelegationReceipt.CONFLICT;
+        }
+        if (member.remoteTaskId != null && !member.remoteTaskId.isBlank()
+                && !member.remoteTaskId.equals(input.remoteTaskId())) {
+            return AsyncDelegationReceipt.CONFLICT;
+        }
+        String incomingState = input.task().status().state().name();
+        String incomingPrompt = RemoteInvocationBatchMapper.inputPrompt(input.task());
+        boolean isSameInput = member.state == MemberState.INPUT_REQUIRED
+                && hasText(member.remoteTaskId) && member.remoteTaskId.equals(input.remoteTaskId())
+                && incomingState.equals(member.inputRequiredState)
+                && java.util.Objects.equals(incomingPrompt, member.inputPrompt);
+        if (isSameInput) {
+            member.isCurrentInvocationAccepted = true;
+            member.isSubmissionAccepted = true;
+            member.isExecutionNoticeReceived = true;
+            if (member.waitPhase != RemoteInvocationBatch.WaitPhase.PAUSED_INPUT_REQUIRED) {
+                member.waitPhase = RemoteInvocationBatch.WaitPhase.PAUSED_INPUT_REQUIRED;
+                member.deadlineMillisEpoch = 0L;
+            }
+            return AsyncDelegationReceipt.IDEMPOTENT;
+        }
+        long remaining = pausedRemaining(member, deadlineClock.getAsLong());
+        try {
+            batchMapper.applyInputRequired(member, input);
+        } catch (IllegalArgumentException ex) {
+            return AsyncDelegationReceipt.CONFLICT;
+        }
+        member.isCurrentInvocationAccepted = true;
+        member.isSubmissionAccepted = true;
+        member.isExecutionNoticeReceived = true;
+        member.waitPhase = RemoteInvocationBatch.WaitPhase.PAUSED_INPUT_REQUIRED;
+        member.deadlineMillisEpoch = 0L;
+        member.resultRemainingMillis = remaining;
+        batch.isInputProjectionPending = true;
+        return AsyncDelegationReceipt.PERSISTED;
+    }
+
+    private long pausedRemaining(Member member, long now) {
+        if (member.waitPhase == RemoteInvocationBatch.WaitPhase.PAUSED_INPUT_REQUIRED) {
+            return member.resultRemainingMillis;
+        }
+        if (member.waitPhase == RemoteInvocationBatch.WaitPhase.WAITING_RESULT) {
+            return member.deadlineMillisEpoch > 0L ? Math.max(0L, member.deadlineMillisEpoch - now) : -1L;
+        }
+        return resultTimeoutMs > 0L ? resultTimeoutMs : -1L;
+    }
+
+    private AsyncDelegationReceipt applyTerminalFact(RemoteInvocationBatch batch, Member member,
+            RemoteAsyncDelegationSink.AsyncTerminalTask terminal) {
+        if (terminal.bodyState() != RemoteAsyncDelegationSink.BodyState.COMPLETE || terminal.task() == null) {
+            log.warn("Rejected facts-only terminal task without full body parentTaskId={} batchId={} toolCallId={} "
+                    + "correlationId={} remoteTaskId={}", batch.parentTaskId, batch.batchId, member.toolCallId,
+                    terminal.correlationId(), terminal.remoteTaskId());
+            return AsyncDelegationReceipt.CONFLICT;
+        }
+        if (member.isTerminal()) {
+            if (batchMapper.upgradeTerminalBody(member, terminal)) {
+                return AsyncDelegationReceipt.PERSISTED;
+            }
+            return batchMapper.sameTerminalTask(member, terminal)
+                    ? AsyncDelegationReceipt.IDEMPOTENT : AsyncDelegationReceipt.CONFLICT;
+        }
+        if (member.remoteTaskId != null && !member.remoteTaskId.isBlank()
+                && !member.remoteTaskId.equals(terminal.remoteTaskId())) {
+            return AsyncDelegationReceipt.CONFLICT;
+        }
+        try {
+            batchMapper.applyTerminalFacts(member, terminal);
+        } catch (IllegalArgumentException ex) {
+            return AsyncDelegationReceipt.CONFLICT;
+        }
+        member.isSubmissionAccepted = true;
+        member.isExecutionNoticeReceived = true;
+        member.isInputProjectionPending = false;
+        return AsyncDelegationReceipt.PERSISTED;
+    }
+
+    private AsyncDelegationReceipt applyFailureFact(Member member, RemoteAsyncDelegationSink.AsyncFailure failure) {
+        if (member.isTerminal()) {
+            return member.state == MemberState.FAILED
+                    && java.util.Objects.equals(member.errorMessage,
+                            RemoteInvocationBatchMapper.failureMessage(failure))
+                    ? AsyncDelegationReceipt.IDEMPOTENT : AsyncDelegationReceipt.CONFLICT;
+        }
+        if (member.remoteTaskId != null && !member.remoteTaskId.isBlank() && failure.remoteTaskId() != null
+                && !member.remoteTaskId.equals(failure.remoteTaskId())) {
+            return AsyncDelegationReceipt.CONFLICT;
+        }
+        try {
+            batchMapper.applyFailure(member, failure);
+        } catch (IllegalArgumentException ex) {
+            return AsyncDelegationReceipt.CONFLICT;
+        }
+        member.isSubmissionAccepted = true;
+        member.isExecutionNoticeReceived = true;
+        return AsyncDelegationReceipt.PERSISTED;
+    }
+
+    private boolean projectPendingInput(String parentTaskId, String batchId) {
+        String shadowId = shadowTaskId(parentTaskId);
+        try (AsyncParentGate.Permit permit = parentGate().acquire(parentTaskId)) {
+            synchronized (shadowLock(shadowId)) {
+                Optional<RemoteInvocationBatch> loaded = loadAsyncBatch(shadowId, parentTaskId, batchId);
+                if (loaded.isEmpty()) {
+                    return false;
+                }
+                RemoteInvocationBatch batch = loaded.get();
+                if (!batch.isInputProjectionPending) {
+                    return false;
+                }
+                boolean isProjected = projectInputInline(batch, parentTaskId);
+                if (isProjected) {
+                    saveShadow(batch, asyncShadowState(batch));
+                }
+                return isProjected;
+            }
+        } catch (A2AError | IllegalStateException | IllegalArgumentException | UnsupportedOperationException
+                | TaskStoreException ex) {
+            log.warn("Input projection failed parentTaskId={} batchId={}", parentTaskId, batchId, ex);
+            return false;
+        } finally {
+            // Publish outside the parent gate/shadow lock so a slow or failing subscription
+            // notification never blocks projection of other requests.
+            drainPendingInputNotificationSafely(parentTaskId);
+        }
+    }
+
+    private static boolean hasAcceptedSubmission(RemoteInvocationBatch batch) {
+        return batch.members.stream().anyMatch(member -> member.isSubmissionAccepted
+                || member.isCurrentInvocationAccepted
+                || member.state == MemberState.DELEGATION_PENDING
+                || member.state == MemberState.INPUT_REQUIRED
+                || member.state == MemberState.COMPLETED
+                || member.bodyState != RemoteInvocationBatch.BodyState.NONE);
+    }
+
+    private static boolean isResultReady(RemoteInvocationBatch batch) {
+        return !batch.members.isEmpty() && batch.members.stream().allMatch(member ->
+                member.state == MemberState.COMPLETED || member.state == MemberState.FAILED
+                        || member.state == MemberState.TIMED_OUT);
+    }
+
+    private static String asyncShadowState(RemoteInvocationBatch batch) {
+        if (batch.members.stream().anyMatch(member -> member.state == MemberState.INPUT_REQUIRED)) {
+            return "WAITING_INPUT";
+        }
+        if (batch.members.stream().anyMatch(member -> member.state == MemberState.QUEUED
+                || member.state == MemberState.RUNNING || member.state == MemberState.DELEGATION_PENDING)) {
+            return RemoteInvocationBatch.SHADOW_STATE_WAITING_REMOTE;
+        }
+        if (batch.isResuming) {
+            return RemoteInvocationBatch.SHADOW_STATE_RESUMING;
+        }
+        if (!batch.isRoundExited) {
+            return RemoteInvocationBatch.SHADOW_STATE_WAITING_REMOTE;
+        }
+        return READY_TO_RESUME;
+    }
+
+    Optional<String> beginExecutionRound(String parentTaskId, String batchId) {
+        String shadowId = shadowTaskId(parentTaskId);
+        try (AsyncParentGate.Permit permit = parentGate().acquire(parentTaskId)) {
+            synchronized (shadowLock(shadowId)) {
+                Optional<RemoteInvocationBatch> loaded = loadAsyncBatch(shadowId, parentTaskId, batchId);
+                if (loaded.isEmpty()) {
+                    return Optional.empty();
+                }
+                RemoteInvocationBatch batch = loaded.get();
+                String token = UUID.randomUUID().toString();
+                batch.executionRoundId = token;
+                batch.isRoundExited = false;
+                batch.isWaitingPersisted = false;
+                batch.isResultReady = false;
+                saveShadow(batch, asyncShadowState(batch));
+                return Optional.of(token);
+            }
+        }
+    }
+
+    boolean markWaitingPersisted(String parentTaskId, String batchId, String roundToken) {
+        if (roundToken == null || roundToken.isBlank()) {
+            return false;
+        }
+        String shadowId = shadowTaskId(parentTaskId);
+        try (AsyncParentGate.Permit permit = parentGate().acquire(parentTaskId)) {
+            synchronized (shadowLock(shadowId)) {
+                Optional<RemoteInvocationBatch> loaded = loadAsyncBatch(shadowId, parentTaskId, batchId);
+                if (loaded.isEmpty() || !roundToken.equals(loaded.get().executionRoundId)) {
+                    return false;
+                }
+                RemoteInvocationBatch batch = loaded.get();
+                batch.isWaitingPersisted = true;
+                saveShadow(batch, asyncShadowState(batch));
+                return true;
+            }
+        }
+    }
+
+    boolean markRoundExited(String parentTaskId, String batchId, String roundToken) {
+        if (roundToken == null || roundToken.isBlank()) {
+            return false;
+        }
+        String shadowId = shadowTaskId(parentTaskId);
+        try (AsyncParentGate.Permit permit = parentGate().acquire(parentTaskId)) {
+            synchronized (shadowLock(shadowId)) {
+                Optional<RemoteInvocationBatch> loaded = loadAsyncBatch(shadowId, parentTaskId, batchId);
+                if (loaded.isEmpty()) {
+                    return false;
+                }
+                RemoteInvocationBatch batch = loaded.get();
+                if (!roundToken.equals(batch.executionRoundId) || !batch.isWaitingPersisted) {
+                    return false;
+                }
+                batch.isRoundExited = true;
+                saveShadow(batch, asyncShadowState(batch));
+            }
+        }
+        tryAdvance(parentTaskId, batchId, roundToken);
+        return true;
+    }
+
+    boolean tryAdvance(String parentTaskId, String batchId, String roundToken) {
+        if (parentTaskId == null || parentTaskId.isBlank() || batchId == null || batchId.isBlank()
+                || roundToken == null || roundToken.isBlank()) {
+            return false;
+        }
+        AdvanceDecision decision;
+        try {
+            decision = prepareAdvance(parentTaskId, batchId, roundToken);
+        } finally {
+            // Unified exit after prepareAdvance: drain any persisted-but-unpublished input-required
+            // notification before early return or continuation dispatch, so the input-required event
+            // is ordered ahead of the resumed round events.
+            drainPendingInputNotificationSafely(parentTaskId);
+        }
+        if (decision.isEarlyReturn()) {
+            return decision.isResult();
+        }
+        try {
+            continuation.accept(decision.request().get());
+        } catch (A2AError | IllegalStateException | IllegalArgumentException | UnsupportedOperationException
+                | TaskStoreException ex) {
+            log.warn("Continuation dispatch failed parentTaskId={} batchId={}", parentTaskId, batchId, ex);
+            failResume(parentTaskId, batchId, roundToken, "RESUME_FAILED");
+            return false;
+        }
+        return hasValidResumeClaim(parentTaskId, batchId);
+    }
+
+    private AdvanceDecision prepareAdvance(String parentTaskId, String batchId, String roundToken) {
+        String shadowId = shadowTaskId(parentTaskId);
+        try (AsyncParentGate.Permit permit = parentGate().acquire(parentTaskId)) {
+            synchronized (shadowLock(shadowId)) {
+                Optional<RemoteInvocationBatch> loaded = loadAsyncBatch(shadowId, parentTaskId, batchId);
+                if (loaded.isEmpty()) {
+                    return AdvanceDecision.early(false);
+                }
+                RemoteInvocationBatch batch = loaded.get();
+                if (!roundToken.equals(batch.executionRoundId)) {
+                    return AdvanceDecision.early(false);
+                }
+                boolean isResultReady = batch.isResultReady && batch.isRoundExited;
+                boolean isInputPending = batch.isInputProjectionPending;
+                if (!isResultReady && !isInputPending) {
+                    return AdvanceDecision.early(false);
+                }
+                if (isInputPending) {
+                    boolean isProjected = projectInputInline(batch, parentTaskId);
+                    if (isProjected) {
+                        saveShadow(batch, asyncShadowState(batch));
+                    }
+                    if (!isResultReady) {
+                        return AdvanceDecision.early(isProjected);
+                    }
+                }
+                Optional<ServeRequest> request = prepareAdvanceResume(batch, parentTaskId, batchId, roundToken);
+                if (request.isEmpty()) {
+                    return AdvanceDecision.early(false);
+                }
+                return AdvanceDecision.continueWith(request.get());
+            }
+        }
+    }
+
+    private Optional<ServeRequest> prepareAdvanceResume(RemoteInvocationBatch batch, String parentTaskId,
+            String batchId, String roundToken) {
+        Task parentTask;
+        try {
+            parentTask = taskStore.get(parentTaskId);
+        } catch (TaskStoreException | IllegalStateException | IllegalArgumentException ex) {
+            return Optional.empty();
+        }
+        if (!RemoteAsyncDelegationSink.parentTaskMatchesBatch(parentTask, batchId)) {
+            return Optional.empty();
+        }
+        if (!state.claimCoreResume(parentTaskId, batchId)) {
+            return Optional.empty();
+        }
+        batch.isResuming = true;
+        try {
+            saveShadow(batch, RemoteInvocationBatch.SHADOW_STATE_RESUMING);
+        } catch (TaskStoreException | IllegalStateException | IllegalArgumentException ex) {
+            releaseCoreResumeClaim(parentTaskId, batchId);
+            return Optional.empty();
+        }
+        return Optional.ofNullable(buildPreClaimedContinuationRequest(batch, parentTaskId, batchId, roundToken,
+                parentTask));
+    }
+
+    private ServeRequest buildPreClaimedContinuationRequest(RemoteInvocationBatch batch, String parentTaskId,
+            String batchId, String roundToken, Task parentTask) {
+        ServeRequest fallback = new ServeRequest();
+        fallback.setConversationId(batch.request.getConversationId());
+        Map<String, Object> snapshot = batchMapper.snapshot(batch, RemoteInvocationBatch.SHADOW_STATE_RESUMING);
+        ServeRequest continuationRequest = batchMapper.continuationRequest(snapshot, fallback);
+        Map<String, Object> metadata = new LinkedHashMap<>(continuationRequest.getMetadata());
+        Map<?, ?> interrupt = parentTask != null && parentTask.status() != null
+                && parentTask.status().message() != null && parentTask.status().message().metadata() != null
+                && parentTask.status().message().metadata().get("_interrupt") instanceof Map<?, ?> value
+                        ? value : null;
+        RemoteInvocationBatchMapper.putResumeMetadata(metadata, parentTaskId, batchId, interrupt);
+        metadata.put(PRE_CLAIMED_METADATA_KEY, batchId);
+        metadata.put(ROUND_TOKEN_METADATA_KEY, roundToken);
+        continuationRequest.setMetadata(metadata);
+        return continuationRequest;
+    }
+
+    Optional<AsyncRoundSnapshot> roundSnapshot(String parentTaskId) {
+        if (parentTaskId == null || parentTaskId.isBlank()) {
+            return Optional.empty();
+        }
+        String shadowId = shadowTaskId(parentTaskId);
+        try (AsyncParentGate.Permit permit = parentGate().acquire(parentTaskId)) {
+            synchronized (shadowLock(shadowId)) {
+                Task shadow;
+                try {
+                    shadow = taskStore.get(shadowId);
+                } catch (TaskStoreException | IllegalStateException | IllegalArgumentException ex) {
+                    log.warn("Shadow read failed for round snapshot parentTaskId={}", parentTaskId, ex);
+                    return Optional.empty();
+                }
+                if (!isBatchShadow(shadow)) {
+                    return Optional.empty();
+                }
+                Map<?, ?> rawBatch = (Map<?, ?>) shadow.metadata().get(REMOTE_BATCH);
+                RemoteInvocationBatch batch;
+                try {
+                    batch = restoreCallbackBatch(shadow, rawBatch);
+                } catch (IllegalStateException | IllegalArgumentException ex) {
+                    return Optional.empty();
+                }
+                Map<String, AsyncMemberSnapshot> members = new LinkedHashMap<>();
+                for (Member member : batch.members) {
+                    members.put(member.toolCallId, new AsyncMemberSnapshot(member.toolCallId, member.correlationId,
+                            member.remoteTaskId, member.state.name(), member.deadlineMillisEpoch));
+                }
+                return Optional.of(new AsyncRoundSnapshot(parentTaskId, batch.batchId,
+                        stringValue(rawBatch.get("state")), batch.executionRoundId, batch.isAsyncDelegation,
+                        batch.isResultReady, batch.isRoundExited, batch.isWaitingPersisted, batch.isResuming, members));
+            }
+        } catch (A2AError | IllegalStateException | IllegalArgumentException | UnsupportedOperationException
+                | TaskStoreException ex) {
+            log.warn("Round snapshot failed parentTaskId={}", parentTaskId, ex);
+            return Optional.empty();
+        }
+    }
+
+    boolean releasePreClaimedResume(String parentTaskId, String batchId, String roundToken) {
+        if (parentTaskId == null || parentTaskId.isBlank() || batchId == null || batchId.isBlank()) {
+            return false;
+        }
+        String shadowId = shadowTaskId(parentTaskId);
+        try (AsyncParentGate.Permit permit = parentGate().acquire(parentTaskId)) {
+            synchronized (shadowLock(shadowId)) {
+                Optional<RemoteInvocationBatch> loaded = loadAsyncBatch(shadowId, parentTaskId, batchId);
+                if (loaded.isEmpty()) {
+                    return false;
+                }
+                RemoteInvocationBatch batch = loaded.get();
+                if (roundToken != null && !roundToken.isBlank() && !roundToken.equals(batch.executionRoundId)) {
+                    return false;
+                }
+                if (!batch.isResuming) {
+                    return false;
+                }
+                batch.isResuming = false;
+                saveShadow(batch, asyncShadowState(batch));
+                releaseCoreResumeClaim(parentTaskId, batchId);
+                return true;
+            }
+        } catch (A2AError | IllegalStateException | IllegalArgumentException | UnsupportedOperationException
+                | TaskStoreException ex) {
+            log.warn("Release pre-claimed resume failed parentTaskId={} batchId={}", parentTaskId, batchId, ex);
+            return false;
+        }
+    }
+
+    boolean failResume(String parentTaskId, String batchId, String roundToken, String reasonCode) {
+        if (parentTaskId == null || parentTaskId.isBlank() || batchId == null || batchId.isBlank()) {
+            return false;
+        }
+        String code = reasonCode == null || reasonCode.isBlank() ? "RESUME_FAILED" : reasonCode;
+        String shadowId = shadowTaskId(parentTaskId);
+        try (AsyncParentGate.Permit permit = parentGate().acquire(parentTaskId)) {
+            synchronized (shadowLock(shadowId)) {
+                Optional<RemoteInvocationBatch> loaded = loadAsyncBatch(shadowId, parentTaskId, batchId);
+                if (loaded.isPresent()) {
+                    RemoteInvocationBatch batch = loaded.get();
+                    if (roundToken != null && !roundToken.isBlank() && !roundToken.equals(batch.executionRoundId)) {
+                        return false;
+                    }
+                    // Keep the shadow in RESUMING with no valid claim so a later client resume cannot reopen
+                    // READY_TO_RESUME or re-run Core; late old facts remain idempotent/conflict.
+                    batch.isResuming = true;
+                    try {
+                        saveShadow(batch, RemoteInvocationBatch.SHADOW_STATE_RESUMING);
+                    } catch (TaskStoreException | IllegalStateException | IllegalArgumentException ex) {
+                        log.warn("Failed to persist resume failure shadow parentTaskId={} batchId={}", parentTaskId,
+                                batchId, ex);
+                    }
+                    state.removeBatch(batch);
+                }
+                clearDeadlineState(parentTaskId, batchId);
+                releaseCoreResumeClaim(parentTaskId, batchId);
+                failParentTask(parentTaskId, batchId, code);
+                return true;
+            }
+        } catch (A2AError | IllegalStateException | IllegalArgumentException | UnsupportedOperationException
+                | TaskStoreException ex) {
+            log.warn("Fail resume failed parentTaskId={} batchId={}", parentTaskId, batchId, ex);
+            releaseCoreResumeClaim(parentTaskId, batchId);
+            failParentTask(parentTaskId, batchId, code);
+            return false;
+        }
+    }
+
+    private void failParentTask(String parentTaskId, String batchId, String reasonCode) {
+        try {
+            Task parent = taskStore.get(parentTaskId);
+            if (parent == null || parent.status() == null || parent.status().state().isFinal()) {
+                return;
+            }
+            Message message = Message.builder().role(Message.Role.ROLE_AGENT)
+                    .parts(List.of(new TextPart(reasonCode)))
+                    .metadata(Map.of("errorCode", reasonCode, "businessCode", reasonCode,
+                            "batchId", batchId == null ? "" : batchId))
+                    .build();
+            Task failed = Task.builder(parent)
+                    .status(new TaskStatus(TaskState.TASK_STATE_FAILED, message, OffsetDateTime.now())).build();
+            taskStore.save(failed, true);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to mark parent task FAILED parentTaskId={} reason={}", parentTaskId, reasonCode, ex);
+        }
+    }
+
+    private Optional<RemoteInvocationBatch> loadAsyncBatch(String shadowId, String parentTaskId, String batchId) {
+        Task shadow = taskStore.get(shadowId);
+        if (!isBatchShadow(shadow)) {
+            return Optional.empty();
+        }
+        Map<?, ?> rawBatch = (Map<?, ?>) shadow.metadata().get(REMOTE_BATCH);
+        if (!batchId.equals(stringValue(rawBatch.get("batchId")))) {
+            return Optional.empty();
+        }
+        RemoteInvocationBatch batch = restoreCallbackBatch(shadow, rawBatch);
+        syncDeadline(batch);
+        return Optional.of(batch);
+    }
+
+    private boolean projectInputInline(RemoteInvocationBatch batch, String parentTaskId) {
+        Task parent;
+        try {
+            parent = taskStore.get(parentTaskId);
+        } catch (TaskStoreException | IllegalStateException | IllegalArgumentException ex) {
+            return false;
+        }
+        if (parent == null || parent.status() == null) {
+            return false;
+        }
+        TaskState parentState = parent.status().state();
+        if (parentState == TaskState.TASK_STATE_WORKING || parentState == TaskState.TASK_STATE_SUBMITTED) {
+            return false;
+        }
+        if (!RemoteAsyncDelegationSink.parentTaskMatchesBatch(parent, batch.batchId)) {
+            return false;
+        }
+        List<Member> pending = batch.members.stream().filter(member -> member.isInputProjectionPending).toList();
+        if (pending.isEmpty()) {
+            batch.isInputProjectionPending = false;
+            return true;
+        }
+        Task updated = buildProjectedParentTask(batch, parent);
+        pending.forEach(member -> member.isInputProjectionPending = false);
+        batch.isInputProjectionPending = false;
+        // Registered inside the caller's parent gate + shadow lock only after the projected
+        // parent task/message was built. The status update is persisted by the SDK event pipeline
+        // in drainPendingInputNotification; no direct parent taskStore.save happens here. The
+        // empty-pending early return above clears the flag without registering or publishing.
+        registerPendingInputNotification(parentTaskId, parent.contextId(), updated.status().message(),
+                batch.batchId, batch.executionRoundId);
+        return true;
+    }
+
+    private static Task buildProjectedParentTask(RemoteInvocationBatch batch, Task parent) {
+        Map<String, Object> messageMetadata = new LinkedHashMap<>();
+        if (parent.status().message() != null && parent.status().message().metadata() != null) {
+            messageMetadata.putAll(parent.status().message().metadata());
+        }
+        if (!messageMetadata.containsKey("runtime.deferredInputScope")) {
+            messageMetadata.put("runtime.deferredInputScope", deferredInputScope(batch.request));
+        }
+        if (!messageMetadata.containsKey("runtime.deferredInputIds")) {
+            messageMetadata.put("runtime.deferredInputIds", List.of());
+        }
+        Map<String, Object> interrupt = messageMetadata.get("_interrupt") instanceof Map<?, ?> rawInterrupt
+                ? new LinkedHashMap<>(copyMap(rawInterrupt)) : new LinkedHashMap<>();
+        interrupt.putAll(RemoteInvocationBatchMapper.publicInterrupt(batch));
+        String prompt = String.valueOf(interrupt.get("message"));
+        messageMetadata.put("_interrupt", interrupt);
+        messageMetadata.put("batchId", batch.batchId);
+        Message message = Message.builder().role(Message.Role.ROLE_AGENT).parts(new TextPart(prompt))
+                .metadata(messageMetadata).build();
+        return Task.builder().id(parent.id()).contextId(parent.contextId())
+                .status(new TaskStatus(TaskState.TASK_STATE_INPUT_REQUIRED, message, OffsetDateTime.now()))
+                .metadata(parent.metadata()).artifacts(parent.artifacts()).history(parent.history()).build();
+    }
+
+    private void registerPendingInputNotification(String parentTaskId, String contextId, Message message,
+            String batchId, String roundToken) {
+        if (parentTaskId == null || parentTaskId.isBlank() || message == null) {
+            return;
+        }
+        PendingInputNotification notification = new PendingInputNotification(parentTaskId, contextId, message, batchId,
+                roundToken);
+        while (true) {
+            ParentInputNotificationQueue queue = pendingInputNotifications.computeIfAbsent(parentTaskId,
+                    ignored -> new ParentInputNotificationQueue());
+            synchronized (queue.lock) {
+                // A drainer may remove an empty queue concurrently; never append to a detached queue.
+                if (pendingInputNotifications.get(parentTaskId) != queue) {
+                    continue;
+                }
+                queue.notifications.addLast(notification);
+                return;
+            }
+        }
+    }
+
+    private void scheduleInputNotificationRetry(String parentTaskId) {
+        if (parentTaskId == null || parentTaskId.isBlank() || isClosed.get()) {
+            return;
+        }
+        if (inputNotificationRetries.containsKey(parentTaskId)) {
+            return;
+        }
+        int attempt = inputNotificationRetryAttempts.merge(parentTaskId, 1, Integer::sum);
+        long multiplier = 1L << Math.min(attempt - 1, 6);
+        long delay = Math.min(INPUT_NOTIFICATION_RETRY_MAX_MS, INPUT_NOTIFICATION_RETRY_INITIAL_MS * multiplier);
+        try {
+            ScheduledFuture<?> future = scheduler.schedule(() -> {
+                inputNotificationRetries.remove(parentTaskId);
+                if (isClosed.get()) {
+                    return;
+                }
+                if (pendingInputNotifications.get(parentTaskId) == null) {
+                    inputNotificationRetryAttempts.remove(parentTaskId);
+                    return;
+                }
+                drainPendingInputNotificationSafely(parentTaskId);
+            }, delay, TimeUnit.MILLISECONDS);
+            ScheduledFuture<?> prior = inputNotificationRetries.putIfAbsent(parentTaskId, future);
+            if (prior != null) {
+                future.cancel(false);
+            }
+        } catch (RejectedExecutionException rejected) {
+            inputNotificationRetries.remove(parentTaskId);
+            log.warn("Input-required notification retry rejected parentTaskId={}", parentTaskId);
+        }
+    }
+
+    private void cancelInputNotificationRetry(String parentTaskId) {
+        ScheduledFuture<?> future = inputNotificationRetries.remove(parentTaskId);
+        if (future != null) {
+            future.cancel(false);
+        }
+        inputNotificationRetryAttempts.remove(parentTaskId);
+    }
+
+    private void drainPendingInputNotificationSafely(String parentTaskId) {
+        try {
+            drainPendingInputNotification(parentTaskId);
+        } catch (RuntimeException ex) {
+            log.warn("Input-required notification drain failed parentTaskId={}", parentTaskId, ex);
+        }
+    }
+
+    /**
+     * Publishes pending input-required notifications for a parent strictly in registration order.
+     * Only the queue head may be claimed and published. When another thread already claimed the
+     * head, waits a bounded time for its completion and stops on timeout so callers never spin.
+     *
+     * @param parentTaskId parent task id
+     */
+    private void drainPendingInputNotification(String parentTaskId) {
+        if (parentTaskId == null || parentTaskId.isBlank()) {
+            return;
+        }
+        while (true) {
+            ParentInputNotificationQueue queue = pendingInputNotifications.get(parentTaskId);
+            if (queue == null) {
+                return;
+            }
+            DrainHead head = claimNextNotification(parentTaskId, queue);
+            if (head.isRetry()) {
+                continue;
+            }
+            if (head.isDone()) {
+                return;
+            }
+            if (head.cancelled() != null) {
+                head.cancelled().published.complete(null);
+                continue;
+            }
+            if (!head.isClaimedByCurrentThread()) {
+                if (!awaitPendingInputPublished(head.notification())) {
+                    return;
+                }
+                continue;
+            }
+            if (!publishClaimedNotification(parentTaskId, queue, head.notification())) {
+                // Persistence failed: keep the head pending (unclaimed) and schedule a bounded retry so a
+                // single-member input-required fact is eventually visible without another inbound fact.
+                scheduleInputNotificationRetry(parentTaskId);
+                return;
+            }
+            inputNotificationRetryAttempts.remove(parentTaskId);
+        }
+    }
+
+    private DrainHead claimNextNotification(String parentTaskId, ParentInputNotificationQueue queue) {
+        synchronized (queue.lock) {
+            if (pendingInputNotifications.get(parentTaskId) != queue) {
+                return DrainHead.retry();
+            }
+            PendingInputNotification head = queue.notifications.peekFirst();
+            if (head == null) {
+                pendingInputNotifications.remove(parentTaskId, queue);
+                inputNotificationRetryAttempts.remove(parentTaskId);
+                return DrainHead.done();
+            }
+            if (head.isCancelled) {
+                queue.notifications.pollFirst();
+                if (queue.notifications.isEmpty()) {
+                    pendingInputNotifications.remove(parentTaskId, queue);
+                    inputNotificationRetryAttempts.remove(parentTaskId);
+                }
+                return DrainHead.cancelled(head);
+            }
+            if (!head.isClaimed) {
+                head.isClaimed = true;
+                return DrainHead.claimed(head);
+            }
+            return DrainHead.waitFor(head);
+        }
+    }
+
+    private boolean publishClaimedNotification(String parentTaskId, ParentInputNotificationQueue queue,
+            PendingInputNotification notification) {
+        boolean isPublished = false;
+        try {
+            isPublished = publishPendingInputNotification(queue, notification);
+        } finally {
+            if (!isPublished) {
+                synchronized (queue.lock) {
+                    notification.isClaimed = false;
+                }
+            } else {
+                synchronized (queue.lock) {
+                    if (queue.notifications.peekFirst() == notification) {
+                        queue.notifications.pollFirst();
+                    } else {
+                        queue.notifications.remove(notification);
+                    }
+                    if (queue.notifications.isEmpty()) {
+                        pendingInputNotifications.remove(parentTaskId, queue);
+                    }
+                }
+                // Remove the head before completing published so a waiter that wakes up cannot
+                // observe the already-published head still sitting at the queue front.
+                notification.published.complete(null);
+            }
+        }
+        return isPublished;
+    }
+
+    private boolean publishPendingInputNotification(ParentInputNotificationQueue queue,
+            PendingInputNotification notification) {
+        BiPredicate<Task, Message> notifier = inputNotifier;
+        if (notifier == null) {
+            return true;
+        }
+        synchronized (queue.lock) {
+            if (notification.isCancelled) {
+                return true;
+            }
+        }
+        Task parent;
+        try {
+            parent = taskStore.get(notification.parentTaskId());
+        } catch (RuntimeException ex) {
+            log.warn("Input-required notification parent read failed parentTaskId={} batchId={}",
+                    notification.parentTaskId(), notification.batchId(), ex);
+            return false;
+        }
+        if (parent == null) {
+            log.debug("Skipping stale input-required notification for missing parent parentTaskId={} batchId={}",
+                    notification.parentTaskId(), notification.batchId());
+            return true;
+        }
+        if (parent.status() != null && parent.status().state() != null
+                && parent.status().state().isFinal()) {
+            log.debug("Skipping stale input-required notification for terminal parent parentTaskId={} batchId={}",
+                    notification.parentTaskId(), notification.batchId());
+            return true;
+        }
+        synchronized (queue.lock) {
+            if (notification.isCancelled) {
+                return true;
+            }
+        }
+        try {
+            boolean isPublished = notifier.test(parent, notification.message());
+            if (!isPublished) {
+                log.warn("Input-required notification was not persisted parentTaskId={} batchId={}",
+                        notification.parentTaskId(), notification.batchId());
+            }
+            return isPublished;
+        } catch (RuntimeException ex) {
+            log.warn("Input-required notification failed parentTaskId={} batchId={}", notification.parentTaskId(),
+                    notification.batchId(), ex);
+            return false;
+        }
+    }
+
+    private boolean awaitPendingInputPublished(PendingInputNotification notification) {
+        try {
+            notification.published.get(INPUT_NOTIFICATION_WAIT_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            return true;
+        } catch (TimeoutException ex) {
+            log.warn("Timed out waiting for input-required notification parentTaskId={} batchId={}",
+                    notification.parentTaskId(), notification.batchId());
+            return false;
+        } catch (InterruptedException ex) {
+            log.warn("Interrupted waiting for input-required notification parentTaskId={} batchId={}",
+                    notification.parentTaskId(), notification.batchId());
+            return false;
+        } catch (ExecutionException ex) {
+            log.warn("Input-required notification wait failed parentTaskId={} batchId={}",
+                    notification.parentTaskId(), notification.batchId(), ex);
+            return false;
+        }
+    }
+
+    void removePendingInputNotification(String parentTaskId, String batchId) {
+        if (parentTaskId == null || parentTaskId.isBlank() || batchId == null || batchId.isBlank()) {
+            return;
+        }
+        try {
+            while (true) {
+                ParentInputNotificationQueue queue = pendingInputNotifications.get(parentTaskId);
+                if (queue == null) {
+                    return;
+                }
+                List<PendingInputNotification> cancelled = new ArrayList<>();
+                synchronized (queue.lock) {
+                    if (pendingInputNotifications.get(parentTaskId) != queue) {
+                        continue;
+                    }
+                    Iterator<PendingInputNotification> iterator = queue.notifications.iterator();
+                    while (iterator.hasNext()) {
+                        PendingInputNotification notification = iterator.next();
+                        if (batchId.equals(notification.batchId())) {
+                            notification.isCancelled = true;
+                            iterator.remove();
+                            cancelled.add(notification);
+                        }
+                    }
+                    if (queue.notifications.isEmpty()) {
+                        pendingInputNotifications.remove(parentTaskId, queue);
+                        cancelInputNotificationRetry(parentTaskId);
+                    }
+                }
+                for (PendingInputNotification notification : cancelled) {
+                    notification.published.complete(null);
+                }
+                return;
+            }
+        } catch (RuntimeException ex) {
+            log.warn("Failed to remove pending input-required notification parentTaskId={} batchId={}",
+                    parentTaskId, batchId, ex);
+        }
+    }
+
+    /**
+     * Removes all pending input-required notifications for a parent task (defensive cleanup on
+     * conversation reset or coordinator stop).
+     *
+     * @param parentTaskId parent task id
+     */
+    void clearPendingInputNotification(String parentTaskId) {
+        if (parentTaskId == null || parentTaskId.isBlank()) {
+            return;
+        }
+        try {
+            while (true) {
+                ParentInputNotificationQueue queue = pendingInputNotifications.get(parentTaskId);
+                if (queue == null) {
+                    return;
+                }
+                List<PendingInputNotification> cancelled = new ArrayList<>();
+                synchronized (queue.lock) {
+                    if (pendingInputNotifications.get(parentTaskId) != queue) {
+                        continue;
+                    }
+                    cancelled.addAll(queue.notifications);
+                    for (PendingInputNotification notification : cancelled) {
+                        notification.isCancelled = true;
+                    }
+                    queue.notifications.clear();
+                    pendingInputNotifications.remove(parentTaskId, queue);
+                }
+                for (PendingInputNotification notification : cancelled) {
+                    notification.published.complete(null);
+                }
+                return;
+            }
+        } catch (RuntimeException ex) {
+            log.warn("Failed to clear pending input-required notifications parentTaskId={}", parentTaskId, ex);
+        }
+    }
+
+    private void clearAllPendingInputNotifications() {
+        for (String parentTaskId : new ArrayList<>(pendingInputNotifications.keySet())) {
+            clearPendingInputNotification(parentTaskId);
+        }
+    }
+
+    /**
+     * Closes async batch state owned by a Task being removed during conversation reset.
+     *
+     * @param taskId parent or shadow Task id being reset
+     */
+    void closeAsyncBatchForTask(String taskId) {
+        if (taskId == null || taskId.isBlank()) {
+            return;
+        }
+        Set<String> parents = new LinkedHashSet<>();
+        if (hasAsyncStateForParent(taskId)) {
+            parents.add(taskId);
+        }
+        String shadowPrefix = SHADOW_PREFIX + agentId + ":";
+        if (taskId.startsWith(shadowPrefix) && taskId.length() > shadowPrefix.length()) {
+            String parentTaskId = taskId.substring(shadowPrefix.length());
+            if (hasAsyncStateForParent(parentTaskId)) {
+                parents.add(parentTaskId);
+            }
+        }
+        for (String parentTaskId : parents) {
+            closeAsyncBatchForParent(parentTaskId);
+        }
+    }
+
+    private boolean hasAsyncStateForParent(String parentTaskId) {
+        if (parentTaskId == null || parentTaskId.isBlank()) {
+            return false;
+        }
+        if (correlationIndex.values().stream()
+                .anyMatch(binding -> parentTaskId.equals(binding.parentTaskId()))) {
+            return true;
+        }
+        if (pendingInputNotifications.containsKey(parentTaskId)) {
+            return true;
+        }
+        if (queuedExpiryFutures.keySet().stream()
+                .anyMatch(invocation -> parentTaskId.equals(invocation.batch().parentTaskId))) {
+            return true;
+        }
+        String prefix = parentTaskId + "|";
+        if (scheduledDeadlines.keySet().stream().anyMatch(key -> key.startsWith(prefix))
+                || deadlineRetries.keySet().stream().anyMatch(key -> key.startsWith(prefix))) {
+            return true;
+        }
+        return state.hasActiveBatch(parentTaskId);
+    }
+
+    private void closeAsyncBatchForParent(String parentTaskId) {
+        if (parentTaskId == null || parentTaskId.isBlank()) {
+            return;
+        }
+        resetParents.add(parentTaskId);
+        String shadowId = shadowTaskId(parentTaskId);
+        List<String> closedCorrelationIds = new ArrayList<>();
+        try (AsyncParentGate.Permit permit = parentGate().acquire(parentTaskId)) {
+            synchronized (shadowLock(shadowId)) {
+                Set<String> batchIds = new LinkedHashSet<>();
+                correlationIndex.forEach((correlationId, binding) -> {
+                    if (parentTaskId.equals(binding.parentTaskId())) {
+                        batchIds.add(binding.batchId());
+                    }
+                });
+                if (batchIds.isEmpty()) {
+                    readBatchSnapshot(shadowId).ifPresent(raw -> {
+                        String batchId = stringValue(raw.get("batchId"));
+                        if (!batchId.isBlank()) {
+                            batchIds.add(batchId);
+                        }
+                    });
+                }
+                state.removeActiveBatch(parentTaskId);
+                cancelQueuedExpiriesForParent(parentTaskId);
+                for (String batchId : batchIds) {
+                    closedCorrelationIds.addAll(removeAsyncBatch(parentTaskId, batchId));
+                    removePendingInputNotification(parentTaskId, batchId);
+                    String key = deadlineKey(parentTaskId, batchId);
+                    scheduledDeadlines.remove(key);
+                    deadlineRetries.remove(key);
+                    cancelDeadlineFuture(key);
+                }
+                clearPendingInputNotification(parentTaskId);
+                String deadlinePrefix = parentTaskId + "|";
+                scheduledDeadlines.keySet().removeIf(key -> key.startsWith(deadlinePrefix));
+                deadlineRetries.keySet().removeIf(key -> key.startsWith(deadlinePrefix));
+                for (String key : new ArrayList<>(deadlineFutures.keySet())) {
+                    if (key.startsWith(deadlinePrefix)) {
+                        cancelDeadlineFuture(key);
+                    }
+                }
+            }
+        } catch (IllegalStateException | IllegalArgumentException | UnsupportedOperationException
+                | TaskStoreException ex) {
+            log.warn("Close async batch for reset failed parentTaskId={}", parentTaskId, ex);
+        }
+        notifyClosedCorrelations(closedCorrelationIds);
+    }
+
+    private static Map<String, Object> deferredInputScope(ServeRequest request) {
+        String tenant = request.getTenantId() == null ? "" : request.getTenantId();
+        String space = request.getSpaceId() == null || request.getSpaceId().isBlank() ? "default"
+                : request.getSpaceId();
+        String user = request.getUserId() == null || request.getUserId().isBlank() ? "anonymous"
+                : request.getUserId();
+        return Map.of("tenant", tenant, "space", space, "user", user, "agent", "local",
+                "conversation", request.getConversationId());
+    }
+
+    boolean hasValidResumeClaim(String parentTaskId, String batchId) {
+        if (parentTaskId == null || parentTaskId.isBlank() || batchId == null || batchId.isBlank()) {
+            return false;
+        }
+        return state.hasCoreResumeClaim(parentTaskId, batchId);
+    }
+
+    boolean isPreClaimedResume(ServeRequest request, String batchId) {
+        if (request == null || request.getMetadata() == null || batchId == null || batchId.isBlank()) {
+            return false;
+        }
+        String marker = stringValue(request.getMetadata().get(PRE_CLAIMED_METADATA_KEY));
+        return batchId.equals(marker) && hasValidResumeClaim(parentTaskId(request), batchId);
+    }
+
+    private static Map<String, Object> copyMap(Map<?, ?> value) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        value.forEach((key, item) -> result.put(String.valueOf(key), item));
+        return result;
+    }
+
+    static boolean isAsyncSnapshot(Map<?, ?> rawBatch) {
+        if (rawBatch == null) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(rawBatch.get("asyncDelegation"))) {
+            return true;
+        }
+        String state = stringValue(rawBatch.get("state"));
+        if (RemoteInvocationBatch.SHADOW_STATE_WAITING_REMOTE.equals(state)
+                || RemoteInvocationBatch.SHADOW_STATE_RESUMING.equals(state)) {
+            return true;
+        }
+        if (rawBatch.get("executionRoundId") != null || rawBatch.get("resultReady") != null
+                || rawBatch.get("roundExited") != null) {
+            return true;
+        }
+        return rawBatch.get("members") instanceof List<?> members && members.stream().anyMatch(member ->
+                member instanceof Map<?, ?> rawMember && isPendingMemberState(stringValue(rawMember.get("state"))));
+    }
+
+    private static boolean isPendingMemberState(String state) {
+        return MemberState.DELEGATION_PENDING.name().equals(state) || "BUS_PENDING".equals(state);
+    }
+
+    private static boolean isResumingSnapshot(Map<?, ?> snapshot) {
+        return RemoteInvocationBatch.SHADOW_STATE_RESUMING.equals(stringValue(snapshot.get("state")));
+    }
+
+    enum SinkFactKind {
+        ACCEPTED, INPUT_REQUIRED, TERMINAL, FAILURE
+    }
+
+    enum SinkPostKind {
+        NONE, PROJECT, ADVANCE
+    }
+
+    record CorrelationBinding(String correlationId, String parentTaskId, String batchId, String toolCallId) {
+    }
+
+    private record DeadlineExpiry(long nextDeadline, String advanceToken) {
+    }
+
+    record DeadlineRetry(long deadlineMillisEpoch, int attempt) {
+    }
+
+    record SinkFact(SinkFactKind kind, RemoteAsyncDelegationSink.AsyncAccepted accepted,
+            RemoteAsyncDelegationSink.AsyncInputRequired input, RemoteAsyncDelegationSink.AsyncTerminalTask terminal,
+            RemoteAsyncDelegationSink.AsyncFailure failure) {
+    }
+
+    record SinkPost(SinkPostKind kind, String parentTaskId, String batchId, String roundToken) {
+        static SinkPost none() {
+            return new SinkPost(SinkPostKind.NONE, "", "", "");
+        }
+    }
+
+    record SinkOutcome(AsyncDelegationReceipt receipt, SinkPost post) {
+    }
+
+    record AdvanceDecision(boolean isEarlyReturn, boolean isResult, Optional<ServeRequest> request) {
+        static AdvanceDecision early(boolean isResult) {
+            return new AdvanceDecision(true, isResult, Optional.empty());
+        }
+
+        static AdvanceDecision continueWith(ServeRequest request) {
+            return new AdvanceDecision(false, false, Optional.of(request));
+        }
+    }
+
+    private record DrainHead(PendingInputNotification notification, boolean isClaimedByCurrentThread,
+            PendingInputNotification cancelled, boolean isDone) {
+        private static final DrainHead RETRY = new DrainHead(null, false, null, false);
+
+        static DrainHead retry() {
+            return RETRY;
+        }
+
+        boolean isRetry() {
+            return this == RETRY;
+        }
+
+        static DrainHead done() {
+            return new DrainHead(null, false, null, true);
+        }
+
+        static DrainHead cancelled(PendingInputNotification notification) {
+            return new DrainHead(notification, false, notification, false);
+        }
+
+        static DrainHead claimed(PendingInputNotification notification) {
+            return new DrainHead(notification, true, null, false);
+        }
+
+        static DrainHead waitFor(PendingInputNotification notification) {
+            return new DrainHead(notification, false, null, false);
+        }
+    }
+
+    static final class ParentInputNotificationQueue {
+        private final Object lock = new Object();
+
+        private final ArrayDeque<PendingInputNotification> notifications = new ArrayDeque<>();
+    }
+
+    static final class PendingInputNotification {
+        private final String parentTaskId;
+
+        private final String contextId;
+
+        private final Message message;
+
+        private final String batchId;
+
+        private final String roundToken;
+
+        /** Claimed and cancelled flags are guarded by the owning queue lock. */
+        private boolean isClaimed;
+
+        private boolean isCancelled;
+
+        private final CompletableFuture<Void> published = new CompletableFuture<>();
+
+        PendingInputNotification(String parentTaskId, String contextId, Message message, String batchId,
+                String roundToken) {
+            this.parentTaskId = parentTaskId;
+            this.contextId = contextId;
+            this.message = message;
+            this.batchId = batchId;
+            this.roundToken = roundToken;
+        }
+
+        String parentTaskId() {
+            return parentTaskId;
+        }
+
+        String contextId() {
+            return contextId;
+        }
+
+        Message message() {
+            return message;
+        }
+
+        String batchId() {
+            return batchId;
+        }
+
+        String roundToken() {
+            return roundToken;
+        }
+    }
+
+    static final class ParentGateStripe {
+        private final ReentrantLock lock = new ReentrantLock(true);
+
+        ParentPermit acquire() {
+            lock.lock();
+            return new ParentPermit(lock);
+        }
+    }
+
+    static final class ParentPermit implements AsyncParentGate.Permit {
+        private final ReentrantLock lock;
+
+        private final AtomicBoolean closed = new AtomicBoolean();
+
+        ParentPermit(ReentrantLock lock) {
+            this.lock = lock;
+        }
+
+        @Override
+        public void close() {
+            if (closed.compareAndSet(false, true)) {
+                lock.unlock();
+            }
         }
     }
 
@@ -761,6 +3151,7 @@ final class RemoteInvocationBatchCoordinator {
                             update.lastChunk(), update.metadata())));
         } catch (IllegalStateException ex) {
             if (state.failBatch(batch)) {
+                cancelQueuedExpiriesForBatch(batch);
                 batch.completion.completeExceptionally(ex);
             }
         }
@@ -826,6 +3217,34 @@ final class RemoteInvocationBatchCoordinator {
         return metadata;
     }
 
+    private static void mergeAsyncOutboundMetadata(Map<String, Object> target, Map<String, Object> extra) {
+        if (extra == null || extra.isEmpty()) {
+            return;
+        }
+        extra.forEach((key, value) -> {
+            if ("headers".equals(key)) {
+                if (!(value instanceof Map<?, ?> memberHeaders)) {
+                    return;
+                }
+                Map<String, Object> merged = new LinkedHashMap<>();
+                memberHeaders.forEach((header, headerValue) ->
+                        putHeaderIgnoreCase(merged, String.valueOf(header), headerValue));
+                if (target.get("headers") instanceof Map<?, ?> currentHeaders) {
+                    currentHeaders.forEach((header, headerValue) ->
+                            putHeaderIgnoreCase(merged, String.valueOf(header), headerValue));
+                }
+                target.put("headers", merged);
+            } else {
+                target.put(key, value);
+            }
+        });
+    }
+
+    private static void putHeaderIgnoreCase(Map<String, Object> headers, String key, Object value) {
+        headers.keySet().removeIf(existing -> existing.equalsIgnoreCase(key));
+        headers.put(key, value);
+    }
+
     private Object shadowLock(String shadowId) {
         return shadowLocks.get(Math.floorMod(shadowId.hashCode(), shadowLocks.size()));
     }
@@ -858,6 +3277,12 @@ final class RemoteInvocationBatchCoordinator {
 
     private static Optional<String> optionalNonBlank(String value) {
         return value == null || value.isBlank() ? Optional.empty() : Optional.of(value);
+    }
+
+    private static String asyncIdempotencyKey(RemoteInvocationBatch batch, Member member) {
+        String invocationId = member.invocationId == null ? "" : member.invocationId;
+        return UUID.nameUUIDFromBytes((batch.batchId + ":" + member.toolCallId + ":" + invocationId)
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
     }
 
     private static String remoteContextId(RemoteInvocationBatch batch, Member member) {

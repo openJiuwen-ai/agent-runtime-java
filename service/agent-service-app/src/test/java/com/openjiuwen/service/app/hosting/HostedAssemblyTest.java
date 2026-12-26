@@ -11,6 +11,7 @@ import com.openjiuwen.service.adapters.common.middleware.MiddlewareProperties;
 import com.openjiuwen.service.app.a2a.catalog.A2ARemoteAgentCardRegistry;
 import com.openjiuwen.service.app.autoconfigure.A2AAutoConfiguration;
 import com.openjiuwen.service.app.autoconfigure.HostedRuntimeAutoConfiguration;
+import com.openjiuwen.service.app.config.A2AProperties;
 import com.openjiuwen.service.app.config.DefaultAgentServiceIdentity;
 import com.openjiuwen.service.app.controller.a2a.A2AAgentExecutor;
 import com.openjiuwen.service.app.controller.a2a.A2ATaskContinuation;
@@ -76,6 +77,26 @@ class HostedAssemblyTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(HostedRuntimeAutoConfiguration.class, A2AAutoConfiguration.class))
             .withUserConfiguration(Handlers.class).withPropertyValues("spring.application.name=hosted-test");
+
+    @Test
+    void hostedAsyncDelegationModeFailsFast() {
+        A2AProperties properties = new A2AProperties();
+        properties.getDelegation().setMode("async");
+        assertThatThrownBy(() -> HostedRuntimeAssembler.validateDelegationMode(properties))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("a2a.delegation.mode=async");
+        properties.getDelegation().setMode("sync");
+        HostedRuntimeAssembler.validateDelegationMode(properties);
+        properties.getDelegation().setMode("bogus");
+        assertThatThrownBy(() -> HostedRuntimeAssembler.validateDelegationMode(properties))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Unsupported openjiuwen.service.a2a.delegation.mode");
+        properties.getDelegation().setMode("sync");
+        properties.getDelegation().setResultTimeoutSeconds(0);
+        assertThatThrownBy(() -> HostedRuntimeAssembler.validateDelegationMode(properties))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("result-timeout-seconds");
+    }
 
     @Test
     void extensionStoreReceivesEachHostedScopeAndClosesExactlyOnce() {

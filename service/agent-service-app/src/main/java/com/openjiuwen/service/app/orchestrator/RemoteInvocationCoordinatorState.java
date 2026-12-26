@@ -52,6 +52,12 @@ final class RemoteInvocationCoordinatorState {
         activeByParent.remove(batch.parentTaskId, batch);
     }
 
+    synchronized void removeActiveBatch(String parentTaskId) {
+        if (parentTaskId != null) {
+            activeByParent.remove(parentTaskId);
+        }
+    }
+
     synchronized void rememberEarlyCallback(Task task) {
         earlyCallbacksByRemoteTaskId.put(task.id(), task);
         while (earlyCallbacksByRemoteTaskId.size() > MAX_EARLY_CALLBACKS) {
@@ -138,6 +144,10 @@ final class RemoteInvocationCoordinatorState {
         }
         coreResumeClaims.put(parentTaskId, batchId);
         return true;
+    }
+
+    synchronized boolean hasCoreResumeClaim(String parentTaskId, String batchId) {
+        return batchId != null && batchId.equals(coreResumeClaims.get(parentTaskId));
     }
 
     synchronized void releaseCoreResumeClaim(String parentTaskId, String batchId) {
