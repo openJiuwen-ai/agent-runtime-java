@@ -112,6 +112,8 @@ public final class PermissionLayers {
     }
 
     /**
+     * Returns the path of the user layer file.
+     *
      * @return the path of the user layer file
      */
     public Path userFile() {
@@ -119,6 +121,9 @@ public final class PermissionLayers {
     }
 
     /**
+     * Returns the path of the session layer file of a session.
+     *
+     * @param sessionId the session the layer belongs to
      * @return the path of the session layer file of a session
      */
     public Path sessionFile(String sessionId) {
@@ -158,6 +163,10 @@ public final class PermissionLayers {
 
     /**
      * Puts a section over a base policy, merging the keys that hold entries and replacing the others.
+     *
+     * @param base the base to merge over
+     * @param section the section to put over the base
+     * @return the base with the section put over it
      */
     static Map<String, Object> overlayBase(Map<String, Object> base, Map<String, Object> section) {
         Map<String, Object> out = PermissionCompose.deepCopy(base);
@@ -180,6 +189,10 @@ public final class PermissionLayers {
 
     /**
      * Merges two tool maps entry by entry; the overlay's level wins for a tool both name.
+     *
+     * @param base the base to merge over
+     * @param overlay the overlay to merge over the base
+     * @return the merged map
      */
     private static Map<String, Object> mergeMaps(Object base, Object overlay) {
         Map<String, Object> out = new LinkedHashMap<>();
@@ -193,6 +206,10 @@ public final class PermissionLayers {
 
     /**
      * Concatenates two lists of entries, the base's first; an entry the overlay names by id replaces the base's.
+     *
+     * @param base the base to merge over
+     * @param overlay the overlay to merge over the base
+     * @return the merged list, the base's entries first
      */
     private static List<Object> mergeLists(Object base, Object overlay) {
         List<Object> out = new ArrayList<>();
@@ -215,6 +232,10 @@ public final class PermissionLayers {
 
     /**
      * Merges two file guards; the paths of both are kept, the base's first, the other keys of the overlay win.
+     *
+     * @param base the base to merge over
+     * @param overlay the overlay to merge over the base
+     * @return the merged file guard
      */
     private static Map<String, Object> mergeFileGuard(Object base, Object overlay) {
         Map<String, Object> out = new LinkedHashMap<>();
@@ -235,6 +256,8 @@ public final class PermissionLayers {
     }
 
     /**
+     * Returns the user layer.
+     *
      * @return the user layer
      */
     public Map<String, Object> user() {
@@ -253,6 +276,8 @@ public final class PermissionLayers {
 
     /**
      * Replaces the user layer.
+     *
+     * @param layer the user layer to store
      */
     public void saveUser(Map<String, Object> layer) {
         write(userFile, ignored -> layer);
@@ -260,6 +285,9 @@ public final class PermissionLayers {
 
     /**
      * Replaces the session layer of a session.
+     *
+     * @param sessionId the session the layer belongs to
+     * @param layer the session layer to store
      */
     public void saveSession(String sessionId, Map<String, Object> layer) {
         write(sessionFile(sessionId), ignored -> layer);
@@ -327,6 +355,8 @@ public final class PermissionLayers {
     }
 
     /**
+     * Returns the ids of the sessions that have a session layer, sorted.
+     *
      * @return the ids of the sessions that have a session layer, sorted
      */
     public List<String> sessionIdsWithLayer() {
@@ -405,6 +435,11 @@ public final class PermissionLayers {
 
     /**
      * Merges an overlay over a stored layer, dropping the keys the stored layer must not keep.
+     *
+     * @param current the layer as it is stored now, without the keys a stored layer must not keep
+     * @param overlay the overlay to put over the stored layer
+     * @param isSession {@code true} for the session layer, {@code false} for the user layer
+     * @return the layer that results, ready to store
      */
     static Map<String, Object> mergeOverlay(Map<String, Object> current, Map<String, Object> overlay, boolean isSession) {
         Map<String, Object> out = new LinkedHashMap<>(current);
@@ -435,6 +470,11 @@ public final class PermissionLayers {
 
     /**
      * Keeps the tool in exactly one level list and tells whether an {@code allow} entry was removed.
+     *
+     * @param layer the layer to change
+     * @param tool the name of the tool
+     * @param level the level to set, one of {@code allow}, {@code ask} and {@code deny}
+     * @return whether a remembered {@code allow} of the tool was removed
      */
     static boolean setToolLevel(Map<String, Object> layer, String tool, String level) {
         boolean hasRemovedAllow = PermissionCompose.stringList(layer.get("allow_tools")).contains(tool)
@@ -457,6 +497,10 @@ public final class PermissionLayers {
 
     /**
      * Removes a remembered {@code allow} of one tool from a session layer and tells whether something changed.
+     *
+     * @param layer the session layer to change
+     * @param tool the name of the tool
+     * @return whether a remembered {@code allow} was removed from the layer
      */
     static boolean dropSessionAllow(Map<String, Object> layer, String tool) {
         boolean isChanged = false;
@@ -626,6 +670,9 @@ public final class PermissionLayers {
 
     /**
      * A rule is identified by what it matches, or by its id when it matches nothing specific.
+     *
+     * @param item one entry of a list
+     * @return the key of the approval override, or {@code null} when it has none
      */
     private static String overrideKey(Map<?, ?> item) {
         String tools = String.join(",", PermissionCompose.stringList(item.get("tools")).stream().sorted().toList());
@@ -666,6 +713,9 @@ public final class PermissionLayers {
 
     /**
      * The session id as a directory name; an id that would leave the session root is refused.
+     *
+     * @param sessionId the session the layer belongs to
+     * @return the session id as a directory name
      */
     private static String requireSessionId(String sessionId) {
         String id = sessionId == null ? "" : sessionId.strip();
@@ -682,6 +732,9 @@ public final class PermissionLayers {
 
     /**
      * Reads a layer, from the cache while its file has not changed.
+     *
+     * @param file the layer file to read
+     * @return the layer read from the file
      */
     private Map<String, Object> load(Path file) {
         String stamp = stampOf(file);
@@ -696,6 +749,9 @@ public final class PermissionLayers {
 
     /**
      * Reads a document as it is, without unwrapping a {@code permissions} section.
+     *
+     * @param file the layer file to read
+     * @return the document as it is
      */
     private static Map<String, Object> readDocument(Path file) {
         if (!Files.isRegularFile(file)) {
@@ -715,6 +771,9 @@ public final class PermissionLayers {
 
     /**
      * Reads a layer file as a layer, unwrapping a {@code permissions} section when the document has one.
+     *
+     * @param file the layer file to read
+     * @return the layer, with a {@code permissions} section unwrapped when there is one
      */
     private static Map<String, Object> readLayer(Path file) {
         return asPermissionsSection(readDocument(file));
@@ -722,6 +781,9 @@ public final class PermissionLayers {
 
     /**
      * A document may wrap its keys in a {@code permissions} section, the way the configuration file does.
+     *
+     * @param document the document read from a layer file
+     * @return the content of the {@code permissions} section, or the document itself
      */
     private static Map<String, Object> asPermissionsSection(Map<String, Object> document) {
         if (document == null) {
@@ -736,6 +798,9 @@ public final class PermissionLayers {
 
     /**
      * A missing file has its own stamp, so that creating it is seen as a change.
+     *
+     * @param file the layer file to read
+     * @return the stamp of the file
      */
     private static String stampOf(Path file) {
         try {

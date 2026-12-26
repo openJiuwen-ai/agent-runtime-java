@@ -103,6 +103,9 @@ final class PermissionSectionWriter {
 
     /**
      * The text for a file that has no {@code permissions} key yet: the section goes at the end.
+     *
+     * @param rendered the rendered section
+     * @return the text of the whole file
      */
     private String append(String rendered) {
         List<String> out = new ArrayList<>(lines);
@@ -257,6 +260,10 @@ final class PermissionSectionWriter {
 
     /**
      * Renders one item of a sequence. An item that is a mapping starts on the dash line.
+     *
+     * @param item one entry of a list
+     * @param indent the indentation of the item, in spaces
+     * @param out the lines of the output, the item is appended to it
      */
     private static void renderItem(Object item, int indent, List<String> out) {
         String pad = " ".repeat(indent);

@@ -30,10 +30,14 @@ public record PendingInteraction(String requestId, List<String> toolCallIds, Str
     private static final String DEFAULT_TOOL_NAME = "tool";
 
     /** Freezes the ids and applies the defaults. */
-    public PendingInteraction {
-        toolCallIds = toolCallIds == null ? List.of() : List.copyOf(toolCallIds);
-        toolName = defaultText(toolName, DEFAULT_TOOL_NAME);
-        message = defaultText(message, "Permission approval required for tool: " + toolName);
+    public PendingInteraction(final String requestId, final List<String> toolCallIds, final String toolName,
+            final String message) {
+        List<String> frozenIds = toolCallIds == null ? List.of() : List.copyOf(toolCallIds);
+        String resolvedToolName = defaultText(toolName, DEFAULT_TOOL_NAME);
+        this.requestId = requestId;
+        this.toolCallIds = frozenIds;
+        this.toolName = resolvedToolName;
+        this.message = defaultText(message, "Permission approval required for tool: " + resolvedToolName);
     }
 
     /**

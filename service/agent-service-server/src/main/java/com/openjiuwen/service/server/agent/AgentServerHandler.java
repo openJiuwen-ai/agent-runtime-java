@@ -1526,6 +1526,9 @@ public final class AgentServerHandler implements E2ARequestHandler {
 
     /**
      * The action the first answer names; {@code reject} when the answer names none.
+     *
+     * @param rawAnswers the {@code answers} of the request, as the gateway relayed them
+     * @return the action the first answer names, or {@code reject}
      */
     private static String approvalAction(Object rawAnswers) {
         if (!(rawAnswers instanceof List<?> answers) || answers.isEmpty()) {

@@ -6,6 +6,9 @@ package com.openjiuwen.service.server.agent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import java.util.ArrayList;
 
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermissionRail;
 
@@ -21,6 +24,25 @@ import java.util.Map;
 class PendingInteractionTest {
     private static final PendingInteraction PENDING = new PendingInteraction("request-1", List.of("call-1"),
             "bash", "run the tests?");
+
+    @Test
+    void missingValuesAreReplacedByTheDefaults() {
+        PendingInteraction pending = new PendingInteraction("request-1", null, "  ", null);
+        assertEquals(List.of(), pending.toolCallIds());
+        assertEquals("tool", pending.toolName());
+        assertEquals("Permission approval required for tool: tool", pending.message());
+        PendingInteraction named = new PendingInteraction("request-1", List.of("call-1"), "bash", null);
+        assertEquals("Permission approval required for tool: bash", named.message());
+    }
+
+    @Test
+    void theIdsAreFrozenAndADefensiveCopyIsTaken() {
+        List<String> ids = new ArrayList<>(List.of("call-1"));
+        PendingInteraction pending = new PendingInteraction("request-1", ids, "bash", "run the tests?");
+        ids.add("call-2");
+        assertEquals(List.of("call-1"), pending.toolCallIds());
+        assertThrows(UnsupportedOperationException.class, () -> pending.toolCallIds().add("call-3"));
+    }
 
     @Test
     void thePersonalEditionOffersTheFourReferenceActions() {

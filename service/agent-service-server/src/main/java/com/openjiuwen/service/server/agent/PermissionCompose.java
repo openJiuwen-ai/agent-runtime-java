@@ -232,6 +232,10 @@ public final class PermissionCompose {
 
     /**
      * The levels of every tool a layer names; with {@code shouldDropTighten}, only its {@code allow} entries are kept.
+     *
+     * @param layer the layer to read the levels of
+     * @param shouldDropTighten {@code true} to keep only the {@code allow} entries
+     * @return the level of every tool the layer names
      */
     private static Map<String, String> namedLevels(Map<String, Object> layer, boolean shouldDropTighten) {
         Map<String, String> out = new LinkedHashMap<>();
@@ -293,6 +297,10 @@ public final class PermissionCompose {
 
     /**
      * Merges URL rules; a deny is never lifted by a later allow.
+     *
+     * @param globalUrls the URL rules of the global layer
+     * @param userUrls the URL rules of the user layer
+     * @return the merged URL rules
      */
     private static Map<String, String> mergeNetUrls(Object globalUrls, Object userUrls) {
         Map<String, String> merged = new LinkedHashMap<>();
@@ -318,6 +326,10 @@ public final class PermissionCompose {
 
     /**
      * Global and user only; the user flag wins, and a flag that is missing or not a boolean is on.
+     *
+     * @param global the global layer
+     * @param user the user layer
+     * @return the composed shell guard
      */
     private static Map<String, Object> composeShellGuard(Map<String, Object> global, Map<String, Object> user) {
         Map<String, Object> globalGuard = section(global.get("shell_guard"));
@@ -356,6 +368,9 @@ public final class PermissionCompose {
 
     /**
      * A value that is a list of strings, each stripped, in order; anything else is an empty list.
+     *
+     * @param raw the raw value as the caller submitted it
+     * @return the strings, or an empty list
      */
     public static List<String> stringList(Object raw) {
         List<String> out = new ArrayList<>();
@@ -371,6 +386,9 @@ public final class PermissionCompose {
 
     /**
      * The value as a string-keyed copy, or an empty map when it is not a map.
+     *
+     * @param raw the raw value as the caller submitted it
+     * @return the value as a string-keyed copy, or an empty map
      */
     private static Map<String, Object> section(Object raw) {
         return raw instanceof Map<?, ?> map ? section(map) : new LinkedHashMap<>();

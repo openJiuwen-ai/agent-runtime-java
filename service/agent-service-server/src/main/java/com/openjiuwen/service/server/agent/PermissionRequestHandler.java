@@ -98,6 +98,9 @@ public class PermissionRequestHandler {
 
     /**
      * {@code permissions.tools.get}: the level of every tool after the three layers are composed.
+     *
+     * @param request the request of the call, carrying the parameters of the RPC
+     * @return the level of every tool after the three layers are composed
      */
     public HandlerResult getPermissionTools(E2ARequestContext request) {
         try {
@@ -111,6 +114,9 @@ public class PermissionRequestHandler {
 
     /**
      * {@code permissions.tools.set}: replaces the three level lists of the user layer as a whole.
+     *
+     * @param request the request of the call, carrying the parameters of the RPC
+     * @return {@code ok} with the stored lists
      */
     public HandlerResult setPermissionTools(E2ARequestContext request) {
         Map<String, Object> params = paramsOf(request);
@@ -143,6 +149,9 @@ public class PermissionRequestHandler {
 
     /**
      * {@code permissions.tools.update}: merges one tool level into the file part of the global layer.
+     *
+     * @param request the request of the call, carrying the parameters of the RPC
+     * @return {@code ok} with the new level of the tool
      */
     public HandlerResult updatePermissionTool(E2ARequestContext request) {
         Map<String, Object> params = paramsOf(request);
@@ -170,6 +179,9 @@ public class PermissionRequestHandler {
 
     /**
      * {@code permissions.tools.update_user}: sets one user tool level, revoking remembered allows at {@code ask}.
+     *
+     * @param request the request of the call, carrying the parameters of the RPC
+     * @return {@code ok} with the new level and the revocations
      */
     public HandlerResult updateUserPermissionTool(E2ARequestContext request) {
         Map<String, Object> params = paramsOf(request);
@@ -197,6 +209,9 @@ public class PermissionRequestHandler {
 
     /**
      * {@code permissions.tools.delete}: removes one tool from the file part of the global layer.
+     *
+     * @param request the request of the call, carrying the parameters of the RPC
+     * @return {@code ok} when the tool was removed
      */
     public HandlerResult deletePermissionTool(E2ARequestContext request) {
         Map<String, Object> params = paramsOf(request);
@@ -223,6 +238,9 @@ public class PermissionRequestHandler {
 
     /**
      * {@code permissions.rules.get}: the rules of the file part of the global layer.
+     *
+     * @param request the request of the call, carrying the parameters of the RPC
+     * @return the rules of the file part of the global layer
      */
     public HandlerResult getPermissionRules(E2ARequestContext request) {
         return readSection(section -> result("rules", mapsOf(section.get("rules"))));
@@ -230,6 +248,9 @@ public class PermissionRequestHandler {
 
     /**
      * {@code permissions.rules.create}: appends one rule to the file part of the global layer.
+     *
+     * @param request the request of the call, carrying the parameters of the RPC
+     * @return {@code ok} with the created rule
      */
     public HandlerResult createPermissionRule(E2ARequestContext request) {
         Map<String, Object> params = paramsOf(request);
@@ -280,6 +301,9 @@ public class PermissionRequestHandler {
 
     /**
      * {@code permissions.rules.update}: merges a patch into one rule of the file part of the global layer.
+     *
+     * @param request the request of the call, carrying the parameters of the RPC
+     * @return {@code ok} with the updated rule
      */
     public HandlerResult updatePermissionRule(E2ARequestContext request) {
         Map<String, Object> params = paramsOf(request);
@@ -340,6 +364,9 @@ public class PermissionRequestHandler {
 
     /**
      * {@code permissions.rules.delete}: removes one rule from the file part of the global layer.
+     *
+     * @param request the request of the call, carrying the parameters of the RPC
+     * @return {@code ok} when the rule was removed
      */
     public HandlerResult deletePermissionRule(E2ARequestContext request) {
         Map<String, Object> params = paramsOf(request);
@@ -363,6 +390,9 @@ public class PermissionRequestHandler {
 
     /**
      * {@code permissions.approval_overrides.get}: the approval overrides of the file part of the global layer.
+     *
+     * @param request the request of the call, carrying the parameters of the RPC
+     * @return the approval overrides of the file part of the global layer
      */
     public HandlerResult getApprovalOverrides(E2ARequestContext request) {
         return readSection(section -> result("approval_overrides", mapsOf(section.get("approval_overrides"))));
@@ -371,6 +401,9 @@ public class PermissionRequestHandler {
     /**
      * {@code permissions.approval_overrides.delete}:
      * removes one approval override from the file part of the global layer.
+     *
+     * @param request the request of the call, carrying the parameters of the RPC
+     * @return {@code ok} when the override was removed
      */
     public HandlerResult deleteApprovalOverride(E2ARequestContext request) {
         Map<String, Object> params = paramsOf(request);
@@ -396,6 +429,9 @@ public class PermissionRequestHandler {
 
     /**
      * {@code permissions.policy.get}: the policy view of the global layer, split into writable and read-only parts.
+     *
+     * @param request the request of the call, carrying the parameters of the RPC
+     * @return the policy view of the global layer
      */
     public HandlerResult getPermissionPolicy(E2ARequestContext request) {
         Map<String, Object> params = request.params();
@@ -412,6 +448,9 @@ public class PermissionRequestHandler {
 
     /**
      * {@code permissions.policy.set}: replaces the submitted sections of the file part of the global layer.
+     *
+     * @param request the request of the call, carrying the parameters of the RPC
+     * @return {@code ok} with the policy view after the write
      */
     public HandlerResult setPermissionPolicy(E2ARequestContext request) {
         if (isEnterprise) {
@@ -433,6 +472,9 @@ public class PermissionRequestHandler {
 
     /**
      * Answers from the current section without taking the lock; a read never changes the file.
+     *
+     * @param view the function that reads the section and answers the view to return
+     * @return the answer the view produced, or the failure of the read
      */
     private HandlerResult readSection(UnaryOperator<Map<String, Object>> view) {
         try {
@@ -507,6 +549,9 @@ public class PermissionRequestHandler {
 
     /**
      * The tool named by {@code tool} or {@code name}, or null when neither names one.
+     *
+     * @param params the parameters of the request
+     * @return the tool named by {@code tool} or {@code name}, or {@code null} when neither names one
      */
     private static String toolOf(Map<String, Object> params) {
         String tool = text(params.get("tool"));
@@ -519,6 +564,9 @@ public class PermissionRequestHandler {
 
     /**
      * The raw level of a submitted tool value, which may be a string or a {@code {"*": level}} object.
+     *
+     * @param value the submitted value
+     * @return the raw level, or {@code null} when the value names none
      */
     private static String levelOfRaw(Object value) {
         Object level = value instanceof Map<?, ?> map ? map.get("*") : value;
@@ -527,6 +575,9 @@ public class PermissionRequestHandler {
 
     /**
      * The level of a submitted tool value, or null when it is not one of the three.
+     *
+     * @param value the submitted value
+     * @return the validated level, or {@code null} when the value names none
      */
     private static String validatedLevel(Object value) {
         String level = levelOfRaw(value);
@@ -540,6 +591,10 @@ public class PermissionRequestHandler {
 
     /**
      * The key of {@code tools} that names the tool, compared after stripping; null when there is none.
+     *
+     * @param tools the tool map to look the tool up in
+     * @param tool the name of the tool
+     * @return the key that names the tool, or {@code null} when there is none
      */
     private static String keyOf(Map<String, Object> tools, String tool) {
         for (String key : tools.keySet()) {
@@ -552,6 +607,9 @@ public class PermissionRequestHandler {
 
     /**
      * Only the mappings of a list, in order; anything else in the list is left out, as the reference does.
+     *
+     * @param raw the raw value as the caller submitted it
+     * @return only the mappings of the list, in order
      */
     private static List<Object> mapsOf(Object raw) {
         List<Object> out = new ArrayList<>();
@@ -575,6 +633,9 @@ public class PermissionRequestHandler {
 
     /**
      * The rule's {@code tools} as a list of stripped names; null when it is neither a string nor a list.
+     *
+     * @param raw the raw value as the caller submitted it
+     * @return the rule's {@code tools} as a list of stripped names, or {@code null}
      */
     private static List<String> ruleTools(Object raw) {
         if (raw instanceof String single) {
@@ -595,6 +656,8 @@ public class PermissionRequestHandler {
 
     /**
      * Normalizes {@code severity} and {@code action} of a rule in place, rejecting values that are not allowed.
+     *
+     * @param rule the rule to normalize, changed in place
      */
     private static void normalizeRuleSeverityAction(Map<String, Object> rule) {
         if (rule.containsKey("severity")) {
@@ -617,6 +680,9 @@ public class PermissionRequestHandler {
 
     /**
      * The parameters minus the gateway's routing identity.
+     *
+     * @param params the parameters of the request
+     * @return the parameters minus the gateway's routing identity
      */
     private static Map<String, Object> businessParams(Map<String, Object> params) {
         Map<String, Object> out = new LinkedHashMap<>();
@@ -684,6 +750,10 @@ public class PermissionRequestHandler {
 
     /**
      * Validates a submitted policy and returns the sections to replace; rejects what the reference rejects.
+     *
+     * @param params the parameters of the request
+     * @param current the layer as it is stored now
+     * @return the sections to replace
      */
     private static Map<String, Object> validatePolicyPatch(Map<String, Object> params, Map<String, Object> current) {
         Map<String, Object> payload = businessParams(params);
@@ -978,6 +1048,9 @@ public class PermissionRequestHandler {
 
     /**
      * The rules a user may edit: those neither marked built-in nor carrying a built-in id. Java has no built-in ids.
+     *
+     * @param raw the raw value as the caller submitted it
+     * @return the rules a user may edit
      */
     private static List<Object> userRules(Object raw) {
         List<Object> out = new ArrayList<>();
