@@ -118,11 +118,17 @@ public final class E2AConstants {
     /** Business code carried by the {@code chat.error} event. */
     public static final String CODE_AGENT_STREAM_ERROR = "AGENT_STREAM_ERROR";
 
+    /** The parameters of a permission policy request carry an unknown field or a value that is not allowed. */
+    public static final String CODE_INVALID_PARAMS = "INVALID_PARAMS";
+
+    /** A permission policy write tries to change a built-in rule, path or URL. */
+    public static final String CODE_BUILTIN_READONLY = "BUILTIN_READONLY";
+
     /**
      * The RPCs implemented in phase one. The design counts the {@code METHOD_NOT_FOUND} fallback as the last
-     * contract row, so the routed set holds the 26 method names below: eight session and chat RPCs, seven
-     * configuration RPCs of the settings page, nine project RPCs of the workspace, and the two session
-     * permission RPCs.
+     * contract row, so the routed set holds the 39 method names below: eight session and chat RPCs, seven
+     * configuration RPCs of the settings page, nine project RPCs of the workspace, the two session permission
+     * RPCs and the thirteen permission configuration RPCs of the settings page.
      */
     public static final Set<String> PHASE_ONE_METHODS = Set.of(
             "session.create",
@@ -150,7 +156,20 @@ public final class E2AConstants {
             "project.rename",
             "project.pin",
             "project.remove",
-            "project.restore");
+            "project.restore",
+            "permissions.tools.get",
+            "permissions.tools.set",
+            "permissions.tools.update",
+            "permissions.tools.update_user",
+            "permissions.tools.delete",
+            "permissions.rules.get",
+            "permissions.rules.create",
+            "permissions.rules.update",
+            "permissions.rules.delete",
+            "permissions.approval_overrides.get",
+            "permissions.approval_overrides.delete",
+            "permissions.policy.get",
+            "permissions.policy.set");
 
     /**
      * The RPCs added in phase two: the skill family with {@code plugin_packages.list}, which the same page of the

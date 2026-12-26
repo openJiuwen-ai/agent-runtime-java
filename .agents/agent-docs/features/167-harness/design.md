@@ -7,8 +7,8 @@
 | 类型 | AR |
 | ID | 167 |
 | 所属组件 | `agent-service-adapters-agentcore` / `agentcore.harness` |
-| 上游追溯 | [spec.md](spec.md)；《Java 内核接入 JiuwenSwarm：Agent 适配层设计》v1.3 |
-| 状态 | 已实现，待吉烈检视。Maven 全量 168 用例通过 |
+| 上游追溯 | [spec.md](spec.md)；《Java 内核接入 JiuwenSwarm：Agent 适配层设计》v1.9 |
+| 状态 | 已实现，待吉烈检视。12-24 追加安全能力后 adapters-agentcore 686 用例通过 |
 
 ## 1. 结构
 

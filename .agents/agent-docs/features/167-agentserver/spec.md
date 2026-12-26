@@ -7,8 +7,8 @@
 | 类型 | AR |
 | ID | 167 |
 | 所属组件 | `service/agent-service-server` 模块（新增，runtime 仓 `feat-workswarm` 分支） |
-| 上游追溯 | 《Java 内核接入 JiuwenSwarm：AgentServer 实例设计》v1.7（工作区 `docs/java-kernel-integration-agentserver-design.md`）；总设计 v3.6 决策 D3、D9、D11、D13，不变量 I4、I5、I9 |
-| 状态 | 开发完成待检视（21 个主源文件；9 个测试类 102 个用例全部通过；e2a 84、adapters-agentcore 472、app 1109 无回退） |
+| 上游追溯 | 《Java 内核接入 JiuwenSwarm：AgentServer 实例设计》v1.26（工作区 `docs/java-kernel-integration-agentserver-design.md`，个人资料库，不在仓内）；总设计 v3.6 决策 D3、D9、D11、D13，不变量 I4、I5、I9。现行契约已晋升到仓内：[AgentServer request handling](../../specs/agentserver/S_01_request-handling.md)、[Permission layer composition](../../specs/harness_permissions/S_01_permission-layer-composition.md)、[Permission configuration RPCs](../../specs/harness_permissions/S_03_permission-configuration-rpcs.md) |
+| 状态 | 开发完成待检视。12-24 追加安全能力（三层权限、审批四动作、13 个权限配置 RPC）后：server 25 个测试类 420 个用例通过；e2a 108、adapters-agentcore 686 无回退。本目录的 spec/design 正文停在 12-18 的范围，与现状的差异以上述仓内规约为准 |
 
 ## 背景与目标
 

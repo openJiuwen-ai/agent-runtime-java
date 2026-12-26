@@ -7,7 +7,7 @@
 | 类型 | AR |
 | ID | 167 |
 | 所属组件 | `service/agent-service-e2a`（新建模块，runtime 仓 `feat-workswarm` 分支） |
-| 上游追溯 | 《Java 接入 JiuwenSwarm E2A 协议层设计》v1.6（工作区 `docs/java-kernel-integration-e2a-protocol-design.md`）；总设计 v3.4 决策 D3/D6、不变量 I8 |
+| 上游追溯 | 《Java 接入 JiuwenSwarm E2A 协议层设计》v1.20（含勘误；工作区 `docs/java-kernel-integration-e2a-protocol-design.md`，个人资料库，不在仓内）；总设计 v3.4 决策 D3/D6、不变量 I8。现行契约已晋升到仓内：[E2A protocol dispatch](../../specs/e2a_protocol/S_01_e2a-protocol-dispatch.md) |
 | 状态 | 已确认（接口命名 ChunkEventMapper / TokenEstimator、开放项 O3/O5 按默认处理，由吉烈于 2026-12-18 确认） |
 
 ## 背景与目标

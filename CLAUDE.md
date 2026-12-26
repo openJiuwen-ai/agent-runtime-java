@@ -15,6 +15,9 @@
   (using-devflow, devflow-specify/design/tdd/clean-code/review/fix/ship,
   team-skill-creator). Read them when a `.agents` page or the task points
   there.
+- Skills for deep operational guides: see `.claude/skills/`
+  (coding-standard-full, performance-tuning, jvm-troubleshoot, refactor-guide,
+  agent-team-guide, workflow-guide).
 - Templates for new code/tests: see `.claude/templates/`; regression net
   scenarios: `.claude/test-scenarios/`.
 - Permissions, env vars, and model defaults: see `.claude/settings.json`.

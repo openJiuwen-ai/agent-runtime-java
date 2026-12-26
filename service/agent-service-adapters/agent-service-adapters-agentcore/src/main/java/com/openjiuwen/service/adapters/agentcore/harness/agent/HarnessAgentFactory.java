@@ -13,6 +13,8 @@ import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
 import com.openjiuwen.harness.deep_agent.DeepAgent;
 import com.openjiuwen.harness.factory.HarnessFactory;
+import com.openjiuwen.harness.rails.security.AgentGuardConfig;
+import com.openjiuwen.harness.rails.security.AgentGuardRail;
 import com.openjiuwen.harness.rails.security.SecurityRail;
 import com.openjiuwen.harness.rails.skills.SkillUseRail;
 import com.openjiuwen.harness.rails.SysOperationRail;
@@ -281,8 +283,11 @@ public final class HarnessAgentFactory {
         // An empty enabled list means every skill of the directories except the disabled ones.
         result.add(new SkillUseRail(options.skillDirectories(), "all", List.of(), options.disabledSkills()));
         result.add(new SecurityRail());
-        result.add(permissionRail(workspaceRoot, options.isPermissionPolicyEnabled(),
-                options.permissionPolicyBody()));
+        AgentGuardRail agentGuard = agentGuardRail(options.agentGuardMode());
+        if (agentGuard != null) {
+            result.add(agentGuard);
+        }
+        result.add(permissionRail(workspaceRoot, options));
         // Its priority, not this position, makes it run after every rail that contributes a prompt section.
         result.add(new SystemPromptRefreshRail());
         for (Object rail : options.additionalRails()) {
@@ -295,21 +300,48 @@ public final class HarnessAgentFactory {
     }
 
     /**
+     * Builds the AgentGuard rail for one agent.
+     *
+     * <p>The rail keeps the scripts it has seen and the secrets it has observed per conversation, in the rail
+     * instance, so every agent gets its own rail. The tool names of the harness tools match the rail's built-in
+     * tables; the web search tool is not among the dedicated outbound tools of the rail and is added here, so
+     * a search that carries a secret is inspected.
+     *
+     * @param mode {@code off}, {@code observe} or {@code enforce}
+     * @return the rail, or {@code null} when the mode is {@code off}
+     */
+    private static AgentGuardRail agentGuardRail(String mode) {
+        if (HarnessAgentGuardMode.OFF.equals(mode)) {
+            return null;
+        }
+        Map<String, Object> configuration = new LinkedHashMap<>();
+        configuration.putAll(HarnessAgentGuardMode.configuration(mode));
+        configuration.put("rules", Map.of("outbound_tools", List.of("web_free_search")));
+        return new AgentGuardRail(AgentGuardConfig.fromMap(configuration));
+    }
+
+    /**
      * Builds the permission rail for one agent.
      *
-     * <p>An external policy body replaces the built-in policy. With the policy enabled the rail applies that
-     * policy unchanged. With the policy disabled the rail is built from the same policy with {@code enabled}
-     * set to {@code false}: the rail re-reads the policy on every tool call and lets a tool through without
-     * asking when {@code enabled} is not {@code true}, so every tool of such an agent runs without approval.
+     * <p>A policy provider, set through {@link HarnessOptions.Builder#permissionPolicyFactory}, wins over the
+     * other two sources: the rail asks it for the policy of the conversation on every tool call. Otherwise an
+     * external policy body replaces the built-in policy. With the policy enabled the rail applies that policy
+     * unchanged. With the policy disabled the rail is built from the same policy with {@code enabled} set to
+     * {@code false}: the rail re-reads the policy on every tool call and lets a tool through without asking
+     * when {@code enabled} is not {@code true}, so every tool of such an agent runs without approval.
      *
      * @param workspaceRoot directory the agent works in
-     * @param enabled whether the permission engine asks the user before a restricted tool runs
-     * @param policyBody the policy that replaces the built-in one, or {@code null} to apply the built-in policy
+     * @param options the options carrying the policy sources
      * @return the permission rail
      */
-    private static HarnessPermissionRail permissionRail(Path workspaceRoot, boolean enabled,
-            Map<String, Object> policyBody) {
-        if (enabled && policyBody == null) {
+    private static HarnessPermissionRail permissionRail(Path workspaceRoot, HarnessOptions options) {
+        Function<String, Map<String, Object>> policyFactory = options.permissionPolicyFactory();
+        if (policyFactory != null) {
+            return new HarnessPermissionRail(policyFactory, workspaceRoot, options.permissionDecisionSink());
+        }
+        boolean isEnabled = options.isPermissionPolicyEnabled();
+        Map<String, Object> policyBody = options.permissionPolicyBody();
+        if (isEnabled && policyBody == null) {
             return new HarnessPermissionRail(workspaceRoot);
         }
         if (policyBody != null && !(policyBody.get("enabled") instanceof Boolean)) {
@@ -321,7 +353,7 @@ public final class HarnessAgentFactory {
         }
         Map<String, Object> policy = new LinkedHashMap<>(
                 policyBody == null ? HarnessPermissionRail.builtInPermissions() : policyBody);
-        if (!enabled) {
+        if (!isEnabled) {
             policy.put("enabled", false);
         }
         return new HarnessPermissionRail(policy, workspaceRoot);

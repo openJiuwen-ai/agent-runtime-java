@@ -18,3 +18,17 @@ directories:
     java_roots:
     - service/agent-service-app/src/main/java/com/openjiuwen/service/app/lifecycle
     - service/agent-service-app/src/main/java/com/openjiuwen/service/app/config
+  specs/e2a_protocol:
+    module: e2a-protocol
+    java_roots:
+    - service/agent-service-e2a/src/main/java/com/openjiuwen/service/e2a
+  specs/agentserver:
+    module: agentserver
+    java_roots:
+    - service/agent-service-server/src/main/java/com/openjiuwen/service/server
+  specs/harness_permissions:
+    module: harness-permissions
+    java_roots:
+    - service/agent-service-server/src/main/java/com/openjiuwen/service/server/agent
+    - service/agent-service-adapters/agent-service-adapters-agentcore/src/main/java/com/openjiuwen/service/adapters/agentcore/harness/rails
+    - service/agent-service-adapters/agent-service-adapters-agentcore/src/main/java/com/openjiuwen/service/adapters/agentcore/harness/agent

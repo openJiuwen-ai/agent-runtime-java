@@ -19,6 +19,18 @@ flowchart TD
 
 The arrows show Maven dependencies declared in each module's POM. `app` does not depend on `adapters-agentcore`; an application that wants the Agent Core handler adds that adapter itself. The [architecture rules](../../../.claude/rules/architecture.md) list the forbidden edges.
 
+The AgentServer instance adds two modules to the picture. `agent-service-e2a` depends on `spec` only: it encodes and routes the E2A protocol and never imports agent-core, which its `DependencyRuleTest` enforces. `agent-service-server` depends on `app` and on `adapters-agentcore`; it is the one place that may build `HarnessOptions`, so it owns the wiring between the protocol, the SDK orchestrator and the permission rail. Neither module is reachable from `app`, `adapters-common` or `spec`.
+
+```mermaid
+flowchart TD
+    SPEC["spec"] --> E2A["agent-service-e2a"]
+    SPEC --> APP["app"]
+    CM["adapters-common"] --> APP
+    AC["adapters-agentcore"] --> SERVER["agent-service-server"]
+    APP --> SERVER
+    E2A --> SERVER
+```
+
 | Area | Production package | Read next |
 | --- | --- | --- |
 | Service contracts | [`spec / com.openjiuwen.service.spec`](../../../service/agent-service-spec/src/main/java/com/openjiuwen/service/spec) | [Query request validation](../specs/query_ingress/S_01_query-request-validation.md) |
@@ -27,11 +39,15 @@ The arrows show Maven dependencies declared in each module's POM. `app` does not
 | Lifecycle | [`app / com.openjiuwen.service.app.lifecycle`](../../../service/agent-service-app/src/main/java/com/openjiuwen/service/app/lifecycle) | [Model configuration resolution](../specs/lifecycle/S_01_model-configuration.md) |
 | Agent Core binding | [`adapters-agentcore / com.openjiuwen.service.adapters.agentcore`](../../../service/agent-service-adapters/agent-service-adapters-agentcore/src/main/java/com/openjiuwen/service/adapters/agentcore) | [Agent Core dependency](../../../documents/zh/2.开发指南/Agent%20Core%20依赖.md) |
 | Middleware and external calls | [`adapters-common / com.openjiuwen.service.adapters.common`](../../../service/agent-service-adapters/agent-service-adapters-common/src/main/java/com/openjiuwen/service/adapters/common) | [External services](../../../documents/zh/2.开发指南/开发与扩展/外部服务.md) |
+| E2A protocol | [`agent-service-e2a / com.openjiuwen.service.e2a`](../../../service/agent-service-e2a/src/main/java/com/openjiuwen/service/e2a) | [E2A protocol dispatch](../specs/e2a_protocol/S_01_e2a-protocol-dispatch.md) |
+| AgentServer instance | [`agent-service-server / com.openjiuwen.service.server`](../../../service/agent-service-server/src/main/java/com/openjiuwen/service/server) | [AgentServer request handling](../specs/agentserver/S_01_request-handling.md) |
+| Tool-call permissions | [`agent-service-server / com.openjiuwen.service.server.agent`](../../../service/agent-service-server/src/main/java/com/openjiuwen/service/server/agent) and [`adapters-agentcore / ...harness.rails`](../../../service/agent-service-adapters/agent-service-adapters-agentcore/src/main/java/com/openjiuwen/service/adapters/agentcore/harness/rails) | [Tool-call permissions](harness-permissions/overview.md) |
 
 ## Follow an execution
 
 - [Query ingress](query-ingress/overview.md) traces one request from the controller through validation to the handler, and names where a 400 is produced.
 - [Security](security/overview.md) traces the authorization aspect around an annotated controller method and states what an authorizer receives.
+- [Tool-call permissions](harness-permissions/overview.md) follows a tool call through the permission rail and states where a remembered approval is written.
 
 ## Mapping conventions
 

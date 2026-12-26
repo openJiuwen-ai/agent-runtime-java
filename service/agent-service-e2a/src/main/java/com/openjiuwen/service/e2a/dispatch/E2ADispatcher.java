@@ -131,6 +131,22 @@ public final class E2ADispatcher {
                 case "project.pin" -> unary(channel, request, handler.pinProject(request));
                 case "project.remove" -> unary(channel, request, handler.removeProject(request));
                 case "project.restore" -> unary(channel, request, handler.restoreProject(request));
+                case "permissions.tools.get" -> unary(channel, request, handler.getPermissionTools(request));
+                case "permissions.tools.set" -> unary(channel, request, handler.setPermissionTools(request));
+                case "permissions.tools.update" -> unary(channel, request, handler.updatePermissionTool(request));
+                case "permissions.tools.update_user" -> unary(channel, request,
+                        handler.updateUserPermissionTool(request));
+                case "permissions.tools.delete" -> unary(channel, request, handler.deletePermissionTool(request));
+                case "permissions.rules.get" -> unary(channel, request, handler.getPermissionRules(request));
+                case "permissions.rules.create" -> unary(channel, request, handler.createPermissionRule(request));
+                case "permissions.rules.update" -> unary(channel, request, handler.updatePermissionRule(request));
+                case "permissions.rules.delete" -> unary(channel, request, handler.deletePermissionRule(request));
+                case "permissions.approval_overrides.get" -> unary(channel, request,
+                        handler.getApprovalOverrides(request));
+                case "permissions.approval_overrides.delete" -> unary(channel, request,
+                        handler.deleteApprovalOverride(request));
+                case "permissions.policy.get" -> unary(channel, request, handler.getPermissionPolicy(request));
+                case "permissions.policy.set" -> unary(channel, request, handler.setPermissionPolicy(request));
                 case "workspace.tree" -> unary(channel, request, handler.workspaceTree(request));
                 case "agent_templates.list" -> unary(channel, request, handler.listAgentTemplates(request));
                 case "agent_templates.show" -> unary(channel, request, handler.showAgentTemplate(request));

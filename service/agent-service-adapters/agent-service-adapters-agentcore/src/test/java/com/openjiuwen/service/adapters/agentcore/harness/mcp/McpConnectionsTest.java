@@ -71,6 +71,7 @@ class McpConnectionsTest {
     Path directory;
 
     private final McpConnections connections = new McpConnections();
+    private final AtomicLong workspaces = new AtomicLong();
     private LoopbackMcpServer remote;
     private Path journal;
 
@@ -738,7 +739,16 @@ class McpConnectionsTest {
         }
     }
 
-    /** Takes a lease and checks that its connection stays usable until it is closed. */
+    /**
+     * Takes a lease and checks that its connection stays usable until it is closed. Every turn works in a workspace of
+     * its own: the turns of the concurrent test start and end at the same time, and one directory cannot be
+     * initialized by one turn while another turn is releasing it.
+     *
+     * @param spec the server to take the lease of
+     * @return 1 if the tool of the server was called through the lease, 0 if the server had gone by the time the lease
+     *         was taken
+     * @throws Exception if the lease cannot be taken or the agent cannot be built
+     */
     private int turn(McpServerSpec spec) throws Exception {
         McpLease lease;
         try {
@@ -746,7 +756,8 @@ class McpConnectionsTest {
         } catch (McpUnavailableException disconnectedMeanwhile) {
             return 0;
         }
-        try (lease; DeepAgent agent = HarnessAgentFactory.build(MODEL, directory.resolve("workspace"),
+        try (lease; DeepAgent agent = HarnessAgentFactory.build(MODEL,
+                Files.createDirectories(directory.resolve("workspace-" + workspaces.incrementAndGet())),
                 HarnessOptions.builder().mcpLease(lease).build(), List.of())) {
             Object card = agent.getAgent().getAbilityManager().get("mcp_" + spec.name() + "_echo").orElseThrow();
             String toolId = ((ToolCard) card).getId();

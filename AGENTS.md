@@ -164,9 +164,14 @@ and dependencyManagement for the whole repo). Run with JDK 17 or newer:
   [`.agents/README.md`](.agents/README.md),
   [behavior guide](.agents/agent-docs/INDEX.md),
   [specifications](.agents/agent-docs/specs/INDEX.md)
+- Full coding standards (144 rules):
+  `.claude/skills/coding-standard-full/SKILL.md`
 - Coding standards quick reference: `.claude/rules/coding-standard.md`
-  (full 144-rule detail: agent-core-java
-  `.claude/skills/coding-standard-full/` — same rule set applies)
+- Performance tuning (JDK 17 baseline): `.claude/skills/performance-tuning/SKILL.md`
+- JVM production troubleshooting: `.claude/skills/jvm-troubleshoot/SKILL.md`
+- Refactoring standards and process: `.claude/skills/refactor-guide/SKILL.md`
+- Agent Team quick build guide: `.claude/skills/agent-team-guide/SKILL.md`
+- Workflow application guide: `.claude/skills/workflow-guide/SKILL.md`
 - Architecture boundaries: `.claude/rules/architecture.md`
 - Testing conventions: `.claude/rules/test-flow.md`
 - Dependency rules (incl. a2a-sdk/gson/protobuf compatibility):

@@ -8,8 +8,9 @@ import com.openjiuwen.service.e2a.wire.E2AConstants;
 
 /**
  * Handles the RPCs of phase one: the eight session and chat RPCs every handler implements, the session
- * permission profile RPCs an implementation may add, and the five configuration and nine project RPCs whose
- * default answers keep a minimal handler unchanged.
+ * permission profile RPCs an implementation may add, the five configuration and nine project RPCs, and the
+ * thirteen permission configuration RPCs of the settings page, whose default answers keep a minimal handler
+ * unchanged.
  *
  * <p>Every method receives the protocol-neutral {@link E2ARequestContext}, so an implementation works for the
  * WebSocket transport and the HTTP transport alike (design D6). The dispatcher owns routing, in-flight bookkeeping
@@ -19,10 +20,11 @@ import com.openjiuwen.service.e2a.wire.E2AConstants;
  * their frames to the supplied {@link ResponseChannel} and also send the terminal frame themselves, because the
  * number and order of frames depend on the execution.
  *
- * <p>The configuration and project RPCs arrive only where a full instance runs: the configuration ones only on
- * the WebSocket transport of the personal edition, the project ones on both transports. Their interface methods
- * are defaults that answer {@code METHOD_NOT_FOUND}, so a handler that implements only the session and chat
- * RPCs keeps its previous behaviour and stays compilable. The instance handler overrides all fourteen.
+ * <p>The configuration, project and permission configuration RPCs arrive only where a full instance runs: the
+ * configuration and permission configuration ones only on the WebSocket transport of the personal edition, the
+ * project ones on both transports. Their interface methods are defaults that answer {@code METHOD_NOT_FOUND}, so a
+ * handler that implements only the session and chat RPCs keeps its previous behaviour and stays compilable. The
+ * instance handler overrides all twenty-seven.
  *
  * <p>Method names follow section 5.6 of the protocol design and are provisional (open point O2).
  *
@@ -382,6 +384,219 @@ public interface E2ARequestHandler {
      * @since 2026-12-21
      */
     default HandlerResult restoreProject(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    // ---------- permission configuration of the settings page ----------
+
+    /**
+     * Handle {@code permissions.tools.get}. Returns the level of every tool after the three permission layers
+     * are composed, without the session layer.
+     *
+     * <p>Reaches the AgentServer only on the WebSocket transport of the personal edition. The default answer is
+     * {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request
+     * @return {@code tools}, or {@code INTERNAL_ERROR}
+     * @since 2026-12-24
+     */
+    default HandlerResult getPermissionTools(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code permissions.tools.set}. Replaces the three level lists of the user layer with the levels
+     * the request submits.
+     *
+     * <p>Reaches the AgentServer only on the WebSocket transport of the personal edition. The default answer is
+     * {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request carrying {@code tools}
+     * @return {@code ok}, or {@code BAD_REQUEST}
+     * @since 2026-12-24
+     */
+    default HandlerResult setPermissionTools(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code permissions.tools.update}. Merges one tool level into the {@code permissions} section of
+     * {@code config.yaml}.
+     *
+     * <p>Reaches the AgentServer only on the WebSocket transport of the personal edition. The default answer is
+     * {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request carrying {@code tool} and {@code level}
+     * @return {@code tools}, the complete map after the update, or {@code BAD_REQUEST} / {@code INTERNAL_ERROR}
+     * @since 2026-12-24
+     */
+    default HandlerResult updatePermissionTool(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code permissions.tools.update_user}. Sets one tool level of the user layer; at {@code ask} it
+     * also revokes what was remembered for the tool.
+     *
+     * <p>Reaches the AgentServer only on the WebSocket transport of the personal edition. The default answer is
+     * {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request carrying {@code tool} and {@code level}
+     * @return {@code tool}, {@code level}, {@code effective_level} and {@code revoked}, or {@code BAD_REQUEST}
+     * @since 2026-12-24
+     */
+    default HandlerResult updateUserPermissionTool(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code permissions.tools.delete}. Removes one tool from the {@code permissions} section of
+     * {@code config.yaml}.
+     *
+     * <p>Reaches the AgentServer only on the WebSocket transport of the personal edition. The default answer is
+     * {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request carrying {@code tool}
+     * @return {@code tools}, the complete map after the deletion, or {@code NOT_FOUND} / {@code BAD_REQUEST}
+     * @since 2026-12-24
+     */
+    default HandlerResult deletePermissionTool(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code permissions.rules.get}. Returns the rules of the {@code permissions} section of
+     * {@code config.yaml}.
+     *
+     * <p>Reaches the AgentServer only on the WebSocket transport of the personal edition. The default answer is
+     * {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request
+     * @return {@code rules}, or {@code INTERNAL_ERROR}
+     * @since 2026-12-24
+     */
+    default HandlerResult getPermissionRules(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code permissions.rules.create}. Appends one rule to the {@code permissions} section of
+     * {@code config.yaml}.
+     *
+     * <p>Reaches the AgentServer only on the WebSocket transport of the personal edition. The default answer is
+     * {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request carrying {@code rule}
+     * @return the stored {@code rule}, or {@code BAD_REQUEST} / {@code INTERNAL_ERROR}
+     * @since 2026-12-24
+     */
+    default HandlerResult createPermissionRule(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code permissions.rules.update}. Merges a patch into one rule of the {@code permissions} section
+     * of {@code config.yaml}.
+     *
+     * <p>Reaches the AgentServer only on the WebSocket transport of the personal edition. The default answer is
+     * {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request carrying {@code id} and {@code patch}
+     * @return the merged {@code rule}, or {@code NOT_FOUND} / {@code BAD_REQUEST}
+     * @since 2026-12-24
+     */
+    default HandlerResult updatePermissionRule(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code permissions.rules.delete}. Removes one rule from the {@code permissions} section of
+     * {@code config.yaml}.
+     *
+     * <p>Reaches the AgentServer only on the WebSocket transport of the personal edition. The default answer is
+     * {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request carrying {@code id}
+     * @return {@code ok}, or {@code NOT_FOUND} / {@code BAD_REQUEST}
+     * @since 2026-12-24
+     */
+    default HandlerResult deletePermissionRule(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code permissions.approval_overrides.get}. Returns the approval overrides of the
+     * {@code permissions} section of {@code config.yaml}.
+     *
+     * <p>Reaches the AgentServer only on the WebSocket transport of the personal edition. The default answer is
+     * {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request
+     * @return {@code approval_overrides}, or {@code INTERNAL_ERROR}
+     * @since 2026-12-24
+     */
+    default HandlerResult getApprovalOverrides(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code permissions.approval_overrides.delete}. Removes one approval override from the
+     * {@code permissions} section of {@code config.yaml}.
+     *
+     * <p>Reaches the AgentServer only on the WebSocket transport of the personal edition. The default answer is
+     * {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request carrying {@code id}
+     * @return {@code ok}, or {@code NOT_FOUND} / {@code BAD_REQUEST}
+     * @since 2026-12-24
+     */
+    default HandlerResult deleteApprovalOverride(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code permissions.policy.get}. Returns the policy view: the writable parts of the
+     * {@code permissions} section of {@code config.yaml} and the read-only built-in floors.
+     *
+     * <p>Reaches the AgentServer only on the WebSocket transport of the personal edition. The default answer is
+     * {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request
+     * @return the policy view, or {@code INVALID_PARAMS} / {@code INTERNAL_ERROR}
+     * @since 2026-12-24
+     */
+    default HandlerResult getPermissionPolicy(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code permissions.policy.set}. Replaces the submitted sections of the {@code permissions} section
+     * of {@code config.yaml}: {@code tools}, {@code defaults}, {@code rules}, {@code file_guard} and
+     * {@code net_guard}.
+     *
+     * <p>Reaches the AgentServer only on the WebSocket transport of the personal edition. The default answer is
+     * {@code METHOD_NOT_FOUND}. An enterprise edition answers {@code FORBIDDEN}: its permissions come from the
+     * permissions template of the gateway.
+     *
+     * @param request the request carrying at least one of the five writable sections
+     * @return the policy view, the same shape as {@link #getPermissionPolicy}, or {@code INVALID_PARAMS} /
+     *         {@code BUILTIN_READONLY} / {@code FORBIDDEN}
+     * @since 2026-12-24
+     */
+    default HandlerResult setPermissionPolicy(E2ARequestContext request) {
         return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
                 "Method is not implemented: " + request.method());
     }
