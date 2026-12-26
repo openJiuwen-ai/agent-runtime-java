@@ -107,6 +107,12 @@ final class MemoryLifecycleAgentHandler implements AgentHandler {
             }
 
             @Override
+            public void onComplete(QueryResponse response) {
+                syncTurn(originalUserQuery, assistant.toString(), scope);
+                observer.onComplete(response);
+            }
+
+            @Override
             public boolean isCancelled() {
                 return observer.isCancelled();
             }
