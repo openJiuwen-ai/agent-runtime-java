@@ -92,10 +92,6 @@ public final class PermissionLayers {
         this(paths, configFile, HarnessPermissionRail.builtInPermissions());
     }
 
-    /** One layer document and the stamp of the file it was read from. */
-    private record CachedLayer(String stamp, Map<String, Object> layer) {
-    }
-
     /**
      * Creates the layers over a given base policy.
      *
@@ -109,6 +105,10 @@ public final class PermissionLayers {
         Path parent = this.configFile.getParent();
         this.userFile = parent == null ? this.configFile.resolveSibling(USER_FILE) : parent.resolve(USER_FILE);
         this.base = PermissionCompose.deepCopy(base);
+    }
+
+    /** One layer document and the stamp of the file it was read from. */
+    private record CachedLayer(String stamp, Map<String, Object> layer) {
     }
 
     /**

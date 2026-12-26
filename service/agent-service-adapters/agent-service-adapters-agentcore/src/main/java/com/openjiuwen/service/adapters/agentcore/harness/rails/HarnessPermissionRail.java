@@ -178,6 +178,14 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
         this.decisionSink = decisionSink;
     }
 
+    private HarnessPermissionRail(Function<AgentCallbackContext, Map<String, Object>> supplier,
+            Map<String, Object> interceptedFrom, Path workspaceRoot, Consumer<RememberedPermission> decisionSink) {
+        super(interceptedTools(interceptedFrom));
+        this.permissionsSupplier = supplier;
+        this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
+        this.decisionSink = decisionSink;
+    }
+
     /** Load the built-in policy from the classpath. */
     public static Map<String, Object> builtInPermissions() {
         try (InputStream stream = HarnessPermissionRail.class.getResourceAsStream(DEFAULT_POLICY_RESOURCE)) {
@@ -458,14 +466,6 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
             }
         }
         out.append('"');
-    }
-
-    private HarnessPermissionRail(Function<AgentCallbackContext, Map<String, Object>> supplier,
-            Map<String, Object> interceptedFrom, Path workspaceRoot, Consumer<RememberedPermission> decisionSink) {
-        super(interceptedTools(interceptedFrom));
-        this.permissionsSupplier = supplier;
-        this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
-        this.decisionSink = decisionSink;
     }
 
     /** A policy that does not depend on the conversation. */

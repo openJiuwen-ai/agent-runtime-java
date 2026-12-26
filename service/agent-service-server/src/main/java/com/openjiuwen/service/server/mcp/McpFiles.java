@@ -105,7 +105,12 @@ final class McpFiles {
      * @throws IOException when it cannot be created
      */
     static void createPrivateDirectory(Path directory) throws IOException {
-        Files.createDirectories(directory.getParent());
+        Path parent = directory.getParent();
+        if (Files.notExists(parent)) {
+            // Only a missing parent is created here. An existing one may be a symbolic link to a directory that
+            // other processes are changing at the same time; creating it as a directory then fails.
+            Files.createDirectories(parent);
+        }
         Files.createDirectories(directory, ownerOnly("rwx------"));
     }
 
