@@ -310,6 +310,11 @@ class ProjectRequestHandlerTest {
         return entries.stream().map(entry -> String.valueOf(entry.get("project_id"))).toList();
     }
 
+    /** The stable codes the design fixes; kept as literals to make every assertion self-describing. */
+    private static final String E2A_BAD_REQUEST = "BAD_REQUEST";
+    private static final String E2A_NOT_FOUND = "NOT_FOUND";
+    private static final String FORBIDDEN = "FORBIDDEN";
+
     /**
      * Creates one session bound to the project, stamps it with a user message, answers its id.
      *
@@ -325,9 +330,4 @@ class ProjectRequestHandlerTest {
         sessions.appendHistory(sessionId, HistoryRecord.user("r-" + token, "web", "message " + token, at));
         return sessionId;
     }
-
-    /** The stable codes the design fixes; kept as literals to make every assertion self-describing. */
-    private static final String E2A_BAD_REQUEST = "BAD_REQUEST";
-    private static final String E2A_NOT_FOUND = "NOT_FOUND";
-    private static final String FORBIDDEN = "FORBIDDEN";
 }

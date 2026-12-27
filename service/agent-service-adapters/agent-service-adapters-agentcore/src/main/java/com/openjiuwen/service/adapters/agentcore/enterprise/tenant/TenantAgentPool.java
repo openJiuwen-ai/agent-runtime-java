@@ -65,20 +65,6 @@ public final class TenantAgentPool implements AgentPool {
         }
     }
 
-    /** The agents of one tenant. */
-    private static final class Tenant {
-        private final Map<String, Instance> slots = new HashMap<>();
-        private long lastAccessMillis;
-
-        private boolean serving() {
-            return slots.values().stream().anyMatch(instance -> instance.isBusy);
-        }
-
-        private void touch(long now) {
-            lastAccessMillis = now;
-        }
-    }
-
     private final Integer maxSize;
     private final Duration ttl;
     private final Set<String> pinnedTenantKeys;
@@ -101,6 +87,20 @@ public final class TenantAgentPool implements AgentPool {
         this.ttl = ttl == null || ttl.isNegative() ? null : ttl;
         this.pinnedTenantKeys = Set.copyOf(pinnedTenantKeys);
         this.clock = Objects.requireNonNull(clock, "clock is required");
+    }
+
+    /** The agents of one tenant. */
+    private static final class Tenant {
+        private final Map<String, Instance> slots = new HashMap<>();
+        private long lastAccessMillis;
+
+        private boolean serving() {
+            return slots.values().stream().anyMatch(instance -> instance.isBusy);
+        }
+
+        private void touch(long now) {
+            lastAccessMillis = now;
+        }
     }
 
     /**

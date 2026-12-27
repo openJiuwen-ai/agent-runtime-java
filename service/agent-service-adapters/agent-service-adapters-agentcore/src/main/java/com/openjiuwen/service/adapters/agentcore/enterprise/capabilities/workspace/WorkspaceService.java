@@ -103,10 +103,6 @@ public final class WorkspaceService {
         }
     }
 
-    /** A prepared download: the bytes, the file name and the content type. */
-    public record Download(String filename, String contentType, byte[] content) {
-    }
-
     private final Path tenantRoot;
     private final WorkspaceZones zones;
     private final int maxDeleteDepth;
@@ -139,6 +135,10 @@ public final class WorkspaceService {
         this.maxDeleteDepth = Math.max(1, maxDeleteDepth);
         this.maxDeleteEntries = Math.max(1, maxDeleteEntries);
         this.maxDownloadBytes = Math.max(1, maxDownloadBytes);
+    }
+
+    /** A prepared download: the bytes, the file name and the content type. */
+    public record Download(String filename, String contentType, byte[] content) {
     }
 
     /**

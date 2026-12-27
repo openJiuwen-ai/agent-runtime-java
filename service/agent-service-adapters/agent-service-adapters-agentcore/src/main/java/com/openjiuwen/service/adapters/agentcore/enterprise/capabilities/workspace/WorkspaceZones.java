@@ -21,43 +21,6 @@ import java.util.Set;
  * @since 2026-12-23
  */
 public final class WorkspaceZones {
-    /** The zones, with the names the gateway and the web console expect. */
-    public enum Zone {
-        /** {@code agent/workspace/projects/} */
-        SESSION_WORKSPACE("session_workspace"),
-        /** {@code agent/workspace/todo/} */
-        SESSION_TODO("session_todo"),
-        /** The session files under the sessions directory, except the chat uploads. */
-        SESSION_META("session_meta"),
-        /** {@code agent/workspace/skills/} */
-        SKILLS("skills"),
-        /** The role files directly under {@code agent/workspace/}. */
-        ROLE_MD("role_md"),
-        /** The memory directories under {@code agent/workspace/}. */
-        MEMORY("memory"),
-        /** The runtime directories under {@code agent/workspace/}. */
-        RUNTIME("runtime"),
-        /** The upload and attachment directories. */
-        ARTIFACT("artifact"),
-        /** Everything that no rule names. */
-        OTHER("other");
-
-        private final String wireName;
-
-        Zone(String wireName) {
-            this.wireName = wireName;
-        }
-
-        /**
-         * Returns the name the gateway and the web console expect.
-         *
-         * @return the name the gateway and the web console expect
-         */
-        public String wireName() {
-            return wireName;
-        }
-    }
-
     /** Default name of the directory that holds the sessions of a tenant. */
     public static final String DEFAULT_SESSIONS_DIRECTORY = "sessions-java";
 
@@ -94,6 +57,43 @@ public final class WorkspaceZones {
      */
     public WorkspaceZones(String sessionsDirectory) {
         this.sessionsDirectory = sessionsDirectory;
+    }
+
+    /** The zones, with the names the gateway and the web console expect. */
+    public enum Zone {
+        /** {@code agent/workspace/projects/} */
+        SESSION_WORKSPACE("session_workspace"),
+        /** {@code agent/workspace/todo/} */
+        SESSION_TODO("session_todo"),
+        /** The session files under the sessions directory, except the chat uploads. */
+        SESSION_META("session_meta"),
+        /** {@code agent/workspace/skills/} */
+        SKILLS("skills"),
+        /** The role files directly under {@code agent/workspace/}. */
+        ROLE_MD("role_md"),
+        /** The memory directories under {@code agent/workspace/}. */
+        MEMORY("memory"),
+        /** The runtime directories under {@code agent/workspace/}. */
+        RUNTIME("runtime"),
+        /** The upload and attachment directories. */
+        ARTIFACT("artifact"),
+        /** Everything that no rule names. */
+        OTHER("other");
+
+        private final String wireName;
+
+        Zone(String wireName) {
+            this.wireName = wireName;
+        }
+
+        /**
+         * Returns the name the gateway and the web console expect.
+         *
+         * @return the name the gateway and the web console expect
+         */
+        public String wireName() {
+            return wireName;
+        }
     }
 
     /**

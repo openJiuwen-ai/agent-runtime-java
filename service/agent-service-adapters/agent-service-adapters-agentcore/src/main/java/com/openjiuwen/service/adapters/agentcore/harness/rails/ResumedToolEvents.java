@@ -10,10 +10,11 @@ import java.util.function.Consumer;
 
 /** Request-owned result bridge for Core's synchronous InteractiveInput resume path. */
 public final class ResumedToolEvents {
-    private record Subscription(Object owner, Consumer<Map<String, Object>> sink) { }
     private static final ConcurrentHashMap<String, Subscription> SINKS = new ConcurrentHashMap<>();
 
     private ResumedToolEvents() { }
+
+    private record Subscription(Object owner, Consumer<Map<String, Object>> sink) { }
 
     public static void bind(String sessionId, Object owner, Consumer<Map<String, Object>> sink) {
         if (SINKS.putIfAbsent(sessionId, new Subscription(owner, sink)) != null) {

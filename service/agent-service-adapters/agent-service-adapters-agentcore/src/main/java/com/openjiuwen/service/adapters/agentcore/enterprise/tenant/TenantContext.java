@@ -18,11 +18,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class TenantContext {
     private static final ThreadLocal<Bound> CURRENT = new ThreadLocal<>();
 
-    /** The bound tenant of one thread. */
-    public record Bound(String tenantKey, TenantIdentity identity, Path tenantWorkspaceRoot) {
+    private TenantContext() {
     }
 
-    private TenantContext() {
+    /** The bound tenant of one thread. */
+    public record Bound(String tenantKey, TenantIdentity identity, Path tenantWorkspaceRoot) {
     }
 
     /**

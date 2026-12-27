@@ -1299,6 +1299,9 @@ class AgentServerHandlerTest {
                 user == null ? E2ARequestContext.ANONYMOUS_USER : user, "web", true, Map.of());
     }
 
+    private static final java.util.concurrent.atomic.AtomicLong REQUEST_COUNTER =
+            new java.util.concurrent.atomic.AtomicLong();
+
     /**
      * A request that arrived over the enterprise HTTP ingress: it carries the raw identity triple, so the
      * handler resolves the tenant's directories instead of the personal ones (design D11, section 5.15).
@@ -1321,9 +1324,6 @@ class AgentServerHandlerTest {
                 userId, "web", true, Map.of(),
                 new E2ARequestContext.TenantIdentity(groupId, botId, userId));
     }
-
-    private static final java.util.concurrent.atomic.AtomicLong REQUEST_COUNTER =
-            new java.util.concurrent.atomic.AtomicLong();
 
     /** Collects the frames a streaming handler writes. */
     private static final class RecordingChannel implements ResponseChannel {

@@ -43,8 +43,6 @@ import java.util.concurrent.TimeUnit;
  * @since 2026-12-18
  */
 public class E2AWireHandler extends TextWebSocketHandler {
-    private static final Logger log = LoggerFactory.getLogger(E2AWireHandler.class);
-
     /** Send time limit of the per-connection decorator, in milliseconds. */
     static final int SEND_TIME_LIMIT_MS = 30 * 1000;
 
@@ -53,6 +51,7 @@ public class E2AWireHandler extends TextWebSocketHandler {
 
     /** Grace period for pool shutdown, in seconds. */
     private static final long SHUTDOWN_AWAIT_SECONDS = 2;
+    private static final Logger log = LoggerFactory.getLogger(E2AWireHandler.class);
 
     private final E2ADispatcher dispatcher;
     private final ExecutorService dispatchExecutor;

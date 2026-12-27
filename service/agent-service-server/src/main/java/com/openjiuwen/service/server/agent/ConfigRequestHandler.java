@@ -88,10 +88,6 @@ public final class ConfigRequestHandler {
     /** The provider list, read from the agent-core registry at call time through the adapter entry. */
     private final Supplier<List<String>> providers;
 
-    /** The request {@code config.validate_model} hands to the probe. */
-    record Probe(String apiBase, String apiKey, String modelName) {
-    }
-
     /**
      * Creates the handler over the given reader and the adapter's probe entry.
      *
@@ -397,20 +393,6 @@ public final class ConfigRequestHandler {
         return providers.get();
     }
 
-    /**
-     * Replaces every occurrence of the key in the text with the mask, also when the key is empty.
-     *
-     * @param text the text that may contain the key
-     * @param secret the secret that replaces every occurrence of the key
-     * @return the text with every occurrence of the key replaced by the mask
-     */
-    static String mask(String text, String secret) {
-        if (text == null) {
-            return "";
-        }
-        return secret.isEmpty() ? text : text.replace(secret, ModelProfile.MASKED_SECRET);
-    }
-
     // ------------------------------------------------------------------ one model: models.get, models.upsert
 
     /** Prefix of every {@code model_id}; the rest is 32 lower-case hex digits. */
@@ -502,6 +484,38 @@ public final class ConfigRequestHandler {
     }
 
     /**
+     * The reasoning levels the reference implementation knows, in its spelling, and the spellings each is
+     * written as in the file. The table is the reference implementation's {@code normalize_reasoning_level};
+     * whether a given model accepts a level is not checked here, as agent-core answers no such query.
+     */
+    private static final Map<String, String> REASONING_LEVEL_ALIASES = Map.ofEntries(
+            Map.entry("off", "off"), Map.entry("none", "off"), Map.entry("false", "off"),
+            Map.entry("disable", "off"), Map.entry("disabled", "off"),
+            Map.entry("on", "on"), Map.entry("true", "on"), Map.entry("enable", "on"), Map.entry("enabled", "on"),
+            Map.entry("minimum", "minimal"), Map.entry("minimal", "minimal"),
+            Map.entry("low", "low"),
+            Map.entry("medium", "medium"), Map.entry("med", "medium"), Map.entry("mid", "medium"),
+            Map.entry("high", "high"),
+            Map.entry("xhigh", "xhigh"), Map.entry("extra_high", "xhigh"),
+            Map.entry("max", "max"), Map.entry("maximum", "max"), Map.entry("ultra", "max"));
+
+    /** The request {@code config.validate_model} hands to the probe. */
+    record Probe(String apiBase, String apiKey, String modelName) {
+    }
+    /**
+     * Replaces every occurrence of the key in the text with the mask, also when the key is empty.
+     *
+     * @param text the text that may contain the key
+     * @param secret the secret that replaces every occurrence of the key
+     * @return the text with every occurrence of the key replaced by the mask
+     */
+    static String mask(String text, String secret) {
+        if (text == null) {
+            return "";
+        }
+        return secret.isEmpty() ? text : text.replace(secret, ModelProfile.MASKED_SECRET);
+    }
+    /**
      * Checks the submitted model against the rules of the reference implementation. The entries of the file
      * are those read before the lock was taken; the alias rule only needs them to know which names are taken.
      *
@@ -564,22 +578,6 @@ public final class ConfigRequestHandler {
         }
         return null;
     }
-
-    /**
-     * The reasoning levels the reference implementation knows, in its spelling, and the spellings each is
-     * written as in the file. The table is the reference implementation's {@code normalize_reasoning_level};
-     * whether a given model accepts a level is not checked here, as agent-core answers no such query.
-     */
-    private static final Map<String, String> REASONING_LEVEL_ALIASES = Map.ofEntries(
-            Map.entry("off", "off"), Map.entry("none", "off"), Map.entry("false", "off"),
-            Map.entry("disable", "off"), Map.entry("disabled", "off"),
-            Map.entry("on", "on"), Map.entry("true", "on"), Map.entry("enable", "on"), Map.entry("enabled", "on"),
-            Map.entry("minimum", "minimal"), Map.entry("minimal", "minimal"),
-            Map.entry("low", "low"),
-            Map.entry("medium", "medium"), Map.entry("med", "medium"), Map.entry("mid", "medium"),
-            Map.entry("high", "high"),
-            Map.entry("xhigh", "xhigh"), Map.entry("extra_high", "xhigh"),
-            Map.entry("max", "max"), Map.entry("maximum", "max"), Map.entry("ultra", "max"));
 
     /**
      * The canonical reasoning level of a value, or {@code null} when the reference implementation rejects it.

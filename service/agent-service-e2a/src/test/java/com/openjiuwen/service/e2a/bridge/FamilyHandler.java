@@ -16,10 +16,6 @@ import java.util.function.Function;
  * @since 2026-12-23
  */
 public class FamilyHandler implements E2ARequestHandler {
-    /** One call as the handler saw it. */
-    public record Call(String entryPoint, E2ARequestContext request, String thread) {
-    }
-
     /** Calls of the two families in the order they arrived. */
     public final List<Call> calls = new CopyOnWriteArrayList<>();
 
@@ -39,6 +35,10 @@ public class FamilyHandler implements E2ARequestHandler {
      */
     public FamilyHandler(Function<E2ARequestContext, HandlerResult> answer) {
         this.answer = answer;
+    }
+
+    /** One call as the handler saw it. */
+    public record Call(String entryPoint, E2ARequestContext request, String thread) {
     }
 
     /**

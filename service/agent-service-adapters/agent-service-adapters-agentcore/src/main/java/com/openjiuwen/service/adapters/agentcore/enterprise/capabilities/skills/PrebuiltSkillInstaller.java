@@ -50,10 +50,6 @@ import java.util.stream.Stream;
  * @since 2026-12-23
  */
 public final class PrebuiltSkillInstaller {
-    /** The outcome of one row. */
-    public record Result(String skillId, String skillName, boolean isOk, String error) {
-    }
-
     private static final Logger LOG = LoggerFactory.getLogger(PrebuiltSkillInstaller.class);
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -74,6 +70,10 @@ public final class PrebuiltSkillInstaller {
         this.downloader = new HubPackageDownloader(settings, client.byteFetcher());
         this.client = client;
         this.state = new SkillState(skillsDir);
+    }
+
+    /** The outcome of one row. */
+    public record Result(String skillId, String skillName, boolean isOk, String error) {
     }
 
     /**

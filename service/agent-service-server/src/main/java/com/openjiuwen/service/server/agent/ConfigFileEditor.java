@@ -54,13 +54,13 @@ final class ConfigFileEditor {
     private int itemIndent = -1;
     private final List<Item> items = new ArrayList<>();
 
-    /** One existing entry of models.defaults and where its text starts. */
-    private record Item(int startLine, int dashColumn, MappingNode node) {
-    }
-
     ConfigFileEditor(String text) {
         this.eol = text.contains("\r\n") ? "\r\n" : "\n";
         this.lines = List.of(text.split("\r?\n", -1));
+    }
+
+    /** One existing entry of models.defaults and where its text starts. */
+    private record Item(int startLine, int dashColumn, MappingNode node) {
     }
 
     /**

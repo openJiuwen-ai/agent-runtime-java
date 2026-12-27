@@ -38,15 +38,6 @@ public final class EnterpriseWorkspace implements AutoCloseable {
     /** Most bytes a download returns inline, the frame limit the gateway accepts. */
     public static final long DEFAULT_INLINE_MAX_BYTES = 4L * 1024 * 1024;
 
-    /**
-     * The identity a request resolves to, as the quota policies and the usage reports name it.
-     *
-     * @param userId the user of the request
-     * @param groupId the group of the request
-     * @param botId the bot of the request
-     */
-    public record Identity(String userId, String groupId, String botId) {
-    }
     /** Error code of a download above the inline limit. */
     public static final String CODE_DOWNLOAD_TOO_LARGE = "DOWNLOAD_TOO_LARGE";
 
@@ -78,6 +69,16 @@ public final class EnterpriseWorkspace implements AutoCloseable {
                 report(gateway, new Identity(userId, groupId, botId), usedBytes),
                 // The personal edition keeps no background thread: the reconciler runs only with the quota.
                 edition.isEnterprise() ? WorkspaceUsage.reconcileInterval(environment) : null);
+    }
+
+    /**
+     * The identity a request resolves to, as the quota policies and the usage reports name it.
+     *
+     * @param userId the user of the request
+     * @param groupId the group of the request
+     * @param botId the bot of the request
+     */
+    public record Identity(String userId, String groupId, String botId) {
     }
 
     /**

@@ -59,10 +59,9 @@ class ChatCancellationTest {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final AtomicInteger REQUESTS = new AtomicInteger();
     private static final long LIMIT_SECONDS = 5;
-    private static final String TRANSPORT = "streamable-http";
-
     @TempDir
     static Path data;
+    private static final String TRANSPORT = "streamable-http";
 
     private static HttpServer model;
 

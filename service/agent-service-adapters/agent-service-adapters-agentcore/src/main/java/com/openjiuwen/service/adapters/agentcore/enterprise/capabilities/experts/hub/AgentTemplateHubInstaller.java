@@ -36,10 +36,6 @@ import java.util.stream.Stream;
  * @since 2026-12-23
  */
 public final class AgentTemplateHubInstaller {
-    /** The result of an install or uninstall call. */
-    public record Result(boolean isOk, String packageId, String version, String error) {
-    }
-
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String KIND = "agent_template";
 
@@ -66,6 +62,10 @@ public final class AgentTemplateHubInstaller {
         this.downloader = downloader;
         this.state = new HubInstallState(this.kindRoot);
         this.granted = List.copyOf(granted);
+    }
+
+    /** The result of an install or uninstall call. */
+    public record Result(boolean isOk, String packageId, String version, String error) {
     }
 
     /**

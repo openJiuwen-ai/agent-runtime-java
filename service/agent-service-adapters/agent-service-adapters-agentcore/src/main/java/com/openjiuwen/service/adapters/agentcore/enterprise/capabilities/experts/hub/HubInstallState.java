@@ -39,11 +39,6 @@ public final class HubInstallState {
     /** Default source id of the packages that come from the Hub. */
     public static final String DEFAULT_SOURCE_ID = "openjiuwen-hub";
 
-    /** One record of the ledger. */
-    public record Record(String assetId, String kind, String version, String checksumSha256, String installedAt,
-            String packageId, String sourceId, long updateTime) {
-    }
-
     private static final ObjectMapper JSON = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
     private static final long LOCK_TIMEOUT_MILLIS = 5_000;
 
@@ -56,6 +51,11 @@ public final class HubInstallState {
      */
     public HubInstallState(Path kindRoot) {
         this.kindRoot = kindRoot.toAbsolutePath().normalize();
+    }
+
+    /** One record of the ledger. */
+    public record Record(String assetId, String kind, String version, String checksumSha256, String installedAt,
+            String packageId, String sourceId, long updateTime) {
     }
 
     /**

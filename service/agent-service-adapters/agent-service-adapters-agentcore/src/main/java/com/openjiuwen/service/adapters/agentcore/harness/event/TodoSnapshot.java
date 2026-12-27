@@ -28,15 +28,15 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * @since 0.3.0
  */
 public final class TodoSnapshot {
-    private TodoSnapshot() {
-    }
-
     private static final Logger LOG = LoggerFactory.getLogger(TodoSnapshot.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     /** Status values considered "cancelled" — omitted from frontend output. */
     private static final Set<String> CANCELLED_STATUSES = Set.of(
             "cancelled", "canceled", "deleted");
+
+    private TodoSnapshot() {
+    }
 
     /**
      * Normalizes a frontend status value to the status used by the todo snapshot.

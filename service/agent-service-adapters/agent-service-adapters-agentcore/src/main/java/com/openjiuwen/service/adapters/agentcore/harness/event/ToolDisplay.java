@@ -30,12 +30,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * @since 0.3.0
  */
 public final class ToolDisplay {
-    private ToolDisplay() {
-    }
-
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-
     static final String[] CALL_GOAL_KEYS = {"call_goal", "callGoal"};
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     static final Map<String, String> VERB_BY_TOOL = Map.ofEntries(
             Map.entry("write", "写入"), Map.entry("write_file", "写入"), Map.entry("write_text_file", "写入"),
@@ -98,8 +94,6 @@ public final class ToolDisplay {
     static final String[] URL_ARG_KEYS = {"url", "uri", "link", "webpage"};
     static final String[] SKILL_ARG_KEYS = {"skill_name", "skillName", "name"};
 
-    static final int CALL_GOAL_MAX_LEN = 200;
-
     /** JSON schema for the optional {@code call_goal} parameter. */
     public static final Map<String, Object> CALL_GOAL_SCHEMA = Map.of(
             "type", "string",
@@ -110,6 +104,11 @@ public final class ToolDisplay {
                     + "与工具自带的 display_name（成员/团队展示名）以及 send_message.summary 都不是同一个字段，"
                     + "调用 spawn_member / spawn_teammate / send_message / build_team 时也必须填写。"
     );
+
+    private ToolDisplay() {
+    }
+
+    static final int CALL_GOAL_MAX_LEN = 200;
 
     // ---- normalization helpers ----
 

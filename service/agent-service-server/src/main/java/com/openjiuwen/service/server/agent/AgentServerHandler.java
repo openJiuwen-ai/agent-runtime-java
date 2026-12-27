@@ -74,7 +74,6 @@ import java.util.function.Consumer;
  * @since 2026-12-18
  */
 public final class AgentServerHandler implements E2ARequestHandler {
-    private static final Logger log = LoggerFactory.getLogger(AgentServerHandler.class);
     /**
      * Metadata key that carries the request timeout, in seconds, of an enterprise model template to the
      * assembly of the agent. A request without the key runs on the agent's default request time.
@@ -98,6 +97,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
     private static final Set<String> PERMISSION_PROFILES = Set.of(
             SessionMetadata.PermissionSelection.PROFILE_DEFAULT, PROFILE_AUTOMATIC,
             SessionMetadata.PermissionSelection.PROFILE_FULL_ACCESS);
+    private static final Logger log = LoggerFactory.getLogger(AgentServerHandler.class);
 
     /**
      * The storage of one request: a session store and, when wired, a project registry built on the paths the
@@ -119,20 +119,6 @@ public final class AgentServerHandler implements E2ARequestHandler {
             return projects == null ? null
                     : new ProjectRequestHandler(projects, sessions, agentRoot);
         }
-    }
-
-    /**
-     * A turn that waits for the user's answer to an approval question.
-     *
-     * <p>It is removed when an answer arrives, before the resumed turn connects its servers. An answer is
-     * therefore used up even when a server cannot be connected: that turn fails, the tool call is lost and the user
-     * has to ask again.
-     *
-     * @param interaction the question
-     * @param mcpNames MCP servers the turn started with; the resumed turn needs the same ones, because the tool that
-     *                 waits for the approval may belong to one of them
-     */
-    private record PausedTurn(PendingInteraction interaction, List<String> mcpNames) {
     }
 
     private final YamlModelConfigReader models;
@@ -303,6 +289,20 @@ public final class AgentServerHandler implements E2ARequestHandler {
         this.extensions = extensions;
         this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
         this.agentHome = agentHome.toAbsolutePath().normalize();
+    }
+
+    /**
+     * A turn that waits for the user's answer to an approval question.
+     *
+     * <p>It is removed when an answer arrives, before the resumed turn connects its servers. An answer is
+     * therefore used up even when a server cannot be connected: that turn fails, the tool call is lost and the user
+     * has to ask again.
+     *
+     * @param interaction the question
+     * @param mcpNames MCP servers the turn started with; the resumed turn needs the same ones, because the tool that
+     *                 waits for the approval may belong to one of them
+     */
+    private record PausedTurn(PendingInteraction interaction, List<String> mcpNames) {
     }
 
     /**

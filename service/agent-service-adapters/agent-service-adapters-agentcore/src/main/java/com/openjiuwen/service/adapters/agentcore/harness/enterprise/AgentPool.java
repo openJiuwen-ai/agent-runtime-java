@@ -35,17 +35,6 @@ public interface AgentPool extends AutoCloseable {
     record Lease<T>(String tenantKey, String slot, T agent, boolean isPooled) {
     }
 
-    /** Releases an agent the pool no longer serves. */
-    @FunctionalInterface
-    interface Disposer<T> {
-        /**
-         * Releases the resources of the agent.
-         *
-         * @param agent the agent to release
-         */
-        void dispose(T agent);
-    }
-
     /** The pool of the personal edition: every request gets a fresh agent, released when the request ends. */
     AgentPool PER_REQUEST = new AgentPool() {
         @Override
@@ -64,6 +53,17 @@ public interface AgentPool extends AutoCloseable {
             // Nothing is kept.
         }
     };
+
+    /** Releases an agent the pool no longer serves. */
+    @FunctionalInterface
+    interface Disposer<T> {
+        /**
+         * Releases the resources of the agent.
+         *
+         * @param agent the agent to release
+         */
+        void dispose(T agent);
+    }
 
     /**
      * Creates the pool of an edition.

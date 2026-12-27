@@ -384,98 +384,6 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         return null;
     }
 
-    /**
-     * Infer whether a tool result represents an error.
-     *
-     * @param value the tool result (may be Map, List, String, or other)
-     * @return {@code Boolean.TRUE} for error, {@code Boolean.FALSE} for success, or {@code null} if unknown
-     */
-    @SuppressWarnings("unchecked")
-    private static Boolean inferToolResultError(Object value) {
-        if (value instanceof Map) {
-            Map<String, Object> m = (Map<String, Object>) value;
-            if (m.containsKey("success")) {
-                if (boolishFalse(m.get("success"))) {
-                    return Boolean.TRUE;
-                }
-                if (boolishTrue(m.get("success"))) {
-                    return Boolean.FALSE;
-                }
-            }
-            if (boolishTrue(m.get("is_error")) || boolishTrue(m.get("isError"))) {
-                return Boolean.TRUE;
-            }
-            Object status = m.get("status");
-            if (status instanceof String s) {
-                String t = s.strip().toLowerCase();
-                if (t.equals("error") || t.equals("failed") || t.equals("failure")) {
-                    return Boolean.TRUE;
-                }
-            }
-            for (String key : new String[]{"exit_code", "exitCode", "returncode", "return_code"}) {
-                Boolean isExitFailed = nonzeroExit(m.get(key));
-                if (isExitFailed != null) {
-                    return isExitFailed;
-                }
-            }
-            for (String key : new String[]{"data", "raw_output", "rawOutput", "result"}) {
-                Object nested = m.get(key);
-                if (nested instanceof Map || nested instanceof List) {
-                    Boolean isNestedError = inferToolResultError(nested);
-                    if (isNestedError != null) {
-                        return isNestedError;
-                    }
-                }
-            }
-            return null;
-        }
-
-        if (value instanceof List) {
-            for (Object item : (List<?>) value) {
-                Boolean isItemError = inferToolResultError(item);
-                if (Boolean.TRUE.equals(isItemError)) {
-                    return Boolean.TRUE;
-                }
-            }
-            return null;
-        }
-
-        if (value instanceof String) {
-            String text = ((String) value).strip();
-            if (text.isEmpty()) {
-                return null;
-            }
-            Object parsed = null;
-            try {
-                parsed = MAPPER.readValue(text, new TypeReference<Object>() {
-                });
-            } catch (Exception e) {
-                parsed = null;
-            }
-            if (parsed instanceof Map || parsed instanceof List) {
-                Boolean isParsedError = inferToolResultError(parsed);
-                if (isParsedError != null) {
-                    return isParsedError;
-                }
-            }
-            if (SUCCESS_FALSE_PATTERN.matcher(text).find()) {
-                return Boolean.TRUE;
-            }
-            if (text.startsWith("[ERROR]")) {
-                return Boolean.TRUE;
-            }
-            Matcher exitMatch = EXIT_CODE_PATTERN.matcher(text);
-            if (exitMatch.find()) {
-                try {
-                    return Integer.parseInt(exitMatch.group(1)) != 0;
-                } catch (NumberFormatException e) {
-                    return null;
-                }
-            }
-        }
-        return null;
-    }
-
     private static final Pattern SUCCESS_FALSE_PATTERN = Pattern.compile(
             "\\bsuccess\\s*[:=]\\s*False\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern EXIT_CODE_PATTERN = Pattern.compile(
@@ -1535,6 +1443,104 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         return "{}";
     }
 
+    private static final Pattern WINDOWS_PATH_PATTERN = Pattern.compile(
+            ":\\s+([A-Za-z]:/[^\\{\\[]*?)(?=\\s*[,\\}\\]])");
+    private static final Pattern MISSING_END_QUOTE_PATTERN = Pattern.compile(
+            ":\\s+(?!\"|true|false|null|\\d+|\\{|\\[|:|[A-Za-z]:/)([^\\s,}\\[\\]\"]+?)(?=\\s*[,}\\]])");
+    private static final Pattern MISSING_KEY_QUOTE_PATTERN = Pattern.compile(
+            "\\{\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\s*:");
+
+    /**
+     * Infer whether a tool result represents an error.
+     *
+     * @param value the tool result (may be Map, List, String, or other)
+     * @return {@code Boolean.TRUE} for error, {@code Boolean.FALSE} for success, or {@code null} if unknown
+     */
+    @SuppressWarnings("unchecked")
+    private static Boolean inferToolResultError(Object value) {
+        if (value instanceof Map) {
+            Map<String, Object> m = (Map<String, Object>) value;
+            if (m.containsKey("success")) {
+                if (boolishFalse(m.get("success"))) {
+                    return Boolean.TRUE;
+                }
+                if (boolishTrue(m.get("success"))) {
+                    return Boolean.FALSE;
+                }
+            }
+            if (boolishTrue(m.get("is_error")) || boolishTrue(m.get("isError"))) {
+                return Boolean.TRUE;
+            }
+            Object status = m.get("status");
+            if (status instanceof String s) {
+                String t = s.strip().toLowerCase();
+                if (t.equals("error") || t.equals("failed") || t.equals("failure")) {
+                    return Boolean.TRUE;
+                }
+            }
+            for (String key : new String[]{"exit_code", "exitCode", "returncode", "return_code"}) {
+                Boolean isExitFailed = nonzeroExit(m.get(key));
+                if (isExitFailed != null) {
+                    return isExitFailed;
+                }
+            }
+            for (String key : new String[]{"data", "raw_output", "rawOutput", "result"}) {
+                Object nested = m.get(key);
+                if (nested instanceof Map || nested instanceof List) {
+                    Boolean isNestedError = inferToolResultError(nested);
+                    if (isNestedError != null) {
+                        return isNestedError;
+                    }
+                }
+            }
+            return null;
+        }
+
+        if (value instanceof List) {
+            for (Object item : (List<?>) value) {
+                Boolean isItemError = inferToolResultError(item);
+                if (Boolean.TRUE.equals(isItemError)) {
+                    return Boolean.TRUE;
+                }
+            }
+            return null;
+        }
+
+        if (value instanceof String) {
+            String text = ((String) value).strip();
+            if (text.isEmpty()) {
+                return null;
+            }
+            Object parsed = null;
+            try {
+                parsed = MAPPER.readValue(text, new TypeReference<Object>() {
+                });
+            } catch (Exception e) {
+                parsed = null;
+            }
+            if (parsed instanceof Map || parsed instanceof List) {
+                Boolean isParsedError = inferToolResultError(parsed);
+                if (isParsedError != null) {
+                    return isParsedError;
+                }
+            }
+            if (SUCCESS_FALSE_PATTERN.matcher(text).find()) {
+                return Boolean.TRUE;
+            }
+            if (text.startsWith("[ERROR]")) {
+                return Boolean.TRUE;
+            }
+            Matcher exitMatch = EXIT_CODE_PATTERN.matcher(text);
+            if (exitMatch.find()) {
+                try {
+                    return Integer.parseInt(exitMatch.group(1)) != 0;
+                } catch (NumberFormatException e) {
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
     /**
      * Attempt to fix missing quotes in a JSON string.
      * <p>Repairs: Windows paths, missing end quotes for string values, and missing
@@ -1557,13 +1563,6 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
         return s;
     }
-
-    private static final Pattern WINDOWS_PATH_PATTERN = Pattern.compile(
-            ":\\s+([A-Za-z]:/[^\\{\\[]*?)(?=\\s*[,\\}\\]])");
-    private static final Pattern MISSING_END_QUOTE_PATTERN = Pattern.compile(
-            ":\\s+(?!\"|true|false|null|\\d+|\\{|\\[|:|[A-Za-z]:/)([^\\s,}\\[\\]\"]+?)(?=\\s*[,}\\]])");
-    private static final Pattern MISSING_KEY_QUOTE_PATTERN = Pattern.compile(
-            "\\{\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\s*:");
 
     // ------------------------------------------------------------------
     // _fix_incomplete_tool_context

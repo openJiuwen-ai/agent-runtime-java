@@ -843,12 +843,12 @@ class McpRequestHandlerTest {
         return ((List<?>) answer.get("items")).stream().map(McpRequestHandlerTest::map).toList();
     }
 
+    private static final List<McpToolInfo> TOOLS = List.of(new McpToolInfo("search", "Searches"));
+
     @SuppressWarnings("unchecked")
     private static Map<String, Object> map(Object value) {
         return (Map<String, Object>) value;
     }
-
-    private static final List<McpToolInfo> TOOLS = List.of(new McpToolInfo("search", "Searches"));
 
     /**
      * Behaviour of the mocked connection owner: it keeps connections by scope and name, as the real one does, and can

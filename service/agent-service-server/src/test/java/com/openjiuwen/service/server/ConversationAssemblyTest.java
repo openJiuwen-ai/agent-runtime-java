@@ -53,10 +53,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
 @SpringBootTest(classes = AgentServerApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @DirtiesContext
 class ConversationAssemblyTest {
-    private static final ObjectMapper JSON = new ObjectMapper();
     static final List<JsonNode> MODEL_REQUESTS = new CopyOnWriteArrayList<>();
     static final E2ARequestContext.TenantIdentity TENANT = new E2ARequestContext.TenantIdentity("group", "bot",
             "user");
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     @TempDir
     static Path data;
@@ -67,10 +67,9 @@ class ConversationAssemblyTest {
     private static HttpServer model;
 
     @Autowired
-    private ConfigurableApplicationContext context;
-
-    @Autowired
     AgentServerHandler handler;
+    @Autowired
+    private ConfigurableApplicationContext context;
 
     @DynamicPropertySource
     static void startModelServer(DynamicPropertyRegistry registry) throws IOException {

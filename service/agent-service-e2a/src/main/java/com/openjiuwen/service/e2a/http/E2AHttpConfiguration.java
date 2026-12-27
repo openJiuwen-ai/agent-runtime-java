@@ -42,6 +42,9 @@ public class E2AHttpConfiguration {
         log.info("E2A HTTP ingress registered at prefix={}", E2AHttpController.PREFIX);
     }
 
+    /** Threads that run streamed HTTP dispatch bodies off the servlet thread. */
+    public static final int HTTP_DISPATCH_POOL_SIZE = 4;
+
     /**
      * Create the scheduler that times keepalive comments of streamed answers. One thread serves every open
      * stream; each stream holds one timer.
@@ -52,9 +55,6 @@ public class E2AHttpConfiguration {
     public ScheduledExecutorService e2aKeepaliveScheduler() {
         return E2AExecutors.scheduler("e2a-keepalive-");
     }
-
-    /** Threads that run streamed HTTP dispatch bodies off the servlet thread. */
-    public static final int HTTP_DISPATCH_POOL_SIZE = 4;
 
     /**
      * Create the pool that runs streamed HTTP dispatch bodies. It is separate from the WebSocket dispatch pool

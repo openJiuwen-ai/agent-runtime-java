@@ -50,11 +50,11 @@ public final class EnterpriseIdentityStore {
             .enable(SerializationFeature.INDENT_OUTPUT);
     private static final DateTimeFormatter TIMESTAMP = DateTimeFormatter.ISO_OFFSET_DATE_TIME;
 
-    /** What a record holds. */
-    public record Record(String currentAgentId, List<Map<String, String>> agents) {
+    private EnterpriseIdentityStore() {
     }
 
-    private EnterpriseIdentityStore() {
+    /** What a record holds. */
+    public record Record(String currentAgentId, List<Map<String, String>> agents) {
     }
 
     /**

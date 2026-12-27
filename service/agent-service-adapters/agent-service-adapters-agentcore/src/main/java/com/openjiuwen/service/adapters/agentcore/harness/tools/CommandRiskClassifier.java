@@ -19,18 +19,6 @@ public final class CommandRiskClassifier {
     /** Matches the start of a command or a shell separator, optionally followed by a system binary prefix. */
     private static final String COMMAND_BOUNDARY = "(^|[;&|\\s])(?:/(?:usr/)?(?:s?bin)/)?";
 
-    /** Approval categories surfaced to the permission rail. */
-    public enum Risk {
-        /** Package manager installs that pull remote dependencies. */
-        DEPENDENCY_INSTALL,
-        /** Commands that reach the network. */
-        NETWORK_ACCESS,
-        /** Interpreters, build tools and project-local executables. */
-        SCRIPT_EXECUTION,
-        /** Explicit writable paths outside the workspace. */
-        OUTSIDE_WORKSPACE_WRITE
-    }
-
     private static final Pattern PRIVILEGE_COMMAND = Pattern.compile(
             "(?i)" + COMMAND_BOUNDARY + "(sudo|doas|pkexec|su)(?=\\s|$)");
     private static final Pattern SYSTEM_PACKAGE_COMMAND = Pattern.compile(
@@ -67,6 +55,18 @@ public final class CommandRiskClassifier {
     private static final Pattern FORK_BOMB = Pattern.compile("\\(\\)\\s*\\{[^}]*\\|[^}]*&[^}]*}");
 
     private CommandRiskClassifier() {
+    }
+
+    /** Approval categories surfaced to the permission rail. */
+    public enum Risk {
+        /** Package manager installs that pull remote dependencies. */
+        DEPENDENCY_INSTALL,
+        /** Commands that reach the network. */
+        NETWORK_ACCESS,
+        /** Interpreters, build tools and project-local executables. */
+        SCRIPT_EXECUTION,
+        /** Explicit writable paths outside the workspace. */
+        OUTSIDE_WORKSPACE_WRITE
     }
 
     /**

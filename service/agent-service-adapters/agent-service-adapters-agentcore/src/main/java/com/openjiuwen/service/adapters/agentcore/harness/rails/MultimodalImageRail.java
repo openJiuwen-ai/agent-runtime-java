@@ -98,6 +98,12 @@ public class MultimodalImageRail extends DeepAgentRail {
         return false;
     }
 
+    /** Placeholder text left in a message whose image blocks were all removed. */
+    static final String IMAGE_CONTENT_OMITTED =
+            "[Image content omitted from chat-model context. Use the original image "
+                    + "path or a vision tool when image analysis is required.]";
+    private static final Set<String> IMAGE_CONTENT_TYPES = Set.of("image", "image_url", "input_image");
+
     /**
      * Strip image content blocks from all messages in the model context.
      *
@@ -132,12 +138,6 @@ public class MultimodalImageRail extends DeepAgentRail {
         }
         return removedTotal;
     }
-
-    /** Placeholder text left in a message whose image blocks were all removed. */
-    static final String IMAGE_CONTENT_OMITTED =
-            "[Image content omitted from chat-model context. Use the original image "
-                    + "path or a vision tool when image analysis is required.]";
-    private static final Set<String> IMAGE_CONTENT_TYPES = Set.of("image", "image_url", "input_image");
 
     /**
      * Remove image content blocks from one message content value.

@@ -55,8 +55,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 @RestController
 @RequestMapping(E2AHttpController.PREFIX)
 public class E2AHttpController {
-    private static final Logger log = LoggerFactory.getLogger(E2AHttpController.class);
-
     /** Path prefix the gateway uses. */
     public static final String PREFIX = "/api/v1";
 
@@ -66,6 +64,7 @@ public class E2AHttpController {
 
     /** Gap between two keepalive comments on a push connection, in milliseconds. */
     private static final long PUSH_KEEPALIVE_MILLIS = 15_000L;
+    private static final Logger log = LoggerFactory.getLogger(E2AHttpController.class);
 
     private final E2ADispatcher dispatcher;
     private final ScheduledExecutorService keepaliveScheduler;
@@ -1011,6 +1010,9 @@ public class E2AHttpController {
         }
     }
 
+    /** Longest the aggregated variant of {@code chat.send} waits for the answer to be closed. */
+    private static final Duration AGGREGATED_ANSWER_TIMEOUT = Duration.ofMinutes(10);
+
     private ResponseEntity<Map<String, Object>> unary(String method, Map<String, Object> body, String sessionId,
             String requestId, String userId, String channelId, E2ARequestContext.TenantIdentity identity,
             boolean shouldCollectRecords) {
@@ -1019,9 +1021,6 @@ public class E2AHttpController {
         dispatcher.dispatch(context, channel, "http-" + UUID.randomUUID());
         return answer(channel.response());
     }
-
-    /** Longest the aggregated variant of {@code chat.send} waits for the answer to be closed. */
-    private static final Duration AGGREGATED_ANSWER_TIMEOUT = Duration.ofMinutes(10);
 
     /**
      * Waits for the close of an aggregated chat answer; a timeout leaves the frames that did arrive.

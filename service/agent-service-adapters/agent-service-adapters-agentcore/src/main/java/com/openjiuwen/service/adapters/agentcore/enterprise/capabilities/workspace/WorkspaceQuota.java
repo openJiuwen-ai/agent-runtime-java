@@ -82,17 +82,6 @@ public final class WorkspaceQuota {
             int softPercent, int hardPercent, boolean isUnlimited) {
     }
 
-    /**
-     * Whether one write may go ahead.
-     *
-     * @param isAllowed whether the write is within the quota
-     * @param status how full the profile is
-     * @param detail {@link #WORKSPACE_QUOTA_EXCEEDED} when the write is refused, else {@code null}
-     * @param snapshot the quota the decision was made from
-     */
-    public record Decision(boolean isAllowed, Status status, String detail, Snapshot snapshot) {
-    }
-
     private final boolean isEnabled;
     private final Supplier<List<Map<String, Object>>> policies;
     private final Function<String, String> environment;
@@ -129,6 +118,17 @@ public final class WorkspaceQuota {
         this.clock = Objects.requireNonNull(clock, "clock is required");
         // The cache starts empty and expired, so the first snapshot reads the policies.
         this.policiesReadAt = clock.instant().minus(POLICY_TTL);
+    }
+
+    /**
+     * Whether one write may go ahead.
+     *
+     * @param isAllowed whether the write is within the quota
+     * @param status how full the profile is
+     * @param detail {@link #WORKSPACE_QUOTA_EXCEEDED} when the write is refused, else {@code null}
+     * @param snapshot the quota the decision was made from
+     */
+    public record Decision(boolean isAllowed, Status status, String detail, Snapshot snapshot) {
     }
 
     /**

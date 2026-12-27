@@ -36,11 +36,6 @@ public final class GatewayConnectionPool implements AutoCloseable {
     /** How long a validation probe may take. */
     static final int VALIDATION_TIMEOUT_SECONDS = 2;
 
-    /** Opens one raw connection; the seam the tests drive with an in-memory database. */
-    interface ConnectionOpener {
-        Connection open() throws SQLException;
-    }
-
     private final ConnectionOpener opener;
     private final int maxConnections;
     private final Duration borrowTimeout;
@@ -69,6 +64,11 @@ public final class GatewayConnectionPool implements AutoCloseable {
         this.maxConnections = maxConnections;
         this.borrowTimeout = Objects.requireNonNull(borrowTimeout, "borrowTimeout is required");
         this.permits = new Semaphore(maxConnections);
+    }
+
+    /** Opens one raw connection; the seam the tests drive with an in-memory database. */
+    interface ConnectionOpener {
+        Connection open() throws SQLException;
     }
 
     private static ConnectionOpener openerOf(GatewayDbSettings settings) {

@@ -45,16 +45,6 @@ public final class LinkMtlsProfile {
     /** Environment variable that names the private key file. */
     public static final String KEY_FILE_ENVIRONMENT = "JIUWENSWARM_LINK_MTLS_KEY_FILE";
 
-    /** The modes. */
-    public enum Mode {
-        /** No TLS is configured and no request is checked. */
-        OFF,
-        /** The peer is identified and reported, but a request from an unknown peer goes through. */
-        OBSERVE,
-        /** A request from an unknown peer is refused. */
-        ENFORCE
-    }
-
     private static final Logger LOG = LoggerFactory.getLogger(LinkMtlsProfile.class);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Set<String> ROLES = Set.of("gateway", "runtime", "agentserver", "manager");
@@ -79,6 +69,16 @@ public final class LinkMtlsProfile {
         this.certFile = certFile;
         this.keyFile = keyFile;
         this.role = role;
+    }
+
+    /** The modes. */
+    public enum Mode {
+        /** No TLS is configured and no request is checked. */
+        OFF,
+        /** The peer is identified and reported, but a request from an unknown peer goes through. */
+        OBSERVE,
+        /** A request from an unknown peer is refused. */
+        ENFORCE
     }
 
     /**

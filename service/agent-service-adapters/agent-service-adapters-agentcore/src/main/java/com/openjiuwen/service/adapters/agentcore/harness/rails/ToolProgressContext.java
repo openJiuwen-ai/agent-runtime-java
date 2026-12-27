@@ -24,6 +24,11 @@ import java.util.function.Consumer;
 public final class ToolProgressContext {
     private static final Logger LOG = LoggerFactory.getLogger(ToolProgressContext.class);
 
+    private static final ThreadLocal<ToolProgressCallback> CURRENT_TOOL_PROGRESS = new ThreadLocal<>();
+
+    private ToolProgressContext() {
+    }
+
     /**
      * Functional interface mirroring Python's
      * {@code Callable[[dict[str, Any]], Awaitable[None]]}.
@@ -34,11 +39,6 @@ public final class ToolProgressContext {
     @FunctionalInterface
     public interface ToolProgressCallback {
         void onProgress(Map<String, Object> event);
-    }
-
-    private static final ThreadLocal<ToolProgressCallback> CURRENT_TOOL_PROGRESS = new ThreadLocal<>();
-
-    private ToolProgressContext() {
     }
 
     /**

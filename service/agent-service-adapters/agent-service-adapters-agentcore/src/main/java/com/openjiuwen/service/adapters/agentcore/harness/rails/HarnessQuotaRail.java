@@ -35,19 +35,6 @@ public final class HarnessQuotaRail extends BaseInterruptRail {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    /** Decides whether one write may go ahead. */
-    @FunctionalInterface
-    public interface WriteCheck {
-        /**
-         * Checks one write.
-         *
-         * @param agentWorkspace the directory the agent works in, which the path of the write is relative to
-         * @param arguments the arguments of the tool call, with the path and the content
-         * @return the refusal detail, or {@code null} when the write fits
-         */
-        String refuse(Path agentWorkspace, Map<String, Object> arguments);
-    }
-
     private final WriteCheck check;
     private final Path agentWorkspace;
 
@@ -61,6 +48,19 @@ public final class HarnessQuotaRail extends BaseInterruptRail {
         super(Set.of(WRITE_TOOL));
         this.check = check;
         this.agentWorkspace = agentWorkspace.toAbsolutePath().normalize();
+    }
+
+    /** Decides whether one write may go ahead. */
+    @FunctionalInterface
+    public interface WriteCheck {
+        /**
+         * Checks one write.
+         *
+         * @param agentWorkspace the directory the agent works in, which the path of the write is relative to
+         * @param arguments the arguments of the tool call, with the path and the content
+         * @return the refusal detail, or {@code null} when the write fits
+         */
+        String refuse(Path agentWorkspace, Map<String, Object> arguments);
     }
 
     @Override

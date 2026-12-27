@@ -74,11 +74,6 @@ class ConfigRequestHandlerTest {
         return handler(true, "OK");
     }
 
-    private static E2ARequestContext request(String method, Map<String, Object> params) {
-        return new E2ARequestContext(method, params, null, "req-1", E2ARequestContext.ANONYMOUS_USER, "web", false,
-                Map.of());
-    }
-
     /** A configuration file with one fully commented entry, the shape the settings page edits. */
     private static final String SAMPLE = """
             # Model settings
@@ -1017,6 +1012,16 @@ class ConfigRequestHandlerTest {
         assertThat(read()).contains("api_key: ${API_KEY}");
     }
 
+    /** A second entry after the sample one: name {@code model-b}, alias {@code second}. */
+    private static final String SECOND_ENTRY = "    - model_client_config:\n"
+            + "        api_base: https://b.real-domain.test/v1\n"
+            + "        api_key: key-b\n        model_name: model-b\n        client_provider: OpenAI\n"
+            + "      is_default: false\n      alias: second\n";
+
+    private static E2ARequestContext request(String method, Map<String, Object> params) {
+        return new E2ARequestContext(method, params, null, "req-1", E2ARequestContext.ANONYMOUS_USER, "web", false,
+                Map.of());
+    }
     @Test
     void upsertWritesTheSubmittedKeyWhenItDiffersFromTheResolvedOne() throws IOException {
         write(SAMPLE);
@@ -1028,12 +1033,6 @@ class ConfigRequestHandlerTest {
         assertThat(result.isSuccess()).as("%s", result.getMessage()).isTrue();
         assertThat(read()).contains("api_key: key-new").doesNotContain("${API_KEY}");
     }
-
-    /** A second entry after the sample one: name {@code model-b}, alias {@code second}. */
-    private static final String SECOND_ENTRY = "    - model_client_config:\n"
-            + "        api_base: https://b.real-domain.test/v1\n"
-            + "        api_key: key-b\n        model_name: model-b\n        client_provider: OpenAI\n"
-            + "      is_default: false\n      alias: second\n";
 
     @Test
     void upsertOfADefaultModelClearsTheFlagOfEveryOtherEntry() throws IOException {

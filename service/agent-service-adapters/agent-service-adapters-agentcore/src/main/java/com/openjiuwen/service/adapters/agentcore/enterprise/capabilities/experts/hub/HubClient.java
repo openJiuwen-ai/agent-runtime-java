@@ -69,18 +69,6 @@ public final class HubClient {
         String get(String pathAndQuery);
     }
 
-    /** Fetches one URL. */
-    @FunctionalInterface
-    public interface ByteFetcher {
-        /**
-         * Fetches one URL and returns the raw bytes of the response.
-         *
-         * @param url the absolute URL
-         * @return the response body
-         */
-        byte[] get(String url);
-    }
-
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final HubSettings settings;
@@ -108,6 +96,18 @@ public final class HubClient {
         this.jsonFetcher = jsonFetcher != null ? jsonFetcher : path -> text(get(http(settings), settings,
                 settings.baseUrl() + path));
         this.byteFetcher = byteFetcher != null ? byteFetcher : url -> bytes(get(http(settings), settings, url));
+    }
+
+    /** Fetches one URL. */
+    @FunctionalInterface
+    public interface ByteFetcher {
+        /**
+         * Fetches one URL and returns the raw bytes of the response.
+         *
+         * @param url the absolute URL
+         * @return the response body
+         */
+        byte[] get(String url);
     }
 
     /**

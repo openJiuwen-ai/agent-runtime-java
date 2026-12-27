@@ -235,6 +235,9 @@ class E2ADispatcherTest {
         }
     }
 
+    private ScriptedHandler handler;
+    private E2ADispatcher dispatcher;
+
     /** Channel that records frames and whether it was closed. */
     private static final class RecordingChannel implements ResponseChannel {
         private final List<E2AResponse> frames = new ArrayList<>();
@@ -251,9 +254,6 @@ class E2ADispatcherTest {
         }
     }
 
-    private ScriptedHandler handler;
-    private E2ADispatcher dispatcher;
-
     @BeforeEach
     void setUp() {
         handler = new ScriptedHandler();
@@ -267,6 +267,27 @@ class E2ADispatcherTest {
     @Nested
     @DisplayName("routing")
     class Routing {
+        /**
+         * Every configuration and project RPC the dispatcher routes in phase one, with the scripted result the
+         * stub answers.
+         */
+        private static final Map<String, HandlerResult> PHASE_ONE_UNARY_RPC = buildPhaseOneUnaryRpc();
+
+        @Test
+        void dispatch_handlerFailure_answersErrorWithBusinessCode() {
+            // Given
+            handler.results.put("session.get_metadata", HandlerResult.fail("SESSION_NOT_FOUND", "gone"));
+            RecordingChannel channel = new RecordingChannel();
+
+            // When
+            dispatcher.dispatch(request("session.get_metadata", "s1", Map.of()), channel, "c1");
+
+            // Then
+            @SuppressWarnings("unchecked")
+            Map<String, Object> details = (Map<String, Object>) channel.frames.get(0).body().get("details");
+            assertThat(details).containsEntry("code", "SESSION_NOT_FOUND");
+            assertThat(channel.isClosed).isTrue();
+        }
         @Test
         void dispatch_unknownMethod_answersMethodNotFound() {
             // Given
@@ -298,22 +319,6 @@ class E2ADispatcherTest {
             assertThat(frame.responseKind()).isEqualTo(E2AConstants.KIND_COMPLETE);
             assertThat(frame.body()).containsEntry("result", Map.of("session_id", "new"));
             assertThat(frame.isFinalFrame()).isTrue();
-        }
-
-        @Test
-        void dispatch_handlerFailure_answersErrorWithBusinessCode() {
-            // Given
-            handler.results.put("session.get_metadata", HandlerResult.fail("SESSION_NOT_FOUND", "gone"));
-            RecordingChannel channel = new RecordingChannel();
-
-            // When
-            dispatcher.dispatch(request("session.get_metadata", "s1", Map.of()), channel, "c1");
-
-            // Then
-            @SuppressWarnings("unchecked")
-            Map<String, Object> details = (Map<String, Object>) channel.frames.get(0).body().get("details");
-            assertThat(details).containsEntry("code", "SESSION_NOT_FOUND");
-            assertThat(channel.isClosed).isTrue();
         }
 
         @Test
@@ -409,12 +414,6 @@ class E2ADispatcherTest {
             Map<String, Object> details = (Map<String, Object>) channel.frames.get(0).body().get("details");
             assertThat(details).containsEntry("code", E2AConstants.CODE_METHOD_NOT_FOUND);
         }
-
-        /**
-         * Every configuration and project RPC the dispatcher routes in phase one, with the scripted result the
-         * stub answers.
-         */
-        private static final Map<String, HandlerResult> PHASE_ONE_UNARY_RPC = buildPhaseOneUnaryRpc();
 
         private static Map<String, HandlerResult> buildPhaseOneUnaryRpc() {
             Map<String, HandlerResult> rpcs = new LinkedHashMap<>();

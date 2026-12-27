@@ -72,13 +72,13 @@ public final class ExpertPackages {
         }
     }
 
-    /** One allowed package. */
-    public record Package(Kind kind, String id) {
-    }
-
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private ExpertPackages() {
+    }
+
+    /** One allowed package. */
+    public record Package(Kind kind, String id) {
     }
 
     /**

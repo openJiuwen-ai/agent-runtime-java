@@ -35,18 +35,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class CommandRuntimeRegistry implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(CommandRuntimeRegistry.class);
 
-    /** Creates one runtime for a workspace directory. */
-    @FunctionalInterface
-    public interface RuntimeFactory {
-        /**
-         * Creates the runtime of one workspace.
-         *
-         * @param workspace the directory the runtime is confined to
-         * @return the runtime
-         */
-        ManagedCommandRuntime create(Path workspace);
-    }
-
     private final RuntimeFactory factory;
     private final Map<Path, Entry> runtimes = new ConcurrentHashMap<>();
     private final Object lifecycleLock = new Object();
@@ -66,6 +54,18 @@ public final class CommandRuntimeRegistry implements AutoCloseable {
      */
     public CommandRuntimeRegistry(RuntimeFactory factory) {
         this.factory = factory;
+    }
+
+    /** Creates one runtime for a workspace directory. */
+    @FunctionalInterface
+    public interface RuntimeFactory {
+        /**
+         * Creates the runtime of one workspace.
+         *
+         * @param workspace the directory the runtime is confined to
+         * @return the runtime
+         */
+        ManagedCommandRuntime create(Path workspace);
     }
 
     /**

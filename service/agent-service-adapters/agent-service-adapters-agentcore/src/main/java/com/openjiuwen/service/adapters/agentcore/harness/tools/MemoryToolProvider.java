@@ -78,6 +78,7 @@ public final class MemoryToolProvider implements HarnessToolProvider {
     private static final class MemoryStore {
         private static final long MAX_BYTES = 1024L * 1024L;
         private static final int MAX_FILES_SCANNED = 10_000;
+
         private final Path root;
 
         private MemoryStore(Path root) {

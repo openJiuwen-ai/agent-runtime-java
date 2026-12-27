@@ -20,9 +20,6 @@ import java.util.function.Supplier;
  * @since 2026-12-22
  */
 final class TtlCache {
-    private record Entry(Object value, long storedAtMillis) {
-    }
-
     private final ConcurrentHashMap<String, Entry> entries = new ConcurrentHashMap<>();
     private final Duration ttl;
     private final Clock clock;
@@ -36,6 +33,9 @@ final class TtlCache {
     TtlCache(Duration ttl, Clock clock) {
         this.ttl = java.util.Objects.requireNonNull(ttl, "ttl is required");
         this.clock = java.util.Objects.requireNonNull(clock, "clock is required");
+    }
+
+    private record Entry(Object value, long storedAtMillis) {
     }
 
     /**

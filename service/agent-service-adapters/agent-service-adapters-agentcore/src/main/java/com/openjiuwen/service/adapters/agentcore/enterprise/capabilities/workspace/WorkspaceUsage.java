@@ -53,32 +53,8 @@ public final class WorkspaceUsage implements AutoCloseable {
         void report(String userId, String groupId, String botId, long usedBytes);
     }
 
-    /** The identity a tenant resolves to. */
-    public record Identity(String userId, String groupId, String botId) {
-    }
-
     private static final Logger LOG = LoggerFactory.getLogger(WorkspaceUsage.class);
     private static final AtomicInteger THREADS = new AtomicInteger();
-
-    /** The measurement of one profile; its fields are guarded by the entry's monitor. */
-    private static final class Entry {
-        private long usedBytes;
-        private boolean hasValue;
-        private long measuredAtNanos;
-        private Identity identity;
-
-        private synchronized void store(long used, long now) {
-            usedBytes = Math.max(0, used);
-            hasValue = true;
-            measuredAtNanos = now;
-        }
-
-        private synchronized void activate(Identity tenant) {
-            if (tenant != null) {
-                identity = tenant;
-            }
-        }
-    }
 
     private final Map<Path, Entry> entries = new ConcurrentHashMap<>();
     private final Reporter reporter;
@@ -106,6 +82,29 @@ public final class WorkspaceUsage implements AutoCloseable {
         this.reconciler.setRemoveOnCancelPolicy(true);
         this.reconciler.scheduleWithFixedDelay(this::reconcileQuietly, interval.toMillis(), interval.toMillis(),
                 TimeUnit.MILLISECONDS);
+    }
+
+    /** The identity a tenant resolves to. */
+    public record Identity(String userId, String groupId, String botId) {
+    }
+    /** The measurement of one profile; its fields are guarded by the entry's monitor. */
+    private static final class Entry {
+        private long usedBytes;
+        private boolean hasValue;
+        private long measuredAtNanos;
+        private Identity identity;
+
+        private synchronized void store(long used, long now) {
+            usedBytes = Math.max(0, used);
+            hasValue = true;
+            measuredAtNanos = now;
+        }
+
+        private synchronized void activate(Identity tenant) {
+            if (tenant != null) {
+                identity = tenant;
+            }
+        }
     }
 
     /**

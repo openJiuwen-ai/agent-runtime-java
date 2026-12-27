@@ -52,19 +52,6 @@ public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedF
         AgentHandler build(ModelProfile profile, Path workspace, HarnessOptions options);
     }
 
-    /** Adds what the configuration of an instance prescribes for the agents of its requests. */
-    @FunctionalInterface
-    public interface InstanceOptions {
-        /**
-         * Adds the options of one agent. Runs after the options of the turn are set.
-         *
-         * @param options the options of the agent about to be built
-         * @param request the request of the turn
-         * @param workspace the directory the agent works in
-         */
-        void apply(HarnessOptions.Builder options, ServeRequest request, Path workspace);
-    }
-
     private final LeaseSource leases;
     private final CommandRuntimeRegistry runtimes;
     private final Path fallbackWorkspace;
@@ -87,6 +74,19 @@ public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedF
         this.fallbackWorkspace = fallbackWorkspace;
         this.instanceOptions = instanceOptions;
         this.builder = builder;
+    }
+
+    /** Adds what the configuration of an instance prescribes for the agents of its requests. */
+    @FunctionalInterface
+    public interface InstanceOptions {
+        /**
+         * Adds the options of one agent. Runs after the options of the turn are set.
+         *
+         * @param options the options of the agent about to be built
+         * @param request the request of the turn
+         * @param workspace the directory the agent works in
+         */
+        void apply(HarnessOptions.Builder options, ServeRequest request, Path workspace);
     }
 
     @Override

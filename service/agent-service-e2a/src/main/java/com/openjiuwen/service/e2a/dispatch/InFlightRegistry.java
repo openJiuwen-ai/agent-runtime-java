@@ -32,13 +32,13 @@ final class InFlightRegistry {
         boolean isResume, AtomicInteger sequence, OrderedStreamSender outbound) {
     }
 
-    /** An approval the execution is waiting for. */
-    record PendingApproval(String requestId, List<String> toolCallIds, String event, Object interruptData) {
-    }
-
     private final Map<String, Active> active = new ConcurrentHashMap<>();
     private final Map<String, PendingApproval> pending = new ConcurrentHashMap<>();
     private final Map<String, Set<String>> connectionSessions = new ConcurrentHashMap<>();
+
+    /** An approval the execution is waiting for. */
+    record PendingApproval(String requestId, List<String> toolCallIds, String event, Object interruptData) {
+    }
 
     /**
      * Register a request. Fails when the session already has one in flight.

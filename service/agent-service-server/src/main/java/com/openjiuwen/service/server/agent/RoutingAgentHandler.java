@@ -80,11 +80,6 @@ public final class RoutingAgentHandler implements AgentHandler {
         AgentHandler build(ModelProfile profile, TurnEquipment equipment, ServeRequest request);
     }
 
-    /** What the E2A handler decided about an upcoming request. */
-    private record Binding(ModelProfile profile, TurnEquipment equipment, Runnable onPrepared,
-            BooleanSupplier isCancelled) {
-    }
-
     private final EquippedFactory factory;
     private final Map<String, AgentHandler> active = new ConcurrentHashMap<>();
 
@@ -112,6 +107,11 @@ public final class RoutingAgentHandler implements AgentHandler {
      */
     public RoutingAgentHandler(EquippedFactory factory) {
         this.factory = factory;
+    }
+
+    /** What the E2A handler decided about an upcoming request. */
+    private record Binding(ModelProfile profile, TurnEquipment equipment, Runnable onPrepared,
+            BooleanSupplier isCancelled) {
     }
 
     /**

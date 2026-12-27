@@ -24,14 +24,6 @@ import java.util.Set;
  * @since 2026-12-25
  */
 public final class PooledTurnFactory implements RoutingAgentHandler.EquippedFactory {
-    /**
-     * What an agent was built for besides its slot; a turn bound to something else gets a rebuilt agent. The content
-     * of the skill directories is not part of it, because an agent reads them again before every model call.
-     */
-    private record Variant(ModelProfile profile, String permissionProfile, List<Path> skillDirectories,
-            Set<String> disabledSkills) {
-    }
-
     private final AgentPool pool;
     private final RoutingAgentHandler.EquippedFactory factory;
 
@@ -44,6 +36,14 @@ public final class PooledTurnFactory implements RoutingAgentHandler.EquippedFact
     public PooledTurnFactory(AgentPool pool, RoutingAgentHandler.EquippedFactory factory) {
         this.pool = pool;
         this.factory = factory;
+    }
+
+    /**
+     * What an agent was built for besides its slot; a turn bound to something else gets a rebuilt agent. The content
+     * of the skill directories is not part of it, because an agent reads them again before every model call.
+     */
+    private record Variant(ModelProfile profile, String permissionProfile, List<Path> skillDirectories,
+            Set<String> disabledSkills) {
     }
 
     @Override

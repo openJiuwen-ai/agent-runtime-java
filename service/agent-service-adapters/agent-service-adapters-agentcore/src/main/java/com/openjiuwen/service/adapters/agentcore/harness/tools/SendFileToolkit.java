@@ -30,6 +30,7 @@ import java.util.Map;
 public final class SendFileToolkit {
     /** Largest file one delivery may contain. */
     public static final long MAX_FILE_BYTES = 4L * 1024 * 1024;
+
     private final Path workspace;
     private final String channelId;
 
