@@ -5,9 +5,11 @@
 package com.openjiuwen.service.app.orchestrator;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
@@ -17,6 +19,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.openjiuwen.service.app.concurrency.PollTicket;
+import com.openjiuwen.service.app.concurrency.TaskAdmissionHandoff;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteAgentCaller;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteCall;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteCallOutcome;
@@ -47,6 +51,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -59,6 +64,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -2439,6 +2445,464 @@ class RemoteInvocationBatchCoordinatorAsyncTest {
     @SuppressWarnings("unchecked")
     private static <K, V> Map<K, V> mapField(Object target, String name) {
         return (Map<K, V>) ReflectionTestUtils.getField(target, name);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void acceptTerminalWithTicketDispatchesWithSameTicketAndDeferredReleasesClaim() {
+        stubPendingOutcomes();
+        coordinator.execute(batch("call-a"), request("parent-accept-ticket"), mock(QueryStreamObserver.class)).join();
+        Map<String, Object> snapshot = shadowSnapshot("parent-accept-ticket");
+        String batchId = String.valueOf(snapshot.get("batchId"));
+        String roundToken = String.valueOf(snapshot.get("executionRoundId"));
+        String correlationId = String.valueOf(shadowMember("parent-accept-ticket", 0).get("correlationId"));
+        saveParentWaiting("parent-accept-ticket", batchId);
+        assertThat(coordinator.markWaitingPersisted("parent-accept-ticket", batchId, roundToken)).isTrue();
+        assertThat(coordinator.markRoundExited("parent-accept-ticket", batchId, roundToken)).isTrue();
+        assertThat(continuations).isEmpty();
+
+        AtomicReference<ServeRequest> dispatchedRequest = new AtomicReference<>();
+        AtomicReference<PollTicket> dispatchedTicket = new AtomicReference<>();
+        coordinator.ticketContinuation((request, ticket) -> {
+            dispatchedRequest.set(request);
+            dispatchedTicket.set(ticket);
+        });
+        PollTicket ticket = mock(PollTicket.class);
+
+        AsyncDelegationReceipt receipt = coordinator.acceptTerminalTask(Optional.of(ticket),
+                AsyncTerminalTask.complete(correlationId, completedTask("remote-a", "answer")));
+
+        assertThat(receipt).isEqualTo(AsyncDelegationReceipt.PERSISTED);
+        assertThat(dispatchedRequest.get()).isNotNull();
+        assertThat(dispatchedTicket.get()).isSameAs(ticket);
+        assertThat(shadowSnapshot("parent-accept-ticket")).containsEntry("state", "RESUMING");
+        verify(ticket, never()).closeIfCurrent();
+
+        coordinator.onRecoveryDeferred("parent-accept-ticket", batchId, roundToken, "claim-1", "CONVERSATION_BUSY");
+        assertThat(shadowSnapshot("parent-accept-ticket")).containsEntry("state", "READY_TO_RESUME");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void acceptAcceptedWithTicketClosesTicketWhenBatchIsNotReady() {
+        stubPendingOutcomes();
+        coordinator.execute(batch("call-a"), request("parent-accept-accepted"), mock(QueryStreamObserver.class)).join();
+        String correlationId = String.valueOf(shadowMember("parent-accept-accepted", 0).get("correlationId"));
+        PollTicket ticket = mock(PollTicket.class);
+        when(ticket.closeIfCurrent()).thenReturn(true);
+
+        AsyncDelegationReceipt receipt = coordinator.acceptAccepted(Optional.of(ticket),
+                new AsyncAccepted(correlationId, "remote-a"));
+
+        assertThat(receipt).isEqualTo(AsyncDelegationReceipt.PERSISTED);
+        verify(ticket).closeIfCurrent();
+        assertThat(continuations).isEmpty();
+        assertThat(shadowMember("parent-accept-accepted", 0)).containsEntry("remoteTaskId", "remote-a");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void finiteQuotaWithoutTicketDoesNotDispatchAndPendingAdvanceAcquiresTicket() {
+        stubPendingOutcomes();
+        coordinator.execute(batch("call-a"), request("parent-pending-ticket"),
+                mock(QueryStreamObserver.class)).join();
+        Map<String, Object> snapshot = shadowSnapshot("parent-pending-ticket");
+        String batchId = String.valueOf(snapshot.get("batchId"));
+        String roundToken = String.valueOf(snapshot.get("executionRoundId"));
+        String correlationId = String.valueOf(shadowMember("parent-pending-ticket", 0).get("correlationId"));
+        saveParentWaiting("parent-pending-ticket", batchId);
+        assertThat(coordinator.markWaitingPersisted("parent-pending-ticket", batchId, roundToken)).isTrue();
+        assertThat(coordinator.markRoundExited("parent-pending-ticket", batchId, roundToken)).isTrue();
+
+        TaskAdmissionHandoff handoff = mock(TaskAdmissionHandoff.class);
+        when(handoff.isEnabled(TaskAdmissionHandoff.Scope.RESPONSE)).thenReturn(true);
+        when(handoff.tryAcquireForPoll(TaskAdmissionHandoff.Scope.RESPONSE)).thenReturn(Optional.empty());
+        coordinator.admissionHandoff(handoff);
+        AtomicReference<PollTicket> dispatchedTicket = new AtomicReference<>();
+        coordinator.ticketContinuation((request, ticket) -> dispatchedTicket.set(ticket));
+
+        assertThat(coordinator.acceptTerminalTask(Optional.empty(),
+                AsyncTerminalTask.complete(correlationId, completedTask("remote-a", "answer"))))
+                .isEqualTo(AsyncDelegationReceipt.PERSISTED);
+        assertThat(dispatchedTicket.get()).isNull();
+        assertThat(shadowSnapshot("parent-pending-ticket")).containsEntry("state", "READY_TO_RESUME");
+        assertThat(coordinator.tryAdvancePending()).isFalse();
+        assertThat(shadowSnapshot("parent-pending-ticket")).containsEntry("state", "READY_TO_RESUME");
+
+        PollTicket ticket = mock(PollTicket.class);
+        when(handoff.tryAcquireForPoll(TaskAdmissionHandoff.Scope.RESPONSE)).thenReturn(Optional.of(ticket));
+        assertThat(coordinator.tryAdvancePending()).isTrue();
+        assertThat(dispatchedTicket.get()).isSameAs(ticket);
+        assertThat(shadowSnapshot("parent-pending-ticket")).containsEntry("state", "RESUMING");
+        verify(ticket, never()).closeIfCurrent();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void selfAcquiredTicketIsClosedWhenPrepareAdvanceFailsAfterAcquire() {
+        TaskStore flaky = mock(TaskStore.class, delegatesTo(store));
+        coordinator = new RemoteInvocationBatchCoordinator(flaky, client, "test-agent", 3, 10, 30,
+                continuations::add, null, null);
+        coordinator.enableAsyncDelegation(true);
+        stubPendingOutcomes();
+        String parentTaskId = "parent-ticket-leak";
+        coordinator.execute(batch("call-a"), request(parentTaskId), mock(QueryStreamObserver.class)).join();
+        Map<String, Object> snapshot = shadowSnapshot(parentTaskId);
+        String batchId = String.valueOf(snapshot.get("batchId"));
+        String roundToken = String.valueOf(snapshot.get("executionRoundId"));
+        String correlationId = String.valueOf(shadowMember(parentTaskId, 0).get("correlationId"));
+        saveParentWaiting(parentTaskId, batchId);
+        coordinator.onAccepted(new AsyncAccepted(correlationId, "remote-a"));
+        coordinator.onTerminalTask(AsyncTerminalTask.complete(correlationId, completedTask("remote-a", "done")));
+        assertThat(coordinator.markWaitingPersisted(parentTaskId, batchId, roundToken)).isTrue();
+        TaskAdmissionHandoff handoff = mock(TaskAdmissionHandoff.class);
+        when(handoff.isEnabled(TaskAdmissionHandoff.Scope.RESPONSE)).thenReturn(true);
+        when(handoff.tryAcquireForPoll(TaskAdmissionHandoff.Scope.RESPONSE)).thenReturn(Optional.empty());
+        coordinator.admissionHandoff(handoff);
+        assertThat(coordinator.markRoundExited(parentTaskId, batchId, roundToken)).isTrue();
+        assertThat(continuations).isEmpty();
+
+        PollTicket firstTicket = mock(PollTicket.class);
+        when(handoff.tryAcquireForPoll(TaskAdmissionHandoff.Scope.RESPONSE)).thenReturn(Optional.of(firstTicket));
+        AtomicInteger shadowGets = new AtomicInteger();
+        doAnswer(invocation -> {
+            String id = invocation.getArgument(0);
+            if (id.startsWith(SHADOW_PREFIX) && shadowGets.incrementAndGet() == 3) {
+                throw new IllegalStateException("shadow read failed");
+            }
+            return store.get(id);
+        }).when(flaky).get(anyString());
+
+        assertThatThrownBy(() -> coordinator.tryAdvance(parentTaskId, batchId, roundToken))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("shadow read failed");
+        verify(firstTicket).closeIfCurrent();
+        assertThat(continuations).isEmpty();
+
+        PollTicket secondTicket = mock(PollTicket.class);
+        when(handoff.tryAcquireForPoll(TaskAdmissionHandoff.Scope.RESPONSE)).thenReturn(Optional.of(secondTicket));
+        doAnswer(invocation -> store.get(invocation.getArgument(0))).when(flaky).get(anyString());
+        assertThat(coordinator.tryAdvance(parentTaskId, batchId, roundToken)).isTrue();
+        assertThat(continuations).hasSize(1);
+        verify(secondTicket, never()).closeIfCurrent();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void earlyInputRequiredProjectsWithoutQuotaTicketOnRoundExit() {
+        List<Message> published = Collections.synchronizedList(new ArrayList<>());
+        coordinator = new RemoteInvocationBatchCoordinator(store, client, "test-agent", 3, 10, 30,
+                request -> { }, null, null, (task, message) -> {
+                    published.add(message);
+                    return persistParentMessage(store, task, message);
+                });
+        coordinator.enableAsyncDelegation(true);
+        stubPendingOutcomes();
+        String parentTaskId = "parent-early-input-quota";
+        coordinator.execute(batch("call-a"), request(parentTaskId), mock(QueryStreamObserver.class)).join();
+        Map<String, Object> snapshot = shadowSnapshot(parentTaskId);
+        String batchId = String.valueOf(snapshot.get("batchId"));
+        String roundToken = String.valueOf(snapshot.get("executionRoundId"));
+        String correlationId = String.valueOf(shadowMember(parentTaskId, 0).get("correlationId"));
+        saveParent(parentTaskId, TaskState.TASK_STATE_WORKING, null);
+        TaskAdmissionHandoff handoff = mock(TaskAdmissionHandoff.class);
+        when(handoff.isEnabled(TaskAdmissionHandoff.Scope.RESPONSE)).thenReturn(true);
+        when(handoff.tryAcquireForPoll(TaskAdmissionHandoff.Scope.RESPONSE)).thenReturn(Optional.empty());
+        coordinator.admissionHandoff(handoff);
+
+        assertThat(coordinator.acceptInputRequired(Optional.empty(),
+                new AsyncInputRequired(correlationId, inputTask("remote-a", "need details"))))
+                .isEqualTo(AsyncDelegationReceipt.PERSISTED);
+        assertThat(published).isEmpty();
+        saveParentWaiting(parentTaskId, batchId);
+        assertThat(coordinator.markWaitingPersisted(parentTaskId, batchId, roundToken)).isTrue();
+        assertThat(coordinator.markRoundExited(parentTaskId, batchId, roundToken)).isTrue();
+
+        assertThat(published).hasSize(1);
+        assertThat(shadowMember(parentTaskId, 0)).doesNotContainKey("inputProjectionPending");
+        verify(handoff, never()).tryAcquireForPoll(TaskAdmissionHandoff.Scope.RESPONSE);
+        Task parent = store.get(parentTaskId);
+        assertThat(parent.status().state()).isEqualTo(TaskState.TASK_STATE_INPUT_REQUIRED);
+        assertThat(parent.status().message().parts().get(0)).isInstanceOfSatisfying(TextPart.class,
+                part -> assertThat(part.text()).isEqualTo("need details"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void takeoverFailureAfterNewRoundTokenRestoresReadyToResume() {
+        stubPendingOutcomes();
+        String parentTaskId = "parent-takeover-rollback";
+        coordinator.execute(batch("call-a"), request(parentTaskId), mock(QueryStreamObserver.class)).join();
+        Map<String, Object> snapshot = shadowSnapshot(parentTaskId);
+        String batchId = String.valueOf(snapshot.get("batchId"));
+        String oldToken = String.valueOf(snapshot.get("executionRoundId"));
+        String correlationId = String.valueOf(shadowMember(parentTaskId, 0).get("correlationId"));
+        saveParentWaiting(parentTaskId, batchId);
+        coordinator.onAccepted(new AsyncAccepted(correlationId, "remote-a"));
+        coordinator.onTerminalTask(AsyncTerminalTask.complete(correlationId, completedTask("remote-a", "done")));
+        assertThat(coordinator.markWaitingPersisted(parentTaskId, batchId, oldToken)).isTrue();
+        assertThat(coordinator.markRoundExited(parentTaskId, batchId, oldToken)).isTrue();
+        assertThat(continuations).hasSize(1);
+        assertThat(coordinator.hasValidResumeClaim(parentTaskId, batchId)).isTrue();
+        assertThat(shadowSnapshot(parentTaskId)).containsEntry("state", "RESUMING");
+
+        String newToken = coordinator.beginExecutionRound(parentTaskId, batchId).orElseThrow();
+        assertThat(newToken).isNotEqualTo(oldToken);
+        coordinator.onRecoveryDeferred(parentTaskId, batchId, oldToken, "claim-1", "ADMISSION_TAKEOVER_FAILED");
+
+        assertThat(coordinator.hasValidResumeClaim(parentTaskId, batchId)).isFalse();
+        assertThat(shadowSnapshot(parentTaskId))
+                .containsEntry("state", "READY_TO_RESUME")
+                .containsEntry("resultReady", true)
+                .containsEntry("roundExited", true);
+
+        assertThat(coordinator.tryAdvance(parentTaskId, batchId, "")).isTrue();
+        assertThat(continuations).hasSize(2);
+        assertThat(shadowSnapshot(parentTaskId)).containsEntry("state", "RESUMING");
+        assertThat(continuations.get(1).getMetadata()).containsEntry("runtime.a2a.executionRoundId", newToken);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void recoveryDeferredBackoffDoesNotSpinAndRetriesAfterEligibility() throws Exception {
+        stubPendingOutcomes();
+        String parentTaskId = "parent-deferred-backoff";
+        coordinator.execute(batch("call-a"), request(parentTaskId), mock(QueryStreamObserver.class)).join();
+        Map<String, Object> snapshot = shadowSnapshot(parentTaskId);
+        String batchId = String.valueOf(snapshot.get("batchId"));
+        String roundToken = String.valueOf(snapshot.get("executionRoundId"));
+        String correlationId = String.valueOf(shadowMember(parentTaskId, 0).get("correlationId"));
+        saveParentWaiting(parentTaskId, batchId);
+        coordinator.onAccepted(new AsyncAccepted(correlationId, "remote-a"));
+        coordinator.onTerminalTask(AsyncTerminalTask.complete(correlationId, completedTask("remote-a", "done")));
+        assertThat(coordinator.markWaitingPersisted(parentTaskId, batchId, roundToken)).isTrue();
+        assertThat(coordinator.markRoundExited(parentTaskId, batchId, roundToken)).isTrue();
+        assertThat(continuations).hasSize(1);
+
+        coordinator.onRecoveryDeferred(parentTaskId, batchId, roundToken, "claim-1", "CONVERSATION_BUSY");
+        assertThat(coordinator.hasValidResumeClaim(parentTaskId, batchId)).isFalse();
+        assertThat(coordinator.tryAdvancePending()).isFalse();
+        assertThat(continuations).hasSize(1);
+
+        Thread.sleep(150L);
+        assertThat(coordinator.tryAdvancePending()).isTrue();
+        assertThat(continuations).hasSize(2);
+        assertThat(shadowSnapshot(parentTaskId)).containsEntry("state", "RESUMING");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void mainCorrelationCursorFindsReadyBatchWhenAcceleratedIndexMissing() {
+        stubPendingOutcomes();
+        String parentTaskId = "parent-main-cursor";
+        coordinator.execute(batch("call-a"), request(parentTaskId), mock(QueryStreamObserver.class)).join();
+        Map<String, Object> snapshot = shadowSnapshot(parentTaskId);
+        String batchId = String.valueOf(snapshot.get("batchId"));
+        String roundToken = String.valueOf(snapshot.get("executionRoundId"));
+        String correlationId = String.valueOf(shadowMember(parentTaskId, 0).get("correlationId"));
+        saveParentWaiting(parentTaskId, batchId);
+        coordinator.onAccepted(new AsyncAccepted(correlationId, "remote-a"));
+        coordinator.onTerminalTask(AsyncTerminalTask.complete(correlationId, completedTask("remote-a", "done")));
+        assertThat(coordinator.markWaitingPersisted(parentTaskId, batchId, roundToken)).isTrue();
+        TaskAdmissionHandoff handoff = mock(TaskAdmissionHandoff.class);
+        when(handoff.isEnabled(TaskAdmissionHandoff.Scope.RESPONSE)).thenReturn(true);
+        when(handoff.tryAcquireForPoll(TaskAdmissionHandoff.Scope.RESPONSE)).thenReturn(Optional.empty());
+        coordinator.admissionHandoff(handoff);
+        assertThat(coordinator.markRoundExited(parentTaskId, batchId, roundToken)).isTrue();
+        Map<String, Object> pending = (Map<String, Object>) ReflectionTestUtils.getField(coordinator,
+                "pendingAdvance");
+        pending.clear();
+
+        PollTicket ticket = mock(PollTicket.class);
+        when(handoff.tryAcquireForPoll(TaskAdmissionHandoff.Scope.RESPONSE)).thenReturn(Optional.of(ticket));
+        assertThat(coordinator.tryAdvancePending()).isTrue();
+        assertThat(continuations).hasSize(1);
+        verify(ticket, never()).closeIfCurrent();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void stalePendingTokenIsRefreshedAfterRecoveryDeferred() throws Exception {
+        stubPendingOutcomes();
+        String parentTaskId = "parent-stale-pending";
+        coordinator.execute(batch("call-a"), request(parentTaskId), mock(QueryStreamObserver.class)).join();
+        Map<String, Object> snapshot = shadowSnapshot(parentTaskId);
+        String batchId = String.valueOf(snapshot.get("batchId"));
+        String oldToken = String.valueOf(snapshot.get("executionRoundId"));
+        String correlationId = String.valueOf(shadowMember(parentTaskId, 0).get("correlationId"));
+        saveParentWaiting(parentTaskId, batchId);
+        coordinator.onAccepted(new AsyncAccepted(correlationId, "remote-a"));
+        assertThat(coordinator.markWaitingPersisted(parentTaskId, batchId, oldToken)).isTrue();
+        assertThat(coordinator.markRoundExited(parentTaskId, batchId, oldToken)).isTrue();
+        assertThat(continuations).isEmpty();
+
+        PollTicket ticket = mock(PollTicket.class);
+        assertThat(coordinator.acceptTerminalTask(Optional.of(ticket),
+                AsyncTerminalTask.complete(correlationId, completedTask("remote-a", "done"))))
+                .isEqualTo(AsyncDelegationReceipt.PERSISTED);
+        assertThat(continuations).hasSize(1);
+        assertThat(coordinator.hasValidResumeClaim(parentTaskId, batchId)).isTrue();
+        String newToken = coordinator.beginExecutionRound(parentTaskId, batchId).orElseThrow();
+        assertThat(newToken).isNotEqualTo(oldToken);
+        coordinator.onRecoveryDeferred(parentTaskId, batchId, oldToken, "claim-1", "ADMISSION_TAKEOVER_FAILED");
+
+        assertThat(coordinator.hasValidResumeClaim(parentTaskId, batchId)).isFalse();
+        assertThat(shadowSnapshot(parentTaskId)).containsEntry("state", "READY_TO_RESUME");
+        Thread.sleep(150L);
+        assertThat(coordinator.tryAdvancePending()).isTrue();
+        assertThat(continuations).hasSize(2);
+        assertThat(shadowSnapshot(parentTaskId)).containsEntry("state", "RESUMING");
+        assertThat(continuations.get(1).getMetadata()).containsEntry("runtime.a2a.executionRoundId", newToken);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void acceptInputRequiredClosesTicketBeforeProjectionNotification() {
+        List<String> order = Collections.synchronizedList(new ArrayList<>());
+        coordinator = new RemoteInvocationBatchCoordinator(store, client, "test-agent", 3, 10, 30,
+                request -> { }, null, null, (task, message) -> {
+                    order.add("notify");
+                    return persistParentMessage(store, task, message);
+                });
+        coordinator.enableAsyncDelegation(true);
+        stubPendingOutcomes();
+        String parentTaskId = "parent-input-ticket-order";
+        coordinator.execute(batch("call-a"), request(parentTaskId), mock(QueryStreamObserver.class)).join();
+        Map<String, Object> snapshot = shadowSnapshot(parentTaskId);
+        String batchId = String.valueOf(snapshot.get("batchId"));
+        String correlationId = String.valueOf(shadowMember(parentTaskId, 0).get("correlationId"));
+        saveParentWaiting(parentTaskId, batchId);
+        PollTicket ticket = mock(PollTicket.class);
+        when(ticket.closeIfCurrent()).thenAnswer(invocation -> {
+            order.add("close");
+            return true;
+        });
+
+        assertThat(coordinator.acceptInputRequired(Optional.of(ticket),
+                new AsyncInputRequired(correlationId, inputTask("remote-a", "need details"))))
+                .isEqualTo(AsyncDelegationReceipt.PERSISTED);
+        assertThat(order).containsExactly("close", "notify");
+        verify(ticket).closeIfCurrent();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void pendingInputNotificationFailureBlocksResumeUntilPublished() throws Exception {
+        List<String> order = Collections.synchronizedList(new ArrayList<>());
+        AtomicBoolean failPublish = new AtomicBoolean(true);
+        coordinator = new RemoteInvocationBatchCoordinator(store, client, "test-agent", 3, 10, 30,
+                request -> order.add("dispatch"), null, null, (task, message) -> {
+                    if (failPublish.get()) {
+                        return false;
+                    }
+                    order.add("notify");
+                    return persistParentMessage(store, task, message);
+                });
+        coordinator.enableAsyncDelegation(true);
+        stubPendingOutcomes();
+        String parentTaskId = "parent-notify-gate";
+        coordinator.execute(batch("call-a"), request(parentTaskId), mock(QueryStreamObserver.class)).join();
+        Map<String, Object> snapshot = shadowSnapshot(parentTaskId);
+        String batchId = String.valueOf(snapshot.get("batchId"));
+        String roundToken = String.valueOf(snapshot.get("executionRoundId"));
+        String correlationId = String.valueOf(shadowMember(parentTaskId, 0).get("correlationId"));
+        saveParentWaiting(parentTaskId, batchId);
+        assertThat(coordinator.markWaitingPersisted(parentTaskId, batchId, roundToken)).isTrue();
+        assertThat(coordinator.acceptInputRequired(Optional.empty(),
+                new AsyncInputRequired(correlationId, inputTask("remote-a", "need details"))))
+                .isEqualTo(AsyncDelegationReceipt.PERSISTED);
+        assertThat(coordinator.acceptTerminalTask(Optional.empty(),
+                AsyncTerminalTask.complete(correlationId, completedTask("remote-a", "done"))))
+                .isEqualTo(AsyncDelegationReceipt.PERSISTED);
+        assertThat(coordinator.markRoundExited(parentTaskId, batchId, roundToken)).isTrue();
+        TaskAdmissionHandoff handoff = mock(TaskAdmissionHandoff.class);
+        when(handoff.isEnabled(TaskAdmissionHandoff.Scope.RESPONSE)).thenReturn(true);
+        PollTicket ticket = mock(PollTicket.class);
+        when(handoff.tryAcquireForPoll(TaskAdmissionHandoff.Scope.RESPONSE)).thenReturn(Optional.of(ticket));
+        coordinator.admissionHandoff(handoff);
+
+        assertThat(coordinator.tryAdvance(parentTaskId, batchId, roundToken)).isFalse();
+        verify(handoff, never()).tryAcquireForPoll(TaskAdmissionHandoff.Scope.RESPONSE);
+        assertThat(order).doesNotContain("dispatch");
+
+        failPublish.set(false);
+        Thread.sleep(250L);
+        assertThat(coordinator.tryAdvancePending()).isTrue();
+        assertThat(order).containsSubsequence("notify", "dispatch");
+        assertThat(shadowSnapshot(parentTaskId)).containsEntry("state", "RESUMING");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void synchronousDeferInsideAcceptKeepsFreshPendingEntry() throws Exception {
+        stubPendingOutcomes();
+        String parentTaskId = "parent-sync-defer";
+        coordinator.execute(batch("call-a"), request(parentTaskId), mock(QueryStreamObserver.class)).join();
+        Map<String, Object> snapshot = shadowSnapshot(parentTaskId);
+        String batchId = String.valueOf(snapshot.get("batchId"));
+        String roundToken = String.valueOf(snapshot.get("executionRoundId"));
+        String correlationId = String.valueOf(shadowMember(parentTaskId, 0).get("correlationId"));
+        saveParentWaiting(parentTaskId, batchId);
+        coordinator.onAccepted(new AsyncAccepted(correlationId, "remote-a"));
+        coordinator.onTerminalTask(AsyncTerminalTask.complete(correlationId, completedTask("remote-a", "done")));
+        assertThat(coordinator.markWaitingPersisted(parentTaskId, batchId, roundToken)).isTrue();
+        TaskAdmissionHandoff handoff = mock(TaskAdmissionHandoff.class);
+        when(handoff.isEnabled(TaskAdmissionHandoff.Scope.RESPONSE)).thenReturn(true);
+        when(handoff.tryAcquireForPoll(TaskAdmissionHandoff.Scope.RESPONSE)).thenReturn(Optional.empty());
+        coordinator.admissionHandoff(handoff);
+        assertThat(coordinator.markRoundExited(parentTaskId, batchId, roundToken)).isTrue();
+
+        AtomicInteger calls = new AtomicInteger();
+        coordinator.ticketContinuation((request, ticket) -> {
+            if (calls.incrementAndGet() == 1) {
+                coordinator.onRecoveryDeferred(parentTaskId, batchId, roundToken, "claim-1", "CONVERSATION_BUSY");
+            }
+        });
+        PollTicket ticket = mock(PollTicket.class);
+        when(handoff.tryAcquireForPoll(TaskAdmissionHandoff.Scope.RESPONSE)).thenReturn(Optional.of(ticket));
+        assertThat(coordinator.tryAdvancePending()).isTrue();
+        assertThat(calls).hasValue(1);
+        assertThat(coordinator.hasValidResumeClaim(parentTaskId, batchId)).isFalse();
+        assertThat(shadowSnapshot(parentTaskId)).containsEntry("state", "READY_TO_RESUME");
+
+        Thread.sleep(150L);
+        assertThat(coordinator.tryAdvancePending()).isTrue();
+        assertThat(calls).hasValue(2);
+        assertThat(shadowSnapshot(parentTaskId)).containsEntry("state", "RESUMING");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void mainScanBackoffStateIsStoredOnCorrelationBinding() {
+        stubPendingOutcomes();
+        String parentTaskId = "parent-binding-backoff";
+        coordinator.execute(batch("call-a"), request(parentTaskId), mock(QueryStreamObserver.class)).join();
+        Map<String, Object> snapshot = shadowSnapshot(parentTaskId);
+        String batchId = String.valueOf(snapshot.get("batchId"));
+        String roundToken = String.valueOf(snapshot.get("executionRoundId"));
+        String correlationId = String.valueOf(shadowMember(parentTaskId, 0).get("correlationId"));
+        saveParentWaiting(parentTaskId, batchId);
+        coordinator.onAccepted(new AsyncAccepted(correlationId, "remote-a"));
+        assertThat(coordinator.markWaitingPersisted(parentTaskId, batchId, roundToken)).isTrue();
+        assertThat(coordinator.markRoundExited(parentTaskId, batchId, roundToken)).isTrue();
+        Map<String, Object> pending = (Map<String, Object>) ReflectionTestUtils.getField(coordinator,
+                "pendingAdvance");
+        pending.clear();
+        assertThat(coordinator.tryAdvancePending()).isFalse();
+
+        Map<String, Object> index = (Map<String, Object>) ReflectionTestUtils.getField(coordinator,
+                "correlationIndex");
+        Object binding = index.get(correlationId);
+        assertThat(binding).isNotNull();
+        assertThat((Long) ReflectionTestUtils.getField(binding, "nextEligibleAt")).isGreaterThan(0L);
+        assertThat(org.springframework.util.ReflectionUtils.findField(RemoteInvocationBatchCoordinator.class,
+                "correlationBackoff")).isNull();
+
+        PollTicket ticket = mock(PollTicket.class);
+        assertThat(coordinator.acceptTerminalTask(Optional.of(ticket),
+                AsyncTerminalTask.complete(correlationId, completedTask("remote-a", "done"))))
+                .isEqualTo(AsyncDelegationReceipt.PERSISTED);
+        assertThat(continuations).hasSize(1);
     }
 
     private void stubPendingOutcomes() {

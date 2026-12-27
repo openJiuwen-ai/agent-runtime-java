@@ -4,6 +4,12 @@
 
 package com.openjiuwen.service.app.controller.a2a;
 
+import com.openjiuwen.service.app.concurrency.DefaultTaskAdmissionRuntime;
+import com.openjiuwen.service.app.concurrency.PollTicket;
+import com.openjiuwen.service.app.concurrency.QuotaReleaseSignal;
+import com.openjiuwen.service.app.concurrency.RequestExecutionSignal;
+import com.openjiuwen.service.app.concurrency.TaskAdmissionHandoff;
+import com.openjiuwen.service.app.concurrency.TaskAdmissionRuntime;
 import com.openjiuwen.service.app.config.A2AProperties;
 import com.openjiuwen.service.spec.concurrency.TaskAdmissionGate;
 import com.openjiuwen.service.spec.concurrency.TaskAdmissionListener;
@@ -15,6 +21,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Deque;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -23,6 +30,8 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 
 /**
  * Round-lease admission-release coordinator (DFX-006).
@@ -44,7 +53,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * @since 0.1.4
  */
-public class AdmissionReleaseCoordinator implements TaskAdmissionService {
+public class AdmissionReleaseCoordinator implements TaskAdmissionService, TaskAdmissionHandoff {
     /** Event-processor stall deadline: larger than the processor's 5s restart back-off. */
     static final long STALL_DEADLINE_MS = 30_000L;
 
@@ -71,6 +80,14 @@ public class AdmissionReleaseCoordinator implements TaskAdmissionService {
 
     private final boolean isFullMode;
 
+    private final boolean isAsyncDelegationMode;
+
+    private final Supplier<List<QuotaReleaseSignal>> quotaReleaseSignals;
+
+    private final AtomicLong releaseGeneration = new AtomicLong();
+
+    private final DefaultTaskAdmissionRuntime taskAdmissionRuntime;
+
     private final ConcurrentHashMap<String, Deque<ReleaseLease>> leases = new ConcurrentHashMap<>();
 
     private final ScheduledExecutorService ttlScheduler;
@@ -89,7 +106,25 @@ public class AdmissionReleaseCoordinator implements TaskAdmissionService {
      */
     public AdmissionReleaseCoordinator(TaskAdmissionGate gate, MainEventBus mainEventBus,
             TaskStateProvider taskStateProvider, A2AProperties properties, TaskAdmissionListener listener) {
-        this(gate, mainEventBus, taskStateProvider, listener, defaultTiming(properties));
+        this(gate, mainEventBus, taskStateProvider, properties, listener, List::of);
+    }
+
+    /**
+     * Production constructor with an explicit lazy source of quota release signals.
+     *
+     * @param gate the admission gate; null disables admission control
+     * @param mainEventBus the main event bus used for stall detection
+     * @param taskStateProvider the task store's final-state provider; null
+     *        degrades the TTL condition to deque-drain plus force cap
+     * @param properties the A2A properties carrying the release TTL and delegation mode
+     * @param listener the admission lifecycle listener
+     * @param quotaReleaseSignals lazy supplier of process-internal quota release signals
+     */
+    public AdmissionReleaseCoordinator(TaskAdmissionGate gate, MainEventBus mainEventBus,
+            TaskStateProvider taskStateProvider, A2AProperties properties, TaskAdmissionListener listener,
+            Supplier<List<QuotaReleaseSignal>> quotaReleaseSignals) {
+        this(gate, mainEventBus, taskStateProvider, listener, defaultTiming(properties), properties,
+                quotaReleaseSignals);
     }
 
     /**
@@ -104,12 +139,28 @@ public class AdmissionReleaseCoordinator implements TaskAdmissionService {
      */
     AdmissionReleaseCoordinator(TaskAdmissionGate gate, MainEventBus mainEventBus,
             TaskStateProvider taskStateProvider, TaskAdmissionListener listener, Timing timing) {
+        this(gate, mainEventBus, taskStateProvider, listener, timing, null, List::of);
+    }
+
+    private AdmissionReleaseCoordinator(TaskAdmissionGate gate, MainEventBus mainEventBus,
+            TaskStateProvider taskStateProvider, TaskAdmissionListener listener, Timing timing,
+            A2AProperties properties, Supplier<List<QuotaReleaseSignal>> quotaReleaseSignals) {
         this.gate = gate;
         this.mainEventBus = mainEventBus;
         this.taskStateProvider = taskStateProvider;
         this.listener = listener;
         this.timing = timing;
         this.isFullMode = gate != null && gate.limit() >= 0;
+        this.isAsyncDelegationMode = properties != null && properties.isAsyncDelegationMode();
+        this.quotaReleaseSignals = quotaReleaseSignals != null ? quotaReleaseSignals : List::of;
+        this.taskAdmissionRuntime = new DefaultTaskAdmissionRuntime(
+                () -> gate != null && gate.tryAcquire(),
+                () -> {
+                    if (gate != null) {
+                        gate.release();
+                    }
+                },
+                this::registerLeaseHandle);
         this.ttlScheduler = isFullMode ? new ScheduledThreadPoolExecutor(1, runnable -> {
             Thread thread = Executors.defaultThreadFactory().newThread(runnable);
             thread.setName("a2a-admission-release-ttl");
@@ -218,7 +269,73 @@ public class AdmissionReleaseCoordinator implements TaskAdmissionService {
     public void release() {
         if (gate != null) {
             gate.release();
+            if (isFullMode) {
+                notifyQuotaReleased();
+            }
         }
+    }
+
+    @Override
+    public boolean isEnabled(Scope scope) {
+        if (gate == null || gate.limit() < 0 || scope == null) {
+            return false;
+        }
+        return scope == Scope.REQUEST || isAsyncDelegationMode;
+    }
+
+    @Override
+    public Optional<PollTicket> tryAcquireForPoll(Scope scope) {
+        if (!isEnabled(scope)) {
+            return Optional.empty();
+        }
+        return taskAdmissionRuntime.acquirePollTicket();
+    }
+
+    @Override
+    public boolean bindRequestExecution(Optional<PollTicket> ticketOrNull, ExecutionContext context,
+            RequestExecutionSignal executionSignal) {
+        return taskAdmissionRuntime.bindRequestExecution(ticketOrNull, context, executionSignal,
+                isEnabled(Scope.REQUEST));
+    }
+
+    @Override
+    public boolean abandonUnstartedRequest(ExecutionContext context) {
+        return taskAdmissionRuntime.abandonUnstartedRequest(context);
+    }
+
+    /**
+     * Returns the app-internal admission runtime explicitly wired by this coordinator.
+     *
+     * @return the non-bean internal runtime
+     */
+    public TaskAdmissionRuntime taskAdmissionRuntime() {
+        return taskAdmissionRuntime;
+    }
+
+    /**
+     * Monotonic generation advanced only when a real execution round or valid compensating
+     * release returns an occupied slot.
+     *
+     * @return the current release generation
+     */
+    public long releaseGeneration() {
+        return releaseGeneration.get();
+    }
+
+    private Optional<DefaultTaskAdmissionRuntime.LeaseHandle> registerLeaseHandle(String taskId,
+            String conversationId, TaskAdmissionListener leaseListener) {
+        return register(taskId, conversationId, leaseListener)
+                .map(lease -> new DefaultTaskAdmissionRuntime.LeaseHandle() {
+                    @Override
+                    public void completeRound() {
+                        AdmissionReleaseCoordinator.this.completeRound(lease);
+                    }
+
+                    @Override
+                    public void releaseBeforeStart() {
+                        AdmissionReleaseCoordinator.this.releaseImmediately(lease);
+                    }
+                });
     }
 
     /**
@@ -385,12 +502,53 @@ public class AdmissionReleaseCoordinator implements TaskAdmissionService {
         if (gate != null) {
             gate.release();
         }
+        if (isFullMode) {
+            notifyQuotaReleased();
+        }
         TaskAdmissionListener releaseListener = lease.listener != null ? lease.listener : listener;
         if (releaseListener != null) {
-            releaseListener.onReleased(lease.taskId, lease.conversationId);
+            try {
+                releaseListener.onReleased(lease.taskId, lease.conversationId);
+            } catch (RuntimeException | Error failure) {
+                if (failure instanceof Error fatal) {
+                    throw fatal;
+                }
+                log.error("[CONCURRENCY] task_release_listener_failed taskId={} conversationId={}",
+                        lease.taskId, lease.conversationId, failure);
+            }
         }
         log.info("[CONCURRENCY] task_released taskId={} conversationId={} currentActive={} maxConcurrent={}",
                 lease.taskId, lease.conversationId, gate != null ? gate.currentCount() : -1,
                 gate != null ? gate.limit() : -1);
+    }
+
+    private void notifyQuotaReleased() {
+        releaseGeneration.incrementAndGet();
+        List<QuotaReleaseSignal> signals;
+        try {
+            signals = quotaReleaseSignals.get();
+        } catch (RuntimeException | Error failure) {
+            if (failure instanceof Error fatal) {
+                throw fatal;
+            }
+            log.warn("[CONCURRENCY] quota_release_signal_source_failed", failure);
+            return;
+        }
+        if (signals == null || signals.isEmpty()) {
+            return;
+        }
+        for (QuotaReleaseSignal signal : signals) {
+            if (signal == null) {
+                continue;
+            }
+            try {
+                signal.onQuotaReleased();
+            } catch (RuntimeException | Error failure) {
+                if (failure instanceof Error fatal) {
+                    throw fatal;
+                }
+                log.warn("[CONCURRENCY] quota_release_signal_failed", failure);
+            }
+        }
     }
 }

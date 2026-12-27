@@ -10,6 +10,7 @@ import com.openjiuwen.service.app.autoconfigure.A2AAutoConfiguration.HostedResou
 import com.openjiuwen.service.app.config.A2AProperties;
 import com.openjiuwen.service.app.config.LifecycleProperties;
 import com.openjiuwen.service.app.config.ServiceProperties;
+import com.openjiuwen.service.app.concurrency.QuotaReleaseSignal;
 import com.openjiuwen.service.app.controller.a2a.A2AAgentExecutor;
 import com.openjiuwen.service.app.controller.a2a.A2AProtocolAdapter;
 import com.openjiuwen.service.app.controller.a2a.A2ATaskContinuation;
@@ -89,6 +90,10 @@ public class HostedRuntimeAutoConfiguration {
 
     @Autowired
     private ObjectProvider<TaskAdmissionListener> admissionListener;
+
+    /** Lazy source of bus-consumer quota release signals (may be absent). */
+    @Autowired
+    private ObjectProvider<QuotaReleaseSignal> quotaReleaseSignalProvider;
 
     @Autowired
     private ObjectProvider<RuntimeRedisClient> redisClient;
@@ -224,7 +229,7 @@ public class HostedRuntimeAutoConfiguration {
     @Bean(destroyMethod = "shutdown")
     public AdmissionReleaseCoordinator admissionReleaseCoordinator(A2AProperties properties) {
         return new AdmissionReleaseCoordinator(admissionGate.getIfAvailable(), null, null, properties,
-                admissionListener.getIfAvailable());
+                admissionListener.getIfAvailable(), () -> quotaReleaseSignalProvider.orderedStream().toList());
     }
 
     /**

@@ -15,6 +15,7 @@ import com.openjiuwen.service.app.a2a.catalog.RemoteCatalogSource;
 import com.openjiuwen.service.app.config.A2AProperties;
 import com.openjiuwen.service.app.config.ServiceProperties;
 import com.openjiuwen.service.app.config.SpringEnvironmentConfigProvider;
+import com.openjiuwen.service.app.concurrency.QuotaReleaseSignal;
 import com.openjiuwen.service.app.controller.a2a.A2AAgentExecutor;
 import com.openjiuwen.service.app.controller.a2a.A2AInMemoryQueueManager;
 import com.openjiuwen.service.app.controller.a2a.A2AProtocolAdapter;
@@ -47,6 +48,7 @@ import com.openjiuwen.service.app.hosting.InstanceCatalog;
 import com.openjiuwen.service.app.hosting.StandardInstanceCatalog;
 import com.openjiuwen.service.app.lifecycle.ActiveStreamRegistry;
 import com.openjiuwen.service.app.orchestrator.A2AEnabledServeOrchestrator;
+import com.openjiuwen.service.app.orchestrator.AsyncDelegationIntake;
 import com.openjiuwen.service.app.storage.A2ATaskStoreProvider;
 import com.openjiuwen.service.app.storage.A2ATaskStoreProvider.TaskStoreContext;
 import com.openjiuwen.service.spec.concurrency.TaskAdmissionGate;
@@ -88,6 +90,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.config.AutowireCapableBeanFactory;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -137,6 +140,14 @@ public class A2AAutoConfiguration {
      */
     @Autowired
     private ObjectProvider<TaskAdmissionGate> admissionGateProvider;
+
+    /** Lazy source of bus-consumer quota release signals (may be absent). */
+    @Autowired
+    private ObjectProvider<QuotaReleaseSignal> quotaReleaseSignalProvider;
+
+    /** Lazy lookup of the process-wide admission coordinator (no bean cycle with orchestrator). */
+    @Autowired
+    private ObjectProvider<AdmissionReleaseCoordinator> admissionCoordinatorProvider;
 
     // Lazy lookup avoids the orchestrator/continuation/executor dependency cycle.
     @Autowired
@@ -416,7 +427,8 @@ public class A2AAutoConfiguration {
             ObjectProvider<TaskAdmissionListener> admissionListenerProvider) {
         TaskStateProvider taskStateProvider = taskStore instanceof TaskStateProvider provider ? provider : null;
         return new AdmissionReleaseCoordinator(admissionGateProvider.getIfAvailable(), mainEventBus, taskStateProvider,
-                properties, admissionListenerProvider.getIfAvailable());
+                properties, admissionListenerProvider.getIfAvailable(),
+                () -> quotaReleaseSignalProvider.orderedStream().toList());
     }
 
     /**
@@ -772,9 +784,27 @@ public class A2AAutoConfiguration {
                 limits.getMaxConcurrency(), limits.getMaxQueueSize(), limits.getQueueTimeoutSeconds(), continuation,
                 resolveResponseHook(remoteProjectionHookProvider, RemoteProjectionHook.class).orElse(null),
                 resolveResponseHook(remoteTaskResultHookProvider, RemoteTaskResultHook.class).orElse(null));
+        AdmissionReleaseCoordinator coordinator = admissionCoordinatorProvider.getIfAvailable();
+        if (coordinator != null) {
+            orchestrator.configureAdmission(coordinator, coordinator.taskAdmissionRuntime());
+        }
         orchestrator.configureAsyncTimeouts(props.executionNoticeTimeoutMillis(), props.resultTimeoutMillis());
         orchestrator.enableAsyncDelegation(isAsyncDelegation);
         return orchestrator;
+    }
+
+    /**
+     * Exposes the single response-side async fact intake facade backed by the orchestrator's
+     * package-private coordinator.
+     *
+     * @param orchestrator A2A-enabled orchestrator
+     * @return intake facade
+     */
+    @Bean
+    @ConditionalOnMissingBean(AsyncDelegationIntake.class)
+    @ConditionalOnBean(A2AEnabledServeOrchestrator.class)
+    public AsyncDelegationIntake a2aAsyncDelegationIntake(A2AEnabledServeOrchestrator orchestrator) {
+        return orchestrator.asyncDelegationIntake();
     }
 
     private void validateAsyncDelegationCaller(RemoteAgentCaller remoteCaller) {

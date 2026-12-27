@@ -4,6 +4,8 @@
 
 package com.openjiuwen.service.app.orchestrator;
 
+import com.openjiuwen.service.app.concurrency.TaskAdmissionHandoff;
+import com.openjiuwen.service.app.concurrency.TaskAdmissionRuntime;
 import com.openjiuwen.service.app.controller.a2a.A2ATaskContinuation;
 import com.openjiuwen.service.app.controller.a2a.A2aPushNotificationCallback;
 import com.openjiuwen.service.app.controller.a2a.A2aPushNotificationCallbackHandler;
@@ -122,6 +124,8 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
 
     private final A2ATaskContinuation continuation;
 
+    private final AsyncDelegationIntake asyncDelegationIntake;
+
     private volatile boolean isAsyncDelegationEnabled;
 
     /**
@@ -171,6 +175,7 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
             maxConcurrency, maxQueueSize, queueTimeoutSeconds,
             continuation == null ? request -> { } : continuation::submit, projectionHook, taskResultHook,
             continuation == null ? null : continuation::publishParentInputRequired);
+        this.asyncDelegationIntake = new DefaultAsyncDelegationIntake(batchCoordinator);
         if (continuation != null) {
             continuation.setAsyncHooks(this);
         }
@@ -202,8 +207,9 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
         this.streamRegistry = streamRegistry;
         this.continuation = continuation;
         this.batchCoordinator = new RemoteInvocationBatchCoordinator(taskStore, remoteAgentCaller, agentId,
-                dispatcher, continuation::submit, projectionHook, taskResultHook,
-                continuation == null ? null : continuation::publishParentInputRequired);
+                dispatcher, continuation == null ? request -> { } : continuation::submit, projectionHook,
+                taskResultHook, continuation == null ? null : continuation::publishParentInputRequired);
+        this.asyncDelegationIntake = new DefaultAsyncDelegationIntake(batchCoordinator);
         if (continuation != null) {
             continuation.setAsyncHooks(this);
         }
@@ -231,6 +237,32 @@ public class A2AEnabledServeOrchestrator implements ServeOrchestrator, A2aPushNo
      */
     public void close() {
         batchCoordinator.close();
+    }
+
+    /**
+     * Returns the adapter-visible async delegation intake facade backed by this orchestrator's
+     * single coordinator.
+     *
+     * @return intake facade
+     */
+    public AsyncDelegationIntake asyncDelegationIntake() {
+        return asyncDelegationIntake;
+    }
+
+    /**
+     * Wires app-internal admission support into the coordinator and continuation. Called by
+     * Runtime auto-configuration after construction; the coordinator and callback remain
+     * non-bean objects.
+     *
+     * @param handoff adapter-visible admission handoff
+     * @param runtime app-internal admission runtime
+     */
+    public void configureAdmission(TaskAdmissionHandoff handoff, TaskAdmissionRuntime runtime) {
+        batchCoordinator.admissionHandoff(handoff);
+        if (continuation != null) {
+            batchCoordinator.ticketContinuation(continuation::submitWithTicket);
+            continuation.configureRecovery(runtime, new DefaultRecoveryDeferredCallback(batchCoordinator));
+        }
     }
 
     @Override
