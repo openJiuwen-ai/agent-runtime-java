@@ -25,7 +25,6 @@ import com.openjiuwen.service.e2a.wire.E2AResponse;
  * @since 2026-12-18
  */
 public interface ResponseChannel {
-
     /**
      * Deliver one frame to the gateway.
      *

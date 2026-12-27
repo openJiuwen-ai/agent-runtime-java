@@ -21,7 +21,6 @@ import java.util.Set;
  * @since 2026-12-23
  */
 public final class WorkspaceZones {
-
     /** The zones, with the names the gateway and the web console expect. */
     public enum Zone {
         /** {@code agent/workspace/projects/} */

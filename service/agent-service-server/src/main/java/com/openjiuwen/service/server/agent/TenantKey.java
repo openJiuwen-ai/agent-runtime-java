@@ -30,7 +30,6 @@ import java.util.HexFormat;
  * @since 2026-12-21
  */
 public final class TenantKey {
-
     /** Value a missing or blank identity part normalizes to. */
     public static final String DEFAULT_PART = "default";
 

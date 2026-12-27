@@ -26,7 +26,6 @@ import java.util.Map;
  * @since 2026-12-18
  */
 public record PendingInteraction(String requestId, List<String> toolCallIds, String toolName, String message) {
-
     private static final String DEFAULT_TOOL_NAME = "tool";
 
     /**

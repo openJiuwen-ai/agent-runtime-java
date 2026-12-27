@@ -50,7 +50,6 @@ import java.util.stream.Stream;
  * @since 2026-12-23
  */
 public final class PrebuiltSkillInstaller {
-
     /** The outcome of one row. */
     public record Result(String skillId, String skillName, boolean isOk, String error) {
     }

@@ -20,7 +20,6 @@ import java.util.concurrent.TimeUnit;
  * data frames.
  */
 final class SseKeepalive {
-
     /** Idle time after which a comment is written, in milliseconds (design section 3.5). */
     static final long IDLE_MILLIS = 10_000L;
 

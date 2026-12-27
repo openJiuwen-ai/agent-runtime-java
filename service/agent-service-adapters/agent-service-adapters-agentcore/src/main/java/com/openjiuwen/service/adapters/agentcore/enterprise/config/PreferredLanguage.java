@@ -23,7 +23,6 @@ import java.util.Map;
  * @since 2026-12-23
  */
 public final class PreferredLanguage {
-
     /** The row that holds the language of users without a preference of their own. */
     public static final String DEFAULT_USER_ID = "__default__";
     /** The language used when nothing else applies. */

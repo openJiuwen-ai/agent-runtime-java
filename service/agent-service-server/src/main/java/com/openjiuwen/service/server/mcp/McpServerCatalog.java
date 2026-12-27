@@ -36,7 +36,6 @@ import java.util.function.Function;
  * @since 2026-12-23
  */
 public final class McpServerCatalog {
-
     private static final Logger log = LoggerFactory.getLogger(McpServerCatalog.class);
 
     private final McpStateStore state;

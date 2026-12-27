@@ -13,7 +13,6 @@ import java.nio.file.Path;
  * @since 2026-12-23
  */
 public interface TenantStrategy {
-
     /**
      * Returns the tenant key of a request identity.
      *

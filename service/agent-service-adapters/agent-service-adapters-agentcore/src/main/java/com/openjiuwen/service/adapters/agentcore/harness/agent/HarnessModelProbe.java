@@ -34,7 +34,6 @@ import java.util.concurrent.TimeUnit;
  * @since 2026-12-21
  */
 public final class HarnessModelProbe {
-
     /** Upper bound of one probe, so a hanging endpoint cannot hold the request thread indefinitely. */
     private static final Duration PROBE_TIMEOUT = Duration.ofSeconds(20);
 

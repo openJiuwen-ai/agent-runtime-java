@@ -30,7 +30,6 @@ import java.util.stream.Stream;
  * @since 2026-12-23
  */
 class BuiltinSkillsTest {
-
     @TempDir
     Path home;
 

@@ -31,7 +31,6 @@ import java.util.zip.ZipOutputStream;
  * unchanged skill, the conflict checks, the stale cleanup and the provider limitation.
  */
 class PrebuiltSkillFlowTest {
-
     private static final String PACKAGE_URL = "https://bucket.obs.cn.myhuaweicloud.com/prebuilt-demo.zip";
 
     @TempDir

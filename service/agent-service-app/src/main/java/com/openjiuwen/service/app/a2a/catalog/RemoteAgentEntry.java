@@ -35,7 +35,6 @@ import java.util.List;
  */
 public record RemoteAgentEntry(String name, AgentCard card, int timeoutSeconds, boolean isStreaming,
         ExternalTlsConfig tls, List<RemoteInstanceCandidate> instances) {
-
     /**
      * Creates an immutable entry, keeping a null candidate list as the marker
      * of the derived static-compat view.

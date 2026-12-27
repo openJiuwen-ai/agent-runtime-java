@@ -15,7 +15,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * that wrapped failures in the private repository's exception type are not migrated.
  */
 public final class HarnessJson {
-
     /** The shared mapper instance. */
     public static final ObjectMapper MAPPER = new ObjectMapper();
 

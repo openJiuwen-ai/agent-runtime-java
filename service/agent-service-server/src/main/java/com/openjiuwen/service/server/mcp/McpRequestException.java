@@ -15,7 +15,6 @@ import java.util.Map;
  * @since 2026-12-23
  */
 final class McpRequestException extends RuntimeException {
-
     /** A parameter is missing or not acceptable. */
     static final String BAD_REQUEST = "MCP_BAD_REQUEST";
 

@@ -23,7 +23,6 @@ import java.util.Map;
  * @since 2026-12-18
  */
 final class HttpFrames {
-
     /** Text of the keepalive comment line, without the SSE comment prefix. */
     static final String KEEPALIVE_COMMENT = "keepalive";
 

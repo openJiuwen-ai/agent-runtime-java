@@ -34,7 +34,6 @@ import java.util.Set;
  * @since 2026-12-21
  */
 final class ConfigFileEditor {
-
     private static final String KEY_MODELS = "models";
     private static final String KEY_DEFAULTS = "defaults";
     private static final String KEY_CLIENT = "model_client_config";

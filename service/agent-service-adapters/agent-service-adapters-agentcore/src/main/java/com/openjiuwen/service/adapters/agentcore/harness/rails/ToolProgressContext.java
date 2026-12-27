@@ -22,7 +22,6 @@ import java.util.function.Consumer;
  * here; callers that previously held the token simply call {@link #resetToolProgress()}.
  */
 public final class ToolProgressContext {
-
     private static final Logger LOG = LoggerFactory.getLogger(ToolProgressContext.class);
 
     /**

@@ -31,7 +31,6 @@ import java.util.zip.ZipOutputStream;
  * install and uninstall flow with its ledger.
  */
 class HubPackageFlowTest {
-
     private static final String VERSION_URL = "/api/v1/plugins/demo-agent/versions/1.0.0";
     private static final String ARTIFACT_URL = "/api/v1/artifacts/demo-agent?is_cli_download=false&version=1.0.0";
 

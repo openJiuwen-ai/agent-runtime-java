@@ -27,7 +27,6 @@ import java.util.zip.ZipFile;
  * @since 2026-12-23
  */
 public final class HubPackageDownloader {
-
     /** Most bytes a package archive may take. */
     public static final long MAX_DOWNLOAD_BYTES = 50L * 1024 * 1024;
     /** Most bytes an archive may unpack to. */

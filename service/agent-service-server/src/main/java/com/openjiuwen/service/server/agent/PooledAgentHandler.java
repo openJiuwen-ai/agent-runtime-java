@@ -22,7 +22,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * @since 2026-12-23
  */
 public final class PooledAgentHandler implements AgentHandler {
-
     private final AgentHandler agent;
     private final Runnable handBack;
     private final AtomicBoolean handedBack = new AtomicBoolean();

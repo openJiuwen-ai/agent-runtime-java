@@ -24,7 +24,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  * @since 2026-12-18
  */
 public final class E2AExecutors {
-
     /** Tasks that may wait in one pool before further ones are rejected. */
     private static final int QUEUE_CAPACITY = 256;
 

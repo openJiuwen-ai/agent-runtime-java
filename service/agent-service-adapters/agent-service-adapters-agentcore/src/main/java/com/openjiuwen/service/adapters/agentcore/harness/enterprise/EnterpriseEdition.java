@@ -23,7 +23,6 @@ import java.util.function.Function;
  * @since 2026-12-22
  */
 public final class EnterpriseEdition {
-
     /** Spring property naming the edition. */
     public static final String EDITION_PROPERTY = "openjiuwen.agent-server.edition";
 

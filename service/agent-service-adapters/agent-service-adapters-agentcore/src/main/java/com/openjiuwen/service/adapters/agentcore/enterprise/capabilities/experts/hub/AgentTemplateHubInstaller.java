@@ -36,7 +36,6 @@ import java.util.stream.Stream;
  * @since 2026-12-23
  */
 public final class AgentTemplateHubInstaller {
-
     /** The result of an install or uninstall call. */
     public record Result(boolean isOk, String packageId, String version, String error) {
     }

@@ -18,7 +18,6 @@ import java.nio.file.Path;
  * @since 2026-12-23
  */
 public record ExtensionPaths(Path skillsDirectory, Path mcpDirectory, String scope) {
-
     /**
      * Resolves the paths of the personal edition.
      *

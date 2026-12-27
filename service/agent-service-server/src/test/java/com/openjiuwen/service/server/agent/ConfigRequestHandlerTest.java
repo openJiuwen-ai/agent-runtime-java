@@ -35,7 +35,6 @@ import static org.assertj.core.api.Assertions.assertThat;
  * @since 2026-12-21
  */
 class ConfigRequestHandlerTest {
-
     @TempDir
     Path directory;
 

@@ -36,7 +36,6 @@ import java.util.function.Function;
  * @since 2026-12-23
  */
 public final class SkillRequestHandler {
-
     private static final Logger log = LoggerFactory.getLogger(SkillRequestHandler.class);
     private static final int MAX_BATCH_SIZE = 50;
     private static final String NAME = "name";

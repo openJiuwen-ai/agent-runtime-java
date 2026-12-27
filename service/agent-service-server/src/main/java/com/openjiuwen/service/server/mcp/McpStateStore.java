@@ -33,7 +33,6 @@ import java.util.function.Function;
  * @since 2026-12-23
  */
 final class McpStateStore {
-
     /** Key of a record's connection state. */
     static final String STATE = "state";
 

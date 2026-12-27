@@ -20,7 +20,6 @@ import java.util.Optional;
  * Tests the runtime section of the system prompt and the registry that feeds it.
  */
 class RuntimePromptRailTest {
-
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
 
     private static final Instant INSTANT = Instant.parse("2026-12-18T02:30:00Z");

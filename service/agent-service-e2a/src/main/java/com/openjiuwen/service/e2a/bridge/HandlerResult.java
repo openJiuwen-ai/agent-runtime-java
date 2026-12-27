@@ -17,7 +17,6 @@ import java.util.Map;
  * @since 2026-12-18
  */
 public final class HandlerResult {
-
     private final boolean isSuccessful;
     private final Map<String, Object> result;
     private final String code;

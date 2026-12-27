@@ -18,7 +18,6 @@ package com.openjiuwen.service.adapters.agentcore.enterprise.config;
  * @since 2026-12-22
  */
 public enum TemplateSlot {
-
     /** The default chat model; also carries the video, audio, vision and image-gen rows of one instance. */
     DEFAULT_MODEL("default_model", "model_template", "template_id"),
 

@@ -30,7 +30,6 @@ import java.util.Set;
  * @since 2026-12-23
  */
 public final class HarnessQuotaRail extends BaseInterruptRail {
-
     /** The tool the guard covers, the unified write entry of the system operations. */
     public static final String WRITE_TOOL = "write_file";
 

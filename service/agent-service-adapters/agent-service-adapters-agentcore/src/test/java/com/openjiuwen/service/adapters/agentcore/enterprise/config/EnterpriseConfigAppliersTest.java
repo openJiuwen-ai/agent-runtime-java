@@ -17,7 +17,6 @@ import java.util.Map;
  * the whole-body permission replacement.
  */
 class EnterpriseConfigAppliersTest {
-
     @Test
     void aModelRowBecomesAResolvableDefinition() {
         Map<String, Object> row = Map.ofEntries(

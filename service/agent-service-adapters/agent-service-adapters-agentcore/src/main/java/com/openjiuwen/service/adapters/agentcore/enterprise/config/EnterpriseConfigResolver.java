@@ -24,7 +24,6 @@ import java.util.Set;
  * @since 2026-12-22
  */
 public final class EnterpriseConfigResolver implements EnterpriseAgentOptions {
-
     private static final Set<TemplateSlot> LOAD_SLOTS = Set.of(TemplateSlot.DEFAULT_MODEL, TemplateSlot.EMBEDDING_MODEL,
             TemplateSlot.SKILL_PREBUILT, TemplateSlot.MCP, TemplateSlot.PERMISSIONS, TemplateSlot.REACT,
             TemplateSlot.EXECUTION_GUARD, TemplateSlot.ADVANCED_CONFIG, TemplateSlot.SOURCE_CONFIG,

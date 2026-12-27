@@ -35,7 +35,6 @@ import java.util.HexFormat;
  * @since 2026-12-23
  */
 public final class LinkMtlsFilter implements Filter {
-
     /** The request attribute the servlet container fills with the authenticated client certificates. */
     public static final String CERTIFICATE_ATTRIBUTE = "jakarta.servlet.request.X509Certificate";
 

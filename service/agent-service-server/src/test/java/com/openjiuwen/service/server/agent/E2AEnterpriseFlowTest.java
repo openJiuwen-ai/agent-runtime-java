@@ -58,7 +58,6 @@ import java.util.stream.Stream;
  * reach the adapters module untouched, which is what these tests pin down.
  */
 class E2AEnterpriseFlowTest {
-
     private static final String PREFIX = "/api/v1";
     private static final String GROUP = "group-e2e";
     private static final String BOT = "bot-e2e";

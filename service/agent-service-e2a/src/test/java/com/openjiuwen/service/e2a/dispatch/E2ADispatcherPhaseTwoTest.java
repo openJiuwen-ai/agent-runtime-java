@@ -30,9 +30,6 @@ import java.util.concurrent.RejectedExecutionException;
  * @since 2026-12-23
  */
 class E2ADispatcherPhaseTwoTest {
-
-
-
     /** Channel that records frames and whether it was closed. */
     private static final class RecordingChannel implements ResponseChannel {
         private final List<E2AResponse> frames = new CopyOnWriteArrayList<>();

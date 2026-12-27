@@ -28,7 +28,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * @since 2026-12-22
  */
 public final class TenantScope implements EnterpriseRequestScope {
-
     private final String previousTenantRoot;
     private final AtomicBoolean closed = new AtomicBoolean();
 

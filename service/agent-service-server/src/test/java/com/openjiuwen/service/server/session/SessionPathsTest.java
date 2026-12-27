@@ -19,7 +19,6 @@ import java.nio.file.Path;
  * @since 2026-12-21
  */
 class SessionPathsTest {
-
     @TempDir
     Path dataRoot;
 

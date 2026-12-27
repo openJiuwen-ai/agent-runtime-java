@@ -21,7 +21,6 @@ import java.util.Map;
  * private repository.
  */
 public final class HarnessToolRegistry {
-
     private final Map<String, HarnessToolProvider> providers = new LinkedHashMap<>();
 
     /**

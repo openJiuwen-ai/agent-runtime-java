@@ -27,7 +27,6 @@ import java.util.List;
  * @since 2026-12-23
  */
 public final class SystemPromptRefreshRail extends DeepAgentRail {
-
     /**
      * Returns the lowest priority there is. Rails run from the highest priority to the lowest, so this one runs last,
      * wherever it stands in the list of rails and whatever priorities the others have.

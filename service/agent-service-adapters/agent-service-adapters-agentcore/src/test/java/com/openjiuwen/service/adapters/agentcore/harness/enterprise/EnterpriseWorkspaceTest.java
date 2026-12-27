@@ -28,7 +28,6 @@ import java.util.Optional;
  * request works on, the inline download and the usage reporting.
  */
 class EnterpriseWorkspaceTest {
-
     @TempDir
     Path dataRoot;
 

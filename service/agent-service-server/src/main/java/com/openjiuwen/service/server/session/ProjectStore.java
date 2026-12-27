@@ -17,7 +17,6 @@ import java.util.Optional;
  * @since 2026-12-21
  */
 public interface ProjectStore {
-
     /**
      * Lists projects, optionally including soft-deleted entries.
      *

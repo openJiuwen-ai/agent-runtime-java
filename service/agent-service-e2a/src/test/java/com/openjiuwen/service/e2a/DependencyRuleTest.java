@@ -26,7 +26,6 @@ import java.util.stream.Stream;
  * @since 2026-12-18
  */
 class DependencyRuleTest {
-
     /** Package prefixes this module must not depend on. */
     private static final Pattern FORBIDDEN = Pattern.compile(
             "^import\\s+(static\\s+)?com\\.openjiuwen\\.(agentcore|agent\\.core|harness|swarm)(\\.|;)");

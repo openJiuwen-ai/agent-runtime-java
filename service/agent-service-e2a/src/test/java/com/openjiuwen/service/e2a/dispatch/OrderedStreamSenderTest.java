@@ -26,7 +26,6 @@ import java.util.concurrent.TimeUnit;
  * @since 2026-12-18
  */
 class OrderedStreamSenderTest {
-
     @Test
     @DisplayName("frames submitted from several threads are each written once, in submission order")
     void execute_framesFromSeveralThreads_writtenOnceEachAndInOrder() throws Exception {

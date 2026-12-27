@@ -52,7 +52,6 @@ import java.util.UUID;
 @RestController
 @RequestMapping(E2AHttpController.PREFIX)
 public class E2AExtensionHttpController {
-
     /**
      * Longest wait for an answer. The gateway gives up on its caller after 120 s; answering before that tells the
      * user what happened instead of leaving the gateway with a broken connection.

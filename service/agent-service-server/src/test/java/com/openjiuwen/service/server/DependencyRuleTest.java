@@ -27,7 +27,6 @@ import java.util.stream.Stream;
  * @since 2026-12-19
  */
 class DependencyRuleTest {
-
     private static final Pattern IMPORT = Pattern.compile("^import\\s+(static\\s+)?([\\w.]+)");
 
     /** The one adapter package the instance may use: the assembly entry points of the harness. */

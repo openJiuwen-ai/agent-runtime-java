@@ -38,7 +38,6 @@ import java.util.Map;
  * @since 2026-12-21
  */
 class ProjectRequestHandlerTest {
-
     @TempDir
     Path home;
 

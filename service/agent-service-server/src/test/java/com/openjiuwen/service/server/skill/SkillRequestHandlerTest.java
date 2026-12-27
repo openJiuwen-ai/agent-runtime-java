@@ -46,7 +46,6 @@ import java.util.stream.IntStream;
  * @since 2026-12-23
  */
 class SkillRequestHandlerTest {
-
     private static final String SESSION = "s1";
     private static final String UPLOAD = "jiuwenswarm_skill_upload_x1/pack.zip";
 

@@ -28,7 +28,6 @@ import java.nio.charset.StandardCharsets;
  * @since 2026-12-23
  */
 public final class ExpertPackages {
-
     /** Metadata key the ingress keeps the packages under. */
     public static final String METADATA_KEY = "expert_packages";
     /** Most bytes the package list may take; a larger list is treated as empty. */

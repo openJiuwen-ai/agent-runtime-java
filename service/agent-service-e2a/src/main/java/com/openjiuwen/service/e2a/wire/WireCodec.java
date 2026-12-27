@@ -17,7 +17,6 @@ import java.util.Map;
  * @since 2026-12-18
  */
 public final class WireCodec {
-
     /** {@code type} of the first frame sent on a WebSocket connection. */
     public static final String CONNECTION_ACK_EVENT = "connection.ack";
 

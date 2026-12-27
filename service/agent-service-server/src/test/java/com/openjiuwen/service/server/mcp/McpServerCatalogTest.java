@@ -27,7 +27,6 @@ import java.util.Map;
  * @since 2026-12-23
  */
 class McpServerCatalogTest {
-
     @TempDir
     private Path dataRoot;
 

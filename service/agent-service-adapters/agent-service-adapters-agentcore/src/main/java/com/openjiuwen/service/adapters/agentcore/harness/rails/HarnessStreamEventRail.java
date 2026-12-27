@@ -64,7 +64,6 @@ import java.util.regex.Pattern;
  * @since 0.3.0
  */
 public class HarnessStreamEventRail extends DeepAgentRail {
-
     private static final Logger LOG = LoggerFactory.getLogger(HarnessStreamEventRail.class);
 
     private static final Set<String> TODO_TOOL_NAMES = Set.of(

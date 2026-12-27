@@ -22,7 +22,6 @@ import java.util.Map;
  * Verifies the wire adjustments and provider registration of {@link HarnessOpenAiCompatibleModelClient}.
  */
 class HarnessOpenAiCompatibleModelClientTest {
-
     /** Exposes the protected request builder to the test. */
     private static final class TestableClient extends HarnessOpenAiCompatibleModelClient {
         private final String modelName;

@@ -14,7 +14,6 @@ package com.openjiuwen.service.adapters.agentcore.harness.prompts;
  * @since 2026-12-18
  */
 public final class HarnessPromptTemplates {
-
     private static final String IDENTITY_AND_TASK_EXECUTION = """
             # 身份
 

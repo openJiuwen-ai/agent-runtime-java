@@ -26,7 +26,6 @@ import java.util.Set;
  * @since 2026-12-23
  */
 final class SkillLedger {
-
     /** File name inside the managed skills directory. */
     static final String FILE_NAME = "skills_state.json";
 

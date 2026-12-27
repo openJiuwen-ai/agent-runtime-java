@@ -17,7 +17,6 @@ import java.util.Set;
  * @since 2026-12-18
  */
 public final class ChunkText {
-
     /** Chunk types that never contribute displayable text. */
     private static final Set<String> NON_TEXT_CHUNK_TYPES = Set.of(
             "llm_reasoning", "llm_usage", "task_output", "tool_output", "tool_call", "tool_result", "tool_update");

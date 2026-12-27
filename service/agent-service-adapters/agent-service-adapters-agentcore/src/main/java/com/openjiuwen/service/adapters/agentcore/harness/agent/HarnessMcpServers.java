@@ -45,7 +45,6 @@ import java.util.regex.Pattern;
  * @since 2026-12-23
  */
 public final class HarnessMcpServers {
-
     private static final Logger LOG = LoggerFactory.getLogger(HarnessMcpServers.class);
 
     private static final String STDIO = "stdio";

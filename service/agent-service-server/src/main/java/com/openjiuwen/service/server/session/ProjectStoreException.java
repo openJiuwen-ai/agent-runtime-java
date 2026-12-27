@@ -13,7 +13,6 @@ package com.openjiuwen.service.server.session;
  * @since 2026-12-21
  */
 public final class ProjectStoreException extends RuntimeException {
-
     private final String code;
 
     /**

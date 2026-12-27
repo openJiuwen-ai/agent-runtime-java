@@ -27,7 +27,6 @@ import java.util.Set;
  * @since 2026-12-23
  */
 public final class MatchExpressions {
-
     private static final Set<String> FIELDS = Set.of("user_id", "group_id", "bot_id");
     private static final ObjectMapper JSON = new ObjectMapper();
     /** Stands for an identity field that is not there; distinct from every literal, including {@code null}. */

@@ -37,7 +37,6 @@ import java.util.Map;
 public record E2AResponse(String protocolVersion, String responseId, String requestId, int sequence,
         boolean isFinalFrame, String status, String responseKind, String timestamp, Map<String, Object> body,
         String channel, boolean isStream) {
-
     /** Key of the fixed E2A-level code in an error body. */
     public static final String BODY_CODE = "code";
 

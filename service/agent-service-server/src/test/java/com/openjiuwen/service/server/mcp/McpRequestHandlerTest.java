@@ -57,7 +57,6 @@ import java.util.function.Function;
  */
 @Timeout(30)
 class McpRequestHandlerTest {
-
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String SECRET = "tok-9f8e7d6c5b4a";
 

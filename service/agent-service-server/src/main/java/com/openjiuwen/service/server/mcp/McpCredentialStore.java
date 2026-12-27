@@ -46,7 +46,6 @@ import javax.crypto.spec.SecretKeySpec;
  * @since 2026-12-23
  */
 final class McpCredentialStore {
-
     private static final Logger log = LoggerFactory.getLogger(McpCredentialStore.class);
 
     private static final String DIRECTORY = "credentials-java";

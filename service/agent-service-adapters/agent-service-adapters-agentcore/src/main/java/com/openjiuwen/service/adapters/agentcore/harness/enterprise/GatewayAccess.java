@@ -19,7 +19,6 @@ import java.util.Optional;
  * @since 2026-12-23
  */
 public interface GatewayAccess extends AutoCloseable {
-
     /** The answer of the personal edition: no policy, no stored usage, nothing written. */
     GatewayAccess NONE = new GatewayAccess() {
         @Override

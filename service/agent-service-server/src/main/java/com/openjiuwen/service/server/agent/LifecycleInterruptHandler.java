@@ -26,7 +26,6 @@ import org.slf4j.LoggerFactory;
  * @since 2026-12-19
  */
 public final class LifecycleInterruptHandler implements AgentInterruptHandler {
-
     private static final Logger log = LoggerFactory.getLogger(LifecycleInterruptHandler.class);
 
     private final RoutingAgentHandler routing;

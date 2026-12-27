@@ -41,7 +41,6 @@ import java.util.concurrent.TimeUnit;
  * frame alone would produce.
  */
 final class UnaryChannel implements ResponseChannel {
-
     /** Key of the collected records inside the answered result. */
     static final String RECORDS_KEY = "messages";
 

@@ -33,7 +33,6 @@ import java.util.Map;
 public record E2AEnvelope(String protocolVersion, String requestId, String sessionId, String channel, String userId,
         String method, Map<String, Object> params, boolean isStream, String timestamp, IdentityOrigin identityOrigin,
         Map<String, Object> provenance, Map<String, Object> channelContext) {
-
     /**
      * Create an envelope with normalized collections.
      *

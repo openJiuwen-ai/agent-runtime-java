@@ -28,7 +28,6 @@ import java.util.Map;
  * @since 2026-12-21
  */
 class FileProjectStoreTest {
-
     private static final TypeReference<LinkedHashMap<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
 

@@ -25,7 +25,6 @@ import java.util.Collection;
  * @since 2026-12-23
  */
 public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedFactory {
-
     /** Obtains the MCP servers of one turn. */
     @FunctionalInterface
     public interface LeaseSource {

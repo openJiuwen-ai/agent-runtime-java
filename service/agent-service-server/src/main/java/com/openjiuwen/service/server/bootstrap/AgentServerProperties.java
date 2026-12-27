@@ -28,7 +28,6 @@ import java.util.function.Function;
  */
 @ConfigurationProperties(prefix = "openjiuwen.agent-server")
 public class AgentServerProperties {
-
     /** Default data directory under the user home, the one the gateway uses. */
     static final String DEFAULT_DATA_DIR_NAME = ".jiuwenswarm";
 
@@ -65,7 +64,6 @@ public class AgentServerProperties {
 
     /** Path settings. */
     public static class Paths {
-
         private String dataDirectory;
         private String sessionsDirectory;
         private String configFile;

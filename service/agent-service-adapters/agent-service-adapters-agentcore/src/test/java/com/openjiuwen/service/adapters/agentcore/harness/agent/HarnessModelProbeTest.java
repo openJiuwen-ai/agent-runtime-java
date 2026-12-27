@@ -18,7 +18,6 @@ import org.junit.jupiter.api.Test;
  * reports a failure instead of throwing.
  */
 class HarnessModelProbeTest {
-
     @Test
     @DisplayName("the provider list comes from the agent-core registry")
     void supportedProvidersListsTheRegisteredOnes() {

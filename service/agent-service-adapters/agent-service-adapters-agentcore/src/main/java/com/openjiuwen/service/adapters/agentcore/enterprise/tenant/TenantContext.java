@@ -16,7 +16,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * @since 2026-12-23
  */
 public final class TenantContext {
-
     private static final ThreadLocal<Bound> CURRENT = new ThreadLocal<>();
 
     /** The bound tenant of one thread. */

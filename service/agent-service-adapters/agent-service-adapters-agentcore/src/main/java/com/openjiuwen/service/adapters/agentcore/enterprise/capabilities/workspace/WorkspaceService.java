@@ -37,7 +37,6 @@ import java.util.zip.ZipOutputStream;
  * @since 2026-12-23
  */
 public final class WorkspaceService {
-
     /** Deepest directory level a deletion may reach, counted from the directory that is deleted. */
     public static final int DEFAULT_MAX_DELETE_DEPTH = 32;
     /** Most entries a deletion may remove. */

@@ -16,7 +16,6 @@ import org.junit.jupiter.api.Test;
  * @since 2026-12-23
  */
 class HistoryCursorTest {
-
     // sha256("session-abc123" + NUL)
     private static final String STREAM = "a1a91bd88951a3bb52cb9b4a4362fda6cbf80f62102548b8ef41a65bd27af971";
 

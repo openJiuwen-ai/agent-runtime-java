@@ -37,7 +37,6 @@ import org.springframework.web.socket.config.annotation.WebSocketConfigurer;
 @ConditionalOnBean(E2ADispatcher.class)
 @EnableWebSocket
 public class E2AWireConfiguration {
-
     private static final Logger log = LoggerFactory.getLogger(E2AWireConfiguration.class);
 
     /** Path the gateway connects to. */

@@ -12,7 +12,6 @@ package com.openjiuwen.service.adapters.agentcore.harness.mcp;
  * @since 2026-12-23
  */
 public interface McpLease extends AutoCloseable {
-
     /**
      * Makes the servers of this lease, and no others, available to an agent.
      *

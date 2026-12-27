@@ -32,7 +32,6 @@ import java.util.Map;
 public record ModelProfile(String modelName, String apiBase, String apiKey, String provider, double temperature,
         double topP, Duration timeout, boolean isVerifySsl, String alias, String reasoningLevel,
         boolean isDefaultModel, int originIndex) {
-
     /** Text written instead of the API key in public representations. */
     public static final String MASKED_SECRET = "********";
 

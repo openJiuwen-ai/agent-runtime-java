@@ -32,7 +32,6 @@ import java.util.function.Function;
  * @since 2026-12-23
  */
 public final class WorkspaceUsage implements AutoCloseable {
-
     /** Environment variable that overrides the pause between two measurement passes, in seconds. */
     public static final String RECONCILE_INTERVAL_ENVIRONMENT = "AGENT_WORKSPACE_QUOTA_RECONCILE_INTERVAL_SECONDS";
     /** Default pause between two measurement passes. */

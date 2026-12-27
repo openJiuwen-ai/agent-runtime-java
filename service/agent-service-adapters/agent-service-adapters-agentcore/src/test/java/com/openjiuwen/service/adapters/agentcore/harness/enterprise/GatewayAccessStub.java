@@ -11,7 +11,6 @@ import java.util.Optional;
 
 /** A in-memory {@link GatewayAccess} for tests that only answer user preferences. */
 public final class GatewayAccessStub implements GatewayAccess {
-
     private final Map<String, String> preferences;
 
     /** @param preferences language per user id */

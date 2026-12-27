@@ -52,7 +52,6 @@ import java.util.regex.Pattern;
  * @since 2026-12-18
  */
 public final class FileSessionStore implements SessionStore {
-
     private static final Pattern SESSION_ID = Pattern.compile("^[A-Za-z0-9_](?:[A-Za-z0-9_.-]{0,78}[A-Za-z0-9_])?$");
     private static final int MAX_CREATE_TOKEN_LENGTH = 512;
     private static final int MAX_PAGE_SIZE = 200;
@@ -533,7 +532,6 @@ public final class FileSessionStore implements SessionStore {
 
     /** One line of the history file and the byte offsets it occupies. */
     private record LineRange(byte[] bytes, int start, int end) {
-
         /**
          * Returns the parsed record, {@code null} for a blank or damaged line.
          *

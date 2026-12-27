@@ -21,7 +21,6 @@ import java.util.Set;
  * @since 2026-12-23
  */
 public final class EnterpriseLogging {
-
     /** The levels the management plane writes, with the Java names they map to. */
     private static final Map<String, String> LEVELS = Map.of("DEBUG", "DEBUG", "INFO", "INFO", "WARNING", "WARN",
             "ERROR", "ERROR", "CRITICAL", "ERROR", "NOTSET", "INFO");

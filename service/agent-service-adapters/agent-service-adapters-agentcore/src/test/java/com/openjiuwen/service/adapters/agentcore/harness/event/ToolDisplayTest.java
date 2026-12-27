@@ -17,7 +17,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Unit tests for the tool display formatter and the call-goal argument helpers.
  */
 class ToolDisplayTest {
-
     @Test
     void displayNamesSummarizeTheFileQueryOrCommandArgument() {
         assertEquals("写入 a.java", ToolDisplay.buildToolDisplayName("write_file", map("path", "src/a.java")));

@@ -23,7 +23,6 @@ import java.util.zip.ZipFile;
  * @since 2026-12-23
  */
 public final class SkillPackageFiles {
-
     private static final Logger log = LoggerFactory.getLogger(SkillPackageFiles.class);
 
     private SkillPackageFiles() {

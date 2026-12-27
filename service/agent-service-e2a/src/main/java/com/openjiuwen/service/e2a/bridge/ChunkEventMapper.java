@@ -20,7 +20,6 @@ import java.util.Optional;
  * @since 2026-12-18
  */
 public interface ChunkEventMapper {
-
     /**
      * Convert one execution result to zero or more visible events.
      *

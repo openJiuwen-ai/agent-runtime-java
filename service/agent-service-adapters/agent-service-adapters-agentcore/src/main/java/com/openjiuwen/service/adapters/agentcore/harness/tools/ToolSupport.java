@@ -20,7 +20,6 @@ import java.util.regex.Pattern;
  * <p>Migrated from the private repository's {@code jiuwenswarm-agents} module, {@code agents/tools} package.
  */
 final class ToolSupport {
-
     private static final Pattern SAFE_SESSION_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,127}");
 
     private ToolSupport() {

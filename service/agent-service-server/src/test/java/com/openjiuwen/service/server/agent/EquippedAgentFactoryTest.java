@@ -35,7 +35,6 @@ import java.util.Set;
  * @since 2026-12-23
  */
 class EquippedAgentFactoryTest {
-
     @TempDir
     Path home;
 

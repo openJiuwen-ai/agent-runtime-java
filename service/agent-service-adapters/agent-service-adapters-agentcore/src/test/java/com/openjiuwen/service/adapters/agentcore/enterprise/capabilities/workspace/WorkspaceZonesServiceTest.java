@@ -23,7 +23,6 @@ import java.util.Map;
  * listing, the deletion rules and the preview.
  */
 class WorkspaceZonesServiceTest {
-
     @TempDir
     Path profile;
 

@@ -33,7 +33,6 @@ import java.util.Optional;
  * @since 2026-12-23
  */
 public final class SkillState {
-
     private static final ObjectMapper JSON = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
 
     private final Path skillsDir;

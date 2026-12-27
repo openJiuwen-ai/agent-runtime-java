@@ -31,7 +31,6 @@ import com.openjiuwen.service.e2a.wire.E2AConstants;
  * @since 2026-12-18
  */
 public interface E2ARequestHandler {
-
     /**
      * Handle {@code session.create}.
      *

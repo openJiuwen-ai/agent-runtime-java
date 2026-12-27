@@ -21,7 +21,6 @@ import java.util.Objects;
  * @since 2026-12-22
  */
 public final class EnterprisePaths {
-
     /** Segment of the tenant directory prefix under {@code profile}, shared with the Python kernel. */
     public static final String TENANT_DIR_PREFIX = "profile_";
 

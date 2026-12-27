@@ -21,7 +21,6 @@ import java.util.Map;
  */
 public record SessionContextUsage(int contextMax, int tokensUsed, double rate, boolean isEstimated, String model,
         String updatedAt) {
-
     private static final int SCHEMA_VERSION = 1;
 
     /**

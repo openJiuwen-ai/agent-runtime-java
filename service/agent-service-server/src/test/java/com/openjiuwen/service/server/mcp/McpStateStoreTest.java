@@ -29,7 +29,6 @@ import java.util.stream.Stream;
  * @since 2026-12-23
  */
 class McpStateStoreTest {
-
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     @TempDir

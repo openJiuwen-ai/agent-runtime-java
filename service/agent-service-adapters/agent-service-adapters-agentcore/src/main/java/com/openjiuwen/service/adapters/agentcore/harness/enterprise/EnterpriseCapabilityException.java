@@ -14,7 +14,6 @@ package com.openjiuwen.service.adapters.agentcore.harness.enterprise;
  * @since 2026-12-23
  */
 public class EnterpriseCapabilityException extends RuntimeException {
-
     private final String code;
 
     /**

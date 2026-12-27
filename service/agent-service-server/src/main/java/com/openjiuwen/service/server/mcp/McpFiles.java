@@ -34,7 +34,6 @@ import java.util.concurrent.locks.ReentrantLock;
  * @since 2026-12-23
  */
 final class McpFiles {
-
     private static final Logger log = LoggerFactory.getLogger(McpFiles.class);
 
     private static final Map<Path, ReentrantLock> LOCKS = new ConcurrentHashMap<>();

@@ -33,7 +33,6 @@ import java.util.UUID;
  * @since 2026-12-21
  */
 public final class ConfigFileWriter {
-
     /** Marker for "this field is not part of the edit": whatever is in the file stays. */
     public static final Object UNCHANGED = new Object() {
         @Override

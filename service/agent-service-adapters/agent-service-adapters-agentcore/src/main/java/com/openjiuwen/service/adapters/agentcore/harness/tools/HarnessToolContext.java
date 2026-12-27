@@ -22,7 +22,6 @@ import java.util.Objects;
  */
 public record HarnessToolContext(Path workspaceRoot, Map<String, String> environment,
         ManagedCommandRuntime commandRuntime) {
-
     /**
      * Create a context from the workspace layout and the process environment, without a command runtime.
      *

@@ -13,7 +13,6 @@ package com.openjiuwen.service.e2a.wire;
  * @since 2026-12-18
  */
 public enum IdentityOrigin {
-
     /** Raised by the runtime itself. */
     SYSTEM("system"),
 

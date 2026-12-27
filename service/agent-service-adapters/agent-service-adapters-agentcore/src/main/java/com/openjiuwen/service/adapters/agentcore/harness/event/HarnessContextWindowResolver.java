@@ -18,7 +18,6 @@ import com.openjiuwen.core.context.context.ContextUtils;
  * @since 2026-12-18
  */
 public final class HarnessContextWindowResolver {
-
     /** Window used for a model the table does not know. */
     public static final int FALLBACK_TOKENS = 128_000;
 

@@ -21,7 +21,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Unit tests for the project-bound file delivery toolkit.
  */
 class SendFileToolkitTest {
-
     @TempDir
     Path root;
 

@@ -29,7 +29,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * @since 2026-12-22
  */
 public final class GatewayConnectionPool implements AutoCloseable {
-
     /** Default number of connections held at once. */
     public static final int DEFAULT_MAX_CONNECTIONS = 4;
     /** How long a borrower waits for a released connection before failing. */

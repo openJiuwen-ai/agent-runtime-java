@@ -35,7 +35,6 @@ import java.util.function.Function;
  * @since 2026-12-23
  */
 public final class EnterpriseWorkspace implements AutoCloseable {
-
     /** Most bytes a download returns inline, the frame limit the gateway accepts. */
     public static final long DEFAULT_INLINE_MAX_BYTES = 4L * 1024 * 1024;
 

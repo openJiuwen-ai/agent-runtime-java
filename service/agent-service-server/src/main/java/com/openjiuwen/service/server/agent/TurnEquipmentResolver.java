@@ -16,7 +16,6 @@ import java.util.List;
  */
 @FunctionalInterface
 public interface TurnEquipmentResolver {
-
     /**
      * Resolves the equipment as it is at this moment. No server is connected yet.
      *

@@ -17,7 +17,6 @@ import com.openjiuwen.service.spec.dto.ServeRequest;
  */
 @FunctionalInterface
 public interface TokenEstimator {
-
     /**
      * Estimate the tokens of a request.
      *

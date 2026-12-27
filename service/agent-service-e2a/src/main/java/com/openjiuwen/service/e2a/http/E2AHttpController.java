@@ -55,7 +55,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 @RestController
 @RequestMapping(E2AHttpController.PREFIX)
 public class E2AHttpController {
-
     private static final Logger log = LoggerFactory.getLogger(E2AHttpController.class);
 
     /** Path prefix the gateway uses. */

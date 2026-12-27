@@ -43,7 +43,6 @@ import java.util.concurrent.TimeUnit;
  * @since 2026-12-18
  */
 public class E2AWireHandler extends TextWebSocketHandler {
-
     private static final Logger log = LoggerFactory.getLogger(E2AWireHandler.class);
 
     /** Send time limit of the per-connection decorator, in milliseconds. */
@@ -133,7 +132,6 @@ public class E2AWireHandler extends TextWebSocketHandler {
 
     /** Channel that writes frames to one WebSocket connection. */
     private final class WebSocketChannel implements ResponseChannel {
-
         private final WebSocketSession session;
 
         WebSocketChannel(WebSocketSession session) {

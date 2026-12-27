@@ -32,7 +32,6 @@ import java.util.Set;
 public record ProjectMetadata(String projectId, String name, String projectDir, boolean isPinned, int pinOrder,
         boolean isHidden, double createdAt, double updatedAt, String workMode, Map<String, Object> git,
         Map<String, Object> extras) {
-
     /** Field names this record interprets; everything else goes to {@link #extras}. */
     private static final Set<String> OWN_FIELDS = Set.of("project_id", "name", "project_dir", "pinned",
             "pin_order", "hidden", "created_at", "updated_at", "work_mode", "git");

@@ -31,7 +31,6 @@ import java.util.stream.Stream;
  * @since 2026-12-23
  */
 class McpCredentialStoreTest {
-
     private static final String SECRET = "tok-\u4e2d-9f8e7d6c";
 
     @TempDir

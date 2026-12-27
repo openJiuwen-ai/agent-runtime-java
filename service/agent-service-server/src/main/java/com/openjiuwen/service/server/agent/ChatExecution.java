@@ -41,7 +41,6 @@ import java.util.function.Consumer;
  * @since 2026-12-18
  */
 final class ChatExecution {
-
     private static final Logger log = LoggerFactory.getLogger(ChatExecution.class);
     private static final String TERMINAL_COMPLETE = "complete";
     private static final String TERMINAL_CANCELLED = "cancelled";

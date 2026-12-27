@@ -40,7 +40,6 @@ import java.util.function.Function;
  * @since 2026-12-23
  */
 final class FileDownloadSecret {
-
     private static final Logger log = LoggerFactory.getLogger(FileDownloadSecret.class);
 
     private static final String SECRET_ENVIRONMENT = "JIUWENSWARM_FILE_DOWNLOAD_SECRET";

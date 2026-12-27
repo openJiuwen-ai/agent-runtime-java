@@ -20,7 +20,6 @@ import java.util.Map;
  * @since 2026-12-18
  */
 class TransportEquivalenceTest {
-
     @Test
     void context_sameChatRequest_matchesWebSocketContext() {
         // Given

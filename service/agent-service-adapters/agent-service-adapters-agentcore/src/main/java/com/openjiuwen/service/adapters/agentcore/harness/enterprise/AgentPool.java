@@ -23,7 +23,6 @@ import java.util.function.Supplier;
  * @since 2026-12-23
  */
 public interface AgentPool extends AutoCloseable {
-
     /**
      * What one request holds.
      *

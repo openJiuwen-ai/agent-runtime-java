@@ -15,7 +15,6 @@ import java.nio.file.Path;
  * @since 2026-12-23
  */
 public final class ExtensionPathResolver {
-
     private final Path dataRoot;
 
     /**

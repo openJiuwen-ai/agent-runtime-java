@@ -30,7 +30,6 @@ import java.util.regex.Pattern;
  * @since 2026-12-23
  */
 final class McpServerDefinition {
-
     /** Keys an edit always replaces: the form shows them all and leaves out the empty ones. */
     private static final List<String> REQUIRED_KEYS = List.of("transport", "command", "args", "env", "url", "headers",
             "server_id_scope", "integration_type");

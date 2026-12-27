@@ -25,7 +25,6 @@ import java.util.Optional;
  * @since 2026-12-22
  */
 public interface EnterpriseAgentOptions {
-
     /**
      * A model resolved from the templates, with the request timeout its template declares.
      *

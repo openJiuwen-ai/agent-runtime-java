@@ -35,7 +35,6 @@ import javax.net.ssl.X509TrustManager;
  * @since 2026-12-23
  */
 public final class HubClient {
-
     /** A Hub failure with a message the gateway can show. */
     public static final class HubException extends RuntimeException {
         /**

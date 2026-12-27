@@ -92,7 +92,6 @@ import java.util.function.Function;
 @Configuration(proxyBeanMethods = false)
 @Import(HarnessLifecycleConfiguration.class)
 public class AgentServerConfiguration {
-
     private static final Logger log = LoggerFactory.getLogger(AgentServerConfiguration.class);
 
     /**

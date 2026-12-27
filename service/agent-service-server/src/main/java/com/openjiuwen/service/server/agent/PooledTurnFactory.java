@@ -24,7 +24,6 @@ import java.util.Set;
  * @since 2026-12-25
  */
 public final class PooledTurnFactory implements RoutingAgentHandler.EquippedFactory {
-
     /**
      * What an agent was built for besides its slot; a turn bound to something else gets a rebuilt agent. The content
      * of the skill directories is not part of it, because an agent reads them again before every model call.

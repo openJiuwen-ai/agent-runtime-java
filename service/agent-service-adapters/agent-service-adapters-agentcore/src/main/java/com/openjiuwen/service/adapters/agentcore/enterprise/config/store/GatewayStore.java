@@ -22,7 +22,6 @@ import java.util.Optional;
  * @since 2026-12-22
  */
 public interface GatewayStore extends AutoCloseable {
-
     /**
      * Finds the enabled instance Agent resource of one bot.
      *

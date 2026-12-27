@@ -34,7 +34,6 @@ import java.util.stream.Stream;
  * @since 2026-12-23
  */
 public final class AgentTemplates {
-
     /** Most bytes a file preview returns. */
     public static final int PREVIEW_MAX_BYTES = 512 * 1024;
 

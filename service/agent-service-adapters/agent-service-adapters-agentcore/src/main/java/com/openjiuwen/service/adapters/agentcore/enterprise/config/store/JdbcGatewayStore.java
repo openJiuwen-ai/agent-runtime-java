@@ -39,7 +39,6 @@ import java.util.Set;
  * @since 2026-12-22
  */
 public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
-
     private static final ObjectMapper JSON = new ObjectMapper();
 
     /**

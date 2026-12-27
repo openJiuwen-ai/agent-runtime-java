@@ -16,7 +16,6 @@ import java.util.Map;
  * resolution and the server id that keeps two owners apart.
  */
 class HarnessMcpServersTest {
-
     private final HarnessMcpServers servers = new HarnessMcpServers(name -> "ENV_OF".equals(name)
             ? "secret-value" : null);
 

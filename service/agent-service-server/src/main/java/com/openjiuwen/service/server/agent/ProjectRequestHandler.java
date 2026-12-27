@@ -43,7 +43,6 @@ import java.util.Optional;
  * @since 2026-12-21
  */
 public final class ProjectRequestHandler {
-
     /** Git snapshot answered for every project: {@code project.git.*} is out of scope in phase one. */
     private static final Map<String, Object> DISABLED_GIT = Map.of("enabled", false, "status", "disabled");
 

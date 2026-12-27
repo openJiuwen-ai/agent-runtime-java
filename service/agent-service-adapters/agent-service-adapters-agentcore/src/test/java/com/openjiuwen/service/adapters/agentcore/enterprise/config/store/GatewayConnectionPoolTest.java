@@ -20,7 +20,6 @@ import java.time.Duration;
  * and closed in the order the design promises (design D1, question Q19).
  */
 class GatewayConnectionPoolTest {
-
     private static final String URL = "jdbc:h2:mem:gateway-pool-test;MODE=PostgreSQL;DB_CLOSE_DELAY=-1";
     private static final Duration SHORT_TIMEOUT = Duration.ofMillis(300);
 

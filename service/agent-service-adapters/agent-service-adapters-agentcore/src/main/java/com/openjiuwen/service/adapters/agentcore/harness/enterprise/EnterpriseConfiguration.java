@@ -33,7 +33,6 @@ import org.springframework.core.env.Environment;
  */
 @AutoConfiguration
 public class EnterpriseConfiguration {
-
     private static final Logger log = LoggerFactory.getLogger(EnterpriseConfiguration.class);
 
     /**

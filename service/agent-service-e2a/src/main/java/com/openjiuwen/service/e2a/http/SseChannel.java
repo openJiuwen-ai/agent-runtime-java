@@ -21,7 +21,6 @@ import java.util.concurrent.ScheduledExecutorService;
  * fall due while the sender pool writes a frame. Both writes therefore go through this channel's lock.
  */
 final class SseChannel implements ResponseChannel {
-
     private static final Logger log = LoggerFactory.getLogger(SseChannel.class);
 
     private final SseEmitter emitter;

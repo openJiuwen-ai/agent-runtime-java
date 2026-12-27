@@ -21,11 +21,9 @@ import java.util.Map;
  * @since 2026-12-18
  */
 class WireCodecTest {
-
     @Nested
     @DisplayName("connection.ack handshake frame")
     class ConnectionAck {
-
         @Test
         void encodeConnectionAck_noArgs_carriesReadinessPayload() {
             // Given
@@ -45,7 +43,6 @@ class WireCodecTest {
     @Nested
     @DisplayName("request envelope decoding")
     class Envelope {
-
         @Test
         void decodeEnvelope_compatibilityKeys_readsCanonicalField() {
             // Given
@@ -156,7 +153,6 @@ class WireCodecTest {
     @Nested
     @DisplayName("response frame encoding")
     class Response {
-
         @Test
         void complete_result_putsResultInBodyAndOmitsNulls() {
             // Given
@@ -273,7 +269,6 @@ class WireCodecTest {
     @Nested
     @DisplayName("wire value coercion")
     class Values {
-
         @Test
         void truthy_pythonSemantics_followsPythonTruthiness() {
             // Given / When / Then

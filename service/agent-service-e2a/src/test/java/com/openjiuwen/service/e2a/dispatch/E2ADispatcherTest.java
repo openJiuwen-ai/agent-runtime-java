@@ -28,7 +28,6 @@ import java.util.Map;
  * @since 2026-12-18
  */
 class E2ADispatcherTest {
-
     /** Handler whose answers are scripted per method, and which records the chat channels it received. */
     private static class ScriptedHandler implements E2ARequestHandler {
         private final Map<String, HandlerResult> results = new LinkedHashMap<>();
@@ -268,7 +267,6 @@ class E2ADispatcherTest {
     @Nested
     @DisplayName("routing")
     class Routing {
-
         @Test
         void dispatch_unknownMethod_answersMethodNotFound() {
             // Given
@@ -534,7 +532,6 @@ class E2ADispatcherTest {
     @Nested
     @DisplayName("session rules")
     class Sessions {
-
         @Test
         void dispatch_chatWithoutSessionId_answersBadRequest() {
             // Given
@@ -783,7 +780,6 @@ class E2ADispatcherTest {
     @Nested
     @DisplayName("approval pause and resume")
     class Approval {
-
         private Map<String, Object> askEvent() {
             Map<String, Object> event = new LinkedHashMap<>();
             event.put("event_type", "chat.ask_user_question");

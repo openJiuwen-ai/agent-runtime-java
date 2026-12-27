@@ -14,7 +14,6 @@ import java.nio.file.Path;
  * <p>Migrated from the private repository's {@code jiuwenswarm-agents} module, {@code agents/tools} package.
  */
 final class ToolResourcePolicy {
-
     private static final long MAX_LOCAL_MEDIA_BYTES = 100L * 1024L * 1024L;
 
     private final Path workspaceRoot;

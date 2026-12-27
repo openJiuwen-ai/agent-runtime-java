@@ -16,7 +16,6 @@ import java.util.concurrent.ConcurrentHashMap;
  * {@link RuntimePromptRail} reads it on the model-call thread.
  */
 public final class RuntimePromptContextRegistry {
-
     private static final String TEAM_CONVERSATION_MARKER = "-team-";
 
     private static final Map<String, RuntimePromptContext> CONTEXTS = new ConcurrentHashMap<>();

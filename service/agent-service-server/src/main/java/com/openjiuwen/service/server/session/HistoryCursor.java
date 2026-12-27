@@ -27,7 +27,6 @@ import java.util.regex.Pattern;
  * @since 2026-12-23
  */
 public record HistoryCursor(String streamKey, long device, long inode, long end, long position) {
-
     /** Version of the wire format; a token of any other version is rejected. */
     public static final int VERSION = 1;
 
@@ -141,7 +140,6 @@ public record HistoryCursor(String streamKey, long device, long inode, long end,
 
     /** Signals that a history cursor cannot be used. The code is the one the WebUI handles. */
     public static final class InvalidHistoryCursorException extends IllegalArgumentException {
-
         private static final long serialVersionUID = 1L;
 
         /**

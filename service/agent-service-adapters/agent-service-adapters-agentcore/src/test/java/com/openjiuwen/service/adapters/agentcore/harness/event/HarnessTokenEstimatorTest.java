@@ -19,7 +19,6 @@ import java.util.Map;
  * Tests the token estimate that the protocol layer uses when the model provider reports no usage.
  */
 class HarnessTokenEstimatorTest {
-
     private final HarnessTokenEstimator estimator = new HarnessTokenEstimator();
 
     @Test

@@ -17,7 +17,6 @@ import java.util.Set;
  * @since 2026-12-21
  */
 public final class WorkMode {
-
     /** Default work mode for web clients. */
     public static final String DEFAULT_WEB_WORK_MODE = "work";
 

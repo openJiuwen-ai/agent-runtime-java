@@ -24,7 +24,6 @@ import java.nio.file.attribute.BasicFileAttributes;
  * @since 2026-12-23
  */
 final class FileTrees {
-
     private FileTrees() {
     }
 

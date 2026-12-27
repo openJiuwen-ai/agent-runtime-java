@@ -16,7 +16,6 @@ import java.util.List;
  * @since 2026-12-18
  */
 public record HistoryPage(String sessionId, int pageIndex, int totalPages, List<HistoryRecord> records) {
-
     /**
      * Freezes the list.
      */

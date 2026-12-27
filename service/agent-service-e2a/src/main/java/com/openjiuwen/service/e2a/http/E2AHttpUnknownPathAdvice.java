@@ -30,7 +30,6 @@ import java.util.Map;
  */
 @RestControllerAdvice
 public class E2AHttpUnknownPathAdvice {
-
     /**
      * Create the advice.
      */

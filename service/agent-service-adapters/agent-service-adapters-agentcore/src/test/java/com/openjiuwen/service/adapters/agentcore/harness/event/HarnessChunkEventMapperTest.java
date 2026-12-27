@@ -21,7 +21,6 @@ import java.util.Map;
  * events that the protocol layer persists.
  */
 class HarnessChunkEventMapperTest {
-
     private static final String SESSION = "session-1";
 
     @Test

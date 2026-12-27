@@ -46,7 +46,6 @@ import javax.crypto.spec.SecretKeySpec;
  * @since 2026-12-23
  */
 public final class FileDownloadTokens {
-
     private static final Logger log = LoggerFactory.getLogger(FileDownloadTokens.class);
 
     private static final ObjectMapper JSON = new ObjectMapper();

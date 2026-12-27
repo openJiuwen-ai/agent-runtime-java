@@ -24,7 +24,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  * instead of stopping it.
  */
 class PooledAgentHandlerTest {
-
     @Test
     void stoppingHandsTheAgentBackOnceAndNeverStopsIt() {
         Recording agent = new Recording();

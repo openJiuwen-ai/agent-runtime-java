@@ -23,7 +23,6 @@ import org.slf4j.LoggerFactory;
  * @since 2026-12-23
  */
 public final class EnterpriseLoggingApplier {
-
     private static final org.slf4j.Logger LOG = LoggerFactory.getLogger(EnterpriseLoggingApplier.class);
 
     private final EnterpriseEdition edition;

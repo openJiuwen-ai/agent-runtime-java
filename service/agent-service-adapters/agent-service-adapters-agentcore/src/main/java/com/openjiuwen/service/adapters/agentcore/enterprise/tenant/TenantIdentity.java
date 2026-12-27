@@ -13,7 +13,6 @@ package com.openjiuwen.service.adapters.agentcore.enterprise.tenant;
  * @param agentId the Agent the request names, empty when it names none
  */
 public record TenantIdentity(String groupId, String botId, String userId, String agentId) {
-
     /** Value a missing or blank identity part normalizes to. */
     public static final String DEFAULT_PART = "default";
 

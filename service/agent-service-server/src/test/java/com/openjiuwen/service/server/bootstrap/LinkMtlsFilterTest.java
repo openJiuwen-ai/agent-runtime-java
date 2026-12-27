@@ -24,7 +24,6 @@ import com.openjiuwen.service.adapters.agentcore.harness.enterprise.LinkMtlsProf
  * unknown peer is refused in the enforce mode and logged in the observe mode, and the off mode does nothing.
  */
 class LinkMtlsFilterTest {
-
     @Test
     void theGatewayPeerPassesAndAnUnknownPeerIsRefusedInTheEnforceMode() throws Exception {
         LinkMtlsProfile profile = profile("enforce", """

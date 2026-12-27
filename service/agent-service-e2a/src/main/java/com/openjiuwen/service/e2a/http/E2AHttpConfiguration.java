@@ -33,7 +33,6 @@ import java.util.concurrent.ScheduledExecutorService;
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @ConditionalOnBean(E2ADispatcher.class)
 public class E2AHttpConfiguration {
-
     private static final Logger log = LoggerFactory.getLogger(E2AHttpConfiguration.class);
 
     /**

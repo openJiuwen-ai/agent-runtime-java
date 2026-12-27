@@ -27,7 +27,6 @@ import java.util.concurrent.CompletableFuture;
  * Verifies that {@link PooledCoreRunnerLifecycle} starts the process Runner once and rejects late attaches.
  */
 class PooledCoreRunnerLifecycleTest {
-
     @Test
     void startsTheSharedRunnerOnceAcrossSeveralEntriesAndStopsOnce() {
         ExternalSvcAdapterRegistrar registrar = ExternalSvcAdapterRegistrar.noop();

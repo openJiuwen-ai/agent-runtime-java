@@ -40,7 +40,6 @@ import java.util.function.Supplier;
  * @since 2026-12-23
  */
 public final class TenantAgentPool implements AgentPool {
-
     /** Default number of tenants whose agents are kept. */
     public static final int DEFAULT_MAX_SIZE = 100;
     /** Default time a tenant goes unserved before its agents are released. */

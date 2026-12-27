@@ -21,7 +21,6 @@ import java.util.Set;
  */
 public record TurnEquipment(List<Path> skillDirectories, Set<String> disabledSkills, String mcpScope,
         List<McpServerSpec> mcpServers) {
-
     /** Equipment of a turn without skills and MCP servers. */
     public static final TurnEquipment NONE = new TurnEquipment(List.of(), Set.of(), "", List.of());
 

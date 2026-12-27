@@ -20,7 +20,6 @@ import java.util.function.Supplier;
  * @since 2026-12-22
  */
 final class TtlCache {
-
     private record Entry(Object value, long storedAtMillis) {
     }
 

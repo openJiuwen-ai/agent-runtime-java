@@ -22,7 +22,6 @@ import java.util.zip.ZipOutputStream;
  * @since 2026-12-23
  */
 final class SkillFixture {
-
     final Path skills;
     final Path builtin;
     final Path legacy;

@@ -46,7 +46,6 @@ import java.util.regex.Pattern;
  * @since 2026-12-21
  */
 public final class FileProjectStore implements ProjectStore {
-
     private static final int VERSION = 1;
     private static final int MAX_NAME_LENGTH = 200;
     private static final Pattern PROJECT_ID = Pattern.compile("^proj_[0-9a-f]{8}$");

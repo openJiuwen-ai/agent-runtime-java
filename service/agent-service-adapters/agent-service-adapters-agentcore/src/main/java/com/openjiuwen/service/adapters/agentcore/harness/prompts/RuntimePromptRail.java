@@ -22,7 +22,6 @@ import java.util.Map;
  * package. The section name is unchanged: it is part of the model request, not a module or package name.
  */
 public final class RuntimePromptRail extends DeepAgentRail {
-
     /** Name of the system-prompt section this rail owns. */
     static final String MESSAGE_NAME = "jiuwenswarm.runtime";
 

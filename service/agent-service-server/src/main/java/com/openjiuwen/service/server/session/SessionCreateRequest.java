@@ -20,7 +20,6 @@ package com.openjiuwen.service.server.session;
  */
 public record SessionCreateRequest(String createToken, String channelId, String userId, String title, String mode,
         String workMode, String model, String projectId, String projectDir) {
-
     /**
      * Normalizes the fields: trims text and applies the defaults. An absent {@code projectId} resolves to the
      * virtual default project of the request's work mode ({@code default} or {@code default_code}), mirroring the

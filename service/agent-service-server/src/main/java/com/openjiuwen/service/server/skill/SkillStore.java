@@ -43,7 +43,6 @@ import java.util.function.Predicate;
  * @since 2026-12-23
  */
 public final class SkillStore {
-
     /** Business code of an operation on a skill the product or an administrator owns. */
     static final String CODE_NOT_REMOVABLE = "prebuilt_not_removable";
 

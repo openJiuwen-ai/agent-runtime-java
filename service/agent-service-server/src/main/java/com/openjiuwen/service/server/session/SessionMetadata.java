@@ -53,7 +53,6 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         String createdAt, String updatedAt, double lastMessageAt, double lastUserMessageAt, boolean isProcessing,
         boolean isPinned, int pinOrder, String cronId, String teamName, String teamTemplateId,
         PermissionSelection permissionSelection, long runtimeStateRevision, SessionEquipment sessionEquipment) {
-
     /**
      * Creates the metadata of a session without a recorded equipment.
      *
@@ -105,7 +104,6 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
      * @since 2026-12-21
      */
     public record PermissionSelection(String profile, int revision) {
-
         /** Profile that applies the built-in permission policy: the shell tool asks, the other tools run. */
         public static final String PROFILE_DEFAULT = "default";
 
@@ -172,7 +170,6 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
      */
     public record SessionEquipment(String agentTemplateName, List<String> pluginNames, List<String> mcp,
             List<String> presetMcpApplied) {
-
         /** Key of the equipment in the metadata file and in the session answers. */
         public static final String KEY = "session_equipment";
 

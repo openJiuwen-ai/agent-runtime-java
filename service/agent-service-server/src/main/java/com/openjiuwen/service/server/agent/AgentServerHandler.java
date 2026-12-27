@@ -74,7 +74,6 @@ import java.util.function.Consumer;
  * @since 2026-12-18
  */
 public final class AgentServerHandler implements E2ARequestHandler {
-
     private static final Logger log = LoggerFactory.getLogger(AgentServerHandler.class);
     /**
      * Metadata key that carries the request timeout, in seconds, of an enterprise model template to the
@@ -111,7 +110,6 @@ public final class AgentServerHandler implements E2ARequestHandler {
      *                  of the enterprise edition
      */
     private record RequestStores(SessionStore sessions, ProjectStore projects, Path agentRoot) {
-
         /**
          * Returns a project handler over this request's registry and session storage, {@code null} without a registry.
          *

@@ -59,7 +59,6 @@ import java.util.function.Supplier;
  * @since 2026-12-21
  */
 public final class ConfigRequestHandler {
-
     private static final Logger log = LoggerFactory.getLogger(ConfigRequestHandler.class);
 
     /** Answered when the configuration file cannot be read or safely edited. */

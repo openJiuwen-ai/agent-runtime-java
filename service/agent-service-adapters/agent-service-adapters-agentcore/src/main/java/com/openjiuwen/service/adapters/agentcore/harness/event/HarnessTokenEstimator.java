@@ -22,7 +22,6 @@ import com.openjiuwen.service.spec.dto.ServeRequest;
  * @since 2026-12-18
  */
 public final class HarnessTokenEstimator implements TokenEstimator {
-
     @Override
     public int estimate(ServeRequest request) {
         if (request == null) {

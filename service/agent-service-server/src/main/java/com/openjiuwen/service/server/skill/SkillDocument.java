@@ -38,7 +38,6 @@ import java.util.Set;
  */
 record SkillDocument(Path directory, String name, String agentName, String description,
         Map<String, Object> frontMatter, String body) {
-
     /** Main file of a skill. */
     static final String FILE_NAME = "SKILL.md";
 

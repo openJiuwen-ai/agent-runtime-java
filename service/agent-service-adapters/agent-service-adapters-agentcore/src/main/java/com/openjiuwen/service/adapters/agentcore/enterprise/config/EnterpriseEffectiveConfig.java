@@ -21,7 +21,6 @@ import java.util.Map;
  */
 public record EnterpriseEffectiveConfig(String resourceId, String agentTemplateId,
         Map<TemplateSlot, List<Map<String, Object>>> entities) {
-
     /** The empty answer: the instance carries no enterprise configuration. */
     public static final EnterpriseEffectiveConfig EMPTY = new EnterpriseEffectiveConfig("", "", Map.of());
 

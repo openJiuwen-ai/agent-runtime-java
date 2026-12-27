@@ -16,7 +16,6 @@ import java.util.List;
  * @since 2026-12-18
  */
 public record SessionPage(List<SessionMetadata> sessions, int total, int limit, int offset) {
-
     /**
      * Freezes the list.
      */

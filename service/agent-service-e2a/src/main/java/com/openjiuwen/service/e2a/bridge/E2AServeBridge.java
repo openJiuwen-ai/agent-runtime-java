@@ -24,7 +24,6 @@ import java.util.Map;
  * @since 2026-12-18
  */
 public final class E2AServeBridge {
-
     private static final Logger log = LoggerFactory.getLogger(E2AServeBridge.class);
 
     private E2AServeBridge() {

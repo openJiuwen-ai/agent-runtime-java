@@ -22,7 +22,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  * @since 2026-12-18
  */
 class SseKeepaliveTest {
-
     /** Idle period used by the tests, in milliseconds. */
     private static final long IDLE = 40L;
 

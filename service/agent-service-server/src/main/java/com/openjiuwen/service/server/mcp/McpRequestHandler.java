@@ -47,7 +47,6 @@ import java.util.function.Function;
  * @since 2026-12-23
  */
 public final class McpRequestHandler {
-
     private static final Logger log = LoggerFactory.getLogger(McpRequestHandler.class);
 
     private static final String NAME_REQUIRED = "mcp name is required";
@@ -591,7 +590,6 @@ public final class McpRequestHandler {
 
     /** One run of a connect; the future carries its answer to callers that joined it. */
     private record Attempt(CompletableFuture<HandlerResult> answer) {
-
         HandlerResult await() {
             HandlerResult result = internal("MCP connect failed");
             try {
@@ -609,7 +607,6 @@ public final class McpRequestHandler {
     /** The files of the user a request came from. */
     private record User(ExtensionPaths directories, McpStateStore state, McpCredentialStore credentials,
             McpServerCatalog catalog) {
-
         String scope() {
             return directories.scope();
         }

@@ -21,7 +21,6 @@ import java.util.Map;
  * package.
  */
 final class PromptMessageSupport {
-
     private static final int SECTION_ORDER = 5;
 
     private PromptMessageSupport() {

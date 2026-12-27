@@ -37,7 +37,6 @@ import java.util.concurrent.RejectedExecutionException;
  * @since 2026-12-23
  */
 class E2AExtensionHttpControllerTest {
-
     private static final String PREFIX = "/api/v1";
 
     private final FamilyHandler handler = new FamilyHandler();

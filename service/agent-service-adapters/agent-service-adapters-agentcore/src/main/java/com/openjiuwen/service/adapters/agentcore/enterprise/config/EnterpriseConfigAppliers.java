@@ -41,7 +41,6 @@ import java.util.Set;
  * @since 2026-12-22
  */
 public final class EnterpriseConfigAppliers {
-
     private static final Logger LOG = LoggerFactory.getLogger(EnterpriseConfigAppliers.class);
 
     private static final String EXEC_PREFIX = "exec:";

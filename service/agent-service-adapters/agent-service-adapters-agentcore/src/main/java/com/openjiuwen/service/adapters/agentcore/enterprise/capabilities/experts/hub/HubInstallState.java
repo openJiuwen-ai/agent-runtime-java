@@ -36,7 +36,6 @@ import java.util.concurrent.TimeUnit;
  * @since 2026-12-23
  */
 public final class HubInstallState {
-
     /** Default source id of the packages that come from the Hub. */
     public static final String DEFAULT_SOURCE_ID = "openjiuwen-hub";
 

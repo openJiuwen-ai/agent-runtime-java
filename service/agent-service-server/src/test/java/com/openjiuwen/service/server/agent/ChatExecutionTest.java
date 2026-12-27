@@ -34,7 +34,6 @@ import java.util.function.Consumer;
  * @since 2026-12-23
  */
 class ChatExecutionTest {
-
     @TempDir
     Path home;
 

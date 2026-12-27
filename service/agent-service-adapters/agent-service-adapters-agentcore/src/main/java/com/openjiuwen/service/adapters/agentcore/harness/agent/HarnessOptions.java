@@ -29,7 +29,6 @@ import java.util.function.Function;
  * @since 0.1.0
  */
 public final class HarnessOptions {
-
     private static final int DEFAULT_MAX_ITERATIONS = 25;
     private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(600);
 

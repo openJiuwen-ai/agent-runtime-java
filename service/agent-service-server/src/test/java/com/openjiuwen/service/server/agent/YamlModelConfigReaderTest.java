@@ -28,7 +28,6 @@ import java.util.Optional;
  * @since 2026-12-19
  */
 class YamlModelConfigReaderTest {
-
     @TempDir
     Path directory;
 

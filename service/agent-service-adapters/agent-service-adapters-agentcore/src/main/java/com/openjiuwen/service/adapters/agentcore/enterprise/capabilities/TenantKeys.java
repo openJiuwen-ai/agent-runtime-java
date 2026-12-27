@@ -18,7 +18,6 @@ import java.util.HexFormat;
  * @since 2026-12-23
  */
 public final class TenantKeys {
-
     private TenantKeys() {
     }
 

@@ -19,7 +19,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  * lookup counts let a test assert how often the cache missed.
  */
 public final class InMemoryGatewayStore implements GatewayStore {
-
     private final Map<String, Map<String, Object>> instanceResources = new LinkedHashMap<>();
     private final Map<String, Map<String, Object>> agentTemplates = new LinkedHashMap<>();
     private final Map<TemplateSlot, Map<String, Map<String, Object>>> templates = new LinkedHashMap<>();

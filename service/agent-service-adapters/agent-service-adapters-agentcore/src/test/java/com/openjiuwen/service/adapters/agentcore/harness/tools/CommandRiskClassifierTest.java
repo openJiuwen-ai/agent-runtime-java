@@ -19,7 +19,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>Every pattern is exercised on both sides: a command the pattern must match and a command it must not.
  */
 class CommandRiskClassifierTest {
-
     @Test
     void emptyCommandIsRejected() {
         assertEquals("command is required", CommandRiskClassifier.prohibitedReason(null));

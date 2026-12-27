@@ -50,7 +50,6 @@ import java.util.regex.Pattern;
  * @since 2026-12-18
  */
 public final class YamlModelConfigReader {
-
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?}");
     private static final String PLACEHOLDER_MODEL_NAME = "your-model-name";
     private static final String PLACEHOLDER_API_KEY = "sk-xxxxxxxxx";

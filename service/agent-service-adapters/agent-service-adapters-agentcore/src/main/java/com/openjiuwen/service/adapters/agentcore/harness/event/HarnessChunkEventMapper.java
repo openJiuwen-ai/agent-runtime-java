@@ -45,7 +45,6 @@ import java.util.Set;
  * @since 2026-12-18
  */
 public final class HarnessChunkEventMapper implements ChunkEventMapper {
-
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private static final Set<String> NON_TEXT_CHUNK_TYPES = Set.of(

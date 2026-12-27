@@ -22,7 +22,6 @@ import java.util.Optional;
  * fallback to the configured language.
  */
 class PreferredLanguageTest {
-
     @Test
     void theAliasesMapToChineseOrEnglish() {
         assertThat(PreferredLanguage.normalize("zh-CN")).isEqualTo("zh");

@@ -16,7 +16,6 @@ import java.nio.file.Path;
  * Verifies the enterprise directory layout and the tenant key checks.
  */
 class EnterprisePathsTest {
-
     private static final String KEY = "1f737a68127c94c22853e48c699c3a3a";
 
     @Test

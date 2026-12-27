@@ -20,7 +20,6 @@ import java.util.Map;
  * the write decision, plus the usage cache.
  */
 class WorkspaceQuotaTest {
-
     private static final Map<String, String> IDENTITY = WorkspaceQuota.identityOf("user-1", "group-1", "bot-1");
 
     @Test

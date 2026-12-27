@@ -54,7 +54,6 @@ import java.util.Optional;
  * @since 2026-12-19
  */
 class AgentServerHandlerTest {
-
     private static final String MODEL_NOT_CONFIGURED = "MODEL_NOT_CONFIGURED";
 
     @TempDir

@@ -32,7 +32,6 @@ import java.util.Set;
 public record HistoryRecord(String id, String role, String requestId, String channelId, double timestamp,
         String content, String eventType, String terminalStatus, String reasoningContent,
         double reasoningUpdatedAt, Map<String, Object> eventPayload) {
-
     private static final int SCHEMA_VERSION = 1;
     private static final Set<String> ROLES = Set.of("user", "assistant", "system", "tool");
     private static final Set<String> STANDARD_KEYS = Set.of("id", "role", "request_id", "channel_id", "timestamp",

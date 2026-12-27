@@ -29,7 +29,6 @@ import java.util.concurrent.atomic.AtomicReference;
  * @since 2026-12-23
  */
 class E2ADispatchConfigurationTest {
-
     private final FamilyHandler handler = new FamilyHandler();
 
     private final WebApplicationContextRunner runner = new WebApplicationContextRunner()

@@ -33,7 +33,6 @@ import java.util.List;
  * @since 0.2.5
  */
 public class MultimodalImageRail extends DeepAgentRail {
-
     private static final Logger LOG = LoggerFactory.getLogger(MultimodalImageRail.class);
 
     private Boolean isEnableImageMultimodal;

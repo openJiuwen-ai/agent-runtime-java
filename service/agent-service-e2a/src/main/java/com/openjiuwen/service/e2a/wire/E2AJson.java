@@ -20,7 +20,6 @@ import java.util.Map;
  * @since 2026-12-18
  */
 public final class E2AJson {
-
     /** Shared mapper for the protocol layer. */
     public static final ObjectMapper MAPPER = new ObjectMapper();
 

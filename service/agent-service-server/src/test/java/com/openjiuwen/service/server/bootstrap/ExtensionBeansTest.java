@@ -31,7 +31,6 @@ import java.util.Map;
  * @since 2026-12-23
  */
 class ExtensionBeansTest {
-
     @TempDir
     Path data;
 

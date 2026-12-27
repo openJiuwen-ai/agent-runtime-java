@@ -22,7 +22,6 @@ import java.util.Set;
  * @since 2026-12-23
  */
 final class McpCards {
-
     private static final String LOCAL = "local";
     private static final String DESCRIPTION = "User-defined custom MCP server";
     private static final String DESCRIPTION_ZH = "\u7528\u6237\u81ea\u5b9a\u4e49\u7684 MCP \u670d\u52a1";

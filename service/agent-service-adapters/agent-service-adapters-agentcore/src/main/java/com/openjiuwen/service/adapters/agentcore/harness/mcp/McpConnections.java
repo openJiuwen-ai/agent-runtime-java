@@ -54,7 +54,6 @@ import java.util.function.LongSupplier;
  * @since 2026-12-23
  */
 public final class McpConnections implements AutoCloseable {
-
     private static final Logger log = LoggerFactory.getLogger(McpConnections.class);
 
     /** Tag no agent has. A missing tag would mean "visible to every agent" to agent-core. */

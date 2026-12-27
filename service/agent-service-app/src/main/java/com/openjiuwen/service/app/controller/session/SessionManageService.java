@@ -340,7 +340,6 @@ public class SessionManageService {
 
     /** Verdict of a pause orchestration, mapped by the web layer. */
     public record PauseOutcome(HttpStatus status, boolean isAlreadyInState, Map<String, Object> body) {
-
         static PauseOutcome disabled() {
             return new PauseOutcome(HttpStatus.NOT_FOUND, false,
                     Map.of("error", "pause endpoints are disabled"));
@@ -380,7 +379,6 @@ public class SessionManageService {
 
     /** Verdict of a resume orchestration, mapped by the web layer. */
     public record ResumeOutcome(HttpStatus status, Map<String, Object> body) {
-
         static ResumeOutcome disabled() {
             return new ResumeOutcome(HttpStatus.NOT_FOUND,
                     Map.of("error", "resume endpoints are disabled"));
@@ -420,7 +418,6 @@ public class SessionManageService {
 
     /** Verdict of a terminate orchestration, mapped by the web layer. */
     public record TerminateOutcome(HttpStatus status, boolean isAlreadyInState, Map<String, Object> body) {
-
         static TerminateOutcome notFound() {
             return new TerminateOutcome(HttpStatus.NOT_FOUND, false,
                     Map.of("error", "session not found"));
@@ -438,7 +435,6 @@ public class SessionManageService {
 
     /** Verdict of a compact orchestration, mapped by the web layer. */
     public record CompactOutcome(HttpStatus status, Map<String, Object> body) {
-
         static CompactOutcome disabled() {
             return new CompactOutcome(HttpStatus.NOT_FOUND,
                     Map.of("error", "compact endpoints are disabled"));

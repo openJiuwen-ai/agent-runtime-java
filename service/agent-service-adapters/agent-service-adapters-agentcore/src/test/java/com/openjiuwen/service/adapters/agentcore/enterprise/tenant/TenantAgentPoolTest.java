@@ -28,7 +28,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  * rule, the capacity and idle evictions, the pinned tenant and the environment limits.
  */
 class TenantAgentPoolTest {
-
     private final List<String> disposed = new ArrayList<>();
     private final MutableClock clock = new MutableClock(0);
 

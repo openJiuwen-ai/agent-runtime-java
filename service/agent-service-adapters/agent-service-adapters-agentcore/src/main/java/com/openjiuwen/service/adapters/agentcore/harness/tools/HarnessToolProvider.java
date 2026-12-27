@@ -15,7 +15,6 @@ import java.util.List;
  * where it is named {@code SwarmToolProvider}.
  */
 public interface HarnessToolProvider {
-
     /**
      * Stable provider identifier used for diagnostics and duplicate detection.
      *

@@ -34,7 +34,6 @@ import java.util.Optional;
  * @since 2026-12-19
  */
 public final class DotEnv {
-
     private final Path file;
     private volatile CacheEntry cache;
 

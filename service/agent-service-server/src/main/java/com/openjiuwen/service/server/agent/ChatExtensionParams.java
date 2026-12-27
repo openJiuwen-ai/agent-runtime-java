@@ -29,7 +29,6 @@ import java.util.Map;
  */
 record ChatExtensionParams(SessionEquipment equipment, boolean isEquipmentSent, List<String> skills,
         Map<String, String> scene) {
-
     private static final Logger log = LoggerFactory.getLogger(ChatExtensionParams.class);
     private static final String KEY_SKILLS = "skills";
     private static final String KEY_METADATA = "metadata";

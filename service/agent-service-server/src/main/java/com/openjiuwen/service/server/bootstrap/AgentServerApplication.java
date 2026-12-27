@@ -28,7 +28,6 @@ import org.springframework.context.ConfigurableApplicationContext;
 @SpringBootApplication(scanBasePackages = "com.openjiuwen.service.server")
 @EnableConfigurationProperties(AgentServerProperties.class)
 public class AgentServerApplication {
-
     private static final Logger log = LoggerFactory.getLogger(AgentServerApplication.class);
 
     /**

@@ -38,7 +38,6 @@ public record RuntimePromptContext(
         Path agentWorkspaceDirectory,
         Path configurationDirectory,
         Path skillsDirectory) {
-
     /**
      * Create a runtime context with blank values replaced by their defaults.
      */

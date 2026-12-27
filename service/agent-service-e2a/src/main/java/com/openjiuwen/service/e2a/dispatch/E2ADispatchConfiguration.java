@@ -25,7 +25,6 @@ import java.util.concurrent.ExecutorService;
 @AutoConfiguration
 @ConditionalOnBean(E2ARequestHandler.class)
 public class E2ADispatchConfiguration {
-
     /** Threads that write streamed frames. */
     public static final int SENDER_POOL_SIZE = 4;
 

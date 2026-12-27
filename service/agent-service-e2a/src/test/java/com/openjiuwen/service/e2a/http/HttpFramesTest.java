@@ -23,11 +23,9 @@ import java.util.Map;
  * @since 2026-12-18
  */
 class HttpFramesTest {
-
     @Nested
     @DisplayName("SSE records")
     class Sse {
-
         @Test
         void pushReady_noArgs_isGatewayPushReadyEvent() {
             // Given / When
@@ -103,7 +101,6 @@ class HttpFramesTest {
     @Nested
     @DisplayName("unary channel")
     class Channel {
-
         @Test
         void send_intermediateThenTerminal_returnsTerminal() {
             // Given
@@ -234,7 +231,6 @@ class HttpFramesTest {
     @Nested
     @DisplayName("unary bodies")
     class Unary {
-
         @Test
         void ok_successFrame_hasOkTrueAndBareData() {
             // Given

@@ -28,7 +28,6 @@ import java.util.function.Function;
  */
 public record GatewayDbSettings(String type, String host, int port, String user, String password, String name,
         String schema, Path sqlitePath) {
-
     public static final String TYPE_ENVIRONMENT = "GATEWAY_DB_TYPE";
     public static final String HOST_ENVIRONMENT = "GATEWAY_DB_HOST";
     public static final String PORT_ENVIRONMENT = "GATEWAY_DB_PORT";

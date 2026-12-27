@@ -34,7 +34,6 @@ import java.util.function.Function;
  * @since 2026-12-23
  */
 public final class LinkMtlsProfile {
-
     /** Environment variable that selects the mode. */
     public static final String MODE_ENVIRONMENT = "JIUWENSWARM_LINK_MTLS_MODE";
     /** Environment variable that names the profile file. */
@@ -283,5 +282,4 @@ public final class LinkMtlsProfile {
     private static String text(Object value) {
         return value == null ? "" : String.valueOf(value).strip();
     }
-
 }

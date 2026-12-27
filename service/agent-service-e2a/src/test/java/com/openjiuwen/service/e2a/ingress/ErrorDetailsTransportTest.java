@@ -38,7 +38,6 @@ import java.util.Map;
  * @since 2026-12-23
  */
 class ErrorDetailsTransportTest {
-
     private static final Map<String, Object> EXPECTED = Map.of("code", "SKILL_FILE_TOO_LARGE", "error", "too large",
             "detail_key", "skills.fileTooLarge", "detail_params", Map.of("limit", 32));
 

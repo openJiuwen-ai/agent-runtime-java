@@ -25,7 +25,6 @@ import java.util.concurrent.RejectedExecutionException;
  * @since 2026-12-18
  */
 final class OrderedStreamSender {
-
     private static final Logger log = LoggerFactory.getLogger(OrderedStreamSender.class);
 
     /** Most actions that may wait in the queue; further ones are rejected. */

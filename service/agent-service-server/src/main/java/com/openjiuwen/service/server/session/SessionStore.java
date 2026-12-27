@@ -16,7 +16,6 @@ import java.util.Optional;
  * @since 2026-12-18
  */
 public interface SessionStore {
-
     /**
      * Creates a session, or returns the one an earlier request created with the same token.
      *
@@ -188,7 +187,6 @@ public interface SessionStore {
      * @since 2026-12-21
      */
     final class RevisionMismatchException extends RuntimeException {
-
         private static final long serialVersionUID = 1L;
 
         /**

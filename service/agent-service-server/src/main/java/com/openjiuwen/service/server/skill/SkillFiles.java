@@ -32,7 +32,6 @@ import java.util.Optional;
  * @since 2026-12-23
  */
 final class SkillFiles {
-
     /** Business code of a path that must not be read. */
     static final String CODE_UNSAFE_PATH = "SKILL_UNSAFE_PATH";
 

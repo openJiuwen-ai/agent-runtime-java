@@ -26,7 +26,6 @@ import java.util.function.Function;
  */
 public record HubSettings(String baseUrl, String userToken, String systemToken, Duration timeout, boolean isVerifySsl,
         List<String> allowedDownloadHosts) {
-
     /** Default Hub base URL. */
     public static final String DEFAULT_BASE_URL = "https://swarmskills.openjiuwen.com";
     /** Environment variable that names the Hub base URL. */

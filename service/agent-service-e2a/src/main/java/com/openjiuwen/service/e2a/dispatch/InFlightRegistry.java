@@ -27,7 +27,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  * @since 2026-12-18
  */
 final class InFlightRegistry {
-
     /** One accepted chat request that has not ended. */
     record Active(String sessionId, String requestId, String connectionId, AtomicBoolean cancelled,
         boolean isResume, AtomicInteger sequence, OrderedStreamSender outbound) {

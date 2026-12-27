@@ -23,7 +23,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * @since 2026-12-19
  */
 class LifecycleInterruptHandlerTest {
-
     @Test
     void interruptsTheThreadThatRunsTheConversation() throws Exception {
         RoutingAgentHandler routing = new RoutingAgentHandler((profile, request) -> null);
@@ -79,7 +78,6 @@ class LifecycleInterruptHandlerTest {
         RoutingAgentHandler routing = new RoutingAgentHandler((profile, request) -> null);
 
         new LifecycleInterruptHandler(routing).interrupt("nobody", InterruptReason.LIFECYCLE_INTERRUPT);
-
         // nothing runs, so there is no thread to interrupt and nothing to assert beyond the absence of an error
     }
 

@@ -36,7 +36,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  * @since 2026-12-18
  */
 public final class E2ADispatcher {
-
     private static final Logger log = LoggerFactory.getLogger(E2ADispatcher.class);
 
     /**
@@ -311,7 +310,6 @@ public final class E2ADispatcher {
      * it reports cancellation and refuses frames once closed.
      */
     private final class StreamChannel implements ResponseChannel {
-
         private final InFlightRegistry.Active active;
         private final ResponseChannel transport;
         private boolean isTerminated;

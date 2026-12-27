@@ -28,7 +28,6 @@ import java.util.regex.Pattern;
  * @since 2026-12-18
  */
 public final class SensitiveDataFilter {
-
     private static final String MASK = "******";
 
     private static final int MAX_DEPTH = 20;

@@ -36,7 +36,6 @@ import java.util.concurrent.TimeUnit;
  * @since 2026-12-19
  */
 class FileSessionStoreTest {
-
     @TempDir
     Path root;
 

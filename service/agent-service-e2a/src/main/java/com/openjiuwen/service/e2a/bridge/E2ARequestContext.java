@@ -37,7 +37,6 @@ import java.util.Map;
 public record E2ARequestContext(String method, Map<String, Object> params, String sessionId, String requestId,
         String userId, String channel, boolean isStream, Map<String, Object> metadata,
         TenantIdentity tenantIdentity) {
-
     /** User id used when the gateway omitted one. */
     public static final String ANONYMOUS_USER = "anonymous";
 

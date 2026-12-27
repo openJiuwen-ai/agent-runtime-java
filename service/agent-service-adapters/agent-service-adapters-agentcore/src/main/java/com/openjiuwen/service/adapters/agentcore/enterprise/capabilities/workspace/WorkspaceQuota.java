@@ -39,7 +39,6 @@ import java.util.function.Supplier;
  * @since 2026-12-23
  */
 public final class WorkspaceQuota {
-
     /** Error the agent reports when a write is refused. */
     public static final String WORKSPACE_QUOTA_EXCEEDED = "WORKSPACE_QUOTA_EXCEEDED";
     /** Limit that applies when no policy does. */

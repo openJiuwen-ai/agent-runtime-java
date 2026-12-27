@@ -10,7 +10,6 @@ import java.nio.file.Path;
 
 /** The enterprise edition: one tenant per request identity (port of {@code multi_tenant_strategy}). */
 enum MultiTenantStrategy implements TenantStrategy {
-
     INSTANCE;
 
     @Override

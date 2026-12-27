@@ -55,7 +55,6 @@ import java.util.function.Function;
  * @since 0.1.0
  */
 public final class HarnessAgentFactory {
-
     private static final org.slf4j.Logger LOG =
             org.slf4j.LoggerFactory.getLogger(HarnessAgentFactory.class);
     private static final String HARNESS_AGENT_ID = "harness-deep-agent";
