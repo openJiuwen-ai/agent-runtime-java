@@ -136,6 +136,11 @@ public final class CommandToolProvider implements HarnessToolProvider {
 
     @FunctionalInterface
     private interface CommandOperation {
+        /**
+         * Runs one command tool operation on the runtime.
+         *
+         * @return the result of the operation, in the state {@code running} or {@code exited}
+         */
         ManagedCommandRuntime.CommandResult run();
     }
 }

@@ -138,6 +138,12 @@ final class McpFiles {
 
     /** Gives a complete temporary file its final name. */
     private interface Placement {
+        /**
+         * Moves the completed temporary file to the name it keeps.
+         *
+         * @param temporary the temporary file, complete and closed
+         * @throws IOException when the file cannot be moved
+         */
         void place(Path temporary) throws IOException;
     }
 }

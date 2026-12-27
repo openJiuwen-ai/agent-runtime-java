@@ -70,6 +70,12 @@ public final class GatewayConnectionPool implements AutoCloseable {
 
     /** Opens one raw connection; the seam the tests drive with an in-memory database. */
     interface ConnectionOpener {
+        /**
+         * Opens one raw connection to the database.
+         *
+         * @return the connection, ready for the pool to manage
+         * @throws SQLException when the database cannot be reached
+         */
         Connection open() throws SQLException;
     }
 

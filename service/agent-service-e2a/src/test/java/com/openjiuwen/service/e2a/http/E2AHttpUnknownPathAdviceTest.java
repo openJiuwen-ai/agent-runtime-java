@@ -76,6 +76,12 @@ class E2AHttpUnknownPathAdviceTest {
     /** Stands in for the static resource handler of a full MVC setup, which has no controller. */
     @RestController
     private static final class CatchAllRaisingResourceNotFound {
+        /**
+         * Raises the exception the way the static resource handler of a full MVC setup raises it.
+         *
+         * @param request the request no controller answers
+         * @throws NoResourceFoundException always, as no resource matches
+         */
         @RequestMapping("/**")
         public void raise(HttpServletRequest request) throws NoResourceFoundException {
             // Raised the way the static resource handler raises it: with the request path and no resource

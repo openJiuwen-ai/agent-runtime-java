@@ -599,6 +599,13 @@ public final class SkillStore {
      */
     @FunctionalInterface
     private interface Operation<A, T> {
+        /**
+         * Runs the step with one argument.
+         *
+         * @param argument the argument of the step
+         * @return the result of the step
+         * @throws IOException when a file system operation of the step fails
+         */
         T apply(A argument) throws IOException;
     }
 

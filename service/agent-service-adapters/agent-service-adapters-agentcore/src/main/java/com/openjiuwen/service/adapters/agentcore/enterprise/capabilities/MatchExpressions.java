@@ -86,11 +86,22 @@ public final class MatchExpressions {
 
     /** A value in an expression: an identity field, or a literal. */
     private interface Operand {
+        /**
+         * Resolves the operand to the value it stands for in this evaluation.
+         *
+         * @return the value of a literal, the identity value of a field, or {@link #MISSING} for a field the
+         *         identity does not carry
+         */
         Object value();
     }
 
     /** A comparison chain, or a boolean constant. */
     private interface Node {
+        /**
+         * Evaluates the node against the identity of this evaluation.
+         *
+         * @return whether the node holds
+         */
         boolean matches();
     }
 

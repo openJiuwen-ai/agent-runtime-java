@@ -685,24 +685,6 @@ public class AgentServerConfiguration {
     }
 
     /**
-     * Creates the workspace interface the {@code workspace.*} methods run on. It serves the personal profile
-     * of requests without an identity and the profile of the tenant of every other request; the quota and the
-     * usage reporting are on for the enterprise edition only.
-     *
-     * @param edition the edition the process runs
-     * @param gateway the gateway database access, which receives the usage reports
-     * @param properties startup parameters, for the data directory
-     * @return the workspace interface
-     */
-    /**
-     * Applies the gateway's logging configuration to this process while the context assembles, so the level
-     * the console set survives a Pod rebuild. The personal edition keeps its configured level.
-     *
-     * @param edition the edition the process runs
-     * @param gateway the gateway database access
-     * @return the applier, applied once the bean is initialised
-     */
-    /**
      * Registers the filter that identifies the TLS peer by its certificate fingerprint, when the deployment
      * enables the link mTLS (design D9). It runs first over the protocol paths of the e2a ingress; with the
      * mode off it passes every request through.
@@ -719,12 +701,30 @@ public class AgentServerConfiguration {
         return registration;
     }
 
+    /**
+     * Applies the gateway's logging configuration to this process while the context assembles, so the level
+     * the console set survives a Pod rebuild. The personal edition keeps its configured level.
+     *
+     * @param edition the edition the process runs
+     * @param gateway the gateway database access
+     * @return the applier, applied once the bean is initialised
+     */
     @Bean(initMethod = "applyNow")
     @ConditionalOnMissingBean(EnterpriseLoggingApplier.class)
     public EnterpriseLoggingApplier enterpriseLoggingApplier(EnterpriseEdition edition, GatewayAccess gateway) {
         return new EnterpriseLoggingApplier(edition, gateway);
     }
 
+    /**
+     * Creates the workspace interface the {@code workspace.*} methods run on. It serves the personal profile
+     * of requests without an identity and the profile of the tenant of every other request; the quota and the
+     * usage reporting are on for the enterprise edition only.
+     *
+     * @param edition the edition the process runs
+     * @param gateway the gateway database access, which receives the usage reports
+     * @param properties startup parameters, for the data directory
+     * @return the workspace interface
+     */
     @Bean(destroyMethod = "close")
     @ConditionalOnMissingBean(EnterpriseWorkspace.class)
     public EnterpriseWorkspace enterpriseWorkspace(EnterpriseEdition edition, GatewayAccess gateway,

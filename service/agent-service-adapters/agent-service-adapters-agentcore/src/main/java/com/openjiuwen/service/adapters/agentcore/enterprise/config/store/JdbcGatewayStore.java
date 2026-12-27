@@ -86,6 +86,12 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
         this.isSqlite = isSqlite;
     }
 
+    /**
+     * Creates a store for a SQLite database, which stores timestamps the way the Python gateway does.
+     *
+     * @param pool the connection pool the store reads and writes through
+     * @return the store
+     */
     public static JdbcGatewayStore sqlite(GatewayConnectionPool pool) {
         return new JdbcGatewayStore(pool, true);
     }
@@ -287,6 +293,12 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
     /** Binds the parameters of a statement. */
     @FunctionalInterface
     private interface SqlSetting {
+        /**
+         * Binds the parameters of the statement before the statement runs.
+         *
+         * @param statement the statement whose parameters are bound
+         * @throws SQLException when a parameter cannot be bound
+         */
         void apply(PreparedStatement statement) throws SQLException;
     }
 
@@ -311,6 +323,13 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
     /** One unit of work on a pooled connection. */
     @FunctionalInterface
     private interface SqlWork<T> {
+        /**
+         * Runs the unit of work on the connection it is given.
+         *
+         * @param connection the pooled connection the work runs on
+         * @return the result of the work
+         * @throws SQLException when the work fails
+         */
         T run(Connection connection) throws SQLException;
     }
 

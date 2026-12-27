@@ -38,6 +38,11 @@ public final class ToolProgressContext {
      */
     @FunctionalInterface
     public interface ToolProgressCallback {
+        /**
+         * Reports one progress event of the running tool.
+         *
+         * @param event the progress event, with the fields the tool chooses to report
+         */
         void onProgress(Map<String, Object> event);
     }
 

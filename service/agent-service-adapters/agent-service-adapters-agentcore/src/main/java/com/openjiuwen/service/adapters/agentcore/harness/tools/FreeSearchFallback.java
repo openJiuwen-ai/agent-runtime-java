@@ -42,6 +42,14 @@ final class FreeSearchFallback {
     /** One HTTP exchange against a search provider, replaceable in tests. */
     @FunctionalInterface
     interface Fetcher {
+        /**
+         * Sends one HTTP request to a search provider.
+         *
+         * @param method the HTTP method of the request
+         * @param url the URL of the request
+         * @return the response of the provider
+         * @throws IOException when the exchange fails
+         */
         WebHttpResponse fetch(String method, String url) throws IOException;
     }
 

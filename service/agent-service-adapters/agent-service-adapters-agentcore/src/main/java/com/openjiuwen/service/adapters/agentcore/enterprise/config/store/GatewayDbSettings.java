@@ -28,13 +28,29 @@ import java.util.function.Function;
  */
 public record GatewayDbSettings(String type, String host, int port, String user, String password, String name,
         String schema, Path sqlitePath) {
+
+    /** The environment variable that names the database type: {@code mysql}, {@code postgresql} or {@code sqlite}. */
     public static final String TYPE_ENVIRONMENT = "GATEWAY_DB_TYPE";
+
+    /** The environment variable that names the database host; it is not read for SQLite. */
     public static final String HOST_ENVIRONMENT = "GATEWAY_DB_HOST";
+
+    /** The environment variable that names the database port; it is not read for SQLite. */
     public static final String PORT_ENVIRONMENT = "GATEWAY_DB_PORT";
+
+    /** The environment variable that names the database user; it is not read for SQLite. */
     public static final String USER_ENVIRONMENT = "GATEWAY_DB_USER";
+
+    /** The environment variable that names the database password; it is not read for SQLite. */
     public static final String PASSWORD_ENVIRONMENT = "GATEWAY_DB_PASSWORD";
+
+    /** The environment variable that names the database; it is not read for SQLite. */
     public static final String NAME_ENVIRONMENT = "GATEWAY_DB_NAME";
+
+    /** The environment variable that names the PostgreSQL schema; it is not read for the other types. */
     public static final String SCHEMA_ENVIRONMENT = "GATEWAY_DB_PG_SCHEMA";
+
+    /** The environment variable that names the SQLite file; it is not read for network databases. */
     public static final String SQLITE_PATH_ENVIRONMENT = "GATEWAY_SQLITE_PATH";
 
     private static final int DEFAULT_MYSQL_PORT = 3306;
@@ -70,6 +86,11 @@ public record GatewayDbSettings(String type, String host, int port, String user,
         return new GatewayDbSettings(normalizedType, host, port, user, password, name, schema, sqlitePath);
     }
 
+    /**
+     * Tells whether the settings describe a SQLite database, which needs neither a host nor credentials.
+     *
+     * @return whether the database type is {@code sqlite}
+     */
     public boolean isSqlite() {
         return "sqlite".equals(type);
     }
@@ -86,6 +107,13 @@ public record GatewayDbSettings(String type, String host, int port, String user,
         return ("mysql".equals(type) || "postgresql".equals(type)) && !host.isEmpty() && !name.isEmpty();
     }
 
+    /**
+     * Builds the JDBC URL of the database. A usable SQLite setting addresses the file; a network database
+     * setting addresses its host, port and name.
+     *
+     * @return the JDBC URL of the database
+     * @throws IllegalStateException when the database type is neither SQLite, MySQL nor PostgreSQL
+     */
     public String jdbcUrl() {
         if (isSqlite() && isUsable()) {
             return "jdbc:sqlite:" + sqlitePath.toAbsolutePath().normalize();
