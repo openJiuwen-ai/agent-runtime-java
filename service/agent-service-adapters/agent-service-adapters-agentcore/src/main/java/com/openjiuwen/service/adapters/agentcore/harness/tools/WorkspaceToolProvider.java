@@ -17,6 +17,8 @@ import java.util.function.Function;
  * First-party deterministic and workspace-confined file tools.
  *
  * <p>Migrated from the private repository's {@code jiuwenswarm-agents} module, {@code agents/tools} package.
+ *
+ * @since 2026-12-21
  */
 public final class WorkspaceToolProvider implements HarnessToolProvider {
     @Override

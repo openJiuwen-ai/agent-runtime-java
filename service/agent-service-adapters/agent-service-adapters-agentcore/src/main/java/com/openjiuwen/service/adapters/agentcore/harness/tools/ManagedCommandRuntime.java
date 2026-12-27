@@ -41,6 +41,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>Migrated from the private repository's {@code jiuwenswarm-agents} module, {@code agents/tools} package.
  * Every command runs through bubblewrap, which is only available on Linux; without it the command tools
  * report {@link IllegalStateException} instead of running a process on the host.
+ *
+ * @since 2026-12-21
  */
 public final class ManagedCommandRuntime implements AutoCloseable {
     /** Default per-stream output capture limit. */

@@ -29,6 +29,8 @@ import java.util.stream.Stream;
  * Session-scoped persistent todo tools compatible with the Python harness names.
  *
  * <p>Migrated from the private repository's {@code jiuwenswarm-agents} module, {@code agents/tools} package.
+ *
+ * @since 2026-12-21
  */
 public final class TodoToolProvider implements HarnessToolProvider {
     @Override

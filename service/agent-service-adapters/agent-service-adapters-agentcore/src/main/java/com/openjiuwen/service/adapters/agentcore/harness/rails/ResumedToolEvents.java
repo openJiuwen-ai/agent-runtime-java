@@ -8,7 +8,11 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
-/** Request-owned result bridge for Core's synchronous InteractiveInput resume path. */
+/**
+ * Request-owned result bridge for Core's synchronous InteractiveInput resume path.
+ *
+ * @since 2026-12-21
+ */
 public final class ResumedToolEvents {
     private static final ConcurrentHashMap<String, Subscription> SINKS = new ConcurrentHashMap<>();
 

@@ -20,6 +20,8 @@ import java.util.function.Consumer;
  *
  * <p>A "token" in Python's {@code ContextVar} sense becomes a no-op reset handle
  * here; callers that previously held the token simply call {@link #resetToolProgress()}.
+ *
+ * @since 2026-12-21
  */
 public final class ToolProgressContext {
     private static final Logger LOG = LoggerFactory.getLogger(ToolProgressContext.class);

@@ -14,6 +14,8 @@ import java.util.regex.Pattern;
  * Classifies model-authored shell requests before approval and execution.
  *
  * <p>Migrated from the private repository's {@code jiuwenswarm-agents} module, {@code agents/tools} package.
+ *
+ * @since 2026-12-21
  */
 public final class CommandRiskClassifier {
     /** Matches the start of a command or a shell separator, optionally followed by a system binary prefix. */

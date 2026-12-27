@@ -65,6 +65,8 @@ import java.util.function.Function;
  * {@code reject}. The three allowing actions all let the call through; the two that remember the decision are
  * written to the callback context under {@link #REMEMBER_KEY}, so the instance, which owns the permission
  * files, can persist them when the resumed turn ends. The rail itself writes no file.
+ *
+ * @since 2026-12-21
  */
 public final class HarnessPermissionRail extends BaseInterruptRail {
     /** Tool name the private repository's external-script tools use; intercepted defensively, never registered. */

@@ -26,6 +26,8 @@ import java.util.Map;
  * <p>Migrated from the private repository's {@code jiuwenswarm-agents} module, {@code agents/harness/common/tools}
  * package, where it also carries a legacy multi-argument constructor and a String-returning entry point for
  * the team and code runtimes. Only the model-visible tool is kept.
+ *
+ * @since 2026-12-21
  */
 public final class SendFileToolkit {
     /** Largest file one delivery may contain. */

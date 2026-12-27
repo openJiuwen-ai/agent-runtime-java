@@ -13,6 +13,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * <p>Migrated in reduced form from the private repository's {@code jiuwenswarm-common} module,
  * {@code common} package. Only the members the migrated tools and rails use are kept; the parse helpers
  * that wrapped failures in the private repository's exception type are not migrated.
+ *
+ * @since 2026-12-21
  */
 public final class HarnessJson {
     /** The shared mapper instance. */

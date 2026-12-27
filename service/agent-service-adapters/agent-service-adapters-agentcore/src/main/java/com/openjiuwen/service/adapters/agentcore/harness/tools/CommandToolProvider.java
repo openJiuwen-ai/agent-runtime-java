@@ -17,6 +17,8 @@ import java.util.Map;
  * Adapts the command runtime to confined, lifecycle-owned harness tools.
  *
  * <p>Migrated from the private repository's {@code jiuwenswarm-agents} module, {@code agents/tools} package.
+ *
+ * @since 2026-12-21
  */
 public final class CommandToolProvider implements HarnessToolProvider {
     @Override

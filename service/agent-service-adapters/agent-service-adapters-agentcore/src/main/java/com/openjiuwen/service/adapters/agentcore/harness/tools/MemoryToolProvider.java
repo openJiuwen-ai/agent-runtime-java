@@ -22,6 +22,8 @@ import java.util.stream.Stream;
  * Workspace-confined persistent memory tools.
  *
  * <p>Migrated from the private repository's {@code jiuwenswarm-agents} module, {@code agents/tools} package.
+ *
+ * @since 2026-12-21
  */
 public final class MemoryToolProvider implements HarnessToolProvider {
     @Override

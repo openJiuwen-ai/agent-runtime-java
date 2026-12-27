@@ -19,6 +19,8 @@ import java.util.Map;
  * where it is named {@code SwarmToolRegistry}. {@link #defaults()} registers the six migrated providers and the
  * one for {@code package_skill}; the cron, browser, multimodal, team and external-script providers stay in the
  * private repository.
+ *
+ * @since 2026-12-21
  */
 public final class HarnessToolRegistry {
     private final Map<String, HarnessToolProvider> providers = new LinkedHashMap<>();

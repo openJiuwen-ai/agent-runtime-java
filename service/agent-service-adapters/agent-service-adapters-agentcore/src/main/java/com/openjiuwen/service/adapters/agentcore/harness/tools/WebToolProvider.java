@@ -27,6 +27,8 @@ import java.util.Map;
  * Network tools with timeout, response-size and SSRF guardrails.
  *
  * <p>Migrated from the private repository's {@code jiuwenswarm-agents} module, {@code agents/tools} package.
+ *
+ * @since 2026-12-21
  */
 public final class WebToolProvider implements HarnessToolProvider {
     private static final int MAX_RESPONSE_BYTES = 2 * 1024 * 1024;

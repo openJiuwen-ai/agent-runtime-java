@@ -20,6 +20,8 @@ import java.util.Map;
  *
  * <p>Migrated from the private repository's {@code jiuwenswarm-server} module, {@code server/agent/prompt}
  * package. The section name is unchanged: it is part of the model request, not a module or package name.
+ *
+ * @since 2026-12-21
  */
 public final class RuntimePromptRail extends DeepAgentRail {
     /** Name of the system-prompt section this rail owns. */

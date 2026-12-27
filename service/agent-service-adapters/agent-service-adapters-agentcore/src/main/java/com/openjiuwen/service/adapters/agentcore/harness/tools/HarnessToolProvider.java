@@ -13,6 +13,8 @@ import java.util.List;
  *
  * <p>Migrated from the private repository's {@code jiuwenswarm-agents} module, {@code agents/tools} package,
  * where it is named {@code SwarmToolProvider}.
+ *
+ * @since 2026-12-21
  */
 public interface HarnessToolProvider {
     /**
