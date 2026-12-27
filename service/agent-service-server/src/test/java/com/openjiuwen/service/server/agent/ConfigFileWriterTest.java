@@ -33,6 +33,7 @@ import java.util.Map;
 class ConfigFileWriterTest {
     /** The "defaults:" line, 0-based, in {@link #SAMPLE}. */
     private static final int DEFAULTS_LINE = 7;
+
     /** The first line after the defaults sequence, 0-based, in {@link #SAMPLE}. */
     private static final int SEQUENCE_END = 46;
 

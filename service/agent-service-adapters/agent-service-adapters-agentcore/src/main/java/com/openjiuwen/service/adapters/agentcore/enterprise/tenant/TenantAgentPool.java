@@ -42,10 +42,13 @@ import java.util.function.Supplier;
 public final class TenantAgentPool implements AgentPool {
     /** Default number of tenants whose agents are kept. */
     public static final int DEFAULT_MAX_SIZE = 100;
+
     /** Default time a tenant goes unserved before its agents are released. */
     public static final Duration DEFAULT_TTL = Duration.ofSeconds(600);
+
     /** Environment variable that overrides the number of tenants. */
     public static final String MAX_SIZE_ENVIRONMENT = "AGENT_POOL_MAX_SIZE";
+
     /** Environment variable that overrides the idle time, in seconds. */
     public static final String TTL_ENVIRONMENT = "AGENT_POOL_TTL";
 
@@ -69,6 +72,7 @@ public final class TenantAgentPool implements AgentPool {
     private final Duration ttl;
     private final Set<String> pinnedTenantKeys;
     private final Clock clock;
+
     /** The kept tenants, least recently used first. Guarded by the monitor of this pool. */
     private final Map<String, Tenant> tenants = new LinkedHashMap<>(16, 0.75F, true);
     private final ConcurrentMap<String, ReentrantLock> locks = new ConcurrentHashMap<>();

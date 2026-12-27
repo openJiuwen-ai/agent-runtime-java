@@ -45,10 +45,13 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class ManagedCommandRuntime implements AutoCloseable {
     /** Default per-stream output capture limit. */
     static final int DEFAULT_OUTPUT_LIMIT = 100_000;
+
     /** Largest per-stream output capture limit. */
     static final int MAX_OUTPUT_LIMIT = 1_000_000;
+
     /** Foreground timeout when the caller does not supply one. */
     static final Duration DEFAULT_TIMEOUT = Duration.ofMinutes(2);
+
     /** Time a terminated process gets to exit before it is killed forcibly. */
     static final Duration STOP_GRACE = Duration.ofSeconds(2);
     private static final int MAX_MANAGED_PROCESSES = 16;

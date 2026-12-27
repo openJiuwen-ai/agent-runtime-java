@@ -512,6 +512,7 @@ public final class FileSessionStore implements SessionStore {
         Collections.reverse(lines);
         return lines;
     }
+
     /**
      * Tells whether the WebUI can show a record. The rule is Python's
      * {@code _is_restorable_history_record}: a user record needs text or media, an assistant record without

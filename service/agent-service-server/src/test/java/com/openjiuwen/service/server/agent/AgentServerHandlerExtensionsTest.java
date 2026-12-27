@@ -69,6 +69,7 @@ class AgentServerHandlerExtensionsTest {
     /** Equipment of every built agent, oldest first. */
     private final List<TurnEquipment> equipped = new ArrayList<>();
     private final List<ServeRequest> served = new ArrayList<>();
+
     /** The recorded selection at the moment the agent runs. */
     private final List<SessionEquipment> recordedDuringTurn = new ArrayList<>();
     private Set<String> down = Set.of();

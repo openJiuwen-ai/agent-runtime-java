@@ -28,22 +28,31 @@ public record HubSettings(String baseUrl, String userToken, String systemToken, 
         List<String> allowedDownloadHosts) {
     /** Default Hub base URL. */
     public static final String DEFAULT_BASE_URL = "https://swarmskills.openjiuwen.com";
+
     /** Environment variable that names the Hub base URL. */
     public static final String BASE_URL_ENVIRONMENT = "TEAM_SKILLS_HUB_BASE_URL";
+
     /** Environment variable that carries the user bearer token. */
     public static final String USER_TOKEN_ENVIRONMENT = "TEAM_SKILLS_HUB_USER_TOKEN";
+
     /** Environment variable that carries the system token. */
     public static final String SYSTEM_TOKEN_ENVIRONMENT = "TEAM_SKILLS_HUB_SYSTEM_TOKEN";
+
     /** Environment variable that overrides the request timeout, in seconds. */
     public static final String TIMEOUT_ENVIRONMENT = "TEAM_SKILLS_HUB_TIMEOUT";
+
     /** Environment variable that turns the TLS certificate check off. */
     public static final String VERIFY_SSL_ENVIRONMENT = "TEAM_SKILLS_HUB_VERIFY_SSL";
+
     /** Environment variable that allows plain HTTP outside loopback. */
     public static final String ALLOW_INSECURE_HTTP_ENVIRONMENT = "TEAM_SKILLS_HUB_ALLOW_INSECURE_HTTP";
+
     /** Environment variable that overrides the download host whitelist, comma separated. */
     public static final String ALLOWED_DOWNLOAD_HOSTS_ENVIRONMENT = "TEAM_SKILLS_HUB_ALLOWED_DOWNLOAD_HOSTS";
+
     /** Default timeout of one Hub request. */
     public static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(60);
+
     /** Default download host whitelist, the same patterns as the Python downloader. */
     public static final List<String> DEFAULT_ALLOWED_DOWNLOAD_HOSTS = List.of(
             "openjiuwen-market.obs.*.myhuaweicloud.com", "*.obs.*.myhuaweicloud.com");

@@ -69,8 +69,10 @@ import java.util.function.Function;
 public final class HarnessPermissionRail extends BaseInterruptRail {
     /** Tool name the private repository's external-script tools use; intercepted defensively, never registered. */
     public static final String EXTERNAL_SCRIPT_TOOL = "run_external_script";
+
     /** Name of the sandboxed shell tool. */
     public static final String COMMAND_TOOL = "bash";
+
     /** Classpath location of the built-in policy. */
     public static final String DEFAULT_POLICY_RESOURCE = "/harness/harness-permissions.yaml";
 

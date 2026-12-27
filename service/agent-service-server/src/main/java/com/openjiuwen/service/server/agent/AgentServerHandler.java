@@ -79,6 +79,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * assembly of the agent. A request without the key runs on the agent's default request time.
      */
     public static final String MODEL_TIMEOUT_SECONDS_KEY = "model_timeout_seconds";
+
     /**
      * Metadata key that carries the tenant of a request to the assembly of its agent. The personal edition
      * writes no key.
@@ -128,23 +129,28 @@ public final class AgentServerHandler implements E2ARequestHandler {
     private final Path agentHome;
     private final ConcurrentHashMap<String, PausedTurn> pausedTurns = new ConcurrentHashMap<>();
     private final CommandRuntimeRegistry commandRuntimes;
+
     /**
      * The session storage the personal edition and the tests use: fixed paths, built once at construction
      * (design D9). The enterprise edition resolves per request instead, see {@link #storesOf(E2ARequestContext)}.
      */
     private final SessionStore personalStore;
+
     /** The project registry of the personal edition, consulted when a request names a project; null unwired. */
     private final ProjectStore personalProjects;
+
     /** Tenant keys whose processing flags this process has already reset; see section 5.15. */
     private final Set<String> resetTenants = ConcurrentHashMap.newKeySet();
 
     /** Handlers of the configuration and project RPCs this class delegates to; may be {@code null}. */
     private final ConfigRequestHandler configHandler;
+
     /**
      * Drops what the agent runtime keeps for a session outside the session files, called when a session is
      * deleted; {@code null} when the runtime has nothing to drop, so the deletion then only removes the files.
      */
     private final Consumer<String> sessionResourcesReleaser;
+
     /** The enterprise configuration source; {@code EMPTY} for the personal edition and unwired tests. */
     private final EnterpriseAgentOptions enterpriseOptions;
     private final EnterpriseWorkspace workspace;

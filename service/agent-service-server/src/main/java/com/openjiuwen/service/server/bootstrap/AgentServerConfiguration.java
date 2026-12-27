@@ -676,6 +676,7 @@ public class AgentServerConfiguration {
             ObjectProvider<EnterpriseAgentOptions> enterpriseOptions, EnterpriseWorkspace workspace,
             PermissionRequestHandler permissionRequestHandler, AgentServerExtensions extensions) {
         Path agentHome = properties.resolveDataDirectory();
+
         // A deleted session also drops its Core checkpoints, which Core keeps after a run ends.
         return new AgentServerHandler(store, models, routing, orchestrator, runtimes,
                 agentHome.resolve("workspace"), agentHome, projects, new ConfigRequestHandler(models),

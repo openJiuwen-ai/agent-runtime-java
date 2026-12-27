@@ -31,8 +31,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class GatewayConnectionPool implements AutoCloseable {
     /** Default number of connections held at once. */
     public static final int DEFAULT_MAX_CONNECTIONS = 4;
+
     /** How long a borrower waits for a released connection before failing. */
     static final Duration DEFAULT_BORROW_TIMEOUT = Duration.ofSeconds(10);
+
     /** How long a validation probe may take. */
     static final int VALIDATION_TIMEOUT_SECONDS = 2;
 

@@ -44,12 +44,16 @@ final class ConfigFileEditor {
 
     /** The "models" mapping, once located. Null when the file has no models key. */
     private MappingNode models;
+
     /** The "defaults:" key line, or -1 when the file has no models.defaults. */
     private int defaultsKeyLine = -1;
+
     /** Columns before the "defaults:" key. */
     private int defaultsIndent;
+
     /** The sequence node, once located. */
     private SequenceNode defaults;
+
     /** Columns before the "-" of an item, taken from the first existing item. -1 when there is none. */
     private int itemIndent = -1;
     private final List<Item> items = new ArrayList<>();

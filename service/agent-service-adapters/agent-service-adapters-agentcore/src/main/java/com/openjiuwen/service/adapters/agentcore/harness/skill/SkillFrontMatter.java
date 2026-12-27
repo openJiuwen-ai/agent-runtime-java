@@ -37,6 +37,7 @@ final class SkillFrontMatter {
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Pattern PLAIN_KEY = Pattern.compile("[A-Za-z0-9_.-]+");
+
     // U+0085, U+2028 and U+2029 end a line in YAML 1.1 as well.
     private static final Pattern LINE_BREAKS = Pattern.compile("[\\p{Cntrl}\\u0085\\u2028\\u2029]+");
     private static final Pattern OUTER_QUOTES = Pattern.compile("^['\"]|['\"]$");

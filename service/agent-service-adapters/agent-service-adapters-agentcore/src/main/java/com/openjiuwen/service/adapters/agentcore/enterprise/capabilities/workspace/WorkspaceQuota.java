@@ -41,16 +41,22 @@ import java.util.function.Supplier;
 public final class WorkspaceQuota {
     /** Error the agent reports when a write is refused. */
     public static final String WORKSPACE_QUOTA_EXCEEDED = "WORKSPACE_QUOTA_EXCEEDED";
+
     /** Limit that applies when no policy does. */
     public static final long DEFAULT_FALLBACK_LIMIT_BYTES = 10L * 1024 * 1024 * 1024 * 1024;
+
     /** Name of the fallback policy in a snapshot. */
     public static final String FALLBACK_POLICY_ID = "local_default";
+
     /** Environment variable that overrides the fallback limit. */
     public static final String FALLBACK_LIMIT_ENVIRONMENT = "AGENT_WORKSPACE_QUOTA_DEFAULT_LIMIT_BYTES";
+
     /** Environment variable that turns the quota on or off; the enterprise edition has it on by default. */
     public static final String FEATURE_ENABLED_ENVIRONMENT = "WORKSPACE_QUOTA_ENABLED";
+
     /** A policy limit of this value means no limit. */
     public static final long UNLIMITED_LIMIT_BYTES = -1L;
+
     /** How long the policies read from the gateway database stay in use. */
     static final Duration POLICY_TTL = Duration.ofSeconds(2);
 

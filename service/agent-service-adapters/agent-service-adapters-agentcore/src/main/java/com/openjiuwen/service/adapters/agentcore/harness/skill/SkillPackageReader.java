@@ -44,6 +44,7 @@ final class SkillPackageReader {
     private static final List<Charset> NAME_CHARSETS = Stream.of("UTF-8", "GB18030", "ISO-8859-1")
             .filter(Charset::isSupported).map(Charset::forName).toList();
     private static final Pattern DRIVE = Pattern.compile("^[A-Za-z]:.*", Pattern.DOTALL);
+
     // Windows drops trailing dots and spaces, so ".. " could become "..".
     private static final Pattern DOTS_AND_SPACES = Pattern.compile("[. ]+");
     private static final int BUFFER_BYTES = 64 * 1024;

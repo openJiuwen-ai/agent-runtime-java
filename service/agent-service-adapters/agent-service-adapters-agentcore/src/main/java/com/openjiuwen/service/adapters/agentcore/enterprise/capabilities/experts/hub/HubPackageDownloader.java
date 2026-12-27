@@ -29,12 +29,16 @@ import java.util.zip.ZipFile;
 public final class HubPackageDownloader {
     /** Most bytes a package archive may take. */
     public static final long MAX_DOWNLOAD_BYTES = 50L * 1024 * 1024;
+
     /** Most bytes an archive may unpack to. */
     public static final long MAX_TOTAL_UNCOMPRESSED_BYTES = 512L * 1024 * 1024;
+
     /** Most bytes one unpacked file may take. */
     public static final long MAX_SINGLE_FILE_BYTES = 64L * 1024 * 1024;
+
     /** Most entries an archive may have. */
     public static final int MAX_FILE_COUNT = 10_000;
+
     /** Deepest path an archive entry may have. */
     public static final int MAX_PATH_DEPTH = 32;
 

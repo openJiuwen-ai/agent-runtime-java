@@ -39,12 +39,16 @@ import java.util.zip.ZipOutputStream;
 public final class WorkspaceService {
     /** Deepest directory level a deletion may reach, counted from the directory that is deleted. */
     public static final int DEFAULT_MAX_DELETE_DEPTH = 32;
+
     /** Most entries a deletion may remove. */
     public static final int DEFAULT_MAX_DELETE_ENTRIES = 5000;
+
     /** Bytes a preview returns unless the request asks for another limit. */
     public static final int DEFAULT_PREVIEW_MAX_BYTES = 512 * 1024;
+
     /** Most bytes a preview returns, whatever the request asks for. */
     public static final int PREVIEW_HARD_MAX_BYTES = 1024 * 1024;
+
     /** Most bytes a download carries. */
     public static final long DEFAULT_MAX_DOWNLOAD_BYTES = 100L * 1024 * 1024;
     private static final Map<String, String> MIME_TYPES = Map.ofEntries(

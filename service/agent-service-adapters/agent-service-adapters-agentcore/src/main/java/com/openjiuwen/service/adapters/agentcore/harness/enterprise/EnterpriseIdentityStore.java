@@ -40,6 +40,7 @@ import java.util.Map;
 public final class EnterpriseIdentityStore {
     /** Name of the record file. */
     public static final String FILE_NAME = ".agent_identity.json";
+
     /** Version of the record layout. */
     public static final int SCHEMA_VERSION = 1;
 

@@ -34,8 +34,10 @@ import java.util.function.Function;
 public final class WorkspaceUsage implements AutoCloseable {
     /** Environment variable that overrides the pause between two measurement passes, in seconds. */
     public static final String RECONCILE_INTERVAL_ENVIRONMENT = "AGENT_WORKSPACE_QUOTA_RECONCILE_INTERVAL_SECONDS";
+
     /** Default pause between two measurement passes. */
     public static final Duration DEFAULT_RECONCILE_INTERVAL = Duration.ofSeconds(300);
+
     /** Most profiles one pass measures; the rest follow in the next pass. */
     static final int RECONCILE_BATCH = 8;
 

@@ -36,23 +36,29 @@ import java.util.function.Function;
 public final class LinkMtlsProfile {
     /** Environment variable that selects the mode. */
     public static final String MODE_ENVIRONMENT = "JIUWENSWARM_LINK_MTLS_MODE";
+
     /** Environment variable that names the profile file. */
     public static final String PROFILE_ENVIRONMENT = "JIUWENSWARM_LINK_MTLS_PROFILE";
+
     /** Environment variable that names the CA certificate file. */
     public static final String CA_FILE_ENVIRONMENT = "JIUWENSWARM_LINK_MTLS_CA_FILE";
+
     /** Environment variable that names the certificate file. */
     public static final String CERT_FILE_ENVIRONMENT = "JIUWENSWARM_LINK_MTLS_CERT_FILE";
+
     /** Environment variable that names the private key file. */
     public static final String KEY_FILE_ENVIRONMENT = "JIUWENSWARM_LINK_MTLS_KEY_FILE";
 
     private static final Logger LOG = LoggerFactory.getLogger(LinkMtlsProfile.class);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Set<String> ROLES = Set.of("gateway", "runtime", "agentserver", "manager");
+
     /** The path of the health probe, which more roles may call. */
     private static final String HEALTH_PATH = "/api/v1/health";
 
     private final Mode mode;
     private final Map<String, Set<String>> peers;
+
     /** The peers inverted: a certificate fingerprint to the roles it belongs to. */
     private final Map<String, Set<String>> byFingerprint;
     private final Path caFile;

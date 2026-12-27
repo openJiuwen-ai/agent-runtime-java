@@ -18,14 +18,19 @@ import java.util.Map;
 final class SkillPackageLimits {
     /** Largest package file. */
     static final long MAX_PACKED_BYTES = 50L * 1024 * 1024;
+
     /** Largest content after inflating. */
     static final long MAX_TOTAL_BYTES = 100L * 1024 * 1024;
+
     /** Largest single file after inflating. */
     static final long MAX_FILE_BYTES = 32L * 1024 * 1024;
+
     /** Most files, and most directory entries. */
     static final int MAX_FILES = 5000;
+
     /** Most entries of any kind; macOS adds one entry of its own for each file and directory. */
     static final int MAX_ENTRIES = 4 * MAX_FILES;
+
     /** Most path segments of one entry, the file name included. */
     static final int MAX_DEPTH = 20;
 

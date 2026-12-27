@@ -30,8 +30,10 @@ import java.nio.charset.StandardCharsets;
 public final class ExpertPackages {
     /** Metadata key the ingress keeps the packages under. */
     public static final String METADATA_KEY = "expert_packages";
+
     /** Most bytes the package list may take; a larger list is treated as empty. */
     public static final int MAX_JSON_BYTES = 16 * 1024;
+
     /** The Hub packages the enterprise edition hides. */
     public static final Set<String> HIDDEN_HUB_IDS = Set.of(
             "794db1bfe8884d6897d62d3584894a59", "f633b145c3ab4e42b89e36fa369b2c00",

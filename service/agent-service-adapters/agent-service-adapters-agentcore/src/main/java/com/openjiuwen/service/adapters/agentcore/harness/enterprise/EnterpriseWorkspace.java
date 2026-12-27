@@ -324,7 +324,6 @@ public final class EnterpriseWorkspace implements AutoCloseable {
         return decision.isAllowed() ? null : decision.detail();
     }
 
-    /** @return the usage cache of the profiles */
     /**
      * Synchronises the prebuilt skills of an instance into the tenant's workspace (port of the Python
      * prebuilt skill sync): each row downloads its {@code package_url}, installs it under {@code skills/}
@@ -355,6 +354,7 @@ public final class EnterpriseWorkspace implements AutoCloseable {
         }
     }
 
+    /** @return the usage cache of the profiles */
     public WorkspaceUsage usageCache() {
         return usage;
     }

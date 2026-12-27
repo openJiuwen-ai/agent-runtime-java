@@ -35,6 +35,7 @@ import java.util.Set;
 public final class EffectiveConfigLoader {
     /** Lifetime of the cached template entity rows. */
     public static final Duration TEMPLATE_TTL = Duration.ofSeconds(3600);
+
     /** Lifetime of the cached instance resource and Agent template rows. */
     public static final Duration ROW_TTL = Duration.ofSeconds(600);
 

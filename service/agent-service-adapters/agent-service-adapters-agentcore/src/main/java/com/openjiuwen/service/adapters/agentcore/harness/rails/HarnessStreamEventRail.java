@@ -86,13 +86,17 @@ public class HarnessStreamEventRail extends DeepAgentRail {
     // Per-session pause/abort state. Keyed by session_id (conversation_id).
     private final Map<String, Boolean> abortRequested = new HashMap<>();
     private final Map<String, PauseGate> pauseEvents = new HashMap<>();
+
     // Per-session conversation context
     private final Map<String, String> conversationIds = new HashMap<>();
     private final Map<String, AgentSessionApi> mainSessions = new HashMap<>();
+
     // Shared across sessions (same workspace -> same tool instance)
     private TodoTool mainTodoTool;
+
     // Track in-flight tool calls for cancellation status emission
     private final Map<String, Map<String, Object>> inflightToolCalls = new HashMap<>();
+
     // Store cancelled tool info for interrupt response (per-session)
     private final Map<String, List<Map<String, Object>>> cancelledToolResults = new HashMap<>();
 

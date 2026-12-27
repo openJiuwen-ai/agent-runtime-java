@@ -63,6 +63,7 @@ public final class ConfigRequestHandler {
 
     /** Answered when the configuration file cannot be read or safely edited. */
     private static final String CODE_INTERNAL_ERROR = E2AConstants.CODE_INTERNAL_ERROR;
+
     /** Answered when the model endpoint does not answer the validation request. */
     private static final String CODE_LLM_ERROR = E2AConstants.CODE_LLM_ERROR;
 
@@ -83,8 +84,10 @@ public final class ConfigRequestHandler {
     private static final ReentrantLock SAVE_LOCK = new ReentrantLock();
 
     private final YamlModelConfigReader models;
+
     /** The probe entry of the adapter: answers whether an endpoint serves a model. */
     private final Function<Probe, HarnessModelProbe.Outcome> probe;
+
     /** The provider list, read from the agent-core registry at call time through the adapter entry. */
     private final Supplier<List<String>> providers;
 
@@ -398,9 +401,11 @@ public final class ConfigRequestHandler {
     /** Prefix of every {@code model_id}; the rest is 32 lower-case hex digits. */
     private static final String MODEL_ID_PREFIX = "mdl_";
     private static final String KEY_MODEL_ID = "model_id";
+
     /** The four fields of a {@code models.get} answer that describe the entry rather than configure it. */
     private static final List<String> READ_ONLY_FIELDS = List.of("source", "is_agentos", "read_only",
             "write_only_fields");
+
     /** Fields the page sends as {@code null} or empty when the user left them blank; a blank removes the key. */
     private static final List<String> BLANK_REMOVES = List.of("vendor_key", "plan", "endpoint_profile");
 

@@ -29,6 +29,7 @@ import java.util.stream.Stream;
 final class WorkspaceFiles {
     /** Largest text file the read and write tools accept. */
     static final long MAX_TEXT_BYTES = 1024L * 1024L;
+
     /** Most directory entries one list call returns. */
     static final int MAX_LIST_ENTRIES = 1000;
 
