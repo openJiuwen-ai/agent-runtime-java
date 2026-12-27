@@ -58,8 +58,8 @@ public record ConcurrentLoadConfig(String mode, String baseUrl, String a2aBaseUr
      */
     @Override
     public String toString() {
-        return "ConcurrentLoadConfig{mode=%s, baseUrl=%s, a2aBaseUrl=%s, sessions=%d, concurrency=%d, "
-            + "stream=%s, warmup=%d, timeout=%s, minSuccessRate=%.2f, lookupDelayMs=%d, roundsPerSession=%d}"
+        return ("ConcurrentLoadConfig{mode=%s, baseUrl=%s, a2aBaseUrl=%s, sessions=%d, concurrency=%d, "
+            + "stream=%s, warmup=%d, timeout=%s, minSuccessRate=%.2f, lookupDelayMs=%d, roundsPerSession=%d}")
             .formatted(mode, baseUrl, a2aBaseUrl, sessions, concurrency, isStream, warmupSessions, requestTimeout,
                 minSuccessRate, lookupDelayMs, roundsPerSession);
     }
