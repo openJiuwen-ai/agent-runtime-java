@@ -132,7 +132,7 @@ mvn -pl agent-service-demo/example/concurrency -am exec:java \
 | `demo.concurrency.stream` | `false` | Query/A2A 是否流式 |
 | `demo.concurrency.warmup` | `0` | 预热会话（不计入指标） |
 | `demo.concurrency.timeout-seconds` | `120` | 单请求超时 |
-| `demo.concurrency.min-success-rate` | `0.95` | 成功率阈值 |
+| `demo.concurrency.min-success-rate` | `0.95` | 成功率阈值。无法解析的值和非有限值（如 `NaN`、`Infinity`）使用默认值 |
 | `demo.concurrency.lookup-delay-ms` | `50` | lookup 工具模拟延迟 |
 | `demo.concurrency.rounds-per-session` | `2` | 每会话顺序请求轮数（奇数轮 skill_echo，偶数轮 lookup） |
 

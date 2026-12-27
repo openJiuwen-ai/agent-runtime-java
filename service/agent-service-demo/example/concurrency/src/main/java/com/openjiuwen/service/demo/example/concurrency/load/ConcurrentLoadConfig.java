@@ -80,7 +80,8 @@ public record ConcurrentLoadConfig(String mode, String baseUrl, String a2aBaseUr
     private static double doubleValue(String key, double defaultValue) {
         String raw = string(key, String.valueOf(defaultValue));
         try {
-            return Double.parseDouble(raw.trim());
+            double value = Double.parseDouble(raw.trim());
+            return Double.isFinite(value) ? value : defaultValue;
         } catch (NumberFormatException ex) {
             return defaultValue;
         }
