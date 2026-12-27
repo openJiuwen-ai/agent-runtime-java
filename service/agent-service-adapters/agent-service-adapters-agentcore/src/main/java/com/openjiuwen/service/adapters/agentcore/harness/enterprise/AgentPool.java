@@ -56,7 +56,7 @@ public interface AgentPool extends AutoCloseable {
 
     /** Releases an agent the pool no longer serves. */
     @FunctionalInterface
-    interface Disposer<T> {
+    interface Disposer<T extends Object> {
         /**
          * Releases the resources of the agent.
          *

@@ -598,7 +598,7 @@ public final class SkillStore {
      * @param <T> result
      */
     @FunctionalInterface
-    private interface Operation<A, T> {
+    private interface Operation<A extends Object, T extends Object> {
         /**
          * Runs the step with one argument.
          *

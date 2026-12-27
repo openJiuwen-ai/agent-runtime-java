@@ -322,7 +322,7 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
 
     /** One unit of work on a pooled connection. */
     @FunctionalInterface
-    private interface SqlWork<T> {
+    private interface SqlWork<T extends Object> {
         /**
          * Runs the unit of work on the connection it is given.
          *

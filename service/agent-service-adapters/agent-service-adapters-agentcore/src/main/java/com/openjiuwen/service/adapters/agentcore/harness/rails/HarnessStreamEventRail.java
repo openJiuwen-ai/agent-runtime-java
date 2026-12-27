@@ -451,8 +451,6 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         getPauseEvent(sid).open();
         if (!sid.isEmpty()) {
             try {
-                // TODO(jiuwenswarm): wire kill_shell_processes_for_session_tree
-                //  (openjiuwen.core.sys_operation.shell_process_registry) once translated.
                 Integer killed = killShellProcessesForSessionTree(sid);
                 if (killed != null && killed > 0) {
                     LOG.info("[StreamEventRail] killed {} shell process(es) for session={}", killed, sid);
