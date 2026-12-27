@@ -30,7 +30,7 @@ final class InFlightRegistry {
 
     /** One accepted chat request that has not ended. */
     record Active(String sessionId, String requestId, String connectionId, AtomicBoolean cancelled,
-        boolean resume, AtomicInteger sequence, OrderedStreamSender outbound) {
+        boolean isResume, AtomicInteger sequence, OrderedStreamSender outbound) {
     }
 
     /** An approval the execution is waiting for. */

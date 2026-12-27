@@ -145,7 +145,7 @@ public final class HarnessModelProbe {
     }
 
     /** Result of one probe: whether the endpoint answered, and the answer or the failure reason. */
-    public record Outcome(boolean ok, String detail) {
+    public record Outcome(boolean isOk, String detail) {
         /**
          * Returns the answer text on success, or the failure reason.
          *

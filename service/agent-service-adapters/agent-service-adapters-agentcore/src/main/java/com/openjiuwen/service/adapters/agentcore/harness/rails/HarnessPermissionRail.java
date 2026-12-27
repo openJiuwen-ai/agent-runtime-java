@@ -223,8 +223,8 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
      * @return the action, or {@code null} when the answer names none
      */
     public static String resolveAction(Object value) {
-        if (value instanceof Boolean decision) {
-            return decision ? ALLOW_ONCE : REJECT;
+        if (value instanceof Boolean isApproved) {
+            return isApproved ? ALLOW_ONCE : REJECT;
         }
         String normalized = normalizeOption(value);
         return normalized.isEmpty() ? null : ACTION_ALIASES.get(normalized);
@@ -571,8 +571,8 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
     }
 
     private static boolean approved(Object value) {
-        if (value instanceof Boolean decision) {
-            return decision;
+        if (value instanceof Boolean isApproved) {
+            return isApproved;
         }
         String normalized = String.valueOf(value).strip().toLowerCase(Locale.ROOT);
         return Set.of("true", "yes", "approve", "allow", "approved", "\u5141\u8bb8", "\u540c\u610f")

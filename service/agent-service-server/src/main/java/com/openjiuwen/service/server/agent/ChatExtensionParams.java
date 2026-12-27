@@ -22,12 +22,12 @@ import java.util.Map;
  * it had not been sent; a chat message is not refused because of it.
  *
  * @param equipment equipment after this message, {@code null} when neither the session nor the message has any
- * @param equipmentSent whether the message carried at least one usable equipment field
+ * @param isEquipmentSent whether the message carried at least one usable equipment field
  * @param skills names of the skills chosen for this message
  * @param scene skill creation fields of this message, in the order the model sees them
  * @since 2026-12-23
  */
-record ChatExtensionParams(SessionEquipment equipment, boolean equipmentSent, List<String> skills,
+record ChatExtensionParams(SessionEquipment equipment, boolean isEquipmentSent, List<String> skills,
         Map<String, String> scene) {
 
     private static final Logger log = LoggerFactory.getLogger(ChatExtensionParams.class);
@@ -49,14 +49,14 @@ record ChatExtensionParams(SessionEquipment equipment, boolean equipmentSent, Li
         List<String> plugins = names(request, SessionEquipment.KEY_PLUGIN_NAMES);
         List<String> mcp = names(request, SessionEquipment.KEY_MCP);
         List<String> presets = names(request, SessionEquipment.KEY_PRESET_MCP_APPLIED);
-        boolean sent = template != null || plugins != null || mcp != null || presets != null;
-        SessionEquipment equipment = !sent ? stored : new SessionEquipment(
+        boolean isSent = template != null || plugins != null || mcp != null || presets != null;
+        SessionEquipment equipment = !isSent ? stored : new SessionEquipment(
                 template == null ? base.agentTemplateName() : template,
                 plugins == null ? base.pluginNames() : plugins,
                 mcp == null ? base.mcp() : mcp,
                 presets == null ? base.presetMcpApplied() : presets);
         List<String> skills = names(request, KEY_SKILLS);
-        return new ChatExtensionParams(equipment, sent, skills == null ? List.of() : skills,
+        return new ChatExtensionParams(equipment, isSent, skills == null ? List.of() : skills,
                 scene(request, params.get(KEY_METADATA)));
     }
 

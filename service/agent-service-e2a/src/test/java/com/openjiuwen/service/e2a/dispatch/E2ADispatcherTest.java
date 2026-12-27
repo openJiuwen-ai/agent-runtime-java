@@ -239,7 +239,7 @@ class E2ADispatcherTest {
     /** Channel that records frames and whether it was closed. */
     private static final class RecordingChannel implements ResponseChannel {
         private final List<E2AResponse> frames = new ArrayList<>();
-        private boolean closed;
+        private boolean isClosed;
 
         @Override
         public void send(E2AResponse response) {
@@ -248,7 +248,7 @@ class E2ADispatcherTest {
 
         @Override
         public void close() {
-            closed = true;
+            isClosed = true;
         }
     }
 
@@ -284,7 +284,7 @@ class E2ADispatcherTest {
             @SuppressWarnings("unchecked")
             Map<String, Object> details = (Map<String, Object>) frame.body().get("details");
             assertThat(details).containsEntry("code", E2AConstants.CODE_METHOD_NOT_FOUND);
-            assertThat(channel.closed).isTrue();
+            assertThat(channel.isClosed).isTrue();
         }
 
         @Test
@@ -299,7 +299,7 @@ class E2ADispatcherTest {
             E2AResponse frame = channel.frames.get(0);
             assertThat(frame.responseKind()).isEqualTo(E2AConstants.KIND_COMPLETE);
             assertThat(frame.body()).containsEntry("result", Map.of("session_id", "new"));
-            assertThat(frame.finalFrame()).isTrue();
+            assertThat(frame.isFinalFrame()).isTrue();
         }
 
         @Test
@@ -315,7 +315,7 @@ class E2ADispatcherTest {
             @SuppressWarnings("unchecked")
             Map<String, Object> details = (Map<String, Object>) channel.frames.get(0).body().get("details");
             assertThat(details).containsEntry("code", "SESSION_NOT_FOUND");
-            assertThat(channel.closed).isTrue();
+            assertThat(channel.isClosed).isTrue();
         }
 
         @Test
@@ -329,7 +329,7 @@ class E2ADispatcherTest {
             // Then
             assertThat(channel.frames).hasSize(1);
             assertThat(channel.frames.get(0).body()).containsEntry("event_type", "history.message");
-            assertThat(channel.closed).isTrue();
+            assertThat(channel.isClosed).isTrue();
         }
 
         @Test
@@ -587,12 +587,12 @@ class E2ADispatcherTest {
         void dispatch_chatHandlerThrows_answersErrorAndReleasesSession() {
             // Given: the handler fails once, then behaves normally
             E2ARequestHandler failing = new ScriptedHandler() {
-                private boolean failed;
+                private boolean isFailed;
 
                 @Override
                 public void chat(E2ARequestContext request, ResponseChannel channel) {
-                    if (!failed) {
-                        failed = true;
+                    if (!isFailed) {
+                        isFailed = true;
                         throw new IllegalStateException("boom");
                     }
                     super.chat(request, channel);
@@ -706,8 +706,8 @@ class E2ADispatcherTest {
             assertThat(channel.frames.get(0).sequence()).isEqualTo(0);
             assertThat(channel.frames.get(1).sequence()).isEqualTo(1);
             assertThat(channel.frames.get(1).responseKind()).isEqualTo(E2AConstants.KIND_ERROR);
-            assertThat(channel.frames.get(1).finalFrame()).isTrue();
-            assertThat(channel.closed).isTrue();
+            assertThat(channel.frames.get(1).isFinalFrame()).isTrue();
+            assertThat(channel.isClosed).isTrue();
         }
 
         @Test
@@ -752,7 +752,7 @@ class E2ADispatcherTest {
             forgetfulDispatcher.dispatch(request("history.get", "s1", Map.of()), channel, "c1");
 
             // Then: the transport is released, so the caller does not wait for a frame that never comes
-            assertThat(channel.closed).isTrue();
+            assertThat(channel.isClosed).isTrue();
         }
 
         @Test
@@ -776,7 +776,7 @@ class E2ADispatcherTest {
             @SuppressWarnings("unchecked")
             Map<String, Object> details = (Map<String, Object>) channel.frames.get(0).body().get("details");
             assertThat(details).containsEntry("code", E2AConstants.CODE_AGENT_EXECUTION_ERROR);
-            assertThat(channel.closed).isTrue();
+            assertThat(channel.isClosed).isTrue();
         }
     }
 

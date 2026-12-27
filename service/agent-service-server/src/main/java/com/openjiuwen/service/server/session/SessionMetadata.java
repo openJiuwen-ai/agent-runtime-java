@@ -33,8 +33,8 @@ import java.util.Map;
  * @param updatedAt ISO 8601 last modification time
  * @param lastMessageAt epoch seconds of the newest record
  * @param lastUserMessageAt epoch seconds of the newest user record
- * @param processing whether a chat request is running
- * @param pinned reserved
+ * @param isProcessing whether a chat request is running
+ * @param isPinned reserved
  * @param pinOrder reserved
  * @param cronId reserved
  * @param teamName reserved
@@ -50,8 +50,8 @@ import java.util.Map;
  */
 public record SessionMetadata(String sessionId, String channelId, String userId, String title, String mode,
         String workMode, String model, String projectId, String projectDir, String status, int messageCount,
-        String createdAt, String updatedAt, double lastMessageAt, double lastUserMessageAt, boolean processing,
-        boolean pinned, int pinOrder, String cronId, String teamName, String teamTemplateId,
+        String createdAt, String updatedAt, double lastMessageAt, double lastUserMessageAt, boolean isProcessing,
+        boolean isPinned, int pinOrder, String cronId, String teamName, String teamTemplateId,
         PermissionSelection permissionSelection, long runtimeStateRevision, SessionEquipment sessionEquipment) {
 
     /**
@@ -72,8 +72,8 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
      * @param updatedAt the stamp of the last change of the session
      * @param lastMessageAt the stamp of the last message of the session
      * @param lastUserMessageAt the stamp of the last user message of the session
-     * @param processing whether a turn of the session is running
-     * @param pinned whether the session is pinned
+     * @param isProcessing whether a turn of the session is running
+     * @param isPinned whether the session is pinned
      * @param pinOrder the position of the session among the pinned ones
      * @param cronId the identifier of the schedule that drives the session, may be {@code null}
      * @param teamName the name of the team the session belongs to, may be {@code null}
@@ -83,11 +83,11 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
      */
     public SessionMetadata(String sessionId, String channelId, String userId, String title, String mode,
             String workMode, String model, String projectId, String projectDir, String status, int messageCount,
-            String createdAt, String updatedAt, double lastMessageAt, double lastUserMessageAt, boolean processing,
-            boolean pinned, int pinOrder, String cronId, String teamName, String teamTemplateId,
+            String createdAt, String updatedAt, double lastMessageAt, double lastUserMessageAt, boolean isProcessing,
+            boolean isPinned, int pinOrder, String cronId, String teamName, String teamTemplateId,
             PermissionSelection permissionSelection, long runtimeStateRevision) {
         this(sessionId, channelId, userId, title, mode, workMode, model, projectId, projectDir, status, messageCount,
-                createdAt, updatedAt, lastMessageAt, lastUserMessageAt, processing, pinned, pinOrder, cronId, teamName,
+                createdAt, updatedAt, lastMessageAt, lastUserMessageAt, isProcessing, isPinned, pinOrder, cronId, teamName,
                 teamTemplateId, permissionSelection, runtimeStateRevision, null);
     }
 
@@ -144,7 +144,7 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
          * Parses the selection written by this implementation or by Python 0.2.5. A map without a readable
          * profile or revision is treated as no selection.
          *
-         * @param value the persisted map, may be {@code null}
+         * @param isValue the persisted map, may be {@code null}
          * @return the selection, or {@code null}
          */
         public static PermissionSelection fromMap(Object value) {
@@ -219,7 +219,7 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
          * Parses the equipment written by this implementation or by Python 0.2.5. A field of the wrong type reads as
          * empty.
          *
-         * @param value the persisted map, may be {@code null}
+         * @param isValue the persisted map, may be {@code null}
          * @return the equipment, or {@code null} when none is recorded
          */
         public static SessionEquipment fromMap(Object value) {
@@ -263,15 +263,15 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
      * Copy with a new processing flag and a refreshed update time. Accepting a turn advances the execution
      * state version, so that the frame which ends the turn carries a version the WebUI has not applied yet.
      *
-     * @param value whether a request is running
+     * @param isValue whether a request is running
      * @return the copy
      */
-    public SessionMetadata withProcessing(boolean value) {
+    public SessionMetadata withProcessing(boolean isValue) {
         Instant now = Instant.now();
         return new SessionMetadata(sessionId, channelId, userId, title, mode, workMode, model, projectId,
-                projectDir, value ? "active" : status, messageCount, createdAt, now.toString(), lastMessageAt,
-                lastUserMessageAt, value, pinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection,
-                value ? runtimeStateRevision + 1 : runtimeStateRevision, sessionEquipment);
+                projectDir, isValue ? "active" : status, messageCount, createdAt, now.toString(), lastMessageAt,
+                lastUserMessageAt, isValue, isPinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection,
+                isValue ? runtimeStateRevision + 1 : runtimeStateRevision, sessionEquipment);
     }
 
     /**
@@ -290,15 +290,15 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
             nextTitle = candidate.length() > TITLE_MAX_LENGTH ? candidate.substring(0, TITLE_MAX_LENGTH) : candidate;
         }
         return new SessionMetadata(sessionId, channelId, userId, nextTitle, mode, workMode, model, projectId,
-                projectDir, status, messageCount + 1, createdAt, now.toString(), messageAt, userAt, processing,
-                pinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection, runtimeStateRevision,
+                projectDir, status, messageCount + 1, createdAt, now.toString(), messageAt, userAt, isProcessing,
+                isPinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection, runtimeStateRevision,
                 sessionEquipment);
     }
 
     /**
      * Copy with a normalized title. An empty title clears it.
      *
-     * @param value new title
+     * @param isValue new title
      * @return the copy
      */
     public SessionMetadata withTitle(String value) {
@@ -309,7 +309,7 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         }
         return new SessionMetadata(sessionId, channelId, userId, normalized, mode, workMode, model, projectId,
                 projectDir, status, messageCount, createdAt, now.toString(), lastMessageAt, lastUserMessageAt,
-                processing, pinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection,
+                isProcessing, isPinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection,
                 runtimeStateRevision, sessionEquipment);
     }
 
@@ -324,14 +324,14 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         String normalized = nextModel == null ? "" : nextModel.strip();
         return new SessionMetadata(sessionId, channelId, userId, title, mode, workMode, normalized, projectId,
                 projectDir, status, messageCount, createdAt, now.toString(), lastMessageAt, lastUserMessageAt,
-                processing, pinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection,
+                isProcessing, isPinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection,
                 runtimeStateRevision, sessionEquipment);
     }
 
     /**
      * Copy with another permission selection and a refreshed update time.
      *
-     * @param value the new selection, or {@code null} to remove it
+     * @param isValue the new selection, or {@code null} to remove it
      * @return the copy
      * @since 2026-12-21
      */
@@ -339,14 +339,14 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         Instant now = Instant.now();
         return new SessionMetadata(sessionId, channelId, userId, title, mode, workMode, model, projectId,
                 projectDir, status, messageCount, createdAt, now.toString(), lastMessageAt, lastUserMessageAt,
-                processing, pinned, pinOrder, cronId, teamName, teamTemplateId, value, runtimeStateRevision,
+                isProcessing, isPinned, pinOrder, cronId, teamName, teamTemplateId, value, runtimeStateRevision,
                 sessionEquipment);
     }
 
     /**
      * Copy with another equipment and a refreshed update time.
      *
-     * @param value the new equipment, or {@code null} to remove it
+     * @param isValue the new equipment, or {@code null} to remove it
      * @return the copy
      * @since 2026-12-23
      */
@@ -354,7 +354,7 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         Instant now = Instant.now();
         return new SessionMetadata(sessionId, channelId, userId, title, mode, workMode, model, projectId,
                 projectDir, status, messageCount, createdAt, now.toString(), lastMessageAt, lastUserMessageAt,
-                processing, pinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection,
+                isProcessing, isPinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection,
                 runtimeStateRevision, value);
     }
 
@@ -382,9 +382,9 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         out.put("updated_at", updatedAt);
         out.put("last_message_at", lastMessageAt);
         out.put("last_user_message_at", lastUserMessageAt);
-        out.put("is_processing", processing);
-        out.put("is_active", processing || "active".equals(status));
-        out.put("pinned", pinned);
+        out.put("is_processing", isProcessing);
+        out.put("is_active", isProcessing || "active".equals(status));
+        out.put("pinned", isPinned);
         out.put("pin_order", pinOrder);
         out.put("cron_id", cronId);
         out.put("team_name", teamName);
@@ -404,7 +404,7 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
     /**
      * Parses metadata written by this implementation or by Python 0.2.5.
      *
-     * @param value the persisted map
+     * @param isValue the persisted map
      * @return the metadata
      */
     public static SessionMetadata fromMap(Map<String, Object> value) {
@@ -463,7 +463,7 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
     }
 
     private static boolean bool(Object value) {
-        return value instanceof Boolean b ? b : Boolean.parseBoolean(string(value));
+        return value instanceof Boolean isParsed ? isParsed : Boolean.parseBoolean(string(value));
     }
 
     private static double instantEpoch(String value) {

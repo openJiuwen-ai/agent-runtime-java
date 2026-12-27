@@ -67,11 +67,11 @@ public interface SessionStore {
      * the execution state version; the returned version is the one the turn reports when it ends.
      *
      * @param sessionId session identifier
-     * @param processing whether a request is running
+     * @param isProcessing whether a request is running
      * @return the execution state version after the update
      * @throws IllegalArgumentException when the session does not exist
      */
-    long markProcessing(String sessionId, boolean processing);
+    long markProcessing(String sessionId, boolean isProcessing);
 
     /**
      * Appends one record to the history and advances the session counters in the same lock.

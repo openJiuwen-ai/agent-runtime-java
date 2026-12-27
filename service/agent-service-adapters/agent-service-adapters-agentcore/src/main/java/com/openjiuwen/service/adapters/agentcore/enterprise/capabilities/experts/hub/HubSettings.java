@@ -20,11 +20,11 @@ import java.util.function.Function;
  * @param userToken the bearer token, empty when none is configured
  * @param systemToken the system token, which wins over the user token, empty when none is configured
  * @param timeout the request timeout
- * @param verifySsl whether the TLS certificate of the Hub is verified
+ * @param isVerifySsl whether the TLS certificate of the Hub is verified
  * @param allowedDownloadHosts the hosts a package may be downloaded from
  * @since 2026-12-23
  */
-public record HubSettings(String baseUrl, String userToken, String systemToken, Duration timeout, boolean verifySsl,
+public record HubSettings(String baseUrl, String userToken, String systemToken, Duration timeout, boolean isVerifySsl,
         List<String> allowedDownloadHosts) {
 
     /** Default Hub base URL. */
@@ -73,8 +73,8 @@ public record HubSettings(String baseUrl, String userToken, String systemToken, 
         if (host.isEmpty() || !("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))) {
             throw new IllegalArgumentException("Hub base_url must be an absolute HTTP(S) URL");
         }
-        boolean loopback = host.equals("localhost") || host.equals("127.0.0.1") || host.equals("::1");
-        if ("http".equalsIgnoreCase(uri.getScheme()) && !loopback
+        boolean isLoopback = host.equals("localhost") || host.equals("127.0.0.1") || host.equals("::1");
+        if ("http".equalsIgnoreCase(uri.getScheme()) && !isLoopback
                 && !TRUE_VALUES.contains(text(environment.apply(ALLOW_INSECURE_HTTP_ENVIRONMENT)).toLowerCase(
                 Locale.ROOT))) {
             throw new IllegalArgumentException("Hub base_url must use HTTPS outside loopback development");
@@ -88,7 +88,7 @@ public record HubSettings(String baseUrl, String userToken, String systemToken, 
                 // An unreadable timeout keeps the default, as in Python.
             }
         }
-        boolean verifySsl = !FALSE_VALUES.contains(text(environment.apply(VERIFY_SSL_ENVIRONMENT))
+        boolean isVerifySsl = !FALSE_VALUES.contains(text(environment.apply(VERIFY_SSL_ENVIRONMENT))
                 .toLowerCase(Locale.ROOT));
         List<String> hosts = new ArrayList<>(DEFAULT_ALLOWED_DOWNLOAD_HOSTS);
         String rawHosts = text(environment.apply(ALLOWED_DOWNLOAD_HOSTS_ENVIRONMENT));
@@ -101,7 +101,7 @@ public record HubSettings(String baseUrl, String userToken, String systemToken, 
             }
         }
         return new HubSettings(baseUrl, text(environment.apply(USER_TOKEN_ENVIRONMENT)),
-                text(environment.apply(SYSTEM_TOKEN_ENVIRONMENT)), timeout, verifySsl, List.copyOf(hosts));
+                text(environment.apply(SYSTEM_TOKEN_ENVIRONMENT)), timeout, isVerifySsl, List.copyOf(hosts));
     }
 
     /**

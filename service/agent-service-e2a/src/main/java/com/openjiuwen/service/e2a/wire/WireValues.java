@@ -35,12 +35,12 @@ final class WireValues {
         return text == null ? fallback : text;
     }
 
-    static boolean truthy(Object value, boolean fallback) {
+    static boolean truthy(Object value, boolean isFallbackValue) {
         if (value == null) {
-            return fallback;
+            return isFallbackValue;
         }
-        if (value instanceof Boolean bool) {
-            return bool;
+        if (value instanceof Boolean isParsed) {
+            return isParsed;
         }
         if (value instanceof Number number) {
             return number.doubleValue() != 0.0D;

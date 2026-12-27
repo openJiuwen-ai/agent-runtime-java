@@ -81,7 +81,7 @@ public final class McpConnections implements AutoCloseable {
     private final Set<Connection> registered = new HashSet<>();
     private final McpConnector connector = new McpConnector();
     private final LongSupplier nanoTime;
-    private boolean closed;
+    private boolean isClosed;
 
     /**
      * Creates an owner without connections.
@@ -197,7 +197,7 @@ public final class McpConnections implements AutoCloseable {
     public void close() {
         List<Connection> open;
         synchronized (lock) {
-            closed = true;
+            isClosed = true;
             open = List.copyOf(registered);
             registered.clear();
             slots.clear();
@@ -364,7 +364,7 @@ public final class McpConnections implements AutoCloseable {
      * @param disconnects the disconnect count the connection must still match
      */
     private void requireWanted(Slot slot, long disconnects) {
-        if (closed || slot.disconnects != disconnects) {
+        if (isClosed || slot.disconnects != disconnects) {
             throw new McpConnectException("MCP_CONNECT_FAILED", "The MCP server was disconnected meanwhile", Map.of(),
                     null);
         }

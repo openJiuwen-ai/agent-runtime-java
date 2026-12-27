@@ -50,7 +50,7 @@ public final class CommandRuntimeRegistry implements AutoCloseable {
     private final RuntimeFactory factory;
     private final Map<Path, Entry> runtimes = new ConcurrentHashMap<>();
     private final Object lifecycleLock = new Object();
-    private volatile boolean closed;
+    private volatile boolean isClosed;
 
     /**
      * Creates the registry with the production runtime factory.
@@ -80,7 +80,7 @@ public final class CommandRuntimeRegistry implements AutoCloseable {
     public ManagedCommandRuntime acquire(Path workspace) {
         Path key = workspace.toAbsolutePath().normalize();
         synchronized (lifecycleLock) {
-            if (closed) {
+            if (isClosed) {
                 throw new IllegalStateException("command runtime registry is closed");
             }
             Entry entry = runtimes.computeIfAbsent(key, directory -> new Entry(factory.create(ensureDirectory(directory))));
@@ -124,10 +124,10 @@ public final class CommandRuntimeRegistry implements AutoCloseable {
     @Override
     public void close() {
         synchronized (lifecycleLock) {
-            if (closed) {
+            if (isClosed) {
                 return;
             }
-            closed = true;
+            isClosed = true;
         }
         runtimes.forEach((key, entry) -> {
             if (runtimes.remove(key, entry)) {

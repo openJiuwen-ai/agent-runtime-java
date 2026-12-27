@@ -180,7 +180,7 @@ public class E2AWireHandler extends TextWebSocketHandler {
             return envelope;
         }
         return new E2AEnvelope(envelope.protocolVersion(), UUID.randomUUID().toString(), envelope.sessionId(),
-                envelope.channel(), envelope.userId(), envelope.method(), envelope.params(), envelope.stream(),
+                envelope.channel(), envelope.userId(), envelope.method(), envelope.params(), envelope.isStream(),
                 envelope.timestamp(), envelope.identityOrigin(), envelope.provenance(), envelope.channelContext());
     }
 }

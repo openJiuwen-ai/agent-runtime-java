@@ -74,24 +74,24 @@ public final class WorkspaceQuota {
      * @param sourcePolicyId the policy that applied
      * @param softPercent the threshold {@code warn} starts at
      * @param hardPercent the threshold {@code block} starts at
-     * @param unlimited whether the policy sets no limit
+     * @param isUnlimited whether the policy sets no limit
      */
     public record Snapshot(long usedBytes, long limitBytes, double percent, Status status, String sourcePolicyId,
-            int softPercent, int hardPercent, boolean unlimited) {
+            int softPercent, int hardPercent, boolean isUnlimited) {
     }
 
     /**
      * Whether one write may go ahead.
      *
-     * @param allowed whether the write is within the quota
+     * @param isAllowed whether the write is within the quota
      * @param status how full the profile is
      * @param detail {@link #WORKSPACE_QUOTA_EXCEEDED} when the write is refused, else {@code null}
      * @param snapshot the quota the decision was made from
      */
-    public record Decision(boolean allowed, Status status, String detail, Snapshot snapshot) {
+    public record Decision(boolean isAllowed, Status status, String detail, Snapshot snapshot) {
     }
 
-    private final boolean enabled;
+    private final boolean isEnabled;
     private final Supplier<List<Map<String, Object>>> policies;
     private final Function<String, String> environment;
     private final java.time.Clock clock;
@@ -102,26 +102,26 @@ public final class WorkspaceQuota {
     /**
      * Creates the quota of one process.
      *
-     * @param enterprise whether the process runs the enterprise edition; the quota is off otherwise
+     * @param isEnterprise whether the process runs the enterprise edition; the quota is off otherwise
      * @param policies reads the enabled policies from the gateway database
      * @param environment the environment variables
      */
-    public WorkspaceQuota(boolean enterprise, Supplier<List<Map<String, Object>>> policies,
+    public WorkspaceQuota(boolean isEnterprise, Supplier<List<Map<String, Object>>> policies,
             Function<String, String> environment) {
-        this(enterprise, policies, environment, java.time.Clock.systemUTC());
+        this(isEnterprise, policies, environment, java.time.Clock.systemUTC());
     }
 
     /**
      * Creates the quota with a caller-supplied clock, for tests.
      *
-     * @param enterprise whether the process runs the enterprise edition
+     * @param isEnterprise whether the process runs the enterprise edition
      * @param policies reads the enabled policies from the gateway database
      * @param environment the environment variables
      * @param clock the time the policy cache age reads
      */
-    WorkspaceQuota(boolean enterprise, Supplier<List<Map<String, Object>>> policies,
+    WorkspaceQuota(boolean isEnterprise, Supplier<List<Map<String, Object>>> policies,
             Function<String, String> environment, java.time.Clock clock) {
-        this.enabled = enterprise && switchOn(environment.apply(FEATURE_ENABLED_ENVIRONMENT));
+        this.isEnabled = isEnterprise && switchOn(environment.apply(FEATURE_ENABLED_ENVIRONMENT));
         this.policies = Objects.requireNonNull(policies, "policies is required");
         this.environment = Objects.requireNonNull(environment, "environment is required");
         this.clock = Objects.requireNonNull(clock, "clock is required");
@@ -134,8 +134,8 @@ public final class WorkspaceQuota {
      *
      * @return whether writes are checked against a quota
      */
-    public boolean enabled() {
-        return enabled;
+    public boolean isEnabled() {
+        return isEnabled;
     }
 
     /**
@@ -162,7 +162,7 @@ public final class WorkspaceQuota {
      * @return the decision
      */
     public static Decision evaluate(Snapshot snapshot, long additionalBytes) {
-        if (snapshot.unlimited() || additionalBytes <= 0) {
+        if (snapshot.isUnlimited() || additionalBytes <= 0) {
             return new Decision(true, snapshot.status(), null, snapshot);
         }
         long hardBytes = snapshot.limitBytes() <= 0 ? 0
@@ -179,12 +179,12 @@ public final class WorkspaceQuota {
      *
      * @param target the file that is written
      * @param content the content that is written
-     * @param append whether the content is appended instead of replacing the file
+     * @param shouldAppend whether the content is appended instead of replacing the file
      * @return the bytes the write adds
      */
-    public static long estimateWrite(Path target, byte[] content, boolean append) {
+    public static long estimateWrite(Path target, byte[] content, boolean shouldAppend) {
         long newSize = Math.max(0, content.length);
-        if (append) {
+        if (shouldAppend) {
             return newSize;
         }
         long oldSize;
@@ -282,7 +282,7 @@ public final class WorkspaceQuota {
      * @return the policies read so far, empty when the quota is off
      */
     private List<Map<String, Object>> currentPolicies() {
-        if (!enabled) {
+        if (!isEnabled) {
             return List.of();
         }
         synchronized (reload) {
@@ -328,12 +328,12 @@ public final class WorkspaceQuota {
         return raw == null || raw.strip().isEmpty() || TRUTHY.contains(raw.strip().toLowerCase(Locale.ROOT));
     }
 
-    private static boolean truthy(Object value, boolean fallback) {
+    private static boolean truthy(Object value, boolean isFallbackValue) {
         if (value == null) {
-            return fallback;
+            return isFallbackValue;
         }
-        if (value instanceof Boolean bool) {
-            return bool;
+        if (value instanceof Boolean isParsed) {
+            return isParsed;
         }
         if (value instanceof Number number) {
             return number.doubleValue() != 0.0D;
@@ -341,7 +341,7 @@ public final class WorkspaceQuota {
         if (value instanceof String text) {
             return !text.isEmpty();
         }
-        return fallback;
+        return isFallbackValue;
     }
 
     /**

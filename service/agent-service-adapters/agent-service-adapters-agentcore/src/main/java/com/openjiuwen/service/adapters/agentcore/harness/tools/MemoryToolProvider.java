@@ -106,10 +106,10 @@ public final class MemoryToolProvider implements HarnessToolProvider {
             }
         }
 
-        synchronized Map<String, Object> write(String value, String content, boolean append) {
+        synchronized Map<String, Object> write(String value, String content, boolean shouldAppend) {
             try {
                 Path target = forWrite(value);
-                String previous = append && Files.exists(target, LinkOption.NOFOLLOW_LINKS)
+                String previous = shouldAppend && Files.exists(target, LinkOption.NOFOLLOW_LINKS)
                         ? Files.readString(existingFile(value), StandardCharsets.UTF_8) : "";
                 String combined = previous + content;
                 if (combined.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) {

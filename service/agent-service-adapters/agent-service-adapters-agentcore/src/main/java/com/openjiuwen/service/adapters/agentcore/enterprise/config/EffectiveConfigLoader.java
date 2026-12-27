@@ -75,12 +75,12 @@ public final class EffectiveConfigLoader {
      *
      * @param botId the bot id of the request, the instance resource id; blank answers empty
      * @param slots the slots to read; the loader reads nothing else
-     * @param refreshAgentTemplate whether the Agent template row bypasses its cache, which a request with an
+     * @param shouldRefreshAgentTemplate whether the Agent template row bypasses its cache, which a request with an
      *                             agent identity sets
      * @return the resolved rows, empty when the instance carries no enterprise configuration
      */
     public Optional<EnterpriseEffectiveConfig> load(String botId, Set<TemplateSlot> slots,
-            boolean refreshAgentTemplate) {
+            boolean shouldRefreshAgentTemplate) {
         if (slots == null || slots.isEmpty()) {
             throw new IllegalArgumentException("slots must not be empty");
         }
@@ -97,7 +97,7 @@ public final class EffectiveConfigLoader {
         if (refTemplateId.isEmpty()) {
             return Optional.empty();
         }
-        Optional<Map<String, Object>> agentTemplate = refreshAgentTemplate
+        Optional<Map<String, Object>> agentTemplate = shouldRefreshAgentTemplate
                 ? refreshAgentTemplate(refTemplateId)
                 : agentTemplates.getOrLoad("at:" + refTemplateId, () -> store.findAgentTemplate(refTemplateId));
         if (agentTemplate.isEmpty()) {

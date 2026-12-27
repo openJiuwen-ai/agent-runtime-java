@@ -36,15 +36,15 @@ public class MultimodalImageRail extends DeepAgentRail {
 
     private static final Logger LOG = LoggerFactory.getLogger(MultimodalImageRail.class);
 
-    private Boolean enableImageMultimodal;
+    private Boolean isEnableImageMultimodal;
     private Object deepAgent;
 
     public MultimodalImageRail() {
         this(null);
     }
 
-    public MultimodalImageRail(Boolean enableImageMultimodal) {
-        this.enableImageMultimodal = enableImageMultimodal;
+    public MultimodalImageRail(Boolean isEnableImageMultimodal) {
+        this.isEnableImageMultimodal = isEnableImageMultimodal;
     }
 
     @Override
@@ -79,8 +79,8 @@ public class MultimodalImageRail extends DeepAgentRail {
     }
 
     private boolean readImageMultimodalEnabled() {
-        if (enableImageMultimodal != null) {
-            return enableImageMultimodal;
+        if (isEnableImageMultimodal != null) {
+            return isEnableImageMultimodal;
         }
         Object deepConfig = getAttribute(deepAgent, "deepConfig");
         if (deepConfig == null) {
@@ -93,8 +93,8 @@ public class MultimodalImageRail extends DeepAgentRail {
         if (value == null) {
             value = getAttribute(deepConfig, "enable_read_image_multimodal");
         }
-        if (value instanceof Boolean b) {
-            return b;
+        if (value instanceof Boolean isParsed) {
+            return isParsed;
         }
         return false;
     }
@@ -109,7 +109,7 @@ public class MultimodalImageRail extends DeepAgentRail {
         List<BaseMessage> messages = context.getMessages();
         int removedTotal = 0;
         List<BaseMessage> updated = new ArrayList<>();
-        boolean changed = false;
+        boolean isChanged = false;
 
         for (BaseMessage message : messages) {
             Object content = message.getContent();
@@ -123,12 +123,12 @@ public class MultimodalImageRail extends DeepAgentRail {
                 // the concrete class, which never declares it, so the lookup always failed and the image blocks
                 // were counted but never removed.
                 message.setContent(sanitized);
-                changed = true;
+                isChanged = true;
             }
             updated.add(message);
         }
 
-        if (changed) {
+        if (isChanged) {
             context.setMessages(updated);
         }
         return removedTotal;

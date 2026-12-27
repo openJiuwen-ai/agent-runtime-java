@@ -47,7 +47,7 @@ class PrebuiltSkillFlowTest {
         List<PrebuiltSkillInstaller.Result> first = installer.sync(List.of(row("skill-1", PACKAGE_URL,
                 sha256(archive))));
         assertThat(first).singleElement().satisfies(result -> {
-            assertThat(result.ok()).isTrue();
+            assertThat(result.isOk()).isTrue();
             assertThat(result.skillId()).isEqualTo("skill-1");
             assertThat(result.skillName()).isEqualTo("demo-skill");
         });
@@ -68,7 +68,7 @@ class PrebuiltSkillFlowTest {
         // The matching ledger record answers the row without another download.
         List<PrebuiltSkillInstaller.Result> second = installer.sync(List.of(row("skill-1", PACKAGE_URL,
                 sha256(archive))));
-        assertThat(second).singleElement().satisfies(result -> assertThat(result.ok()).isTrue());
+        assertThat(second).singleElement().satisfies(result -> assertThat(result.isOk()).isTrue());
         assertThat(fetches.get()).isEqualTo(1);
     }
 
@@ -80,7 +80,7 @@ class PrebuiltSkillFlowTest {
         List<PrebuiltSkillInstaller.Result> mismatch = installer.sync(List.of(row("skill-1", PACKAGE_URL,
                 "0".repeat(64))));
         assertThat(mismatch).singleElement().satisfies(result -> {
-            assertThat(result.ok()).isFalse();
+            assertThat(result.isOk()).isFalse();
             assertThat(result.error()).contains("sha256");
         });
         assertThat(workspace.resolve("skills/demo-skill")).doesNotExist();
@@ -90,7 +90,7 @@ class PrebuiltSkillFlowTest {
         List<PrebuiltSkillInstaller.Result> conflict = installer.sync(List.of(row("skill-1", PACKAGE_URL,
                 sha256(archive))));
         assertThat(conflict).singleElement().satisfies(result -> {
-            assertThat(result.ok()).isFalse();
+            assertThat(result.isOk()).isFalse();
             assertThat(result.error()).contains("conflict");
         });
         assertThat(workspace.resolve("skills/demo-skill/SKILL.md")).hasContent("user skill");
@@ -103,7 +103,7 @@ class PrebuiltSkillFlowTest {
         state.put(Map.of("name", "user-skill", "source_type", "user", "skill_id", "user-1"));
         PrebuiltSkillInstaller installer = installer(archive, new AtomicInteger());
         assertThat(installer.sync(List.of(row("skill-1", PACKAGE_URL, sha256(archive)))))
-                .singleElement().satisfies(result -> assertThat(result.ok()).isTrue());
+                .singleElement().satisfies(result -> assertThat(result.isOk()).isTrue());
 
         List<PrebuiltSkillInstaller.Result> empty = installer.sync(List.of());
         assertThat(empty).isEmpty();
@@ -123,13 +123,13 @@ class PrebuiltSkillFlowTest {
         provider.put("version_id", "1.0.0");
         List<PrebuiltSkillInstaller.Result> results = installer.sync(List.of(provider));
         assertThat(results).singleElement().satisfies(result -> {
-            assertThat(result.ok()).isFalse();
+            assertThat(result.isOk()).isFalse();
             assertThat(result.error()).contains("provider_unsupported");
         });
 
         List<PrebuiltSkillInstaller.Result> unsafe = installer.sync(List.of(row("skill-3", PACKAGE_URL, "")));
         assertThat(unsafe).singleElement().satisfies(result -> {
-            assertThat(result.ok()).isFalse();
+            assertThat(result.isOk()).isFalse();
             assertThat(result.error()).contains("unsafe skill name");
         });
         assertThat(workspace.resolve("skills/../evil")).doesNotExist();

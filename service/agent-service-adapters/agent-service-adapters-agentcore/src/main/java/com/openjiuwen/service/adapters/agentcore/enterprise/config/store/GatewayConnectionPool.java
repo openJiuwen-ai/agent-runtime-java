@@ -119,14 +119,14 @@ public final class GatewayConnectionPool implements AutoCloseable {
         if (closed.get()) {
             throw new IllegalStateException("gateway connection pool is closed");
         }
-        boolean acquired;
+        boolean isAcquired;
         try {
-            acquired = permits.tryAcquire(borrowTimeout.toMillis(), TimeUnit.MILLISECONDS);
+            isAcquired = permits.tryAcquire(borrowTimeout.toMillis(), TimeUnit.MILLISECONDS);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new SQLException("interrupted while waiting for a gateway connection", interrupted);
         }
-        if (!acquired) {
+        if (!isAcquired) {
             throw new SQLException("gateway connection pool exhausted (max " + maxConnections + ")");
         }
         try {

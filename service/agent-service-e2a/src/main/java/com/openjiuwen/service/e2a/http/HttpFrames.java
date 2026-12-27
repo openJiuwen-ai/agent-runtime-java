@@ -52,7 +52,7 @@ final class HttpFrames {
         record.put("request_id", response.requestId());
         record.put("channel_id", response.channel());
         record.put("payload", payload(response));
-        record.put("is_complete", response.finalFrame());
+        record.put("is_complete", response.isFinalFrame());
         record.put("metadata", Map.of());
         record.put("sequence", response.sequence());
         return E2AJson.write(record);

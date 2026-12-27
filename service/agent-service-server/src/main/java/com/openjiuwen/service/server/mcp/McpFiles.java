@@ -38,7 +38,7 @@ final class McpFiles {
     private static final Logger log = LoggerFactory.getLogger(McpFiles.class);
 
     private static final Map<Path, ReentrantLock> LOCKS = new ConcurrentHashMap<>();
-    private static final boolean POSIX = FileSystems.getDefault().supportedFileAttributeViews().contains("posix");
+    private static final boolean IS_POSIX = FileSystems.getDefault().supportedFileAttributeViews().contains("posix");
 
     private McpFiles() {
     }
@@ -132,7 +132,7 @@ final class McpFiles {
     }
 
     private static FileAttribute<?>[] ownerOnly(String permissions) {
-        return POSIX ? new FileAttribute<?>[] {
+        return IS_POSIX ? new FileAttribute<?>[] {
             PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString(permissions))
         } : new FileAttribute<?>[0];
     }

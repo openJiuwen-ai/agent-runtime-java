@@ -55,9 +55,9 @@ class FileSessionStoreTest {
         assertThat(Files.isRegularFile(directory.resolve("metadata.json"))).isTrue();
         assertThat(Files.isDirectory(root.resolve(".locks"))).isTrue();
         assertThat(Files.isDirectory(root.resolve(".create-tokens"))).isTrue();
-        assertThat(result.created()).isTrue();
+        assertThat(result.isCreated()).isTrue();
         assertThat(result.metadata().userId()).isEqualTo("alice");
-        assertThat(result.metadata().processing()).isFalse();
+        assertThat(result.metadata().isProcessing()).isFalse();
     }
 
     @Test
@@ -65,7 +65,7 @@ class FileSessionStoreTest {
         SessionCreateResult first = store.create(request("token-1", "alice"));
         SessionCreateResult second = store.create(request("token-1", "alice"));
 
-        assertThat(second.created()).isFalse();
+        assertThat(second.isCreated()).isFalse();
         assertThat(second.metadata().sessionId()).isEqualTo(first.metadata().sessionId());
         assertThat(store.list(20, 0).total()).isEqualTo(1);
     }
@@ -327,8 +327,8 @@ class FileSessionStoreTest {
         List<String> failed = store.resetProcessing();
 
         assertThat(failed).isEmpty();
-        assertThat(store.get(crashed).orElseThrow().processing()).isFalse();
-        assertThat(store.get(idle).orElseThrow().processing()).isFalse();
+        assertThat(store.get(crashed).orElseThrow().isProcessing()).isFalse();
+        assertThat(store.get(idle).orElseThrow().isProcessing()).isFalse();
     }
 
     @Test
@@ -341,7 +341,7 @@ class FileSessionStoreTest {
         List<String> failed = store.resetProcessing();
 
         assertThat(failed).containsExactly(damaged);
-        assertThat(store.get(crashed).orElseThrow().processing()).isFalse();
+        assertThat(store.get(crashed).orElseThrow().isProcessing()).isFalse();
     }
 
     // --- execution state version ---------------------------------------------------------------

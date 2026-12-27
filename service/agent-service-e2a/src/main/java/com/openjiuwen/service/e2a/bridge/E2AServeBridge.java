@@ -41,7 +41,7 @@ public final class E2AServeBridge {
         serve.setConversationId(request.sessionId());
         serve.setUserId(request.userId());
         serve.setTenantId(request.userId());
-        serve.setStream(request.stream());
+        serve.setStream(request.isStream());
         serve.setMetadata(new LinkedHashMap<>(request.metadata()));
 
         Map<String, Object> params = request.params();

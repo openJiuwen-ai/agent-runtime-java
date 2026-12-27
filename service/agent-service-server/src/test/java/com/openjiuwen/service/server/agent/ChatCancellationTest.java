@@ -76,12 +76,12 @@ class ChatCancellationTest {
     static void startServer(DynamicPropertyRegistry registry) throws IOException {
         model = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         model.createContext("/", exchange -> {
-            boolean stream = JSON.readTree(exchange.getRequestBody()).path("stream").asBoolean();
+            boolean isStream = JSON.readTree(exchange.getRequestBody()).path("stream").asBoolean();
             String answer = "{\"id\":\"1\",\"object\":\"chat.completion\",\"model\":\"model-a\",\"choices\":["
-                    + "{\"index\":0,\"" + (stream ? "delta" : "message") + "\":{\"role\":\"assistant\","
+                    + "{\"index\":0,\"" + (isStream ? "delta" : "message") + "\":{\"role\":\"assistant\","
                     + "\"content\":\"done\"},\"finish_reason\":\"stop\"}]}";
-            respond(exchange, stream ? "text/event-stream" : "application/json",
-                    stream ? "data: " + answer + "\n\ndata: [DONE]\n\n" : answer);
+            respond(exchange, isStream ? "text/event-stream" : "application/json",
+                    isStream ? "data: " + answer + "\n\ndata: [DONE]\n\n" : answer);
         });
         model.start();
         Files.writeString(Files.createDirectories(data.resolve("config")).resolve("config.yaml"), """
@@ -136,7 +136,7 @@ class ChatCancellationTest {
         assertThat(firstChannel.text()).doesNotContain("chat.error", "capability unavailable");
         assertThat(statusOf(session, first)).isEqualTo("cancelled");
         assertThat(statusOf(session, supplement)).isEqualTo("complete");
-        assertThat(store.get(session).orElseThrow().processing()).isFalse();
+        assertThat(store.get(session).orElseThrow().isProcessing()).isFalse();
     }
 
     private String statusOf(String session, E2ARequestContext request) {

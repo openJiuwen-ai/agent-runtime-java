@@ -94,11 +94,11 @@ class YamlModelConfigReaderTest {
         assertThat(first.topP()).isEqualTo(0.2D);
         assertThat(first.timeout()).isEqualTo(Duration.ofSeconds(120));
         assertThat(first.reasoningLevel()).isEqualTo("low");
-        assertThat(first.defaultModel()).isTrue();
+        assertThat(first.isDefaultModel()).isTrue();
         assertThat(first.configured()).isTrue();
         // the provider falls back to the default when the entry names none
         assertThat(profiles.get(1).provider()).isEqualTo("OpenAI");
-        assertThat(profiles.get(1).defaultModel()).isFalse();
+        assertThat(profiles.get(1).isDefaultModel()).isFalse();
         // the defaults are applied when the entry omits the request parameters
         assertThat(profiles.get(1).temperature()).isEqualTo(0.95D);
         assertThat(profiles.get(1).timeout()).isEqualTo(Duration.ofSeconds(360));
@@ -203,7 +203,7 @@ class YamlModelConfigReaderTest {
         // without an explicit flag the first entry is the default, so it also wins among equal names
         assertThat(reader.active()).map(ModelProfile::apiKey).contains("key-1");
         assertThat(reader.resolve("dup")).map(ModelProfile::apiKey).contains("key-1");
-        assertThat(reader.profiles().get(1).defaultModel()).isFalse();
+        assertThat(reader.profiles().get(1).isDefaultModel()).isFalse();
     }
 
     @Test
@@ -273,7 +273,7 @@ class YamlModelConfigReaderTest {
 
         assertThat(profiles).hasSize(1);
         assertThat(profiles.get(0).modelName()).isEqualTo("env-only");
-        assertThat(profiles.get(0).defaultModel()).isTrue();
+        assertThat(profiles.get(0).isDefaultModel()).isTrue();
         assertThat(profiles.get(0).configured()).isTrue();
     }
 

@@ -239,7 +239,7 @@ class E2AHttpControllerBindingTest {
                 .header("X-User-Id", "user1")).andReturn();
 
         assertThat(handler.context.get().method()).isEqualTo("history.get");
-        assertThat(handler.context.get().stream()).isTrue();
+        assertThat(handler.context.get().isStream()).isTrue();
         assertThat(handler.context.get().params()).containsEntry("limit", 50);
         assertThat(result.getResponse().getContentAsString()).contains("history.message").contains("hello");
     }

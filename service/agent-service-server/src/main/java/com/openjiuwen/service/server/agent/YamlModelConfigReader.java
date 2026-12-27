@@ -253,13 +253,13 @@ public final class YamlModelConfigReader {
         String normalized = selector == null ? "" : selector.strip();
         List<ModelProfile> configured = profiles.stream().filter(ModelProfile::configured).toList();
         if (normalized.isEmpty()) {
-            return configured.stream().filter(ModelProfile::defaultModel).findFirst()
+            return configured.stream().filter(ModelProfile::isDefaultModel).findFirst()
                     .or(() -> configured.stream().findFirst());
         }
         List<ModelProfile> matches = configured.stream()
                 .filter(profile -> normalized.equals(profile.modelName()) || normalized.equals(profile.alias()))
                 .toList();
-        return matches.stream().filter(ModelProfile::defaultModel).findFirst()
+        return matches.stream().filter(ModelProfile::isDefaultModel).findFirst()
                 .or(() -> matches.stream().findFirst());
     }
 
@@ -456,9 +456,9 @@ public final class YamlModelConfigReader {
         return parsed > 0 ? parsed : fallback;
     }
 
-    private static boolean bool(Object value, boolean fallback) {
-        if (value instanceof Boolean result) {
-            return result;
+    private static boolean bool(Object value, boolean isFallbackValue) {
+        if (value instanceof Boolean isParsed) {
+            return isParsed;
         }
         String text = text(value);
         if ("true".equalsIgnoreCase(text) || "1".equals(text) || "yes".equalsIgnoreCase(text)) {
@@ -467,7 +467,7 @@ public final class YamlModelConfigReader {
         if ("false".equalsIgnoreCase(text) || "0".equals(text) || "no".equalsIgnoreCase(text)) {
             return false;
         }
-        return fallback;
+        return isFallbackValue;
     }
 
     /**

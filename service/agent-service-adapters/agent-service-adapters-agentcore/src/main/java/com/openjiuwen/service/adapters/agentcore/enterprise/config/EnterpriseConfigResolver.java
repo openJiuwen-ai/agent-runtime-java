@@ -31,7 +31,7 @@ public final class EnterpriseConfigResolver implements EnterpriseAgentOptions {
             TemplateSlot.EXTENSION_CONFIG, TemplateSlot.A2A_ACCESS_POLICY);
 
     private final EffectiveConfigLoader loader;
-    private final boolean refreshAgentTemplate;
+    private final boolean shouldRefreshAgentTemplate;
 
     /**
      * Creates a resolver over a loader.
@@ -42,14 +42,14 @@ public final class EnterpriseConfigResolver implements EnterpriseAgentOptions {
         this(loader, false);
     }
 
-    private EnterpriseConfigResolver(EffectiveConfigLoader loader, boolean refreshAgentTemplate) {
+    private EnterpriseConfigResolver(EffectiveConfigLoader loader, boolean shouldRefreshAgentTemplate) {
         this.loader = Objects.requireNonNull(loader, "loader is required");
-        this.refreshAgentTemplate = refreshAgentTemplate;
+        this.shouldRefreshAgentTemplate = shouldRefreshAgentTemplate;
     }
 
     @Override
     public EnterpriseAgentOptions forAgentIdentity() {
-        return refreshAgentTemplate ? this : new EnterpriseConfigResolver(loader, true);
+        return shouldRefreshAgentTemplate ? this : new EnterpriseConfigResolver(loader, true);
     }
 
     /**
@@ -136,7 +136,7 @@ public final class EnterpriseConfigResolver implements EnterpriseAgentOptions {
     }
 
     private EnterpriseEffectiveConfig load(String botId) {
-        return loader.load(botId, LOAD_SLOTS, refreshAgentTemplate).orElse(EnterpriseEffectiveConfig.EMPTY);
+        return loader.load(botId, LOAD_SLOTS, shouldRefreshAgentTemplate).orElse(EnterpriseEffectiveConfig.EMPTY);
     }
 
     private List<EnterpriseConfigAppliers.ModelEntry> modelEntries(String botId) {

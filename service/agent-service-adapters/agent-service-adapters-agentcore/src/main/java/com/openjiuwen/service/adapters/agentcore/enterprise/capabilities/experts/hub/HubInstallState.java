@@ -159,18 +159,18 @@ public final class HubInstallState {
                 FileLock lock = channel.lock();
                 try {
                     List<Record> kept = new ArrayList<>();
-                    boolean removed = false;
+                    boolean isRemoved = false;
                     for (Record record : read()) {
                         if (record.assetId().equals(wanted) || record.packageId().equals(wanted)) {
-                            removed = true;
+                            isRemoved = true;
                         } else {
                             kept.add(record);
                         }
                     }
-                    if (removed) {
+                    if (isRemoved) {
                         write(kept);
                     }
-                    return removed;
+                    return isRemoved;
                 } finally {
                     lock.release();
                 }

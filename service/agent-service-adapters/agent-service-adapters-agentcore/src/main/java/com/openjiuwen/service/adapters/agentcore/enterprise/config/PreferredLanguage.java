@@ -61,15 +61,15 @@ public final class PreferredLanguage {
     /**
      * Resolves the language of a request.
      *
-     * @param enterprise whether the process runs the enterprise edition
+     * @param isEnterprise whether the process runs the enterprise edition
      * @param gateway the gateway database access
      * @param userId the user of the request, may be blank
      * @param configured the configured language, may be {@code null}
      * @return the prompt language name the Java side uses
      */
-    public static String resolve(boolean enterprise, GatewayAccess gateway, String userId, String configured) {
+    public static String resolve(boolean isEnterprise, GatewayAccess gateway, String userId, String configured) {
         String fallback = normalize(configured) == null ? FALLBACK_LANGUAGE : normalize(configured);
-        if (!enterprise) {
+        if (!isEnterprise) {
             return promptName(fallback);
         }
         String uid = userId == null ? "" : userId.strip();

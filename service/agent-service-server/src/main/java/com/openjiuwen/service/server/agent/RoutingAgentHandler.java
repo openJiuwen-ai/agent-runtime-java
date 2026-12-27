@@ -167,13 +167,13 @@ public final class RoutingAgentHandler implements AgentHandler {
             discardQuietly(handler);
             throw new IllegalStateException("Conversation is already being processed: " + conversationId);
         }
-        boolean prepared = false;
+        boolean isPrepared = false;
         try {
             binding.onPrepared().run();
-            prepared = true;
+            isPrepared = true;
         } finally {
             // Without a token the orchestrator does not call completeTask, so the agent is released here.
-            if (!prepared && active.remove(conversationId, handler)) {
+            if (!isPrepared && active.remove(conversationId, handler)) {
                 discardQuietly(handler);
             }
         }
@@ -197,8 +197,8 @@ public final class RoutingAgentHandler implements AgentHandler {
             runners.remove(conversationId, Thread.currentThread());
         }
         // Reading the flag also clears it: what follows on this thread writes files, which an interrupt would break.
-        boolean wasInterrupted = Thread.interrupted();
-        if (isStopped || wasInterrupted || binding.isCancelled().getAsBoolean()) {
+        boolean isInterrupted = Thread.interrupted();
+        if (isStopped || isInterrupted || binding.isCancelled().getAsBoolean()) {
             if (handler != null) {
                 discardQuietly(handler);
             }

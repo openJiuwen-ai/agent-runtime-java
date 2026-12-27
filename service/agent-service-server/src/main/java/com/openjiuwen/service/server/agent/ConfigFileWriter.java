@@ -113,7 +113,7 @@ public final class ConfigFileWriter {
      */
     private static void writeAtomically(Path file, String text) {
         Path temporary = file.resolveSibling(file.getFileName() + "." + UUID.randomUUID() + ".tmp");
-        boolean moved = false;
+        boolean isMoved = false;
         try {
             try (FileChannel channel = FileChannel.open(temporary, StandardOpenOption.CREATE_NEW,
                     StandardOpenOption.WRITE)) {
@@ -125,11 +125,11 @@ public final class ConfigFileWriter {
             } catch (AtomicMoveNotSupportedException ignored) {
                 Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
             }
-            moved = true;
+            isMoved = true;
         } catch (IOException error) {
             throw new ConfigWriteException("Failed to write " + file, error);
         } finally {
-            if (!moved) {
+            if (!isMoved) {
                 deleteQuietly(temporary);
             }
         }

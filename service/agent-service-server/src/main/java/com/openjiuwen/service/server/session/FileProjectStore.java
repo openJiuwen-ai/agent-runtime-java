@@ -113,9 +113,9 @@ public final class FileProjectStore implements ProjectStore {
     }
 
     @Override
-    public List<ProjectMetadata> list(boolean includeHidden) {
+    public List<ProjectMetadata> list(boolean shouldIncludeHidden) {
         return withLock(projects -> projects.stream()
-                .filter(project -> includeHidden || !project.hidden())
+                .filter(project -> shouldIncludeHidden || !project.isHidden())
                 .sorted(Comparator.comparingInt(ProjectMetadata::pinOrder)
                         .thenComparing(ProjectMetadata::projectId))
                 .toList());
@@ -134,36 +134,36 @@ public final class FileProjectStore implements ProjectStore {
         // An explicit directory is checked before the registry is read, so a bad path fails fast. A
         // generated directory is created inside the lock instead, after the registry was read: a corrupt
         // registry, or a request that ends in a conflict, must leave nothing behind on disk.
-        boolean explicit = projectDir != null && !projectDir.isBlank();
-        String explicitDirectory = explicit
+        boolean isExplicit = projectDir != null && !projectDir.isBlank();
+        String explicitDirectory = isExplicit
                 ? resolveProjectDirectory(normalizedName, projectDir, normalizedMode) : "";
         return mutate(projects -> {
-            String generated = explicit ? ""
+            String generated = isExplicit ? ""
                     : realPathIfPresent(generatedDirectory(normalizedName, normalizedMode));
             ProjectMetadata pathMatch = projects.stream()
                     .filter(project -> project.workMode().equals(normalizedMode))
                     .filter(project -> !project.projectDir().isEmpty())
-                    .filter(project -> explicit
+                    .filter(project -> isExplicit
                             ? project.projectDir().equals(explicitDirectory)
                             : !generated.isEmpty() && project.projectDir().equals(generated))
                     .findFirst().orElse(null);
-            boolean duplicateName = projects.stream()
+            boolean isDuplicateName = projects.stream()
                     .filter(project -> project != pathMatch)
                     .anyMatch(project -> project.workMode().equals(normalizedMode)
                             && project.name().equals(normalizedName));
-            if (duplicateName) {
+            if (isDuplicateName) {
                 throw new ProjectStoreException("CONFLICT", "project name already exists");
             }
             double now = now();
             if (pathMatch != null) {
-                if (!pathMatch.hidden()) {
+                if (!pathMatch.isHidden()) {
                     throw new ProjectStoreException("CONFLICT", "project_dir already exists");
                 }
                 ProjectMetadata restored = pathMatch.withHidden(false, now).withName(normalizedName, now);
                 replace(projects, restored);
                 return new ProjectCreateResult(restored, true);
             }
-            String directory = explicit ? explicitDirectory
+            String directory = isExplicit ? explicitDirectory
                     : resolveProjectDirectory(normalizedName, projectDir, normalizedMode);
             ProjectMetadata created = new ProjectMetadata(generateId(projects), normalizedName,
                     directory, false, 0, false, now, now, normalizedMode, Map.of(), Map.of());
@@ -179,12 +179,12 @@ public final class FileProjectStore implements ProjectStore {
         String normalizedName = validateName(name);
         return mutate(projects -> {
             ProjectMetadata current = findById(projects, projectId).orElse(null);
-            if (current == null || current.hidden()) {
+            if (current == null || current.isHidden()) {
                 return Optional.empty();
             }
-            boolean duplicate = projects.stream().anyMatch(project -> !project.projectId().equals(projectId)
+            boolean isDuplicate = projects.stream().anyMatch(project -> !project.projectId().equals(projectId)
                     && project.workMode().equals(current.workMode()) && project.name().equals(normalizedName));
-            if (duplicate) {
+            if (isDuplicate) {
                 throw new ProjectStoreException("CONFLICT", "project name already exists");
             }
             ProjectMetadata updated = current.withName(normalizedName, now());
@@ -194,22 +194,22 @@ public final class FileProjectStore implements ProjectStore {
     }
 
     @Override
-    public Optional<ProjectMetadata> pin(String projectId, boolean pinned) {
+    public Optional<ProjectMetadata> pin(String projectId, boolean isPinned) {
         rejectDefaultProject(projectId, "pinned");
         validateProjectId(projectId);
         return mutate(projects -> {
             ProjectMetadata current = findById(projects, projectId).orElse(null);
-            if (current == null || current.hidden()) {
+            if (current == null || current.isHidden()) {
                 return Optional.empty();
             }
             double now = now();
-            ProjectMetadata changed = current.withPin(pinned, pinned ? 1 : 0, now);
+            ProjectMetadata changed = current.withPin(isPinned, isPinned ? 1 : 0, now);
             replace(projects, changed);
             // The newly pinned project takes the first place; every other pinned project moves one down.
-            boolean newlyPinned = pinned && !current.pinned();
-            List<ProjectMetadata> pinnedProjects = projects.stream().filter(ProjectMetadata::pinned)
+            boolean isNewlyPinned = isPinned && !current.isPinned();
+            List<ProjectMetadata> pinnedProjects = projects.stream().filter(ProjectMetadata::isPinned)
                     .sorted(Comparator
-                            .comparingInt((ProjectMetadata project) -> newlyPinned
+                            .comparingInt((ProjectMetadata project) -> isNewlyPinned
                                     && project.projectId().equals(projectId) ? 0 : project.pinOrder())
                             .thenComparing(ProjectMetadata::projectId))
                     .toList();
@@ -235,7 +235,7 @@ public final class FileProjectStore implements ProjectStore {
             if (current == null) {
                 return Optional.empty();
             }
-            if (current.hidden()) {
+            if (current.isHidden()) {
                 return Optional.of(current);
             }
             ProjectMetadata hidden = current.withHidden(true, now());
@@ -254,12 +254,12 @@ public final class FileProjectStore implements ProjectStore {
             if (current == null) {
                 return Optional.empty();
             }
-            if (!current.hidden()) {
+            if (!current.isHidden()) {
                 throw new ProjectStoreException("CONFLICT", "project is not hidden");
             }
-            boolean duplicate = projects.stream().anyMatch(project -> !project.projectId().equals(projectId)
+            boolean isDuplicate = projects.stream().anyMatch(project -> !project.projectId().equals(projectId)
                     && project.workMode().equals(current.workMode()) && project.name().equals(current.name()));
-            if (duplicate) {
+            if (isDuplicate) {
                 throw new ProjectStoreException("CONFLICT", "project name already exists");
             }
             ProjectMetadata restored = current.withHidden(false, now());
@@ -474,7 +474,7 @@ public final class FileProjectStore implements ProjectStore {
     }
 
     private static void compactPins(List<ProjectMetadata> projects) {
-        List<ProjectMetadata> pinned = projects.stream().filter(ProjectMetadata::pinned)
+        List<ProjectMetadata> pinned = projects.stream().filter(ProjectMetadata::isPinned)
                 .sorted(Comparator.comparingInt(ProjectMetadata::pinOrder)
                         .thenComparing(ProjectMetadata::projectId))
                 .toList();

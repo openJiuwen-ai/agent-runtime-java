@@ -46,22 +46,22 @@ class FileProjectStoreTest {
         FileProjectStore store = store();
 
         ProjectCreateResult created = store.createOrRestore("Alpha", "", "work");
-        assertThat(created.restored()).isFalse();
+        assertThat(created.isRestored()).isFalse();
         assertThat(created.project().projectId()).matches("proj_[0-9a-f]{8}");
         assertThat(Path.of(created.project().projectDir())).isDirectory();
         assertThat(store.rename(created.project().projectId(), "Beta"))
                 .get().extracting(ProjectMetadata::name).isEqualTo("Beta");
         assertThat(store.hide(created.project().projectId()))
-                .get().extracting(ProjectMetadata::hidden).isEqualTo(true);
+                .get().extracting(ProjectMetadata::isHidden).isEqualTo(true);
         assertThat(store.list(false)).isEmpty();
         assertThat(store.list(true)).hasSize(1);
 
         FileProjectStore restarted = store();
         assertThat(restarted.list(false)).isEmpty();
         assertThat(restarted.get(created.project().projectId())).get()
-                .extracting(ProjectMetadata::hidden).isEqualTo(true);
+                .extracting(ProjectMetadata::isHidden).isEqualTo(true);
         assertThat(restarted.restore(created.project().projectId())).get().satisfies(project -> {
-            assertThat(project.hidden()).isFalse();
+            assertThat(project.isHidden()).isFalse();
             assertThat(project.name()).isEqualTo("Beta");
         });
         assertThat(Files.exists(temporaryDirectory.resolve("projects.json.lock"))).isTrue();
@@ -76,7 +76,7 @@ class FileProjectStoreTest {
         store.hide(original.projectId());
 
         ProjectCreateResult restored = store.createOrRestore("Restored", explicit.toString(), "code");
-        assertThat(restored.restored()).isTrue();
+        assertThat(restored.isRestored()).isTrue();
         assertThat(restored.project().projectId()).isEqualTo(original.projectId());
         assertThat(restored.project().name()).isEqualTo("Restored");
         assertThat(store.list(true)).hasSize(1);
@@ -127,12 +127,12 @@ class FileProjectStoreTest {
         store.pin(second, false);
         assertThat(store.get(first)).get().extracting(ProjectMetadata::pinOrder).isEqualTo(2);
         assertThat(store.get(third)).get().extracting(ProjectMetadata::pinOrder).isEqualTo(1);
-        assertThat(store.get(second)).get().extracting(ProjectMetadata::pinned).isEqualTo(false);
+        assertThat(store.get(second)).get().extracting(ProjectMetadata::isPinned).isEqualTo(false);
         assertThat(store.get(second)).get().extracting(ProjectMetadata::pinOrder).isEqualTo(0);
 
         store.pin(third, false);
         store.pin(first, false);
-        assertThat(store.list(false)).extracting(ProjectMetadata::pinned).containsOnly(false);
+        assertThat(store.list(false)).extracting(ProjectMetadata::isPinned).containsOnly(false);
     }
 
     @Test
@@ -145,7 +145,7 @@ class FileProjectStoreTest {
         store.pin(second, true);
 
         ProjectMetadata hidden = store.hide(first).orElseThrow();
-        assertThat(hidden.pinned()).isFalse();
+        assertThat(hidden.isPinned()).isFalse();
         assertThat(hidden.pinOrder()).isZero();
         assertThat(store.get(second)).get().extracting(ProjectMetadata::pinOrder).isEqualTo(1);
     }

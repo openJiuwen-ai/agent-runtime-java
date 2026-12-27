@@ -114,7 +114,7 @@ class HttpFramesTest {
             channel.send(E2AResponse.complete("r1", Map.of("event_type", "chat.final"), "web", true, 1));
 
             // Then
-            assertThat(channel.response().finalFrame()).isTrue();
+            assertThat(channel.response().isFinalFrame()).isTrue();
             assertThat(channel.response().body().get("result")).isEqualTo(Map.of("event_type", "chat.final"));
         }
 
@@ -190,7 +190,7 @@ class HttpFramesTest {
             // have answered an empty success
             E2AResponse answer = channel.response();
             assertThat(answer.responseKind()).isEqualTo(E2AConstants.KIND_ERROR);
-            assertThat(answer.finalFrame()).isTrue();
+            assertThat(answer.isFinalFrame()).isTrue();
             assertThat(answer.requestId()).isEqualTo("r1");
             assertThat(answer.channel()).isEqualTo("web");
             assertThat(answer.body().get(E2AResponse.BODY_DETAILS)).isEqualTo(Map.of("code", "AGENT_STREAM_ERROR",

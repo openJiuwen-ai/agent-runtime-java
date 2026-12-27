@@ -39,10 +39,10 @@ public interface ChunkEventMapper {
     /**
      * Events that close tool calls still marked as running.
      *
-     * @param cancelled whether the execution ended by cancellation
+     * @param isCancelled whether the execution ended by cancellation
      * @return closing events, possibly empty
      */
-    List<Map<String, Object>> closePendingTools(boolean cancelled);
+    List<Map<String, Object>> closePendingTools(boolean isCancelled);
 
     /**
      * Build the {@code chat.error} event of a failed execution.
@@ -63,10 +63,10 @@ public interface ChunkEventMapper {
     /**
      * Build the {@code chat.final} event that closes the stream.
      *
-     * @param cancelled whether the execution ended by cancellation
+     * @param isCancelled whether the execution ended by cancellation
      * @return the final event
      */
-    Map<String, Object> finalEvent(boolean cancelled);
+    Map<String, Object> finalEvent(boolean isCancelled);
 
     /**
      * Text accumulated during the execution.

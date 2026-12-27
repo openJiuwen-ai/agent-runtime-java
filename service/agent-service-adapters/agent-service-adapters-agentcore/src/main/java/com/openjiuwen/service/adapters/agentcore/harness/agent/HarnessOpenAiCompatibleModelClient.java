@@ -35,9 +35,9 @@ public class HarnessOpenAiCompatibleModelClient extends OpenAiCompatibleModelCli
 
     @Override
     protected Map<String, Object> buildRequestParams(Object messages, Object tools, Number temperature, Number topP,
-            String model, String stop, Integer maxTokens, boolean stream, Map<String, Object> extraKwargs) {
+            String model, String stop, Integer maxTokens, boolean isStream, Map<String, Object> extraKwargs) {
         Map<String, Object> params = super.buildRequestParams(messages, tools, temperature, topP, model, stop,
-                maxTokens, stream, extraKwargs);
+                maxTokens, isStream, extraKwargs);
 
         // The product path leaves sampling to the provider. The upstream Java client fills
         // 0.95/0.1 defaults, so remove both fields from the actual wire request.

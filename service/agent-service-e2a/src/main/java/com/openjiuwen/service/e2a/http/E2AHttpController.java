@@ -942,10 +942,10 @@ public class E2AHttpController {
      */
     private Object doChat(String method, Map<String, Object> body, String sessionId, String accept,
             String requestId, String userId, String groupId, String botId, String channelId) {
-        boolean stream = accept != null && accept.contains(MediaType.TEXT_EVENT_STREAM_VALUE);
+        boolean isStream = accept != null && accept.contains(MediaType.TEXT_EVENT_STREAM_VALUE);
         E2ARequestContext context = context(method, body, sessionId, requestId, userId, channelId,
-                identity(groupId, botId, userId), stream);
-        if (!stream) {
+                identity(groupId, botId, userId), isStream);
+        if (!isStream) {
             // The dispatcher hands the answer to an ordered sender on another thread and queues close() behind
             // the last frame, so the answer is read once the channel reports that close, not when dispatch
             // returns: an immediate business failure (unknown session, missing text) would otherwise be
@@ -998,9 +998,9 @@ public class E2AHttpController {
 
     private ResponseEntity<Map<String, Object>> unary(String method, Map<String, Object> body, String sessionId,
             String requestId, String userId, String channelId, E2ARequestContext.TenantIdentity identity,
-            boolean collectRecords) {
+            boolean shouldCollectRecords) {
         E2ARequestContext context = context(method, body, sessionId, requestId, userId, channelId, identity, false);
-        UnaryChannel channel = new UnaryChannel(collectRecords);
+        UnaryChannel channel = new UnaryChannel(shouldCollectRecords);
         dispatcher.dispatch(context, channel, "http-" + UUID.randomUUID());
         return answer(channel.response());
     }
@@ -1052,11 +1052,11 @@ public class E2AHttpController {
      * @param userId {@code X-User-Id}, may be null
      * @param channelId {@code X-Channel-Id}, may be null
      * @param identity raw identity headers of the request, never null
-     * @param stream whether the gateway asked for a streamed answer
+     * @param isStream whether the gateway asked for a streamed answer
      * @return the context
      */
     static E2ARequestContext context(String method, Map<String, Object> body, String sessionId, String requestId,
-        String userId, String channelId, E2ARequestContext.TenantIdentity identity, boolean stream) {
+        String userId, String channelId, E2ARequestContext.TenantIdentity identity, boolean isStream) {
         Map<String, Object> params = new LinkedHashMap<>();
         if (body != null) {
             params.putAll(body);
@@ -1067,7 +1067,7 @@ public class E2AHttpController {
         String id = requestId == null || requestId.isBlank() ? UUID.randomUUID().toString() : requestId;
         String user = userId == null || userId.isBlank() ? E2ARequestContext.ANONYMOUS_USER : userId;
         String channel = channelId == null || channelId.isBlank() ? "web" : channelId;
-        return new E2ARequestContext(method, params, sessionId, id, user, channel, stream,
+        return new E2ARequestContext(method, params, sessionId, id, user, channel, isStream,
                 enterpriseMetadata(currentRequest(), identity), identity);
     }
 
@@ -1164,12 +1164,12 @@ public class E2AHttpController {
      * @param requestId {@code X-Request-Id}, may be null
      * @param userId {@code X-User-Id}, may be null
      * @param channelId {@code X-Channel-Id}, may be null
-     * @param stream whether the gateway asked for a streamed answer
+     * @param isStream whether the gateway asked for a streamed answer
      * @return the context
      */
     static E2ARequestContext context(String method, Map<String, Object> body, String sessionId, String requestId,
-        String userId, String channelId, boolean stream) {
-        return context(method, body, sessionId, requestId, userId, channelId, null, stream);
+        String userId, String channelId, boolean isStream) {
+        return context(method, body, sessionId, requestId, userId, channelId, null, isStream);
     }
 
     /**

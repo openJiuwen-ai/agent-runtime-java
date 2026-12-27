@@ -47,7 +47,7 @@ final class UnaryChannel implements ResponseChannel {
 
     private static final String EVENT_ERROR = "error";
 
-    private final boolean collectRecords;
+    private final boolean shouldCollectRecords;
     private final CountDownLatch closedSignal = new CountDownLatch(1);
 
     private E2AResponse terminal;
@@ -59,14 +59,14 @@ final class UnaryChannel implements ResponseChannel {
         this(false);
     }
 
-    UnaryChannel(boolean collectRecords) {
-        this.collectRecords = collectRecords;
+    UnaryChannel(boolean shouldCollectRecords) {
+        this.shouldCollectRecords = shouldCollectRecords;
     }
 
     @Override
     public synchronized void send(E2AResponse frame) {
         last = frame;
-        if (collectRecords && !frame.finalFrame() && isRecord(frame)) {
+        if (shouldCollectRecords && !frame.isFinalFrame() && isRecord(frame)) {
             records.add(frame.body().get(E2AResponse.BODY_DELTA));
             return;
         }
@@ -75,7 +75,7 @@ final class UnaryChannel implements ResponseChannel {
             Map<String, Object> event = (Map<String, Object>) frame.body().get(E2AResponse.BODY_DELTA);
             chatError = event;
         }
-        if (frame.finalFrame()) {
+        if (frame.isFinalFrame()) {
             terminal = frame;
         }
     }
@@ -127,8 +127,8 @@ final class UnaryChannel implements ResponseChannel {
         Map<String, Object> body = new LinkedHashMap<>(frame.body());
         body.put(E2AResponse.BODY_RESULT, merged);
         return new E2AResponse(frame.protocolVersion(), frame.responseId(), frame.requestId(), frame.sequence(),
-                frame.finalFrame(), frame.status(), frame.responseKind(), frame.timestamp(), body,
-                frame.channel(), frame.stream());
+                frame.isFinalFrame(), frame.status(), frame.responseKind(), frame.timestamp(), body,
+                frame.channel(), frame.isStream());
     }
 
     /**

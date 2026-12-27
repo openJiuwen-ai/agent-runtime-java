@@ -64,7 +64,7 @@ class WorkspaceQuotaTest {
         assertThat(WorkspaceQuota.compute(79, 100, 80, 100, "p").status()).isEqualTo(WorkspaceQuota.Status.OK);
         WorkspaceQuota.Snapshot unlimited = WorkspaceQuota.compute(999, WorkspaceQuota.UNLIMITED_LIMIT_BYTES,
                 80, 100, "p");
-        assertThat(unlimited.unlimited()).isTrue();
+        assertThat(unlimited.isUnlimited()).isTrue();
         assertThat(unlimited.status()).isEqualTo(WorkspaceQuota.Status.OK);
         assertThat(WorkspaceQuota.compute(5, 0, 80, 100, "p").status()).isEqualTo(WorkspaceQuota.Status.BLOCK);
     }
@@ -74,15 +74,15 @@ class WorkspaceQuotaTest {
         WorkspaceQuota.Snapshot warn = WorkspaceQuota.compute(80, 100, 80, 100, "p");
 
         // A write that stays under the hard threshold is allowed, one that crosses it is not.
-        assertThat(WorkspaceQuota.evaluate(warn, 10).allowed()).isTrue();
-        assertThat(WorkspaceQuota.evaluate(warn, 21).allowed()).isFalse();
+        assertThat(WorkspaceQuota.evaluate(warn, 10).isAllowed()).isTrue();
+        assertThat(WorkspaceQuota.evaluate(warn, 21).isAllowed()).isFalse();
         assertThat(WorkspaceQuota.evaluate(warn, 21).detail()).isEqualTo(WorkspaceQuota.WORKSPACE_QUOTA_EXCEEDED);
         // A rewrite that adds nothing is allowed whatever the fill level, and a block refuses everything.
-        assertThat(WorkspaceQuota.evaluate(warn, 0).allowed()).isTrue();
-        assertThat(WorkspaceQuota.evaluate(WorkspaceQuota.compute(100, 100, 80, 100, "p"), 1).allowed()).isFalse();
-        assertThat(WorkspaceQuota.evaluate(WorkspaceQuota.compute(50, 100, 80, 100, "p"), 10).allowed()).isTrue();
+        assertThat(WorkspaceQuota.evaluate(warn, 0).isAllowed()).isTrue();
+        assertThat(WorkspaceQuota.evaluate(WorkspaceQuota.compute(100, 100, 80, 100, "p"), 1).isAllowed()).isFalse();
+        assertThat(WorkspaceQuota.evaluate(WorkspaceQuota.compute(50, 100, 80, 100, "p"), 10).isAllowed()).isTrue();
         assertThat(WorkspaceQuota.evaluate(WorkspaceQuota.compute(999, WorkspaceQuota.UNLIMITED_LIMIT_BYTES, 80,
-                100, "p"), 10).allowed()).isTrue();
+                100, "p"), 10).isAllowed()).isTrue();
     }
 
     @Test
@@ -107,7 +107,7 @@ class WorkspaceQuotaTest {
 
     @Test
     void withoutTheFeatureOrWithoutUsablePoliciesTheFallbackApplies() {
-        assertThat(quotaOf(false, List.of()).enabled()).isFalse();
+        assertThat(quotaOf(false, List.of()).isEnabled()).isFalse();
         assertThat(quotaOf(true, List.of()).snapshot(IDENTITY, 10).sourcePolicyId()).isEqualTo(
                 WorkspaceQuota.FALLBACK_POLICY_ID);
         WorkspaceQuota limited = new WorkspaceQuota(true, List::of,

@@ -231,7 +231,7 @@ class ProjectRequestHandlerTest {
 
         assertThat(invalid.getCode()).isEqualTo(E2A_BAD_REQUEST);
         assertThat(pinned.isSuccess()).isTrue();
-        assertThat(projects.get(stored.projectId()).orElseThrow().pinned()).isTrue();
+        assertThat(projects.get(stored.projectId()).orElseThrow().isPinned()).isTrue();
     }
 
     @Test
@@ -247,7 +247,7 @@ class ProjectRequestHandlerTest {
         assertThat(result.getResult().get("project_id")).isEqualTo(stored.projectId());
         assertThat(result.getResult().get("hidden")).isEqualTo(true);
         assertThat(result.getResult().get("affected_sessions")).isEqualTo(2L);
-        assertThat(projects.get(stored.projectId()).orElseThrow().hidden()).isTrue();
+        assertThat(projects.get(stored.projectId()).orElseThrow().isHidden()).isTrue();
     }
 
     @Test
@@ -269,7 +269,7 @@ class ProjectRequestHandlerTest {
         HandlerResult restore = handler.restoreProject(request("project.restore", "project_id",
                 stored.projectId()));
         assertThat(restore.isSuccess()).isTrue();
-        assertThat(projects.get(stored.projectId()).orElseThrow().hidden()).isFalse();
+        assertThat(projects.get(stored.projectId()).orElseThrow().isHidden()).isFalse();
 
         HandlerResult infoAfter = handler.getProject(request("project.info", "project_id",
                 stored.projectId()));

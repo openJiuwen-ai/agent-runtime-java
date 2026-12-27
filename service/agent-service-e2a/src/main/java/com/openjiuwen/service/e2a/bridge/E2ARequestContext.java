@@ -29,13 +29,13 @@ import java.util.Map;
  * @param requestId correlation id, null only when the gateway omitted it
  * @param userId owner of the session, never null
  * @param channel ingress name such as web, null when absent
- * @param stream whether the gateway asked for a streamed answer
+ * @param isStream whether the gateway asked for a streamed answer
  * @param metadata routing metadata copied from the envelope, never null
  * @param tenantIdentity raw identity triple of an HTTP request, null for a WebSocket request
  * @since 2026-12-18
  */
 public record E2ARequestContext(String method, Map<String, Object> params, String sessionId, String requestId,
-        String userId, String channel, boolean stream, Map<String, Object> metadata,
+        String userId, String channel, boolean isStream, Map<String, Object> metadata,
         TenantIdentity tenantIdentity) {
 
     /** User id used when the gateway omitted one. */
@@ -67,12 +67,12 @@ public record E2ARequestContext(String method, Map<String, Object> params, Strin
      * @param requestId correlation id, may be null
      * @param userId owner of the session
      * @param channel ingress name, may be null
-     * @param stream whether the gateway asked for a streamed answer
+     * @param isStream whether the gateway asked for a streamed answer
      * @param metadata routing metadata, may be null
      */
     public E2ARequestContext(String method, Map<String, Object> params, String sessionId, String requestId,
-            String userId, String channel, boolean stream, Map<String, Object> metadata) {
-        this(method, params, sessionId, requestId, userId, channel, stream, metadata, null);
+            String userId, String channel, boolean isStream, Map<String, Object> metadata) {
+        this(method, params, sessionId, requestId, userId, channel, isStream, metadata, null);
     }
 
     /**
@@ -91,7 +91,7 @@ public record E2ARequestContext(String method, Map<String, Object> params, Strin
             params.putIfAbsent(SESSION_ID_KEY, envelope.sessionId());
         }
         return new E2ARequestContext(envelope.method(), params, envelope.sessionId(), envelope.requestId(),
-                userId, envelope.channel(), envelope.stream(), metadata, null);
+                userId, envelope.channel(), envelope.isStream(), metadata, null);
     }
 
     private static Map<String, Object> buildMetadata(E2AEnvelope envelope) {

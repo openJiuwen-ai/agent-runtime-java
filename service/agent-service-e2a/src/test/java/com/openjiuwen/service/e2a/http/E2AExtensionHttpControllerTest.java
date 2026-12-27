@@ -64,13 +64,13 @@ class E2AExtensionHttpControllerTest {
 
     @ParameterizedTest
     @CsvSource({"True, true", "true, true", "FALSE, false", "1, true", "0, false"})
-    void listSkills_booleanQuery_isParsedWithoutRegardToCase(String text, boolean expected) throws Exception {
+    void listSkills_booleanQuery_isParsedWithoutRegardToCase(String text, boolean isExpected) throws Exception {
         call(get(PREFIX + "/skills").param("with_installed", text).param("refresh_marketplaces", text));
 
         E2ARequestContext seen = handler.last().request();
         assertThat(seen.method()).isEqualTo("skills.list");
-        assertThat(seen.params()).containsOnly(Map.entry("with_installed", expected),
-                Map.entry("refresh_marketplaces", expected));
+        assertThat(seen.params()).containsOnly(Map.entry("with_installed", isExpected),
+                Map.entry("refresh_marketplaces", isExpected));
     }
 
     @Test

@@ -33,10 +33,10 @@ public final class EnterpriseEdition {
     /** The value that selects the enterprise edition. */
     public static final String EDITION_ENTERPRISE = "enterprise";
 
-    private final boolean enterprise;
+    private final boolean isEnterpriseEdition;
 
-    private EnterpriseEdition(boolean enterprise) {
-        this.enterprise = enterprise;
+    private EnterpriseEdition(boolean isEnterpriseEdition) {
+        this.isEnterpriseEdition = isEnterpriseEdition;
     }
 
     /**
@@ -61,7 +61,7 @@ public final class EnterpriseEdition {
      * @return true for the enterprise edition
      */
     public boolean isEnterprise() {
-        return enterprise;
+        return isEnterpriseEdition;
     }
 
     private static String normalize(String value) {

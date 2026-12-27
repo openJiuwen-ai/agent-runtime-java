@@ -153,11 +153,11 @@ public final class AgentTemplates {
         } catch (IOException error) {
             throw new IllegalArgumentException("file cannot be read: " + normalized);
         }
-        boolean truncated = content.length > PREVIEW_MAX_BYTES;
-        byte[] limited = truncated ? java.util.Arrays.copyOf(content, PREVIEW_MAX_BYTES) : content;
+        boolean isTruncated = content.length > PREVIEW_MAX_BYTES;
+        byte[] limited = isTruncated ? java.util.Arrays.copyOf(content, PREVIEW_MAX_BYTES) : content;
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("path", normalized);
-        result.put("truncated", truncated);
+        result.put("truncated", isTruncated);
         String fileName = target.getFileName().toString().toLowerCase(Locale.ROOT);
         if (looksText(limited)) {
             result.put("content", new String(limited, StandardCharsets.UTF_8));

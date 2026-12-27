@@ -499,7 +499,7 @@ public class AgentServerConfiguration {
         if (modelTimeout != null) {
             options.timeout(modelTimeout);
         }
-        if (tenantKey != null && workspace.quota().enabled()) {
+        if (tenantKey != null && workspace.quota().isEnabled()) {
             // The write quota runs after the permission rail, the way the Python guard runs inside the write
             // entry: an approved write is still refused when the profile is full.
             Map<?, ?> routing = routingOf(request);
@@ -553,8 +553,8 @@ public class AgentServerConfiguration {
             options.maxIterations(number.intValue());
         }
         Object taskLoop = react.get("enable_task_loop");
-        if (taskLoop instanceof Boolean enabled) {
-            options.taskLoop(enabled);
+        if (taskLoop instanceof Boolean isEnabled) {
+            options.taskLoop(isEnabled);
         }
     }
 
@@ -736,6 +736,6 @@ public class AgentServerConfiguration {
 
     private static LlmModelCatalog.ModelDefinition toDefinition(ModelProfile profile) {
         return new LlmModelCatalog.ModelDefinition(profile.provider(), profile.apiKey(), profile.apiBase(),
-                profile.modelName(), profile.verifySsl());
+                profile.modelName(), profile.isVerifySsl());
     }
 }

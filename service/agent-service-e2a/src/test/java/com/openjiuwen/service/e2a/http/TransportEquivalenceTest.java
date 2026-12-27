@@ -41,7 +41,7 @@ class TransportEquivalenceTest {
         assertThat(overHttp.requestId()).isEqualTo(overWebSocket.requestId());
         assertThat(overHttp.userId()).isEqualTo(overWebSocket.userId());
         assertThat(overHttp.channel()).isEqualTo(overWebSocket.channel());
-        assertThat(overHttp.stream()).isEqualTo(overWebSocket.stream());
+        assertThat(overHttp.isStream()).isEqualTo(overWebSocket.isStream());
     }
 
     @Test

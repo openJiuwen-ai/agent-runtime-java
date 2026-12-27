@@ -77,7 +77,7 @@ final class WorkspaceFiles {
         }
     }
 
-    Map<String, Object> write(String value, String content, boolean overwrite) {
+    Map<String, Object> write(String value, String content, boolean shouldOverwrite) {
         Path temporary = null;
         try {
             Path target = resolveForWrite(value);
@@ -85,7 +85,7 @@ final class WorkspaceFiles {
             if (bytes.length > MAX_TEXT_BYTES) {
                 return failure("FILE_TOO_LARGE", "content exceeds the 1 MiB text limit");
             }
-            if (!overwrite && Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+            if (!shouldOverwrite && Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
                 return failure("FILE_EXISTS", "target already exists; set overwrite=true to replace it");
             }
             Files.createDirectories(target.getParent());
@@ -111,7 +111,7 @@ final class WorkspaceFiles {
         }
     }
 
-    Map<String, Object> edit(String value, String oldText, String newText, boolean replaceAll) {
+    Map<String, Object> edit(String value, String oldText, String newText, boolean shouldReplaceAll) {
         if (value == null || value.isBlank() || oldText == null || oldText.isEmpty() || newText == null) {
             return failure("INVALID_EDIT_INPUT", "edit_file requires path, non-empty old_string and new_string");
         }
@@ -125,10 +125,10 @@ final class WorkspaceFiles {
             if (first < 0) {
                 return failure("EDIT_NOT_FOUND", "old_string was not found; read the file before retrying");
             }
-            if (!replaceAll && content.indexOf(oldText, first + oldText.length()) >= 0) {
+            if (!shouldReplaceAll && content.indexOf(oldText, first + oldText.length()) >= 0) {
                 return failure("EDIT_AMBIGUOUS", "old_string matches multiple locations; supply more context or replace_all");
             }
-            String updated = replaceAll ? content.replace(oldText, newText)
+            String updated = shouldReplaceAll ? content.replace(oldText, newText)
                     : content.substring(0, first) + newText + content.substring(first + oldText.length());
             return write(value, updated, true);
         } catch (IOException | IllegalArgumentException error) {
@@ -136,7 +136,7 @@ final class WorkspaceFiles {
         }
     }
 
-    private Path resolveExisting(String value, boolean directory) throws IOException {
+    private Path resolveExisting(String value, boolean isDirectory) throws IOException {
         Path root = activeRoot();
         Path target = resolveLexically(root, value);
         if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
@@ -148,8 +148,8 @@ final class WorkspaceFiles {
         if (!realTarget.startsWith(realRoot)) {
             throw new IllegalArgumentException("path escapes the workspace");
         }
-        if (directory != Files.isDirectory(realTarget)) {
-            throw new IllegalArgumentException(directory ? "path is not a directory" : "path is not a file");
+        if (isDirectory != Files.isDirectory(realTarget)) {
+            throw new IllegalArgumentException(isDirectory ? "path is not a directory" : "path is not a file");
         }
         return realTarget;
     }

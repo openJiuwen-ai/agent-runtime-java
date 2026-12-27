@@ -131,7 +131,7 @@ class ChatExecutionTest {
         assertThat(channel.isClosed).isTrue();
         assertThat(store.recentHistory(session, 10)).extracting(HistoryRecord::terminalStatus)
                 .containsExactly(status);
-        assertThat(store.get(session).orElseThrow().processing()).isFalse();
+        assertThat(store.get(session).orElseThrow().isProcessing()).isFalse();
     }
 
     private record ScriptedOrchestrator(Consumer<QueryStreamObserver> turn) implements ServeOrchestrator {

@@ -286,7 +286,7 @@ public final class ConfigRequestHandler {
         entry.put("model_provider", profile.provider());
         entry.put("temperature", profile.temperature());
         entry.put("reasoning_level", profile.reasoningLevel());
-        entry.put("is_default", profile.defaultModel());
+        entry.put("is_default", profile.isDefaultModel());
         entry.put("alias", profile.alias());
         entry.put("context_window_tokens", contextWindow(profile, request));
         Long maxTokens = positiveLong(request.get("max_tokens"));
@@ -380,7 +380,7 @@ public final class ConfigRequestHandler {
                     "model_provider is not supported: " + provider);
         }
         HarnessModelProbe.Outcome outcome = probe.apply(new Probe(apiBase, apiKey, model));
-        if (outcome.ok()) {
+        if (outcome.isOk()) {
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("ok", true);
             result.put("model_provider", provider);
@@ -646,22 +646,22 @@ public final class ConfigRequestHandler {
      */
     private static List<ConfigFileWriter.Entry> upsertEntries(Map<String, Object> submitted,
         List<YamlModelConfigReader.ModelEntry> current, String modelId) {
-        boolean becomesDefault = isDefault(submitted);
+        boolean isBecomesDefault = isDefault(submitted);
         List<ConfigFileWriter.Entry> entries = new ArrayList<>();
-        boolean placed = false;
+        boolean isPlaced = false;
         for (YamlModelConfigReader.ModelEntry entry : current) {
             int origin = entry.profile().originIndex();
-            if (!placed && modelId.equals(modelIdOf(entry.raw(), entry.profile()))) {
+            if (!isPlaced && modelId.equals(modelIdOf(entry.raw(), entry.profile()))) {
                 entries.add(targetEntry(submitted, entry, modelId));
-                placed = true;
-            } else if (becomesDefault && entry.profile().defaultModel()) {
+                isPlaced = true;
+            } else if (isBecomesDefault && entry.profile().isDefaultModel()) {
                 entries.add(new ConfigFileWriter.Entry(origin, Map.of(), Map.of(), Boolean.FALSE,
                         ConfigFileWriter.UNCHANGED, ConfigFileWriter.UNCHANGED));
             } else {
                 entries.add(ConfigFileWriter.unchanged(origin));
             }
         }
-        if (!placed) {
+        if (!isPlaced) {
             entries.add(newModelEntry(submitted, modelId));
         }
         return entries;
@@ -886,18 +886,18 @@ public final class ConfigRequestHandler {
      *
      * @param raw the entry as it sits in the file
      * @param profile the resolved profile, or {@code null} when the entry is not in the file
-     * @param includeApiKey whether the resolved API key is answered
+     * @param shouldIncludeApiKey whether the resolved API key is answered
      * @return the model object
      */
     private static Map<String, Object> publicDetail(Map<String, Object> raw, ModelProfile profile,
-        boolean includeApiKey) {
+        boolean shouldIncludeApiKey) {
         Map<String, Object> model = deepCopy(raw);
         Map<String, Object> client = section(model.get(KEY_CLIENT));
         // The dialog rejects an answer whose model_name or api_base is not a string; the file may have neither.
         client.put("model_name", profile == null ? text(client.get("model_name")) : profile.modelName());
         client.put("api_base", profile == null ? text(client.get("api_base")) : profile.apiBase());
         client.remove("custom_headers");
-        if (includeApiKey) {
+        if (shouldIncludeApiKey) {
             client.put("api_key", profile == null ? text(client.get("api_key")) : profile.apiKey());
         } else {
             client.remove("api_key");
@@ -908,7 +908,7 @@ public final class ConfigRequestHandler {
         model.put("is_agentos", false);
         model.put("read_only", false);
         List<String> writeOnly = new ArrayList<>();
-        if (!includeApiKey) {
+        if (!shouldIncludeApiKey) {
             writeOnly.add(KEY_CLIENT + ".api_key");
         }
         if (section(raw.get(KEY_CLIENT)).containsKey("custom_headers")) {
@@ -1389,7 +1389,7 @@ public final class ConfigRequestHandler {
     }
 
     private static boolean isDefault(Map<String, Object> entry) {
-        return entry.get("is_default") instanceof Boolean flag && flag;
+        return entry.get("is_default") instanceof Boolean isParsed && isParsed;
     }
 
     private static void putIfPresent(Map<String, Object> target, String key, Object value) {

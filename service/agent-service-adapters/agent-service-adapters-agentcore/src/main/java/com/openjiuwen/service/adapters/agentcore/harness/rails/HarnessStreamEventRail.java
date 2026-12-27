@@ -414,17 +414,17 @@ public class HarnessStreamEventRail extends DeepAgentRail {
                 }
             }
             for (String key : new String[]{"exit_code", "exitCode", "returncode", "return_code"}) {
-                Boolean exitFailed = nonzeroExit(m.get(key));
-                if (exitFailed != null) {
-                    return exitFailed;
+                Boolean isExitFailed = nonzeroExit(m.get(key));
+                if (isExitFailed != null) {
+                    return isExitFailed;
                 }
             }
             for (String key : new String[]{"data", "raw_output", "rawOutput", "result"}) {
                 Object nested = m.get(key);
                 if (nested instanceof Map || nested instanceof List) {
-                    Boolean nestedError = inferToolResultError(nested);
-                    if (nestedError != null) {
-                        return nestedError;
+                    Boolean isNestedError = inferToolResultError(nested);
+                    if (isNestedError != null) {
+                        return isNestedError;
                     }
                 }
             }
@@ -433,8 +433,8 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
         if (value instanceof List) {
             for (Object item : (List<?>) value) {
-                Boolean itemError = inferToolResultError(item);
-                if (Boolean.TRUE.equals(itemError)) {
+                Boolean isItemError = inferToolResultError(item);
+                if (Boolean.TRUE.equals(isItemError)) {
                     return Boolean.TRUE;
                 }
             }
@@ -454,9 +454,9 @@ public class HarnessStreamEventRail extends DeepAgentRail {
                 parsed = null;
             }
             if (parsed instanceof Map || parsed instanceof List) {
-                Boolean parsedError = inferToolResultError(parsed);
-                if (parsedError != null) {
-                    return parsedError;
+                Boolean isParsedError = inferToolResultError(parsed);
+                if (isParsedError != null) {
+                    return isParsedError;
                 }
             }
             if (SUCCESS_FALSE_PATTERN.matcher(text).find()) {
@@ -769,7 +769,7 @@ public class HarnessStreamEventRail extends DeepAgentRail {
             return;
         }
         List<Object> nextTools = new ArrayList<>();
-        boolean changed = false;
+        boolean isChanged = false;
         for (Object toolObj : tools) {
             Object paramsObj = getAttribute(toolObj, "parameters");
             if (!(paramsObj instanceof Map)) {
@@ -797,7 +797,7 @@ public class HarnessStreamEventRail extends DeepAgentRail {
                             .description(ti.getDescription())
                             .parameters(cloned)
                             .build());
-                    changed = true;
+                    isChanged = true;
                     continue;
                 } catch (Exception exc) {
                     LOG.warn("[StreamEventRail] model_copy for call_goal failed; skip inject tool={} err={}",
@@ -809,14 +809,14 @@ public class HarnessStreamEventRail extends DeepAgentRail {
                 Object copied = modelCopyWithParameters(toolObj, cloned);
                 if (copied != null) {
                     nextTools.add(copied);
-                    changed = true;
+                    isChanged = true;
                     continue;
                 }
             }
             // No model_copy / copy failed: never write back the original ToolInfo.
             nextTools.add(toolObj);
         }
-        if (changed) {
+        if (isChanged) {
             try {
                 if (ctx.getInputs() instanceof ModelCallInputs mci) {
                     // setTools expects List<ToolInfo>; we built a mixed list, so cast.
@@ -1230,11 +1230,11 @@ public class HarnessStreamEventRail extends DeepAgentRail {
             if (rawOutput != null) {
                 toolResultPayload.put("raw_output", rawOutput);
             }
-            Boolean errorState = inferToolResultError(
+            Boolean isErrorState = inferToolResultError(
                     rawOutput != null ? rawOutput : result);
-            if (errorState != null) {
-                toolResultPayload.put("success", !errorState);
-                if (errorState) {
+            if (isErrorState != null) {
+                toolResultPayload.put("success", !isErrorState);
+                if (isErrorState) {
                     toolResultPayload.put("status", "error");
                     toolResultPayload.put("is_error", true);
                 }
@@ -1658,7 +1658,7 @@ public class HarnessStreamEventRail extends DeepAgentRail {
             }
 
             List<BaseMessage> rebuiltMessages = new ArrayList<>();
-            boolean changed = false;
+            boolean isChanged = false;
             int inserted = 0;
             int removedOrphan = 0;
             int removedDuplicate = 0;
@@ -1671,7 +1671,7 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
                 if (message instanceof ToolMessage) {
                     removedOrphan++;
-                    changed = true;
+                    isChanged = true;
                     idx++;
                     continue;
                 }
@@ -1700,13 +1700,13 @@ public class HarnessStreamEventRail extends DeepAgentRail {
                     String toolMessageId = String.valueOf(
                             toolMessage.getToolCallId() == null ? "" : toolMessage.getToolCallId());
                     if (!expectedIds.contains(toolMessageId)) {
-                        changed = true;
+                        isChanged = true;
                         removedOrphan++;
                         idx++;
                         continue;
                     }
                     if (seenIds.contains(toolMessageId)) {
-                        changed = true;
+                        isChanged = true;
                         removedDuplicate++;
                         idx++;
                         continue;
@@ -1722,7 +1722,7 @@ public class HarnessStreamEventRail extends DeepAgentRail {
                         rebuiltMessages.add(replacement);
                         consumedRealIds.add(toolMessageId);
                         replacedPlaceholder++;
-                        changed = true;
+                        isChanged = true;
                     } else {
                         rebuiltMessages.add(toolMessage);
                     }
@@ -1744,11 +1744,11 @@ public class HarnessStreamEventRail extends DeepAgentRail {
                                 toolInterruptedMessage(toolCallName(tcObj)), tcid));
                     }
                     inserted++;
-                    changed = true;
+                    isChanged = true;
                 }
             }
 
-            if (!changed) {
+            if (!isChanged) {
                 return;
             }
 

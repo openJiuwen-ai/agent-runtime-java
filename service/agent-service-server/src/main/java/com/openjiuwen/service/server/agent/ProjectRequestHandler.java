@@ -97,16 +97,16 @@ public final class ProjectRequestHandler {
             if (!workMode.isEmpty() && !project.workMode().equals(workMode)) {
                 continue;
             }
-            if ("pinned".equals(filter) && !project.pinned()) {
+            if ("pinned".equals(filter) && !project.isPinned()) {
                 continue;
             }
-            if ("unpinned".equals(filter) && project.pinned()) {
+            if ("unpinned".equals(filter) && project.isPinned()) {
                 continue;
             }
             stored.add(project);
         }
         // Pinned first by pin order, then unpinned by recent use, exactly as the page shows them.
-        stored.sort(Comparator.comparing(ProjectMetadata::pinned).reversed()
+        stored.sort(Comparator.comparing(ProjectMetadata::isPinned).reversed()
                 .thenComparingInt(ProjectMetadata::pinOrder)
                 .thenComparing(project -> usage.getOrDefault(project.projectId(), 0.0D),
                         Comparator.reverseOrder())
@@ -144,7 +144,7 @@ public final class ProjectRequestHandler {
             project = defaultProjectOfWorkMode(projectId);
         } else {
             Optional<ProjectMetadata> stored = projects.get(projectId);
-            if (stored.isEmpty() || stored.get().hidden()) {
+            if (stored.isEmpty() || stored.get().isHidden()) {
                 return notFound(projectId);
             }
             project = stored.get();
@@ -173,7 +173,7 @@ public final class ProjectRequestHandler {
         boolean isDefault = WorkMode.isDefaultProjectId(projectId);
         if (!isDefault) {
             Optional<ProjectMetadata> stored = projects.get(projectId);
-            if (stored.isEmpty() || stored.get().hidden()) {
+            if (stored.isEmpty() || stored.get().isHidden()) {
                 return notFound(projectId);
             }
         }
@@ -240,7 +240,7 @@ public final class ProjectRequestHandler {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("project_id", created.project().projectId());
         payload.put("project_dir", created.project().projectDir());
-        payload.put("restored", created.restored());
+        payload.put("restored", created.isRestored());
         payload.put("work_mode", created.project().workMode());
         payload.put("git", DISABLED_GIT);
         payload.put("project", created.project().toMap());
@@ -269,10 +269,10 @@ public final class ProjectRequestHandler {
      */
     public HandlerResult pinProject(E2ARequestContext request) {
         Object raw = request.params().get("pinned");
-        if (!(raw instanceof Boolean pinned)) {
+        if (!(raw instanceof Boolean isPinned)) {
             return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, "pinned must be a boolean");
         }
-        return mutate(request.params().get("project_id"), project -> projects.pin(project, pinned));
+        return mutate(request.params().get("project_id"), project -> projects.pin(project, isPinned));
     }
 
     /**
@@ -291,7 +291,7 @@ public final class ProjectRequestHandler {
             return forbidden(projectId, "removed");
         }
         Optional<ProjectMetadata> existing = projects.get(projectId);
-        if (existing.isEmpty() || existing.get().hidden()) {
+        if (existing.isEmpty() || existing.get().isHidden()) {
             return notFound(projectId);
         }
         long affected = allSessions().stream().filter(session -> belongsTo(session, projectId, false)).count();

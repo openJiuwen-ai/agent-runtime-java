@@ -78,7 +78,7 @@ class ConversationAssemblyTest {
         model.createContext("/", exchange -> {
             JsonNode request = JSON.readTree(exchange.getRequestBody());
             MODEL_REQUESTS.add(request);
-            boolean stream = request.path("stream").asBoolean();
+            boolean isStream = request.path("stream").asBoolean();
             String call = nextToolCall;
             nextToolCall = "";
             String message = call.isEmpty() ? "{\"role\":\"assistant\",\"content\":\"done\"}"
@@ -87,11 +87,11 @@ class ConversationAssemblyTest {
                     + "\",\"arguments\":\"{\\\"" + ("bash".equals(call) ? "command" : "text")
                     + "\\\":\\\"hi\\\"}\"}}]}";
             String answer = "{\"id\":\"1\",\"object\":\"chat.completion\",\"model\":\"model-a\",\"choices\":["
-                    + "{\"index\":0,\"" + (stream ? "delta" : "message") + "\":" + message + ",\"finish_reason\":\""
+                    + "{\"index\":0,\"" + (isStream ? "delta" : "message") + "\":" + message + ",\"finish_reason\":\""
                     + (call.isEmpty() ? "stop" : "tool_calls") + "\"}]}";
-            byte[] body = (stream ? "data: " + answer + "\n\ndata: [DONE]\n\n" : answer)
+            byte[] body = (isStream ? "data: " + answer + "\n\ndata: [DONE]\n\n" : answer)
                     .getBytes(StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().set("Content-Type", stream ? "text/event-stream" : "application/json");
+            exchange.getResponseHeaders().set("Content-Type", isStream ? "text/event-stream" : "application/json");
             exchange.sendResponseHeaders(200, body.length);
             exchange.getResponseBody().write(body);
             exchange.close();

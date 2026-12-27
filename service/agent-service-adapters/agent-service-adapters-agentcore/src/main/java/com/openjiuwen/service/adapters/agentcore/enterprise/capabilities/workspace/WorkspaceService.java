@@ -286,12 +286,12 @@ public final class WorkspaceService {
         } catch (IOException error) {
             throw new WorkspaceException("INTERNAL_ERROR", error.getMessage());
         }
-        boolean truncated = sample.length > limit;
-        byte[] content = truncated ? java.util.Arrays.copyOf(sample, (int) limit) : sample;
+        boolean isTruncated = sample.length > limit;
+        byte[] content = isTruncated ? java.util.Arrays.copyOf(sample, (int) limit) : sample;
         if (looksBinary(content)) {
-            return previewResult(relative, truncated, null);
+            return previewResult(relative, isTruncated, null);
         }
-        return previewResult(relative, truncated, new String(content, StandardCharsets.UTF_8));
+        return previewResult(relative, isTruncated, new String(content, StandardCharsets.UTF_8));
     }
 
     /**
@@ -419,20 +419,20 @@ public final class WorkspaceService {
     private Map<String, Object> entry(String parent, Path child) throws IOException {
         BasicFileAttributes attributes = Files.readAttributes(child, BasicFileAttributes.class,
                 LinkOption.NOFOLLOW_LINKS);
-        boolean directory = attributes.isDirectory();
+        boolean isDirectory = attributes.isDirectory();
         String name = child.getFileName().toString();
         String relativePath = parent.isEmpty() ? name : parent + "/" + name;
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("name", name);
         entry.put("relative_path", relativePath);
-        entry.put("is_dir", directory);
+        entry.put("is_dir", isDirectory);
         // The size of a directory is not measured while listing; the console asks for it separately.
-        entry.put("size_bytes", directory ? null : attributes.size());
+        entry.put("size_bytes", isDirectory ? null : attributes.size());
         entry.put("mtime_ms", attributes.lastModifiedTime().toMillis());
         entry.put("ctime_ms", attributes.creationTime().toMillis());
         entry.put("zone", zones.classify(relativePath).wireName());
         entry.put("deletable", zones.isDeletable(relativePath));
-        entry.put("mime_hint", directory ? null : mimeHint(name));
+        entry.put("mime_hint", isDirectory ? null : mimeHint(name));
         return entry;
     }
 
@@ -443,10 +443,10 @@ public final class WorkspaceService {
         return result;
     }
 
-    private static Map<String, Object> previewResult(String relativePath, boolean truncated, String content) {
+    private static Map<String, Object> previewResult(String relativePath, boolean isTruncated, String content) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("relative_path", relativePath);
-        result.put("truncated", truncated);
+        result.put("truncated", isTruncated);
         result.put("content", content);
         return result;
     }
@@ -466,12 +466,12 @@ public final class WorkspaceService {
             lexical = lexical.resolve(part);
         }
         Path root = profileRoot();
-        boolean link = Files.isSymbolicLink(lexical);
-        if (!link && !Files.exists(lexical, LinkOption.NOFOLLOW_LINKS)) {
+        boolean isLink = Files.isSymbolicLink(lexical);
+        if (!isLink && !Files.exists(lexical, LinkOption.NOFOLLOW_LINKS)) {
             return deleteResult(relative, "not_found");
         }
         try {
-            if (link) {
+            if (isLink) {
                 // Only the link goes; its target may lie outside the profile and must stay.
                 Files.delete(lexical);
                 return deleteResult(relative, null, 0);
@@ -508,7 +508,7 @@ public final class WorkspaceService {
     /**
      * Checks that the deletion stays within its limits and returns the bytes it frees.
      *
-     * @param directory the directory the deletion starts at
+     * @param isDirectory the directory the deletion starts at
      * @return the bytes the deletion frees
      * @throws IOException when the directory cannot be walked
      * @throws WorkspaceException {@code BAD_REQUEST} with {@code delete_too_deep} or {@code delete_too_many} when a
@@ -544,7 +544,7 @@ public final class WorkspaceService {
     /**
      * Removes a directory tree from the leaves up, without following a symbolic link.
      *
-     * @param directory the directory to remove
+     * @param isDirectory the directory to remove
      * @throws IOException when a file or directory cannot be removed
      */
     private static void removeTree(Path directory) throws IOException {

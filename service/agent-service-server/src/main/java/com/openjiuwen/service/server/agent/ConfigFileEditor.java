@@ -200,9 +200,9 @@ final class ConfigFileEditor {
         String text = line < lines.size() ? lines.get(line) : "";
         int column = mark.getColumn();
         // The parser's mark must agree with the text: the key starts at that column on that line.
-        boolean agrees = column + key.length() <= text.length() && text.startsWith(key, column)
+        boolean isAgrees = column + key.length() <= text.length() && text.startsWith(key, column)
             && (column == 0 || !isKeyChar(text.charAt(column - 1)));
-        if (!agrees) {
+        if (!isAgrees) {
             throw new ConfigWriteException("cannot locate the line of field " + key + " in config.yaml");
         }
         return new FieldLine(line, column);
@@ -509,9 +509,9 @@ final class ConfigFileEditor {
         FieldLine keyLine = flowKeyLine(mapping);
         String text = lines.get(keyLine.line());
         int keyIndent = keyLine.column();
-        boolean followedByDeeperComment = keyLine.line() + 1 < lines.size() && isComment(lines.get(keyLine.line() + 1))
+        boolean isFollowedByDeeperComment = keyLine.line() + 1 < lines.size() && isComment(lines.get(keyLine.line() + 1))
             && indentOf(lines.get(keyLine.line() + 1)) > keyIndent;
-        if (!missing.containsKey("context_window") || !followedByDeeperComment) {
+        if (!missing.containsKey("context_window") || !isFollowedByDeeperComment) {
             throw new ConfigWriteException(owner + " is written in flow style and cannot take the new field");
         }
         // context_window first, so that the comment lines below describe it.

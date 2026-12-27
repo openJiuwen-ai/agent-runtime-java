@@ -234,7 +234,7 @@ public final class HubClient {
     private static HttpClient http(HubSettings settings) {
         HttpClient.Builder builder = HttpClient.newBuilder().connectTimeout(settings.timeout())
                 .followRedirects(HttpClient.Redirect.NEVER);
-        if (!settings.verifySsl()) {
+        if (!settings.isVerifySsl()) {
             builder.sslContext(trustAll());
         }
         return builder.build();

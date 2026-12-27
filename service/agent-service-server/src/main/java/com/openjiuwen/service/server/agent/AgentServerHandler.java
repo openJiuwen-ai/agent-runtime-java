@@ -432,7 +432,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
             return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, invalid.getMessage());
         }
         Map<String, Object> payload = new LinkedHashMap<>(result.metadata().toMap());
-        payload.put("created", result.created());
+        payload.put("created", result.isCreated());
         return HandlerResult.ok(payload);
     }
 
@@ -476,7 +476,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         } catch (com.openjiuwen.service.server.session.ProjectStoreException malformed) {
             throw new BindFailure(malformed.code(), malformed.getMessage());
         }
-        if (project == null || project.hidden()) {
+        if (project == null || project.isHidden()) {
             // NOT_FOUND: the design fixes this code so the WebUI can tell a removed project from a bad one.
             throw new BindFailure(E2AConstants.CODE_NOT_FOUND,
                     "Project not found: " + requestedId);
@@ -617,9 +617,9 @@ public final class AgentServerHandler implements E2ARequestHandler {
         String sessionId = session.get().sessionId();
         // The WebUI always asks with a cursor key, even for the first batch. Python picks the protocol the
         // same way: a cursor key, or a limit without a page number, means the cursor protocol.
-        boolean cursorProtocol = request.params().containsKey("cursor")
+        boolean isCursorProtocol = request.params().containsKey("cursor")
                 || (request.params().containsKey("limit") && !request.params().containsKey("page_idx"));
-        if (cursorProtocol) {
+        if (isCursorProtocol) {
             historyByCursor(request, channel, sessionId);
             return;
         }
@@ -644,7 +644,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
             done.put("session_id", sessionId);
             done.put("page_idx", page.pageIndex());
             done.put("total_pages", page.totalPages());
-            channel.send(E2AResponse.complete(request.requestId(), done, request.channel(), request.stream(), 0));
+            channel.send(E2AResponse.complete(request.requestId(), done, request.channel(), request.isStream(), 0));
         } catch (IllegalArgumentException invalid) {
             sendErrorAndClose(channel, request, E2AConstants.CODE_BAD_REQUEST, invalid.getMessage());
             return;
@@ -691,7 +691,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         done.put("event_type", E2AResponse.EVENT_HISTORY_MESSAGE);
         done.put("status", "done");
         done.putAll(cursorMeta(sessionId, cursor, page));
-        channel.send(E2AResponse.complete(request.requestId(), done, request.channel(), request.stream(), 0));
+        channel.send(E2AResponse.complete(request.requestId(), done, request.channel(), request.isStream(), 0));
         channel.close();
     }
 
@@ -738,7 +738,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         event.put("session_id", sessionId);
         event.put("subagent_id", "");
         event.put("cursor", cursor);
-        channel.send(E2AResponse.complete(request.requestId(), event, request.channel(), request.stream(), 0));
+        channel.send(E2AResponse.complete(request.requestId(), event, request.channel(), request.isStream(), 0));
         channel.close();
     }
 
@@ -753,7 +753,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         // The dispatcher has already cancelled the stream and owns the pending-approval rollback. What is
         // left for this handler is to make the execution itself stop: interrupt the thread that runs the
         // model loop and terminate the foreground commands the agent started for this session.
-        boolean cancelled = routing.interrupt(sessionId);
+        boolean isCancelled = routing.interrupt(sessionId);
         commandRuntimes.cancelActive(sessionId);
         pausedTurns.remove(sessionId);
         String intent = interruptIntent(request.params().get("intent"));
@@ -766,7 +766,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         payload.put("message", "supplement".equals(intent) ? "任务已切换" : "任务已取消");
         payload.put("accepted", true);
         // Nothing in flight is a normal outcome: the request may have finished or be waiting for an approval.
-        payload.put("cancelled", cancelled);
+        payload.put("cancelled", isCancelled);
         payload.put("session_id", sessionId);
         return HandlerResult.ok(payload);
     }
@@ -827,7 +827,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         }
         // The profile takes effect when the agent of the next chat turn is assembled, so it must not change
         // while a turn runs or waits for an approval: the turn would use two policies.
-        if (metadata.processing() || pausedTurns.containsKey(metadata.sessionId())) {
+        if (metadata.isProcessing() || pausedTurns.containsKey(metadata.sessionId())) {
             return HandlerResult.fail(E2AConstants.CODE_SESSION_BUSY,
                     "Session is processing a request or waiting for an approval");
         }
@@ -898,7 +898,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
             resolvedModel = profile.get().modelName();
         }
         // A model picked mid-turn would split the turn across two models; refuse it like a permission change.
-        if (metadata.processing() || pausedTurns.containsKey(metadata.sessionId())) {
+        if (metadata.isProcessing() || pausedTurns.containsKey(metadata.sessionId())) {
             return HandlerResult.fail(E2AConstants.CODE_SESSION_BUSY,
                     "Session is processing a request or waiting for an approval");
         }
@@ -1215,8 +1215,8 @@ public final class AgentServerHandler implements E2ARequestHandler {
         String sessionId = metadata.sessionId();
         String userText = queryText(request);
         PausedTurn paused = pausedTurns.get(sessionId);
-        boolean resume = paused != null && isApprovalAnswer(request);
-        if (userText.isBlank() && !resume) {
+        boolean isResume = paused != null && isApprovalAnswer(request);
+        if (userText.isBlank() && !isResume) {
             sendErrorAndClose(channel, request, E2AConstants.CODE_BAD_REQUEST, "query or content is required");
             return;
         }
@@ -1229,7 +1229,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         ModelProfile profile = selection.profile();
         metadata = selection.metadata();
         ChatExtensionParams chosen = ChatExtensionParams.from(request, metadata.sessionEquipment());
-        List<String> mcpNames = resume ? paused.mcpNames() : chosen.mcpNames();
+        List<String> mcpNames = isResume ? paused.mcpNames() : chosen.mcpNames();
         ChunkEventMapper mapper;
         TurnEquipment equipment;
         try {
@@ -1243,24 +1243,24 @@ public final class AgentServerHandler implements E2ARequestHandler {
         RequestStores stores = storesOf(request);
         SessionStore store = stores.sessions();
         ChatExecution execution = new ChatExecution(sessionId, request.requestId(), channel(request), store,
-                orchestrator, mapper, channel, resume, request.tenantIdentity() != null,
+                orchestrator, mapper, channel, isResume, request.tenantIdentity() != null,
                 ended -> pausedTurns.put(sessionId, new PausedTurn(ended.pendingInteraction(), mcpNames)));
         Runnable saveEquipment = equipmentUpdate(store, metadata, chosen);
         ServeRequest serve;
-        boolean processing = false;
+        boolean isProcessing = false;
         try {
-            List<HistoryRecord> previous = resume ? List.of() : store.recentHistory(sessionId, HISTORY_WINDOW);
-            if (!resume) {
+            List<HistoryRecord> previous = isResume ? List.of() : store.recentHistory(sessionId, HISTORY_WINDOW);
+            if (!isResume) {
                 store.appendHistory(sessionId, userRecord(request, userText, chosen.skills()));
             }
             execution.accept(store.markProcessing(sessionId, true));
-            processing = true;
+            isProcessing = true;
             serve = E2AServeBridge.toServeRequest(request);
             serve.setStream(true);
             applySessionWorkspace(serve, metadata, selection.requestTimeout(), request);
-            serve.setMessages(resume ? List.of() : conversationMessages(previous, chosen.modelText(userText)));
+            serve.setMessages(isResume ? List.of() : conversationMessages(previous, chosen.modelText(userText)));
             mapper.setEstimatedTokens(new HarnessTokenEstimator().estimate(serve));
-            if (resume) {
+            if (isResume) {
                 Map<String, Object> serveMetadata = new LinkedHashMap<>(serve.getMetadata());
                 serveMetadata.put("runtime.remoteToolResults", approvalResults(paused.interaction(),
                         request.params().get("answers")));
@@ -1270,7 +1270,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
             RuntimePromptContextRegistry.put(runtimePromptContext(metadata, request));
             routing.bind(profile, equipment, saveEquipment, channel::isCancelled, serve.getConversationId());
         } catch (RuntimeException error) {
-            if (processing) {
+            if (isProcessing) {
                 clearProcessing(store, sessionId);
             }
             sendErrorAndClose(channel, request, E2AConstants.CODE_AGENT_EXECUTION_ERROR, error.getMessage());
@@ -1316,7 +1316,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
      */
     private static Runnable equipmentUpdate(SessionStore store, SessionMetadata metadata, ChatExtensionParams chosen) {
         return () -> {
-            if (chosen.equipmentSent() && !chosen.equipment().equals(metadata.sessionEquipment())) {
+            if (chosen.isEquipmentSent() && !chosen.equipment().equals(metadata.sessionEquipment())) {
                 store.updateSessionEquipment(metadata.sessionId(), chosen.equipment());
             }
         };
@@ -1702,7 +1702,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
     }
 
     private static void sendErrorAndClose(ResponseChannel channel, E2ARequestContext request, String code, String message) {
-        channel.send(E2AResponse.error(request.requestId(), code, message, request.channel(), 0, request.stream()));
+        channel.send(E2AResponse.error(request.requestId(), code, message, request.channel(), 0, request.isStream()));
         channel.close();
     }
 

@@ -52,7 +52,7 @@ import java.util.stream.Stream;
 public final class PrebuiltSkillInstaller {
 
     /** The outcome of one row. */
-    public record Result(String skillId, String skillName, boolean ok, String error) {
+    public record Result(String skillId, String skillName, boolean isOk, String error) {
     }
 
     private static final Logger LOG = LoggerFactory.getLogger(PrebuiltSkillInstaller.class);

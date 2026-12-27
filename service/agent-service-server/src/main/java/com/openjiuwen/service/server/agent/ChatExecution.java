@@ -224,24 +224,24 @@ final class ChatExecution {
      * Closes the stream and persists the turn. Exactly one of the terminal transitions runs; later calls
      * are ignored.
      *
-     * @param cancelled whether the gateway interrupted the request
+     * @param isCancelledRequested whether the gateway interrupted the request
      * @param error failure text, null on success
      */
-    void finish(boolean cancelled, String error) {
+    void finish(boolean isCancelledRequested, String error) {
         if (!terminal.compareAndSet(false, true)) {
             return;
         }
         clearInterrupt();
-        mapper.closePendingTools(cancelled).forEach(this::send);
-        boolean failed = error != null && !error.isBlank();
-        if (failed) {
+        mapper.closePendingTools(isCancelledRequested).forEach(this::send);
+        boolean isFailed = error != null && !error.isBlank();
+        if (isFailed) {
             send(mapper.errorEvent(E2AConstants.CODE_AGENT_STREAM_ERROR, error));
         } else {
             mapper.fallbackUsageEvent().ifPresent(this::send);
         }
         send(processingStatusEvent());
-        sendTerminal(mapper.finalEvent(cancelled));
-        persistAssistant(cancelled, failed ? error : null);
+        sendTerminal(mapper.finalEvent(isCancelledRequested));
+        persistAssistant(isCancelledRequested, isFailed ? error : null);
     }
 
     /**
@@ -340,14 +340,14 @@ final class ChatExecution {
         }
     }
 
-    private void persistAssistant(boolean cancelled, String error) {
-        String status = cancelled ? TERMINAL_CANCELLED : error == null ? TERMINAL_COMPLETE : TERMINAL_ERROR;
+    private void persistAssistant(boolean isCancelledRequested, String error) {
+        String status = isCancelledRequested ? TERMINAL_CANCELLED : error == null ? TERMINAL_COMPLETE : TERMINAL_ERROR;
         try {
             persistToolEvents();
             Map<String, Object> terminalDetails = new LinkedHashMap<>();
             terminalDetails.put("stream_id", requestId);
             terminalDetails.put("sequence", mapper.toolEvents().size() + 1);
-            terminalDetails.put("cancelled", cancelled);
+            terminalDetails.put("cancelled", isCancelledRequested);
             if (error != null) {
                 terminalDetails.put("error", error);
             }

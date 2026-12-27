@@ -425,13 +425,13 @@ class AgentServerHandlerTest {
 
         // The very first tenant request of this process performs the reset (requirement R6, lazy form).
         assertThat(handler.listSessions(forTenant(groupId, botId, userId, "session.list")).isSuccess()).isTrue();
-        assertThat(tenantStore.get(firstStuck).orElseThrow().processing()).isFalse();
-        assertThat(tenantStore.get(secondStuck).orElseThrow().processing()).isFalse();
+        assertThat(tenantStore.get(firstStuck).orElseThrow().isProcessing()).isFalse();
+        assertThat(tenantStore.get(secondStuck).orElseThrow().isProcessing()).isFalse();
 
         // A session that starts processing afterwards is the user's business: no later request may clear it.
         tenantStore.markProcessing(firstStuck, true);
         assertThat(handler.listSessions(forTenant(groupId, botId, userId, "session.list")).isSuccess()).isTrue();
-        assertThat(tenantStore.get(firstStuck).orElseThrow().processing()).isTrue();
+        assertThat(tenantStore.get(firstStuck).orElseThrow().isProcessing()).isTrue();
     }
 
     /**
@@ -464,10 +464,10 @@ class AgentServerHandlerTest {
         assertThat(event(channel.frames.get(0)).get("page_idx")).isEqualTo(1);
         assertThat(message(channel.frames.get(1))).containsEntry("content", "first");
         // Frame numbers are assigned by the dispatcher on the way out, not by the handler.
-        assertThat(channel.frames.get(2).finalFrame()).isTrue();
+        assertThat(channel.frames.get(2).isFinalFrame()).isTrue();
         assertThat(channel.frames.get(2).body().get("result")).isInstanceOfSatisfying(Map.class,
                 event -> assertThat(event.get("status")).isEqualTo("done"));
-        assertThat(channel.closed).isTrue();
+        assertThat(channel.isClosed).isTrue();
     }
 
     @Test
@@ -499,7 +499,7 @@ class AgentServerHandlerTest {
         assertThat(done.get("next_cursor")).isEqualTo(first.get("next_cursor"));
         assertThat(done.get("snapshot_id")).isEqualTo(first.get("snapshot_id"));
         assertThat(done.get("snapshot_end")).isEqualTo(first.get("snapshot_end"));
-        assertThat(channel.closed).isTrue();
+        assertThat(channel.isClosed).isTrue();
     }
 
     @Test
@@ -535,13 +535,13 @@ class AgentServerHandlerTest {
                 channel);
 
         assertThat(channel.frames).hasSize(1);
-        assertThat(channel.frames.get(0).finalFrame()).isTrue();
+        assertThat(channel.frames.get(0).isFinalFrame()).isTrue();
         Map<?, ?> failure = (Map<?, ?>) channel.frames.get(0).body().get("result");
         assertThat(failure.get("event_type")).isEqualTo(E2AResponse.EVENT_HISTORY_MESSAGE);
         assertThat(failure.get("status")).isEqualTo("error");
         assertThat(failure.get("code")).isEqualTo("INVALID_HISTORY_CURSOR");
         assertThat(failure.get("session_id")).isEqualTo(sessionId);
-        assertThat(channel.closed).isTrue();
+        assertThat(channel.isClosed).isTrue();
     }
 
     @Test
@@ -769,7 +769,7 @@ class AgentServerHandlerTest {
         // the user message is on disk before the turn starts and the assistant record closes it
         assertThat(store.recentHistory(sessionId, 10)).extracting(record -> record.role())
                 .containsExactly("user", "assistant");
-        assertThat(store.get(sessionId).orElseThrow().processing()).isFalse();
+        assertThat(store.get(sessionId).orElseThrow().isProcessing()).isFalse();
         assertThat(store.get(sessionId).orElseThrow().title()).isEqualTo("hello");
     }
 
@@ -796,8 +796,8 @@ class AgentServerHandlerTest {
         assertThat(status.get("is_complete")).isEqualTo(true);
         assertThat(status.get("session_id")).isEqualTo(sessionId);
         assertThat(status.get("request_id")).isEqualTo(statusFrame.requestId());
-        assertThat(statusFrame.finalFrame()).isFalse();
-        assertThat(channel.frames.get(channel.frames.size() - 1).finalFrame()).isTrue();
+        assertThat(statusFrame.isFinalFrame()).isFalse();
+        assertThat(channel.frames.get(channel.frames.size() - 1).isFinalFrame()).isTrue();
     }
 
     /**
@@ -826,7 +826,7 @@ class AgentServerHandlerTest {
         // The version outlives the request: it is part of the session metadata on disk.
         assertThat(store.get(sessionId).orElseThrow().runtimeStateRevision())
                 .isEqualTo((long) secondStatus.get("runtime_state_revision"));
-        assertThat(store.get(sessionId).orElseThrow().processing()).isFalse();
+        assertThat(store.get(sessionId).orElseThrow().isProcessing()).isFalse();
     }
 
     @Test
@@ -857,8 +857,8 @@ class AgentServerHandlerTest {
                 "chat.processing_status", "chat.final");
         assertThat(lastStatusEvent(channel).get("is_processing")).isEqualTo(false);
         assertThat(lastStatusEvent(channel).get("runtime_state_revision")).isEqualTo(1L);
-        assertThat(channel.frames).extracting(frame -> frame.finalFrame()).containsExactly(false, false, true);
-        assertThat(store.get(sessionId).orElseThrow().processing()).isFalse();
+        assertThat(channel.frames).extracting(frame -> frame.isFinalFrame()).containsExactly(false, false, true);
+        assertThat(store.get(sessionId).orElseThrow().isProcessing()).isFalse();
     }
 
     @Test
@@ -1240,7 +1240,7 @@ class AgentServerHandlerTest {
      * @return the event type of the frame
      */
     private static Object eventType(E2AResponse frame) {
-        Map<?, ?> source = frame.finalFrame()
+        Map<?, ?> source = frame.isFinalFrame()
                 ? (Map<?, ?>) frame.body().get(E2AResponse.BODY_RESULT)
                 : (Map<?, ?>) frame.body().get(E2AResponse.BODY_DELTA);
         return source.get("event_type");
@@ -1327,7 +1327,7 @@ class AgentServerHandlerTest {
     /** Collects the frames a streaming handler writes. */
     private static final class RecordingChannel implements ResponseChannel {
         private final List<E2AResponse> frames = new ArrayList<>();
-        private boolean closed;
+        private boolean isClosed;
 
         @Override
         public void send(E2AResponse response) {
@@ -1336,7 +1336,7 @@ class AgentServerHandlerTest {
 
         @Override
         public void close() {
-            closed = true;
+            isClosed = true;
         }
     }
 

@@ -172,13 +172,13 @@ public final class MatchExpressions {
                 if (value == MISSING || right == MISSING) {
                     return false;
                 }
-                boolean matched = switch (operators.get(index)) {
+                boolean isMatched = switch (operators.get(index)) {
                     case "==" -> same(value, right);
                     case "!=" -> !same(value, right);
                     case "in" -> member(value, right);
                     default -> !member(value, right);
                 };
-                if (!matched) {
+                if (!isMatched) {
                     return false;
                 }
                 value = right;
@@ -263,7 +263,7 @@ public final class MatchExpressions {
             return () -> values;
         }
 
-        private Operand literal(boolean allowField) {
+        private Operand literal(boolean isAllowField) {
             char current = text.charAt(position);
             if (current == '\'' || current == '"') {
                 String value = stringLiteral();
@@ -284,7 +284,7 @@ public final class MatchExpressions {
                 if (name.equals("True") || name.equals("False")) {
                     return () -> Boolean.parseBoolean(name);
                 }
-                if (!allowField) {
+                if (!isAllowField) {
                     throw invalid("membership values must be literals");
                 }
                 if (!FIELDS.contains(name)) {

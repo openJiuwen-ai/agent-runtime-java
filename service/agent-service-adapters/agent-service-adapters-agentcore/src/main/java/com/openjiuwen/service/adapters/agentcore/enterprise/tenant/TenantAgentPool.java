@@ -57,7 +57,7 @@ public final class TenantAgentPool implements AgentPool {
         private final Object agent;
         private final Object variant;
         private final Disposer<Object> disposer;
-        private boolean busy;
+        private boolean isBusy;
 
         private Instance(Object agent, Object variant, Disposer<Object> disposer) {
             this.agent = agent;
@@ -72,7 +72,7 @@ public final class TenantAgentPool implements AgentPool {
         private long lastAccessMillis;
 
         private boolean serving() {
-            return slots.values().stream().anyMatch(instance -> instance.busy);
+            return slots.values().stream().anyMatch(instance -> instance.isBusy);
         }
 
         private void touch(long now) {
@@ -87,7 +87,7 @@ public final class TenantAgentPool implements AgentPool {
     /** The kept tenants, least recently used first. Guarded by the monitor of this pool. */
     private final Map<String, Tenant> tenants = new LinkedHashMap<>(16, 0.75F, true);
     private final ConcurrentMap<String, ReentrantLock> locks = new ConcurrentHashMap<>();
-    private boolean closed;
+    private boolean isClosed;
 
     /**
      * Creates a pool with explicit limits.
@@ -135,7 +135,7 @@ public final class TenantAgentPool implements AgentPool {
             ensureOpen();
             Instance idle = idleInstance(tenants.get(tenantKey), slot);
             if (idle != null && idle.variant.equals(variant)) {
-                idle.busy = true;
+                idle.isBusy = true;
                 return new Lease<>(tenantKey, slot, cast(idle.agent), true);
             }
         }
@@ -148,13 +148,13 @@ public final class TenantAgentPool implements AgentPool {
                 ensureOpen();
                 Instance idle = idleInstance(tenants.get(tenantKey), slot);
                 if (idle != null && idle.variant.equals(variant)) {
-                    idle.busy = true;
+                    idle.isBusy = true;
                     return new Lease<>(tenantKey, slot, cast(idle.agent), true);
                 }
             }
             // The agent is built outside the monitor: building takes time and must not block other tenants.
             T agent = factory.get();
-            boolean pooled;
+            boolean isPooled;
             synchronized (this) {
                 ensureOpen();
                 Tenant tenant = tenants.get(tenantKey);
@@ -168,18 +168,18 @@ public final class TenantAgentPool implements AgentPool {
                 tenant.touch(clock.millis());
                 Instance previous = tenant.slots.get(slot);
                 // The agent of the slot that serves another request stays; this request runs on its own.
-                pooled = previous == null || !previous.busy;
-                if (pooled) {
+                isPooled = previous == null || !previous.isBusy;
+                if (isPooled) {
                     if (previous != null) {
                         discarded.add(previous);
                     }
                     Instance instance = new Instance(agent, variant, cast(disposer));
-                    instance.busy = true;
+                    instance.isBusy = true;
                     tenant.slots.put(slot, instance);
                 }
             }
             release(discarded);
-            return new Lease<>(tenantKey, slot, agent, pooled);
+            return new Lease<>(tenantKey, slot, agent, isPooled);
         } finally {
             lock.unlock();
             dropStaleLock(lockKey, tenantKey);
@@ -188,7 +188,7 @@ public final class TenantAgentPool implements AgentPool {
 
     @Override
     public <T> void release(Lease<T> lease, Disposer<T> disposer) {
-        if (!lease.pooled()) {
+        if (!lease.isPooled()) {
             disposer.dispose(lease.agent());
             return;
         }
@@ -196,7 +196,7 @@ public final class TenantAgentPool implements AgentPool {
             Tenant tenant = tenants.get(lease.tenantKey());
             Instance instance = tenant == null ? null : tenant.slots.get(lease.slot());
             if (instance != null && instance.agent == lease.agent()) {
-                instance.busy = false;
+                instance.isBusy = false;
                 tenant.touch(clock.millis());
             }
             // An instance that is gone was released by close(), together with the whole pool.
@@ -227,10 +227,10 @@ public final class TenantAgentPool implements AgentPool {
     public void close() {
         List<Instance> kept = new ArrayList<>();
         synchronized (this) {
-            if (closed) {
+            if (isClosed) {
                 return;
             }
-            closed = true;
+            isClosed = true;
             tenants.values().forEach(tenant -> kept.addAll(tenant.slots.values()));
             tenants.clear();
             locks.clear();
@@ -250,7 +250,7 @@ public final class TenantAgentPool implements AgentPool {
             return null;
         }
         Instance instance = tenant.slots.get(slot);
-        return instance != null && !instance.busy ? instance : null;
+        return instance != null && !instance.isBusy ? instance : null;
     }
 
     /**
@@ -333,7 +333,7 @@ public final class TenantAgentPool implements AgentPool {
     }
 
     private void ensureOpen() {
-        if (closed) {
+        if (isClosed) {
             throw new IllegalStateException("agent pool is closed");
         }
     }

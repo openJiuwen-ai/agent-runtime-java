@@ -39,7 +39,7 @@ class HarnessModelProbeTest {
     void probeReportsFailureForUnreachableEndpoint() {
         HarnessModelProbe.Outcome outcome = HarnessModelProbe.probe("http://127.0.0.1:1/v1", "k", "m");
 
-        assertThat(outcome.ok()).isFalse();
+        assertThat(outcome.isOk()).isFalse();
         assertThat(outcome.detail()).isNotEmpty();
         // The secret never appears in the reason the settings page will show.
         assertThat(outcome.detail()).doesNotContain("Bearer k");
@@ -50,7 +50,7 @@ class HarnessModelProbeTest {
     void probeReportsFailureForIncompleteConfiguration() {
         HarnessModelProbe.Outcome outcome = HarnessModelProbe.probe("", "", "");
 
-        assertThat(outcome.ok()).isFalse();
+        assertThat(outcome.isOk()).isFalse();
         assertThat(outcome.detail()).isNotEmpty();
     }
 }

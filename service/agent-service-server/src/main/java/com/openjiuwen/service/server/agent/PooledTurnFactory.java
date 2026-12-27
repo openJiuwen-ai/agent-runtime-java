@@ -61,7 +61,7 @@ public final class PooledTurnFactory implements RoutingAgentHandler.EquippedFact
         AgentPool.Disposer<AgentHandler> disposer = AgentHandler::stop;
         AgentPool.Lease<AgentHandler> lease = pool.acquire(textOf(request, AgentServerHandler.TENANT_KEY_KEY), slot,
                 variant, () -> factory.build(profile, equipment, request), disposer);
-        return lease.pooled() ? new PooledAgentHandler(lease.agent(), () -> pool.release(lease, disposer))
+        return lease.isPooled() ? new PooledAgentHandler(lease.agent(), () -> pool.release(lease, disposer))
                 : lease.agent();
     }
 

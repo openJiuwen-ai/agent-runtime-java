@@ -30,10 +30,10 @@ public interface AgentPool extends AutoCloseable {
      * @param tenantKey the tenant the agent belongs to
      * @param slot the slot inside the tenant, for instance the session mode and project directory
      * @param agent the agent
-     * @param pooled whether the pool keeps the agent for later requests
+     * @param isPooled whether the pool keeps the agent for later requests
      * @param <T> the agent type
      */
-    record Lease<T>(String tenantKey, String slot, T agent, boolean pooled) {
+    record Lease<T>(String tenantKey, String slot, T agent, boolean isPooled) {
     }
 
     /** Releases an agent the pool no longer serves. */

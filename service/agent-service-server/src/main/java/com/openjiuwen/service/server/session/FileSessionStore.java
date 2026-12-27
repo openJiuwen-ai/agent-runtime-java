@@ -195,11 +195,11 @@ public final class FileSessionStore implements SessionStore {
     }
 
     @Override
-    public long markProcessing(String sessionId, boolean processing) {
+    public long markProcessing(String sessionId, boolean isProcessing) {
         validateSessionId(sessionId);
         return withSessionLock(sessionId, () -> {
             SessionMetadata metadata = requireMetadata(sessionId);
-            SessionMetadata updated = metadata.withProcessing(processing);
+            SessionMetadata updated = metadata.withProcessing(isProcessing);
             writeAtomic(resolveSessionDirectory(sessionId, false).resolve(METADATA_FILE), updated.toMap());
             return updated.runtimeStateRevision();
         });
@@ -393,7 +393,7 @@ public final class FileSessionStore implements SessionStore {
                 // Reading the flag and clearing it happen under one lock, so a session is never reported as
                 // reset while a stale flag is still on disk.
                 withSessionLock(sessionId, () -> {
-                    readMetadata(sessionId).filter(SessionMetadata::processing)
+                    readMetadata(sessionId).filter(SessionMetadata::isProcessing)
                             .ifPresent(metadata -> writeAtomic(resolveSessionDirectory(sessionId, false)
                                     .resolve(METADATA_FILE), metadata.withProcessing(false).toMap()));
                     return null;
@@ -571,14 +571,14 @@ public final class FileSessionStore implements SessionStore {
                 .orElseThrow(() -> new IllegalArgumentException("session not found: " + sessionId));
     }
 
-    private Path resolveSessionDirectory(String sessionId, boolean create) {
+    private Path resolveSessionDirectory(String sessionId, boolean shouldCreate) {
         validateSessionId(sessionId);
         Path candidate = root.resolve(sessionId).normalize();
         if (!candidate.startsWith(root)) {
             throw new IllegalArgumentException("session path escapes session root");
         }
         rejectSymbolicLinkChain(candidate);
-        if (create) {
+        if (shouldCreate) {
             try {
                 Files.createDirectories(candidate);
             } catch (IOException e) {

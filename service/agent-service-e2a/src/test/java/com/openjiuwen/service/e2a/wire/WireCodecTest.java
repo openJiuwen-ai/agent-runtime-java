@@ -58,7 +58,7 @@ class WireCodecTest {
             // Then
             assertThat(envelope.channel()).isEqualTo("web");
             assertThat(envelope.method()).isEqualTo("session.list");
-            assertThat(envelope.stream()).isTrue();
+            assertThat(envelope.isStream()).isTrue();
             assertThat(envelope.protocolVersion()).isEqualTo(E2AConstants.PROTOCOL_VERSION);
         }
 
@@ -194,7 +194,7 @@ class WireCodecTest {
                     .containsEntry("rid", "round-1").containsEntry("member_name", "alpha");
             assertThat(response.responseKind()).isEqualTo("e2a.chunk");
             assertThat(response.status()).isEqualTo("in_progress");
-            assertThat(response.finalFrame()).isFalse();
+            assertThat(response.isFinalFrame()).isFalse();
         }
 
         @Test

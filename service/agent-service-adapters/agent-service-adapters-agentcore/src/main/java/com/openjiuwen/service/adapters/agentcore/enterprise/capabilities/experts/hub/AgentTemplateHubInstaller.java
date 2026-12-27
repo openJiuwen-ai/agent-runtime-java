@@ -38,7 +38,7 @@ import java.util.stream.Stream;
 public final class AgentTemplateHubInstaller {
 
     /** The result of an install or uninstall call. */
-    public record Result(boolean ok, String packageId, String version, String error) {
+    public record Result(boolean isOk, String packageId, String version, String error) {
     }
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -196,15 +196,15 @@ public final class AgentTemplateHubInstaller {
         long effectiveUpdate = updateTime > 0 ? updateTime : previousUpdateTime(record);
         record.put("update_time", effectiveUpdate);
         record.put("updated_at_ns", System.currentTimeMillis() * 1_000_000L);
-        boolean replaced = false;
+        boolean isReplaced = false;
         for (int index = 0; index < entries.size(); index++) {
             if (packageId.equals(text(entries.get(index).get("id")))) {
                 entries.set(index, record);
-                replaced = true;
+                isReplaced = true;
                 break;
             }
         }
-        if (!replaced) {
+        if (!isReplaced) {
             entries.add(record);
         }
         writeMarketplace(file, entries);
@@ -216,8 +216,8 @@ public final class AgentTemplateHubInstaller {
             return;
         }
         List<Map<String, Object>> entries = readMarketplace(file);
-        boolean changed = entries.removeIf(entry -> packageId.equals(text(entry.get("id"))));
-        if (changed) {
+        boolean isChanged = entries.removeIf(entry -> packageId.equals(text(entry.get("id"))));
+        if (isChanged) {
             writeMarketplace(file, entries);
         }
     }

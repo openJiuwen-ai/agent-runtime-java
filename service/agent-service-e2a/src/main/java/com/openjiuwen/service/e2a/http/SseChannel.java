@@ -26,7 +26,7 @@ final class SseChannel implements ResponseChannel {
 
     private final SseEmitter emitter;
     private final SseKeepalive keepalive;
-    private boolean ended;
+    private boolean isEnded;
 
     SseChannel(SseEmitter emitter, ScheduledExecutorService keepaliveScheduler) {
         this.emitter = emitter;
@@ -42,7 +42,7 @@ final class SseChannel implements ResponseChannel {
 
     @Override
     public synchronized void send(E2AResponse frame) {
-        if (ended) {
+        if (isEnded) {
             return;
         }
         write(HttpFrames.sseData(frame));
@@ -51,16 +51,16 @@ final class SseChannel implements ResponseChannel {
 
     @Override
     public synchronized void close() {
-        if (ended) {
+        if (isEnded) {
             return;
         }
-        ended = true;
+        isEnded = true;
         keepalive.stop();
         emitter.complete();
     }
 
     private synchronized void writeKeepalive() {
-        if (ended) {
+        if (isEnded) {
             return;
         }
         try {
@@ -85,7 +85,7 @@ final class SseChannel implements ResponseChannel {
      */
     private void abort(Exception cause) {
         log.debug("SSE stream closed by the peer: {}", cause.getMessage());
-        ended = true;
+        isEnded = true;
         keepalive.stop();
         emitter.completeWithError(cause);
     }

@@ -69,12 +69,12 @@ public final class HistoryAwareCoreAgentHandler extends JiuwenCoreAgentHandler {
     public HistoryAwareCoreAgentHandler(DeepAgent agent, PooledCoreRunnerLifecycle lifecycle) {
         super(agent);
         this.agent = agent;
-        boolean attached = false;
+        boolean isAttached = false;
         try {
             lifecycle.attach(this);
-            attached = true;
+            isAttached = true;
         } finally {
-            if (!attached) {
+            if (!isAttached) {
                 agent.close();
             }
         }

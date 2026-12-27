@@ -18,15 +18,15 @@ import java.util.Map;
  */
 public final class HandlerResult {
 
-    private final boolean success;
+    private final boolean isSuccessful;
     private final Map<String, Object> result;
     private final String code;
     private final String message;
     private final Map<String, Object> details;
 
-    private HandlerResult(boolean success, Map<String, Object> result, String code, String message,
+    private HandlerResult(boolean isSuccessful, Map<String, Object> result, String code, String message,
             Map<String, Object> details) {
-        this.success = success;
+        this.isSuccessful = isSuccessful;
         this.result = result;
         this.code = code;
         this.message = message;
@@ -73,7 +73,7 @@ public final class HandlerResult {
      * @return whether the handler succeeded
      */
     public boolean isSuccess() {
-        return success;
+        return isSuccessful;
     }
 
     /**

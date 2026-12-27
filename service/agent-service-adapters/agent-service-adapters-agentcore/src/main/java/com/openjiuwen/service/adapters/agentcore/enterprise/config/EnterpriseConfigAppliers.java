@@ -88,12 +88,12 @@ public final class EnterpriseConfigAppliers {
             return Optional.empty();
         }
         String provider = text(row.get("model_provider"));
-        boolean verifySsl = pythonBool(row.get("verify_ssl"), false);
+        boolean isVerifySsl = pythonBool(row.get("verify_ssl"), false);
         long timeoutSeconds = number(row.get("timeout"), 1800);
         ModelDefinition definition;
         try {
             // The Python enterprise path carries the provider verbatim — no OpenAI default is applied there.
-            definition = new ModelDefinition(provider, apiKey, text(row.get("api_base")), modelName, verifySsl);
+            definition = new ModelDefinition(provider, apiKey, text(row.get("api_base")), modelName, isVerifySsl);
         } catch (IllegalArgumentException error) {
             LOG.warn("[enterprise] model template " + label(templateId, templateName)
                     + " cannot become a model definition — skipping the template: " + error.getMessage());
@@ -213,8 +213,8 @@ public final class EnterpriseConfigAppliers {
             section.put("embed_api_key", text(row.get("api_key")));
             section.put("embed_base_url", text(row.get("api_base")));
             section.put("embed_model", text(row.get("model_id")));
-            boolean complete = section.values().stream().allMatch(value -> !String.valueOf(value).isEmpty());
-            if (complete) {
+            boolean isComplete = section.values().stream().allMatch(value -> !String.valueOf(value).isEmpty());
+            if (isComplete) {
                 return Optional.of(section);
             }
         }
@@ -440,10 +440,10 @@ public final class EnterpriseConfigAppliers {
     }
 
     private static boolean requireBool(Object value, String name) {
-        if (!(value instanceof Boolean flag)) {
+        if (!(value instanceof Boolean isParsed)) {
             throw new IllegalArgumentException(name + " must be a boolean");
         }
-        return flag;
+        return isParsed;
     }
 
     private static int requireInt(Object value, String name, int minimum) {
@@ -462,15 +462,15 @@ public final class EnterpriseConfigAppliers {
      * Python's {@code bool()}: a non-empty string is true, a non-zero number is true.
      *
      * @param value the value to interpret
-     * @param fallback the value used when {@code value} is not a string or a number
+     * @param isFallbackValue the value used when {@code value} is not a string or a number
      * @return whether the value is true
      */
-    static boolean pythonBool(Object value, boolean fallback) {
+    static boolean pythonBool(Object value, boolean isFallbackValue) {
         if (value == null) {
-            return fallback;
+            return isFallbackValue;
         }
-        if (value instanceof Boolean b) {
-            return b;
+        if (value instanceof Boolean isParsed) {
+            return isParsed;
         }
         if (value instanceof Number n) {
             return n.doubleValue() != 0.0D;
@@ -478,7 +478,7 @@ public final class EnterpriseConfigAppliers {
         if (value instanceof String s) {
             return !s.isEmpty();
         }
-        return fallback;
+        return isFallbackValue;
     }
 
     private static String label(String templateId, String templateName) {

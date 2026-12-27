@@ -23,7 +23,7 @@ import java.util.Map;
  * @param userId owner of the session, used for ownership checks
  * @param method RPC name
  * @param params business parameters, never null
- * @param stream whether the gateway expects a streamed answer
+ * @param isStream whether the gateway expects a streamed answer
  * @param timestamp request time as text, null when absent
  * @param identityOrigin who raised the request
  * @param provenance source information, never null
@@ -31,7 +31,7 @@ import java.util.Map;
  * @since 2026-12-18
  */
 public record E2AEnvelope(String protocolVersion, String requestId, String sessionId, String channel, String userId,
-        String method, Map<String, Object> params, boolean stream, String timestamp, IdentityOrigin identityOrigin,
+        String method, Map<String, Object> params, boolean isStream, String timestamp, IdentityOrigin identityOrigin,
         Map<String, Object> provenance, Map<String, Object> channelContext) {
 
     /**
@@ -44,7 +44,7 @@ public record E2AEnvelope(String protocolVersion, String requestId, String sessi
      * @param userId user id
      * @param method RPC name
      * @param params business parameters
-     * @param stream streamed answer flag
+     * @param isStream streamed answer flag
      * @param timestamp request time
      * @param identityOrigin origin of the request
      * @param provenance source information
@@ -163,7 +163,7 @@ public record E2AEnvelope(String protocolVersion, String requestId, String sessi
             out.put("method", method);
         }
         out.put("params", params);
-        out.put("is_stream", stream);
+        out.put("is_stream", isStream);
         if (timestamp != null) {
             out.put("timestamp", timestamp);
         }

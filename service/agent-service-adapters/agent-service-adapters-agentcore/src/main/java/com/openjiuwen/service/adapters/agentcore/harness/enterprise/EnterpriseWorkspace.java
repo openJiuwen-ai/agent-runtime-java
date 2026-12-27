@@ -54,7 +54,7 @@ public final class EnterpriseWorkspace implements AutoCloseable {
     private static final Set<String> TRUTHY = Set.of("1", "true", "yes", "on");
 
     private final Path dataRoot;
-    private final boolean enterprise;
+    private final boolean isEnterprise;
     private final GatewayAccess gateway;
     private final Function<String, String> environment;
     private final WorkspaceQuota quota;
@@ -71,7 +71,7 @@ public final class EnterpriseWorkspace implements AutoCloseable {
     public EnterpriseWorkspace(Path dataRoot, EnterpriseEdition edition, GatewayAccess gateway,
             Function<String, String> environment) {
         this.dataRoot = Objects.requireNonNull(dataRoot, "dataRoot is required").toAbsolutePath().normalize();
-        this.enterprise = edition.isEnterprise();
+        this.isEnterprise = edition.isEnterprise();
         this.environment = environment;
         this.gateway = Objects.requireNonNull(gateway, "gateway is required");
         this.quota = new WorkspaceQuota(edition.isEnterprise(), gateway::findWorkspaceQuotaPolicies, environment);
@@ -212,7 +212,7 @@ public final class EnterpriseWorkspace implements AutoCloseable {
      * @return the prompt language name
      */
     public String preferredLanguage(String tenantKey, String userId) {
-        return PreferredLanguage.resolve(enterprise, gateway, userId, null);
+        return PreferredLanguage.resolve(isEnterprise, gateway, userId, null);
     }
 
     /**
@@ -264,7 +264,7 @@ public final class EnterpriseWorkspace implements AutoCloseable {
                 .AgentTemplateHubInstaller(pluginsRoot(tenantKey).resolve("agent").resolve("workspace")
                 .resolve("plugins").resolve("agent_templates"), grantedPackages(expertPackages), client, downloader);
         var result = action.apply(installer);
-        if (!result.ok()) {
+        if (!result.isOk()) {
             throw new EnterpriseCapabilityException("BAD_REQUEST", result.error());
         }
         Map<String, Object> payload = new LinkedHashMap<>();
@@ -304,7 +304,7 @@ public final class EnterpriseWorkspace implements AutoCloseable {
      */
     public String refusalForWrite(String tenantKey, Identity identity, Path agentWorkspace,
             Map<String, Object> arguments) {
-        if (!quota.enabled()) {
+        if (!quota.isEnabled()) {
             return null;
         }
         Path profile = profileRoot(tenantKey);
@@ -313,15 +313,15 @@ public final class EnterpriseWorkspace implements AutoCloseable {
                 identity == null ? "" : identity.botId());
         Path target = agentWorkspace.resolve(text(arguments.get("path"))).normalize();
         byte[] content = WorkspaceQuota.utf8(String.valueOf(arguments.getOrDefault("content", "")));
-        boolean append = Boolean.TRUE.equals(arguments.get("append"));
-        long additional = WorkspaceQuota.estimateWrite(target, content, append);
+        boolean shouldAppend = Boolean.TRUE.equals(arguments.get("append"));
+        long additional = WorkspaceQuota.estimateWrite(target, content, shouldAppend);
         WorkspaceQuota.Snapshot snapshot = quota.snapshot(quotaIdentity, usage.cached(profile));
         // A cold cache, or a profile near its limit, is measured before the decision.
         if (!usage.hasValue(profile) || snapshot.status() != WorkspaceQuota.Status.OK) {
             snapshot = quota.snapshot(quotaIdentity, measure(tenantKey, identity));
         }
         WorkspaceQuota.Decision decision = WorkspaceQuota.evaluate(snapshot, additional);
-        return decision.allowed() ? null : decision.detail();
+        return decision.isAllowed() ? null : decision.detail();
     }
 
     /** @return the usage cache of the profiles */
@@ -481,9 +481,9 @@ public final class EnterpriseWorkspace implements AutoCloseable {
             return;
         }
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
-        boolean known = !gateway.findWorkspaceQuotaUsage(identity.userId(), identity.groupId(),
+        boolean isKnown = !gateway.findWorkspaceQuotaUsage(identity.userId(), identity.groupId(),
                 identity.botId()).isEmpty();
-        if (known) {
+        if (isKnown) {
             gateway.updateWorkspaceQuotaUsage(identity.userId(), identity.groupId(), identity.botId(), usedBytes,
                     now);
         } else {
@@ -493,8 +493,8 @@ public final class EnterpriseWorkspace implements AutoCloseable {
     }
 
     private static boolean isTrue(Object value) {
-        if (value instanceof Boolean bool) {
-            return bool;
+        if (value instanceof Boolean isParsed) {
+            return isParsed;
         }
         if (value instanceof Number number) {
             return number.intValue() == 1;

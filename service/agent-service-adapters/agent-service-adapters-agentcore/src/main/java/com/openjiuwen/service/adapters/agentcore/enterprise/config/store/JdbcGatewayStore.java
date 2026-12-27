@@ -65,7 +65,7 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
             Map.entry("a2a_access_policy_template", Set.of("member_template_ids", "data")));
 
     private final GatewayConnectionPool pool;
-    private final boolean sqlite;
+    private final boolean isSqlite;
 
     /**
      * Wraps a pool; closing the store closes the pool, so the two share one lifecycle.
@@ -80,11 +80,11 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
      * SQLite writes ISO timestamps just as the Python/SQLAlchemy gateway does.
      *
      * @param pool the connection pool the store reads and writes through
-     * @param sqlite whether the database is SQLite
+     * @param isSqlite whether the database is SQLite
      */
-    private JdbcGatewayStore(GatewayConnectionPool pool, boolean sqlite) {
+    private JdbcGatewayStore(GatewayConnectionPool pool, boolean isSqlite) {
         this.pool = java.util.Objects.requireNonNull(pool, "pool is required");
-        this.sqlite = sqlite;
+        this.isSqlite = isSqlite;
     }
 
     public static JdbcGatewayStore sqlite(GatewayConnectionPool pool) {
@@ -316,7 +316,7 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
     }
 
     private String timestamp(LocalDateTime value) {
-        return sqlite ? value.toString().replace('T', ' ') + (value.getSecond() == 0 && value.getNano() == 0
+        return isSqlite ? value.toString().replace('T', ' ') + (value.getSecond() == 0 && value.getNano() == 0
                 ? ":00" : "") : value.toString();
     }
 
@@ -337,9 +337,9 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
     }
 
     private Object columnValue(ResultSet resultSet, int column, int sqlType) throws SQLException {
-        if (sqlite && (sqlType == Types.BOOLEAN || sqlType == Types.BIT)) {
-            boolean value = resultSet.getBoolean(column);
-            return resultSet.wasNull() ? null : value;
+        if (isSqlite && (sqlType == Types.BOOLEAN || sqlType == Types.BIT)) {
+            boolean isValue = resultSet.getBoolean(column);
+            return resultSet.wasNull() ? null : isValue;
         }
         return resultSet.getObject(column);
     }

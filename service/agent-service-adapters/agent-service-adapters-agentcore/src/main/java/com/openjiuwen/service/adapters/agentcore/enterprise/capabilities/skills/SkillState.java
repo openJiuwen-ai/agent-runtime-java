@@ -131,9 +131,9 @@ public final class SkillState {
         boolean[] removed = {false};
         mutate(state -> {
             List<Object> records = list(state);
-            boolean changed = records.removeIf(record -> record instanceof Map<?, ?> existing
+            boolean isChanged = records.removeIf(record -> record instanceof Map<?, ?> existing
                     && name.equals(text(existing.get("name"))));
-            if (changed) {
+            if (isChanged) {
                 removed[0] = true;
             }
         });

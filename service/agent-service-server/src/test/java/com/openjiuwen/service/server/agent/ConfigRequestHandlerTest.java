@@ -50,12 +50,12 @@ class ConfigRequestHandlerTest {
     /**
      * A handler whose probe answers as told and whose provider list is fixed for the test.
      *
-     * @param probeOk whether the probe of the handler answers that the model is reachable
+     * @param isProbeOk whether the probe of the handler answers that the model is reachable
      * @param probeDetail the detail the probe of the handler answers with
      * @return a handler whose probe answers as told
      */
-    private ConfigRequestHandler handler(boolean probeOk, String probeDetail) {
-        return new ConfigRequestHandler(reader(), probe -> new HarnessModelProbe.Outcome(probeOk, probeDetail),
+    private ConfigRequestHandler handler(boolean isProbeOk, String probeDetail) {
+        return new ConfigRequestHandler(reader(), probe -> new HarnessModelProbe.Outcome(isProbeOk, probeDetail),
                 () -> List.of("OpenAI", "DeepSeek"));
     }
 
