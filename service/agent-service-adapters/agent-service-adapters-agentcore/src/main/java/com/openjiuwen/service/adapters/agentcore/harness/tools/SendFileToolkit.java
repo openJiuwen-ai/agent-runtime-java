@@ -123,8 +123,7 @@ public final class SendFileToolkit {
         }
         for (Path part : path) {
             String name = part.toString().toLowerCase(Locale.ROOT);
-            if ("..".equals(name) || ".git".equals(name) || name.startsWith(".env") || ".ssh".equals(name)
-                    || name.endsWith(".pem") || name.endsWith(".key") || "apiconfig.json".equals(name)) {
+            if (isPrivateFileName(name)) {
                 throw new SecurityException("private file");
             }
         }
@@ -138,6 +137,11 @@ public final class SendFileToolkit {
             throw new SecurityException("not a project file");
         }
         return real;
+    }
+
+    private static boolean isPrivateFileName(String name) {
+        return "..".equals(name) || ".git".equals(name) || name.startsWith(".env") || ".ssh".equals(name)
+                || name.endsWith(".pem") || name.endsWith(".key") || "apiconfig.json".equals(name);
     }
 
     private static List<String> paths(Object input) throws IOException {

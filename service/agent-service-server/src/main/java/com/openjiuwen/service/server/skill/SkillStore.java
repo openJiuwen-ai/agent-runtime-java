@@ -539,11 +539,15 @@ public final class SkillStore {
     private static String requireSafeName(String name) {
         String text = name.strip();
         boolean isDrivePath = text.length() > 1 && text.charAt(1) == ':';
-        if (text.isEmpty() || ".".equals(text) || "..".equals(text) || text.contains("/") || text.contains("\\")
-                || text.indexOf('\0') >= 0 || isDrivePath) {
+        if (isUnsafeName(text, isDrivePath)) {
             throw new SkillPackageException("BAD_REQUEST", "The skill name is missing or not a plain name", null, null);
         }
         return text;
+    }
+
+    private static boolean isUnsafeName(String text, boolean isDrivePath) {
+        return text.isEmpty() || ".".equals(text) || "..".equals(text) || text.contains("/") || text.contains("\\")
+                || text.indexOf('\0') >= 0 || isDrivePath;
     }
 
     private Path existingRoot() throws IOException {

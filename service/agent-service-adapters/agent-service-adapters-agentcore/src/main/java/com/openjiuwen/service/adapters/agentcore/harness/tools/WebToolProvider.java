@@ -147,12 +147,16 @@ public final class WebToolProvider implements HarnessToolProvider {
             throw new IllegalArgumentException("only public HTTP(S) URLs without user info are allowed");
         }
         for (InetAddress address : InetAddress.getAllByName(uri.getHost())) {
-            if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
-                    || address.isSiteLocalAddress() || address.isMulticastAddress()
-                    || (address.getAddress().length == 16 && (address.getAddress()[0] & 0xfe) == 0xfc)) {
+            if (isNonPublicAddress(address)) {
                 throw new IllegalArgumentException("private or local network destinations are not allowed");
             }
         }
         return uri;
+    }
+
+    private static boolean isNonPublicAddress(InetAddress address) {
+        return address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
+                || address.isSiteLocalAddress() || address.isMulticastAddress()
+                || (address.getAddress().length == 16 && (address.getAddress()[0] & 0xfe) == 0xfc);
     }
 }
