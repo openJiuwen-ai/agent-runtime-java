@@ -98,7 +98,8 @@ class FileSessionStoreTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> store.create(request("token-x" + "x".repeat(600), "alice")))
                 .isInstanceOf(IllegalArgumentException.class);
-        SessionCreateRequest team = new SessionCreateRequest("token-team", "web", "", "", "team", "work", "", "default", "");
+        SessionCreateRequest team = new SessionCreateRequest("token-team", "web", "", "", "team", "work", "",
+                "default", "");
         assertThatThrownBy(() -> store.create(team)).isInstanceOf(UnsupportedOperationException.class);
     }
 
@@ -210,7 +211,8 @@ class FileSessionStoreTest {
         assertThat(second.hasMore()).isTrue();
         assertThat(last.hasMore()).isFalse();
         assertThat(last.nextCursor()).isNull();
-        assertThat(List.of(first.snapshotId(), second.snapshotId(), last.snapshotId())).containsOnly(first.snapshotId());
+        assertThat(List.of(first.snapshotId(), second.snapshotId(), last.snapshotId()))
+                .containsOnly(first.snapshotId());
         assertThat(List.of(first.snapshotEnd(), second.snapshotEnd(), last.snapshotEnd()))
                 .containsOnly(first.snapshotEnd());
     }
@@ -479,7 +481,8 @@ class FileSessionStoreTest {
 
         assertThat(metadata.permissionSelection()).isNull();
         // Nothing is written for a session whose selection was never set: no key in the file (invariant I15).
-        assertThat(Files.readString(root.resolve(sessionId).resolve("metadata.json"))).doesNotContain("permission_selection");
+        assertThat(Files.readString(root.resolve(sessionId).resolve("metadata.json")))
+                .doesNotContain("permission_selection");
     }
 
     @Test

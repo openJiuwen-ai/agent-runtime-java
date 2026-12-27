@@ -407,13 +407,11 @@ public class AgentServerConfiguration {
 
     /**
      * Creates the process-wide handler the SDK orchestrator talks to.
-     * <p>Each turn runs on an agent built from the model, the skills and the MCP servers the request resolved to, in
-     *         the
-     * workspace of its session. The personal edition builds a fresh agent for every turn and releases it when the turn
-     * ends; the enterprise edition borrows one from the {@link AgentPool} unless the turn uses MCP servers of its user,
-     * see {@link PooledTurnFactory}. The command runtime an agent borrows and its use of the MCP connections are
-     *     released
-     * with the agent.
+     * <p>Each turn runs on an agent built from the model, the skills and the MCP servers the request resolved to,
+     * in the workspace of its session. The personal edition builds a fresh agent for every turn and releases it when
+     * the turn ends; the enterprise edition borrows one from the {@link AgentPool} unless the turn uses MCP servers of
+     * its user, see {@link PooledTurnFactory}. The command runtime an agent borrows and its use of the MCP connections
+     * are released with the agent.
      * <p>An enterprise request assembles its agent with the configuration the instance resolved to: the MCP
      * servers and the permission policy of its templates replace the local ones, and the timeout of its model
      * template replaces the default request time. The MCP servers a user selected for the session are added to those of

@@ -202,7 +202,8 @@ public final class SensitiveDataFilter {
         return masked;
     }
 
-    private static String replaceAll(String source, Pattern pattern, java.util.function.Function<Matcher, String> replacement) {
+    private static String replaceAll(String source, Pattern pattern,
+            java.util.function.Function<Matcher, String> replacement) {
         Matcher matcher = pattern.matcher(source);
         StringBuilder result = new StringBuilder();
         while (matcher.find()) {

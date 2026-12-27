@@ -912,7 +912,8 @@ public class HarnessStreamEventRail extends DeepAgentRail {
             }
         }
 
-        if (inputs.getToolResult() instanceof com.openjiuwen.core.singleagent.interrupt.ToolInterruptException interrupt) {
+        if (inputs.getToolResult()
+                instanceof com.openjiuwen.core.singleagent.interrupt.ToolInterruptException interrupt) {
             // A pending approval is not a successful tool result. Forward the
             // typed interruption explicitly through Runtime's stream boundary.
             Map<String, Object> approval = new LinkedHashMap<>();

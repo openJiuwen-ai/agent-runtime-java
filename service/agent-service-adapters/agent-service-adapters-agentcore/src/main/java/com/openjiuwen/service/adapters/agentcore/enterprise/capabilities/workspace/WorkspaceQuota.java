@@ -58,7 +58,10 @@ public final class WorkspaceQuota {
     private static final Set<String> TRUTHY = Set.of("1", "true", "yes", "on");
     private static final Map<String, String> NO_IDENTITY = Map.of();
 
-    /** How full a profile is: {@code ok} below the soft threshold, {@code warn} from there, {@code block} at the hard one. */
+    /**
+     * How full a profile is: {@code ok} below the soft threshold, {@code warn} from there,
+     * {@code block} at the hard one.
+     */
     public enum Status {
         OK, WARN, BLOCK
     }

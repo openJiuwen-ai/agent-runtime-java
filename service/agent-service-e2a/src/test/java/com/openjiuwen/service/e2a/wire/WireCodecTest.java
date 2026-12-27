@@ -317,7 +317,8 @@ class WireCodecTest {
         @Test
         void fromMap_listParams_keepsListValues() {
             // Given
-            String json = "{\"method\":\"chat.send\",\"params\":{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}}";
+            String json = "{\"method\":\"chat.send\",\"params\":"
+                    + "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}}";
 
             // When
             E2AEnvelope envelope = WireCodec.decodeEnvelope(json);

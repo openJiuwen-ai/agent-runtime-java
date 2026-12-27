@@ -79,7 +79,8 @@ final class ChatExecution {
      * @param onPaused receives this execution when it pauses on an approval, so the caller can record the
      *                  pending interaction and resume it with the next request
      */
-    ChatExecution(String sessionId, String requestId, String channel, SessionStore store, ServeOrchestrator orchestrator,
+    ChatExecution(String sessionId, String requestId, String channel, SessionStore store,
+            ServeOrchestrator orchestrator,
             ChunkEventMapper mapper, ResponseChannel outbound, boolean isResumed, boolean isEnterprise,
             Consumer<ChatExecution> onPaused) {
         this.sessionId = sessionId;
@@ -387,7 +388,8 @@ final class ChatExecution {
 
     private static boolean isInteractiveInterrupt(Object value) {
         if (value instanceof Map<?, ?> map) {
-            if ("__interaction__".equals(text(map.get("type"))) || "permission_interrupt".equals(text(map.get("source")))) {
+            if ("__interaction__".equals(text(map.get("type")))
+                    || "permission_interrupt".equals(text(map.get("source")))) {
                 return true;
             }
             return map.values().stream().anyMatch(ChatExecution::isInteractiveInterrupt);

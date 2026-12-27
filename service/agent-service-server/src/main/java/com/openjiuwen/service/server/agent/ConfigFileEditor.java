@@ -363,7 +363,8 @@ final class ConfigFileEditor {
                 }
                 continue;
             }
-            replaced.put(where.line(), withValue(text, where.column(), field.getKey(), scalarValue(owner, field.getKey(), value)));
+            replaced.put(where.line(),
+                    withValue(text, where.column(), field.getKey(), scalarValue(owner, field.getKey(), value)));
         }
         addMissingFields(mapping, owner, missing, inserted, replaced);
     }
@@ -380,7 +381,8 @@ final class ConfigFileEditor {
         if (value instanceof Number || value instanceof Boolean || value instanceof String) {
             return value;
         }
-        throw new ConfigWriteException("unsupported value type for " + owner + "." + key + ": " + value.getClass().getName());
+        throw new ConfigWriteException(
+                "unsupported value type for " + owner + "." + key + ": " + value.getClass().getName());
     }
 
     /**
@@ -508,7 +510,8 @@ final class ConfigFileEditor {
         FieldLine keyLine = flowKeyLine(mapping);
         String text = lines.get(keyLine.line());
         int keyIndent = keyLine.column();
-        boolean isFollowedByDeeperComment = keyLine.line() + 1 < lines.size() && isComment(lines.get(keyLine.line() + 1))
+        boolean isFollowedByDeeperComment = keyLine.line() + 1 < lines.size()
+                && isComment(lines.get(keyLine.line() + 1))
             && indentOf(lines.get(keyLine.line() + 1)) > keyIndent;
         if (!missing.containsKey("context_window") || !isFollowedByDeeperComment) {
             throw new ConfigWriteException(owner + " is written in flow style and cannot take the new field");
@@ -621,7 +624,8 @@ final class ConfigFileEditor {
     private void locate() {
         Node root;
         try {
-            root = new Yaml(new LoaderOptions().setProcessComments(true)).compose(new StringReader(String.join(eol, lines)));
+            root = new Yaml(new LoaderOptions().setProcessComments(true))
+                    .compose(new StringReader(String.join(eol, lines)));
         } catch (RuntimeException error) {
             throw new ConfigWriteException("config.yaml is not valid YAML: " + error.getMessage());
         }

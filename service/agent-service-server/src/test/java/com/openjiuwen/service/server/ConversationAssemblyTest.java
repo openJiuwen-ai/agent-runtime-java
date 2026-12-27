@@ -258,7 +258,8 @@ class ConversationAssemblyTest {
     }
 
     void connect(E2ARequestContext.TenantIdentity tenant, String name, EchoMcpServer server) {
-        assertThat(handler.mcp(request(tenant, "mcp.register_custom", "name", name, "transport", "streamable-http", "url",
+        assertThat(handler.mcp(request(tenant, "mcp.register_custom", "name", name, "transport",
+                "streamable-http", "url",
                 server.url())).isSuccess()).isTrue();
         assertThat(handler.mcp(request(tenant, "mcp.connect", "name", name)).isSuccess()).isTrue();
     }

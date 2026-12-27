@@ -68,7 +68,8 @@ class E2AHttpUnknownPathAdviceTest {
     }
 
     private static MockMvc mvc() {
-        return standaloneSetup(new CatchAllRaisingResourceNotFound()).setControllerAdvice(new E2AHttpUnknownPathAdvice())
+        return standaloneSetup(new CatchAllRaisingResourceNotFound())
+                .setControllerAdvice(new E2AHttpUnknownPathAdvice())
                 .build();
     }
 

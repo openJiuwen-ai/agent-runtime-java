@@ -511,7 +511,8 @@ public final class HarnessChunkEventMapper implements ChunkEventMapper {
         if (toolName.isBlank() && toolCallId.isBlank() && content == null) {
             return Map.of();
         }
-        boolean isSuccess = !Boolean.FALSE.equals(payload.get("success")) && !Boolean.TRUE.equals(payload.get("is_error"));
+        boolean isSuccess = !Boolean.FALSE.equals(payload.get("success"))
+                && !Boolean.TRUE.equals(payload.get("is_error"));
         if (content instanceof Map<?, ?> contentMap && contentMap.get("success") instanceof Boolean isSuccessFlag) {
             isSuccess = isSuccess && isSuccessFlag;
         }

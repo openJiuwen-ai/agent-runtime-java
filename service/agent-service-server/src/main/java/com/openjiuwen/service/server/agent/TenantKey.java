@@ -100,7 +100,8 @@ public final class TenantKey {
      * @return whether the code point is white space
      */
     private static boolean isUnicodeWhiteSpace(int codePoint) {
-        return (codePoint >= 0x09 && codePoint <= 0x0D)          // tab, line feed, vertical tab, form feed, carriage return
+        // tab, line feed, vertical tab, form feed, carriage return
+        return (codePoint >= 0x09 && codePoint <= 0x0D)
                 || (codePoint >= 0x1C && codePoint <= 0x1F)      // file, group, record, unit separators
                 || codePoint == 0x20                             // space
                 || codePoint == 0x85                             // next line

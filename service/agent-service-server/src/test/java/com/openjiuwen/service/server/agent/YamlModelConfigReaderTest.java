@@ -453,7 +453,8 @@ class YamlModelConfigReaderTest {
                 """);
         writeEnv("API_KEY=sk-from-dotenv\n");
 
-        YamlModelConfigReader reader = new YamlModelConfigReader(configFile(), Map.of("API_KEY", "sk-from-process")::get,
+        YamlModelConfigReader reader = new YamlModelConfigReader(configFile(),
+                Map.of("API_KEY", "sk-from-process")::get,
                 new DotEnv(envFile()));
 
         assertThat(reader.active()).map(ModelProfile::apiKey).contains("sk-from-process");

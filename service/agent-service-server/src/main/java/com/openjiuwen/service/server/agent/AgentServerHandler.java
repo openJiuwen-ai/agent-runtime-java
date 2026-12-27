@@ -124,8 +124,9 @@ public final class AgentServerHandler implements E2ARequestHandler {
     /**
      * A turn that waits for the user's answer to an approval question.
      *
-     * <p>It is removed when an answer arrives, before the resumed turn connects its servers. An answer is therefore used
-     * up even when a server cannot be connected: that turn fails, the tool call is lost and the user has to ask again.
+     * <p>It is removed when an answer arrives, before the resumed turn connects its servers. An answer is
+     * therefore used up even when a server cannot be connected: that turn fails, the tool call is lost and the user
+     * has to ask again.
      *
      * @param interaction the question
      * @param mcpNames MCP servers the turn started with; the resumed turn needs the same ones, because the tool that
@@ -1699,7 +1700,8 @@ public final class AgentServerHandler implements E2ARequestHandler {
         return mode.startsWith(MODE_AGENT + ".") ? MODE_AGENT : mode;
     }
 
-    private static void sendErrorAndClose(ResponseChannel channel, E2ARequestContext request, String code, String message) {
+    private static void sendErrorAndClose(ResponseChannel channel, E2ARequestContext request, String code,
+            String message) {
         channel.send(E2AResponse.error(request.requestId(), code, message, request.channel(), 0, request.isStream()));
         channel.close();
     }

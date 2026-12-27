@@ -163,7 +163,8 @@ class E2AHttpControllerBindingTest {
                 .content("{\"session_id\":\"missing\",\"query\":\"hi\"}")).andReturn();
 
         String body = result.getResponse().getContentAsString();
-        assertThat(body).contains("\"request_id\":\"agg-wait\"").contains("SESSION_NOT_FOUND").doesNotContain("no answer");
+        assertThat(body).contains("\"request_id\":\"agg-wait\"").contains("SESSION_NOT_FOUND")
+                .doesNotContain("no answer");
     }
 
     @Test

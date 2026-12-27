@@ -133,7 +133,8 @@ public final class WebToolProvider implements HarnessToolProvider {
         if (!"http".equalsIgnoreCase(proxy.getScheme()) || proxy.getHost() == null || proxy.getUserInfo() != null) {
             throw new IllegalArgumentException("proxy must be an HTTP proxy without embedded credentials");
         }
-        return new Proxy(Proxy.Type.HTTP, new InetSocketAddress(proxy.getHost(), proxy.getPort() < 0 ? 80 : proxy.getPort()));
+        return new Proxy(Proxy.Type.HTTP,
+                new InetSocketAddress(proxy.getHost(), proxy.getPort() < 0 ? 80 : proxy.getPort()));
     }
 
     static URI validatePublicUri(String rawUrl) throws IOException {

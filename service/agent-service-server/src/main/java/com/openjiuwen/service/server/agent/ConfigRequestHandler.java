@@ -762,7 +762,8 @@ public final class ConfigRequestHandler {
      * @param base the entry in the file, or {@code null} for a new entry
      * @return the merged entry, a deep copy
      */
-    private static Map<String, Object> mergeModel(Map<String, Object> submitted, YamlModelConfigReader.ModelEntry base) {
+    private static Map<String, Object> mergeModel(Map<String, Object> submitted,
+            YamlModelConfigReader.ModelEntry base) {
         Map<String, Object> merged = base == null ? new LinkedHashMap<>() : deepCopy(base.raw());
         Object submittedClient = submitted.get(KEY_CLIENT);
         Map<String, Object> submittedRequest = section(submitted.get(KEY_REQUEST));

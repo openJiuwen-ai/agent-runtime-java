@@ -123,7 +123,8 @@ class ConfigRequestHandlerTest {
         write(SAMPLE);
         Map<String, String> environment = Map.of("API_KEY", "key-from-env");
         YamlModelConfigReader reader = new YamlModelConfigReader(configFile(), environment::get);
-        ConfigRequestHandler handler = new ConfigRequestHandler(reader, probe -> new HarnessModelProbe.Outcome(true, ""),
+        ConfigRequestHandler handler = new ConfigRequestHandler(reader,
+                probe -> new HarnessModelProbe.Outcome(true, ""),
                 () -> List.of());
 
         Map<String, Object> result = resultOf(handler.getConfig(request("config.get", Map.of())));
@@ -140,7 +141,8 @@ class ConfigRequestHandlerTest {
         write("preferred_language: en\n");
         Map<String, String> environment = Map.of("LLM_MODEL_NAME", "env-model", "LLM_API_KEY", "env-key");
         YamlModelConfigReader reader = new YamlModelConfigReader(configFile(), environment::get);
-        ConfigRequestHandler handler = new ConfigRequestHandler(reader, probe -> new HarnessModelProbe.Outcome(true, ""),
+        ConfigRequestHandler handler = new ConfigRequestHandler(reader,
+                probe -> new HarnessModelProbe.Outcome(true, ""),
                 () -> List.of());
 
         Map<String, Object> result = resultOf(handler.getConfig(request("config.get", Map.of())));
@@ -156,7 +158,8 @@ class ConfigRequestHandlerTest {
     void configGetAnswersModelKeysFromTheEnvironmentWhenTheFileIsMissing() {
         Map<String, String> environment = Map.of("LLM_MODEL_NAME", "env-model", "LLM_API_KEY", "env-key");
         YamlModelConfigReader reader = new YamlModelConfigReader(configFile(), environment::get);
-        ConfigRequestHandler handler = new ConfigRequestHandler(reader, probe -> new HarnessModelProbe.Outcome(true, ""),
+        ConfigRequestHandler handler = new ConfigRequestHandler(reader,
+                probe -> new HarnessModelProbe.Outcome(true, ""),
                 () -> List.of());
 
         Map<String, Object> result = resultOf(handler.getConfig(request("config.get", Map.of())));
@@ -238,7 +241,8 @@ class ConfigRequestHandlerTest {
         write(SAMPLE);
         Map<String, String> environment = Map.of("API_KEY", "resolved-key");
         YamlModelConfigReader reader = new YamlModelConfigReader(configFile(), environment::get);
-        ConfigRequestHandler handler = new ConfigRequestHandler(reader, probe -> new HarnessModelProbe.Outcome(true, ""),
+        ConfigRequestHandler handler = new ConfigRequestHandler(reader,
+                probe -> new HarnessModelProbe.Outcome(true, ""),
                 () -> List.of());
 
         Map<String, Object> result = resultOf(handler.listModels(request("models.list", Map.of())));
@@ -828,7 +832,8 @@ class ConfigRequestHandlerTest {
 
     @Test
     void getModelAnswersTheKeyResolvedAndNamesCustomHeadersWriteOnly() throws IOException {
-        write(SAMPLE.replace("        api_key: ${API_KEY}\n", "        api_key: ${API_KEY}\n        custom_headers: {}\n"));
+        write(SAMPLE.replace("        api_key: ${API_KEY}\n",
+                "        api_key: ${API_KEY}\n        custom_headers: {}\n"));
         String id = ConfigRequestHandler.derivedModelId(firstEntry());
 
         Map<String, Object> model = modelOf(handlerWithKey("key-from-env")
@@ -870,7 +875,8 @@ class ConfigRequestHandlerTest {
     void listModelsAnswersTheModelIdOfEveryEntry() throws IOException {
         write(SAMPLE.replace("    - model_client_config:\n", "    - model_id: mdl_named\n      model_client_config:\n")
                 + "    - model_client_config:\n        api_base: https://b.real-domain.test/v1\n"
-                + "        api_key: key-b\n        model_name: model-b\n        client_provider: OpenAI\n      is_default: false\n");
+                + "        api_key: key-b\n        model_name: model-b\n        client_provider: OpenAI\n"
+                + "      is_default: false\n");
 
         Map<String, Object> result = resultOf(handler().listModels(request("models.list", Map.of())));
 
@@ -885,7 +891,8 @@ class ConfigRequestHandlerTest {
 
     @Test
     void getModelFindsAnEntryByItsFileIdBeforeItsDerivedOne() throws IOException {
-        write(SAMPLE.replace("    - model_client_config:\n", "    - model_id: mdl_named\n      model_client_config:\n"));
+        write(SAMPLE.replace("    - model_client_config:\n",
+                "    - model_id: mdl_named\n      model_client_config:\n"));
 
         HandlerResult byFileId = handler().getModel(request("models.get", Map.of("model_id", "mdl_named")));
         String derived = ConfigRequestHandler.derivedModelId(firstEntry());
@@ -1023,7 +1030,8 @@ class ConfigRequestHandlerTest {
     }
 
     /** A second entry after the sample one: name {@code model-b}, alias {@code second}. */
-    private static final String SECOND_ENTRY = "    - model_client_config:\n        api_base: https://b.real-domain.test/v1\n"
+    private static final String SECOND_ENTRY = "    - model_client_config:\n"
+            + "        api_base: https://b.real-domain.test/v1\n"
             + "        api_key: key-b\n        model_name: model-b\n        client_provider: OpenAI\n"
             + "      is_default: false\n      alias: second\n";
 

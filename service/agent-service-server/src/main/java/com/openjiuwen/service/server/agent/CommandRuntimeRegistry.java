@@ -83,7 +83,8 @@ public final class CommandRuntimeRegistry implements AutoCloseable {
             if (isClosed) {
                 throw new IllegalStateException("command runtime registry is closed");
             }
-            Entry entry = runtimes.computeIfAbsent(key, directory -> new Entry(factory.create(ensureDirectory(directory))));
+            Entry entry = runtimes.computeIfAbsent(key,
+                    directory -> new Entry(factory.create(ensureDirectory(directory))));
             entry.users.incrementAndGet();
             return entry.runtime;
         }

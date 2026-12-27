@@ -50,7 +50,8 @@ public class EnterpriseConfiguration {
     @Bean
     @ConditionalOnMissingBean(EnterpriseEdition.class)
     public EnterpriseEdition enterpriseEdition(Environment environment) {
-        EnterpriseEdition edition = EnterpriseEdition.resolve(environment.getProperty(EnterpriseEdition.EDITION_PROPERTY),
+        EnterpriseEdition edition = EnterpriseEdition.resolve(
+                environment.getProperty(EnterpriseEdition.EDITION_PROPERTY),
                 System::getenv);
         log.info("AgentServer edition resolved: {}", edition.isEnterprise() ? "enterprise" : "personal");
         return edition;

@@ -114,8 +114,8 @@ public class E2AHttpController {
      */
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<Map<String, Object>> unreadable(HttpMessageNotReadableException unreadable) {
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(HttpFrames.invalidJson(unreadable.getMostSpecificCause()
-                .getMessage()));
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(HttpFrames.invalidJson(unreadable.getMostSpecificCause().getMessage()));
     }
 
     /**
@@ -163,7 +163,8 @@ public class E2AHttpController {
         @RequestHeader(value = "X-Group-Id", required = false) String groupId,
         @RequestHeader(value = "X-Bot-Id", required = false) String botId,
         @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
-        return unary("session.create", body, null, requestId, userId, channelId, identity(groupId, botId, userId), false);
+        return unary("session.create", body, null, requestId, userId, channelId,
+                identity(groupId, botId, userId), false);
     }
 
     /**
@@ -182,7 +183,8 @@ public class E2AHttpController {
         @RequestHeader(value = "X-Group-Id", required = false) String groupId,
         @RequestHeader(value = "X-Bot-Id", required = false) String botId,
         @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
-        return unary("session.list", Map.of(), null, requestId, userId, channelId, identity(groupId, botId, userId), false);
+        return unary("session.list", Map.of(), null, requestId, userId, channelId,
+                identity(groupId, botId, userId), false);
     }
 
     /**
@@ -203,7 +205,8 @@ public class E2AHttpController {
         @RequestHeader(value = "X-Group-Id", required = false) String groupId,
         @RequestHeader(value = "X-Bot-Id", required = false) String botId,
         @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
-        return unary("session.get_metadata", Map.of(), sessionId, requestId, userId, channelId, identity(groupId, botId, userId), false);
+        return unary("session.get_metadata", Map.of(), sessionId, requestId, userId, channelId,
+                identity(groupId, botId, userId), false);
     }
 
     /**
@@ -226,7 +229,8 @@ public class E2AHttpController {
         @RequestHeader(value = "X-Group-Id", required = false) String groupId,
         @RequestHeader(value = "X-Bot-Id", required = false) String botId,
         @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
-        return unary("session.rename", body, sessionId, requestId, userId, channelId, identity(groupId, botId, userId), false);
+        return unary("session.rename", body, sessionId, requestId, userId, channelId,
+                identity(groupId, botId, userId), false);
     }
 
     /**
@@ -247,7 +251,8 @@ public class E2AHttpController {
         @RequestHeader(value = "X-Group-Id", required = false) String groupId,
         @RequestHeader(value = "X-Bot-Id", required = false) String botId,
         @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
-        return unary("session.delete", Map.of(), sessionId, requestId, userId, channelId, identity(groupId, botId, userId), false);
+        return unary("session.delete", Map.of(), sessionId, requestId, userId, channelId,
+                identity(groupId, botId, userId), false);
     }
 
     /**
@@ -336,7 +341,8 @@ public class E2AHttpController {
         @RequestHeader(value = "X-Group-Id", required = false) String groupId,
         @RequestHeader(value = "X-Bot-Id", required = false) String botId,
         @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
-        return unary("chat.interrupt", Map.of(), sessionId, requestId, userId, channelId, identity(groupId, botId, userId), false);
+        return unary("chat.interrupt", Map.of(), sessionId, requestId, userId, channelId,
+                identity(groupId, botId, userId), false);
     }
 
     /**
@@ -352,7 +358,8 @@ public class E2AHttpController {
      * @return the stored selection
      */
     @PostMapping("/sessions/{session_id}/actions/selection")
-    public ResponseEntity<Map<String, Object>> setSessionSelection(@RequestBody(required = false) Map<String, Object> body,
+    public ResponseEntity<Map<String, Object>> setSessionSelection(
+            @RequestBody(required = false) Map<String, Object> body,
         @PathVariable(SESSION_ID) String sessionId,
         @RequestHeader(value = "X-Request-Id", required = false) String requestId,
         @RequestHeader(value = "X-User-Id", required = false) String userId,
@@ -381,7 +388,8 @@ public class E2AHttpController {
         @RequestHeader(value = "X-Group-Id", required = false) String groupId,
         @RequestHeader(value = "X-Bot-Id", required = false) String botId,
         @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
-        return unary("project.list", orEmpty(body), null, requestId, userId, channelId, identity(groupId, botId, userId), false);
+        return unary("project.list", orEmpty(body), null, requestId, userId, channelId,
+                identity(groupId, botId, userId), false);
     }
 
     /**
@@ -402,7 +410,8 @@ public class E2AHttpController {
         @RequestHeader(value = "X-Group-Id", required = false) String groupId,
         @RequestHeader(value = "X-Bot-Id", required = false) String botId,
         @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
-        return unary("project.create", orEmpty(body), null, requestId, userId, channelId, identity(groupId, botId, userId), false);
+        return unary("project.create", orEmpty(body), null, requestId, userId, channelId,
+                identity(groupId, botId, userId), false);
     }
 
     /**
@@ -422,7 +431,8 @@ public class E2AHttpController {
         @RequestHeader(value = "X-Group-Id", required = false) String groupId,
         @RequestHeader(value = "X-Bot-Id", required = false) String botId,
         @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
-        return unary("project.pinned_sessions", Map.of(), null, requestId, userId, channelId, identity(groupId, botId, userId), false);
+        return unary("project.pinned_sessions", Map.of(), null, requestId, userId, channelId,
+                identity(groupId, botId, userId), false);
     }
 
     /**
@@ -444,7 +454,8 @@ public class E2AHttpController {
         @RequestHeader(value = "X-Group-Id", required = false) String groupId,
         @RequestHeader(value = "X-Bot-Id", required = false) String botId,
         @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
-        return unary("project.restore", orEmpty(body), null, requestId, userId, channelId, identity(groupId, botId, userId), false);
+        return unary("project.restore", orEmpty(body), null, requestId, userId, channelId,
+                identity(groupId, botId, userId), false);
     }
 
     /**
@@ -465,7 +476,8 @@ public class E2AHttpController {
         @RequestHeader(value = "X-Group-Id", required = false) String groupId,
         @RequestHeader(value = "X-Bot-Id", required = false) String botId,
         @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
-        return unary("project.info", Map.of(PROJECT_ID, projectId), null, requestId, userId, channelId, identity(groupId, botId, userId), false);
+        return unary("project.info", Map.of(PROJECT_ID, projectId), null, requestId, userId, channelId,
+                identity(groupId, botId, userId), false);
     }
 
     /**
@@ -490,7 +502,8 @@ public class E2AHttpController {
         @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
         Map<String, Object> params = new LinkedHashMap<>(orEmpty(body));
         params.put(PROJECT_ID, projectId);
-        return unary("project.get_sessions", params, null, requestId, userId, channelId, identity(groupId, botId, userId), false);
+        return unary("project.get_sessions", params, null, requestId, userId, channelId,
+                identity(groupId, botId, userId), false);
     }
 
     /**
@@ -515,7 +528,8 @@ public class E2AHttpController {
         @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
         Map<String, Object> params = new LinkedHashMap<>(orEmpty(body));
         params.put(PROJECT_ID, projectId);
-        return unary("project.pin", params, null, requestId, userId, channelId, identity(groupId, botId, userId), false);
+        return unary("project.pin", params, null, requestId, userId, channelId,
+                identity(groupId, botId, userId), false);
     }
 
     /**
@@ -540,7 +554,8 @@ public class E2AHttpController {
         @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
         Map<String, Object> params = new LinkedHashMap<>(orEmpty(body));
         params.put(PROJECT_ID, projectId);
-        return unary("project.rename", params, null, requestId, userId, channelId, identity(groupId, botId, userId), false);
+        return unary("project.rename", params, null, requestId, userId, channelId,
+                identity(groupId, botId, userId), false);
     }
 
     /**
@@ -561,7 +576,8 @@ public class E2AHttpController {
         @RequestHeader(value = "X-Group-Id", required = false) String groupId,
         @RequestHeader(value = "X-Bot-Id", required = false) String botId,
         @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
-        return unary("project.remove", Map.of(PROJECT_ID, projectId), null, requestId, userId, channelId, identity(groupId, botId, userId), false);
+        return unary("project.remove", Map.of(PROJECT_ID, projectId), null, requestId, userId, channelId,
+                identity(groupId, botId, userId), false);
     }
 
     /**
@@ -1097,7 +1113,8 @@ public class E2AHttpController {
      * @param identity the raw identity triple of the request, may be null
      * @return the metadata entries, empty when nothing is present
      */
-    static Map<String, Object> enterpriseMetadata(HttpServletRequest request, E2ARequestContext.TenantIdentity identity) {
+    static Map<String, Object> enterpriseMetadata(HttpServletRequest request,
+            E2ARequestContext.TenantIdentity identity) {
         Map<String, Object> metadata = new LinkedHashMap<>();
         Map<String, Object> routing = new LinkedHashMap<>();
         putIfPresent(routing, "group_id", identity == null ? null : identity.groupId());

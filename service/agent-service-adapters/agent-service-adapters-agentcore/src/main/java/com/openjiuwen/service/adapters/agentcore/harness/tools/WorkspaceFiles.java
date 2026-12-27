@@ -66,7 +66,8 @@ final class WorkspaceFiles {
                         .map(path -> {
                             Map<String, Object> entry = new LinkedHashMap<>();
                             entry.put("path", relative(path));
-                            entry.put("type", Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) ? "directory" : "file");
+                            entry.put("type",
+                                    Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) ? "directory" : "file");
                             return entry;
                         }).toList();
                 return success(Map.of("path", relative(directory), "entries", entries,
@@ -126,7 +127,8 @@ final class WorkspaceFiles {
                 return failure("EDIT_NOT_FOUND", "old_string was not found; read the file before retrying");
             }
             if (!shouldReplaceAll && content.indexOf(oldText, first + oldText.length()) >= 0) {
-                return failure("EDIT_AMBIGUOUS", "old_string matches multiple locations; supply more context or replace_all");
+                return failure("EDIT_AMBIGUOUS",
+                        "old_string matches multiple locations; supply more context or replace_all");
             }
             String updated = shouldReplaceAll ? content.replace(oldText, newText)
                     : content.substring(0, first) + newText + content.substring(first + oldText.length());

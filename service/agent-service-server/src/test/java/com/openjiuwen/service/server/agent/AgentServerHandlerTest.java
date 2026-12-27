@@ -786,7 +786,8 @@ class AgentServerHandlerTest {
         handler.chat(request("chat.send", "session_id", sessionId, "query", "hello"), channel);
 
         List<Object> types = channel.frames.stream().map(AgentServerHandlerTest::eventType).toList();
-        assertThat(types.subList(types.size() - 2, types.size())).containsExactly("chat.processing_status", "chat.final");
+        assertThat(types.subList(types.size() - 2, types.size()))
+                .containsExactly("chat.processing_status", "chat.final");
         assertThat(types).contains("context.usage");
 
         E2AResponse statusFrame = channel.frames.get(channel.frames.size() - 2);
@@ -1321,7 +1322,8 @@ class AgentServerHandlerTest {
                 new E2ARequestContext.TenantIdentity(groupId, botId, userId));
     }
 
-    private static final java.util.concurrent.atomic.AtomicLong REQUEST_COUNTER = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong REQUEST_COUNTER =
+            new java.util.concurrent.atomic.AtomicLong();
 
     /** Collects the frames a streaming handler writes. */
     private static final class RecordingChannel implements ResponseChannel {

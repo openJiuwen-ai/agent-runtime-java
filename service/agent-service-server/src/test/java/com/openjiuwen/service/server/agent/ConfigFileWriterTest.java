@@ -208,7 +208,8 @@ class ConfigFileWriterTest {
         assertThat(entry.get("is_default")).isEqualTo(false);
         assertThat(entry.get("alias")).isEqualTo("alias-new");
         assertThat(result).contains("\n    - model_client_config:\n        api_base: https://api.example.com/v1\n")
-            .contains("\n      model_config_obj:\n        context_window: 128000\n      is_default: false\n      alias: alias-new\n");
+            .contains("\n      model_config_obj:\n        context_window: 128000\n"
+                    + "      is_default: false\n      alias: alias-new\n");
         // The comments that belong to no entry stay at the end of the sequence.
         assertThat(result).contains("      alias: alias-new\n    # OpenCode Go（可选，默认不启用）");
     }
@@ -221,7 +222,8 @@ class ConfigFileWriterTest {
 
         String result = ConfigFileWriter.rewrite(SAMPLE, List.of(fresh));
 
-        assertThat(result).contains("\n    - model_client_config:\n        model_name: bare\n      model_config_obj: {}\n")
+        assertThat(result).contains("\n    - model_client_config:\n        model_name: bare\n"
+                + "      model_config_obj: {}\n")
             .contains("      is_default: true\n");
         assertThat(result).doesNotContain("alias:");
         assertThat(defaultsOf(result)).hasSize(1);
@@ -236,7 +238,8 @@ class ConfigFileWriterTest {
 
         String result = ConfigFileWriter.rewrite(SAMPLE, List.of(fresh));
 
-        assertThat(result).contains("\n    - model_id: mdl_fresh\n      model_client_config:\n        model_name: bare\n")
+        assertThat(result).contains("\n    - model_id: mdl_fresh\n      model_client_config:\n"
+                + "        model_name: bare\n")
             .contains("      is_default: true\n");
         assertThat(entryOf(result, 0)).containsEntry("model_id", "mdl_fresh")
                 .containsEntry("model_client_config", Map.of("model_name", "bare"));
@@ -337,7 +340,8 @@ class ConfigFileWriterTest {
         String result = ConfigFileWriter.rewrite(SAMPLE, List.of(
             edit(0, Map.of(), request, Boolean.TRUE, ConfigFileWriter.UNCHANGED)));
 
-        assertThat(result).contains("      model_config_obj:\n        context_window: 131072\n        temperature: 0.3\n")
+        assertThat(result).contains("      model_config_obj:\n        context_window: 131072\n"
+                + "        temperature: 0.3\n")
             .contains("        temperature: 0.3\n        # 模型支持的上下文总长度（tokens）。每个模型条目均可配。\n")
             .contains("        # 如需覆盖默认值，可在 model_config_obj 下配置 context_window。\n      is_default: true\n");
         Map<String, Object> written = requestOf(result, 0);
@@ -390,7 +394,8 @@ class ConfigFileWriterTest {
 
         String result = ConfigFileWriter.rewrite(sample, List.of(newEntry("new-model", "sk-new", 128000)));
 
-        assertThat(result).startsWith("preferred_language: zh\nmodels:\n  stream_idle_timeout: 180\n  defaults:\n    - model_client_config:\n")
+        assertThat(result).startsWith("preferred_language: zh\nmodels:\n  stream_idle_timeout: 180\n"
+                + "  defaults:\n    - model_client_config:\n")
             .endsWith("\nagentos:\n");
         assertThat(defaultsOf(result)).hasSize(1);
     }
@@ -401,7 +406,8 @@ class ConfigFileWriterTest {
 
         String result = ConfigFileWriter.rewrite(sample, List.of(newEntry("new-model", "sk-new", 128000)));
 
-        assertThat(result).startsWith(sample).contains("\nmodels:\n  defaults:\n    - model_client_config:\n").endsWith("\n");
+        assertThat(result).startsWith(sample).contains("\nmodels:\n  defaults:\n    - model_client_config:\n")
+                .endsWith("\n");
         assertThat(defaultsOf(result)).hasSize(1);
     }
 
@@ -459,7 +465,8 @@ class ConfigFileWriterTest {
 
     @Test
     void anAnchorIsRefused() {
-        assertRefused("models:\n  defaults:\n    - &e\n      model_client_config:\n        api_key: x\n      is_default: true\n",
+        assertRefused("models:\n  defaults:\n    - &e\n      model_client_config:\n"
+                + "        api_key: x\n      is_default: true\n",
             "anchors");
     }
 
