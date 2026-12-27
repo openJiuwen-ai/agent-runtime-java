@@ -317,11 +317,9 @@ public final class YamlModelConfigReader {
     @SuppressWarnings("unchecked")
     private static ModelProfile toProfile(Map<String, Object> entry, int index, Function<String, String> env) {
         Map<String, Object> client = section(entry.get("model_client_config"));
-        Map<String, Object> request = section(entry.get("model_config_obj"));
         String apiBase = resolvePlaceholders(client.get("api_base"), env);
         String apiKey = resolvePlaceholders(client.get("api_key"), env);
         String modelName = resolvePlaceholders(client.get("model_name"), env);
-        String provider = resolvePlaceholders(client.get("client_provider"), env);
         if (apiBase.isEmpty() || isPlaceholderApiBase(apiBase)) {
             apiBase = firstUsableEnvironment(env, value -> !isPlaceholderApiBase(value), "LLM_API_BASE", "API_BASE");
         }
@@ -333,12 +331,14 @@ public final class YamlModelConfigReader {
             modelName = firstUsableEnvironment(env, value -> !PLACEHOLDER_MODEL_NAME.equals(value),
                     "LLM_MODEL_NAME", "MODEL_NAME");
         }
+        String provider = resolvePlaceholders(client.get("client_provider"), env);
         if (provider.isEmpty()) {
             provider = firstEnvironment(env, "LLM_PROVIDER", "MODEL_PROVIDER");
         }
         if (provider.isEmpty() && (!modelName.isEmpty() || !apiKey.isEmpty() || !apiBase.isEmpty())) {
             provider = ModelProfile.DEFAULT_PROVIDER;
         }
+        Map<String, Object> request = section(entry.get("model_config_obj"));
         return new ModelProfile(modelName, apiBase, apiKey, provider,
                 number(request.get("temperature"), DEFAULT_TEMPERATURE),
                 number(request.get("top_p"), DEFAULT_TOP_P),

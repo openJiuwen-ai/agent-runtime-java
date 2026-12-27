@@ -130,7 +130,6 @@ public final class TenantAgentPool implements AgentPool {
         Objects.requireNonNull(variant, "variant is required");
         Objects.requireNonNull(factory, "factory is required");
         Objects.requireNonNull(disposer, "disposer is required");
-        List<Instance> discarded = new ArrayList<>();
         evictIdle();
         // Fast path: an idle agent of the same variant is lent without taking the creation lock, so a
         // cache hit never waits for another request of the tenant that is building an agent.
@@ -157,6 +156,7 @@ public final class TenantAgentPool implements AgentPool {
             }
             // The agent is built outside the monitor: building takes time and must not block other tenants.
             T agent = factory.get();
+            List<Instance> discarded = new ArrayList<>();
             boolean isPooled;
             synchronized (this) {
                 ensureOpen();

@@ -247,7 +247,6 @@ public final class SkillStore {
 
     private Map<String, Object> describe(SkillDocument skill, SkillLedger ledger) {
         String name = skill.name();
-        boolean isBuiltin = isIn(skill, builtinDirectory);
         boolean isManaged = isIn(skill, skillsDirectory);
         Map<String, String> display = skill.display();
         String declaredName = skill.text(DISPLAY_NAME).isEmpty() ? skill.agentName() : skill.text(DISPLAY_NAME);
@@ -263,6 +262,7 @@ public final class SkillStore {
         result.put("tags", skill.list("tags"));
         result.put("allowed_tools", skill.list("allowed_tools"));
         result.put("path", skill.directory().resolve(SkillDocument.FILE_NAME).toAbsolutePath().toString());
+        boolean isBuiltin = isIn(skill, builtinDirectory);
         if (isBuiltin) {
             result.put(SOURCE, SkillLedger.TYPE_BUILTIN);
             result.put("source_type", SkillLedger.TYPE_BUILTIN);

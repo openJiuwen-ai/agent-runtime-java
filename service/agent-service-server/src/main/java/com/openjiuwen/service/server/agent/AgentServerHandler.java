@@ -813,7 +813,6 @@ public final class AgentServerHandler implements E2ARequestHandler {
             return HandlerResult.fail(E2AConstants.CODE_NOT_FOUND,
                     "Session not found: " + request.sessionId());
         }
-        SessionMetadata metadata = existing.get();
         String profile = text(request.params().get("profile"), "");
         if (!PERMISSION_PROFILES.contains(profile)) {
             return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST,
@@ -830,6 +829,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
             return HandlerResult.fail(E2AConstants.CODE_PERMISSION_CONFLICT,
                     "revision must be an integer or null");
         }
+        SessionMetadata metadata = existing.get();
         // The profile takes effect when the agent of the next chat turn is assembled, so it must not change
         // while a turn runs or waits for an approval: the turn would use two policies.
         if (metadata.isProcessing() || pausedTurns.containsKey(metadata.sessionId())) {
@@ -860,7 +860,6 @@ public final class AgentServerHandler implements E2ARequestHandler {
             return HandlerResult.fail(E2AConstants.CODE_NOT_FOUND,
                     "Session not found: " + request.sessionId());
         }
-        SessionMetadata metadata = existing.get();
         // The selection arrives as {type: "model"|"model_group", id: ...}; only a single model maps onto the
         // session's model field the chat chain resolves. A model group has no agent-core equivalent here.
         Object raw = request.params().get("model_selection");
@@ -902,6 +901,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
             }
             resolvedModel = profile.get().modelName();
         }
+        SessionMetadata metadata = existing.get();
         // A model picked mid-turn would split the turn across two models; refuse it like a permission change.
         if (metadata.isProcessing() || pausedTurns.containsKey(metadata.sessionId())) {
             return HandlerResult.fail(E2AConstants.CODE_SESSION_BUSY,

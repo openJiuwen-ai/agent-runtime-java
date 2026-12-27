@@ -25,8 +25,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 class LifecycleInterruptHandlerTest {
     @Test
     void interruptsTheThreadThatRunsTheConversation() throws Exception {
-        RoutingAgentHandler routing = new RoutingAgentHandler((profile, request) -> null);
-        String conversationId = "c-1";
         CountDownLatch running = new CountDownLatch(1);
         AtomicBoolean interrupted = new AtomicBoolean();
         Thread runner = new Thread(() -> {
@@ -39,6 +37,8 @@ class LifecycleInterruptHandlerTest {
         });
         runner.start();
         assertThat(running.await(5, TimeUnit.SECONDS)).isTrue();
+        RoutingAgentHandler routing = new RoutingAgentHandler((profile, request) -> null);
+        String conversationId = "c-1";
         registerRunner(routing, conversationId, runner);
 
         new LifecycleInterruptHandler(routing).interrupt(conversationId, InterruptReason.LIFECYCLE_SHUTDOWN);
@@ -51,7 +51,6 @@ class LifecycleInterruptHandlerTest {
     @Test
     void everyReasonReachesTheAgent() throws Exception {
         for (InterruptReason reason : InterruptReason.values()) {
-            RoutingAgentHandler routing = new RoutingAgentHandler((profile, request) -> null);
             CountDownLatch running = new CountDownLatch(1);
             AtomicBoolean interrupted = new AtomicBoolean();
             Thread runner = new Thread(() -> {
@@ -64,6 +63,7 @@ class LifecycleInterruptHandlerTest {
             });
             runner.start();
             assertThat(running.await(5, TimeUnit.SECONDS)).isTrue();
+            RoutingAgentHandler routing = new RoutingAgentHandler((profile, request) -> null);
             registerRunner(routing, "c", runner);
 
             new LifecycleInterruptHandler(routing).interrupt("c", reason);

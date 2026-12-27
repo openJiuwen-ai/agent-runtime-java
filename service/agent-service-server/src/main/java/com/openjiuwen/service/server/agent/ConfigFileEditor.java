@@ -512,7 +512,6 @@ final class ConfigFileEditor {
     private void rewriteFlowMapping(MappingNode mapping, String owner, Map<String, Object> missing,
         Map<Integer, List<String>> inserted, Map<Integer, String> replaced) {
         FieldLine keyLine = flowKeyLine(mapping);
-        String text = lines.get(keyLine.line());
         int keyIndent = keyLine.column();
         boolean isFollowedByDeeperComment = keyLine.line() + 1 < lines.size()
                 && isComment(lines.get(keyLine.line() + 1))
@@ -526,6 +525,7 @@ final class ConfigFileEditor {
         for (Map.Entry<String, Object> field : missing.entrySet()) {
             ordered.putIfAbsent(field.getKey(), field.getValue());
         }
+        String text = lines.get(keyLine.line());
         String comment = trailingComment(text, keyLine.column() + owner.length());
         replaced.put(keyLine.line(), text.substring(0, keyLine.column()) + owner + ":" + comment);
         List<String> fresh = new ArrayList<>(ordered.size());

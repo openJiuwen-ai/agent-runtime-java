@@ -89,8 +89,6 @@ public final class ProjectRequestHandler {
         if (!List.of("all", "pinned", "unpinned").contains(filter)) {
             return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, "filter must be all, pinned or unpinned");
         }
-        Map<String, Double> usage = lastUseByProject();
-        List<Map<String, Object>> entries = new ArrayList<>();
         List<ProjectMetadata> stored = new ArrayList<>();
         for (ProjectMetadata project : projects.list(false)) {
             if (!workMode.isEmpty() && !project.workMode().equals(workMode)) {
@@ -104,12 +102,14 @@ public final class ProjectRequestHandler {
             }
             stored.add(project);
         }
+        Map<String, Double> usage = lastUseByProject();
         // Pinned first by pin order, then unpinned by recent use, exactly as the page shows them.
         stored.sort(Comparator.comparing(ProjectMetadata::isPinned).reversed()
                 .thenComparingInt(ProjectMetadata::pinOrder)
                 .thenComparing(project -> usage.getOrDefault(project.projectId(), 0.0D),
                         Comparator.reverseOrder())
                 .thenComparing(ProjectMetadata::projectId));
+        List<Map<String, Object>> entries = new ArrayList<>();
         for (ProjectMetadata project : stored) {
             entries.add(listEntry(project, usage.getOrDefault(project.projectId(), 0.0D)));
         }
@@ -293,7 +293,6 @@ public final class ProjectRequestHandler {
         if (existing.isEmpty() || existing.get().isHidden()) {
             return notFound(projectId);
         }
-        long affected = allSessions().stream().filter(session -> belongsTo(session, projectId, false)).count();
         Optional<ProjectMetadata> hidden;
         try {
             hidden = projects.hide(projectId);
@@ -303,6 +302,7 @@ public final class ProjectRequestHandler {
         if (hidden.isEmpty()) {
             return notFound(projectId);
         }
+        long affected = allSessions().stream().filter(session -> belongsTo(session, projectId, false)).count();
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("project_id", projectId);
         payload.put("hidden", true);

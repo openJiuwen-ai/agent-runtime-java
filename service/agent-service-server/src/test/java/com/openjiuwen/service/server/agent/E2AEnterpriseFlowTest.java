@@ -74,7 +74,6 @@ class E2AEnterpriseFlowTest {
 
     @BeforeEach
     void setUp() throws IOException {
-        FileSessionStore store = new FileSessionStore(home.resolve("sessions"));
         Path configFile = home.resolve("config/config.yaml");
         Files.createDirectories(configFile.getParent());
         Files.writeString(configFile, "models:\n  defaults:\n    - model_client_config:\n"
@@ -86,6 +85,7 @@ class E2AEnterpriseFlowTest {
         commandRuntimes = new CommandRuntimeRegistry();
         workspace = new EnterpriseWorkspace(home, EnterpriseEdition.resolve("enterprise", name -> null),
                 GatewayAccess.NONE, name -> null);
+        FileSessionStore store = new FileSessionStore(home.resolve("sessions"));
         AgentServerHandler handler = new AgentServerHandler(store, models, routing, orchestrator,
                 commandRuntimes, home.resolve("workspace"), home, null, new ConfigRequestHandler(models),
                 null, templateModel(), workspace);

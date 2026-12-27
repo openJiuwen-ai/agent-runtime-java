@@ -42,7 +42,6 @@ record ChatExtensionParams(SessionEquipment equipment, boolean isEquipmentSent, 
      * @return the fields
      */
     static ChatExtensionParams from(E2ARequestContext request, SessionEquipment stored) {
-        Map<String, Object> params = request.params();
         SessionEquipment base = stored == null ? SessionEquipment.EMPTY : stored;
         String template = usable(request, SessionEquipment.KEY_AGENT_TEMPLATE_NAME, String.class);
         List<String> plugins = names(request, SessionEquipment.KEY_PLUGIN_NAMES);
@@ -55,6 +54,7 @@ record ChatExtensionParams(SessionEquipment equipment, boolean isEquipmentSent, 
                 mcp == null ? base.mcp() : mcp,
                 presets == null ? base.presetMcpApplied() : presets);
         List<String> skills = names(request, KEY_SKILLS);
+        Map<String, Object> params = request.params();
         return new ChatExtensionParams(equipment, isSent, skills == null ? List.of() : skills,
                 scene(request, params.get(KEY_METADATA)));
     }

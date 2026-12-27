@@ -254,7 +254,6 @@ public final class ManagedCommandRuntime implements AutoCloseable {
         if (!prohibited.isEmpty()) {
             throw new IllegalArgumentException(prohibited);
         }
-        int boundedOutputLimit = Math.max(1_024, Math.min(MAX_OUTPUT_LIMIT, outputLimit));
         List<Path> externalWrites = resolveWritablePaths(writablePaths);
         processes.entrySet().removeIf(entry -> entry.getValue().isBackground
                 && entry.getValue().finished.get() && !entry.getValue().process.isAlive());
@@ -272,6 +271,7 @@ public final class ManagedCommandRuntime implements AutoCloseable {
             Process startedProcess = builder.start();
             process = startedProcess;
             String handleId = UUID.randomUUID().toString();
+            int boundedOutputLimit = Math.max(1_024, Math.min(MAX_OUTPUT_LIMIT, outputLimit));
             BoundedOutput stdout = new BoundedOutput(boundedOutputLimit);
             BoundedOutput stderr = new BoundedOutput(boundedOutputLimit);
             ManagedProcess managed = new ManagedProcess(handleId, ownerId, startedProcess, isBackground,

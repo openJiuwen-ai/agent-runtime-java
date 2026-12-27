@@ -248,7 +248,6 @@ class FileProjectStoreTest {
     void unknownFieldsSurviveAWrite() throws Exception {
         Path registry = temporaryDirectory.resolve("projects.json");
         Files.createDirectories(registry.getParent());
-        ObjectMapper mapper = new ObjectMapper();
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("project_id", "proj_0123abcd");
         entry.put("name", "Legacy");
@@ -262,6 +261,7 @@ class FileProjectStoreTest {
         entry.put("git", Map.of("available", false));
         entry.put("additional_dirs", List.of("C:/extra"));
         entry.put("future_field", "kept");
+        ObjectMapper mapper = new ObjectMapper();
         Files.writeString(registry, mapper.writeValueAsString(Map.of("version", 1, "projects", List.of(entry))));
 
         FileProjectStore store = new FileProjectStore(registry, temporaryDirectory.resolve("workspace"));

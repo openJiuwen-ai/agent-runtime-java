@@ -768,7 +768,6 @@ public class HarnessStreamEventRail extends DeepAgentRail {
             rawArgs = inputs.getToolArgs();
         }
         ToolDisplay.ExtractResult extracted = ToolDisplay.extractCallGoal(rawArgs);
-        String modelDisplay = extracted.name();
         Object cleanedArgs = extracted.cleaned();
 
         if (tc != null) {
@@ -788,6 +787,7 @@ public class HarnessStreamEventRail extends DeepAgentRail {
             }
             inputs.setToolArgs(cleanedArgs);
         }
+        String modelDisplay = extracted.name();
         emitToolCall(session, tc, modelDisplay);
         emitToolUpdate(session, tc, "in_progress");
         // Track in-flight tool call for cancellation
@@ -1344,8 +1344,6 @@ public class HarnessStreamEventRail extends DeepAgentRail {
             if (modelContextWindowTokensObj instanceof Map) {
                 modelContextWindowTokens = (Map<String, Integer>) modelContextWindowTokensObj;
             }
-            int rawTotalTokens = ContextUtils.resolveContextMax(
-                    modelName, contextWindowTokens, modelContextWindowTokens);
 
             Object response = null;
             if (ctx.getInputs() instanceof ModelCallInputs mci) {
@@ -1369,6 +1367,8 @@ public class HarnessStreamEventRail extends DeepAgentRail {
                     }
                 }
             }
+            int rawTotalTokens = ContextUtils.resolveContextMax(
+                    modelName, contextWindowTokens, modelContextWindowTokens);
 
             double rate = rawTotalTokens != 0
                     ? (double) currentContextTokens / rawTotalTokens * 100
@@ -1588,7 +1588,6 @@ public class HarnessStreamEventRail extends DeepAgentRail {
             if (context == null) {
                 return;
             }
-            List<BaseMessage> messages = context.getMessages();
 
             // Defensive normalization: ensure tools have a parameters map.
             if (ctx.getInputs() instanceof ModelCallInputs mci && mci.getTools() != null) {
@@ -1614,6 +1613,7 @@ public class HarnessStreamEventRail extends DeepAgentRail {
             }
             injectToolCallGoalSchema(ctx);
 
+            List<BaseMessage> messages = context.getMessages();
             if (messages.isEmpty()) {
                 return;
             }

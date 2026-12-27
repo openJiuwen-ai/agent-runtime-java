@@ -274,7 +274,6 @@ public final class ConfigRequestHandler {
      * @return one entry of the {@code models.list} answer
      */
     private static Map<String, Object> listEntry(ModelProfile profile, Map<String, Object> raw) {
-        Map<String, Object> client = section(raw.get(KEY_CLIENT));
         Map<String, Object> request = section(raw.get(KEY_REQUEST));
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("model_name", profile.modelName());
@@ -292,6 +291,7 @@ public final class ConfigRequestHandler {
             entry.put("max_tokens", maxTokens);
         }
         entry.put("origin_index", profile.originIndex());
+        Map<String, Object> client = section(raw.get(KEY_CLIENT));
         entry.put("plan", text(client.get("plan")));
         entry.put("vendor_key", text(client.get("vendor_key")));
         entry.put("endpoint_profile", text(client.get("endpoint_profile")));
@@ -769,9 +769,7 @@ public final class ConfigRequestHandler {
             YamlModelConfigReader.ModelEntry base) {
         Map<String, Object> merged = base == null ? new LinkedHashMap<>() : deepCopy(base.raw());
         Object submittedClient = submitted.get(KEY_CLIENT);
-        Map<String, Object> submittedRequest = section(submitted.get(KEY_REQUEST));
         Map<String, Object> baseClient = section(merged.get(KEY_CLIENT));
-        Map<String, Object> baseRequest = section(merged.get(KEY_REQUEST));
         Map<String, Object> client = deepMerge(baseClient, section(submittedClient));
         // api_key: the comparison is with the resolved value, the file keeps what it has unless the key changed.
         if (submittedClient instanceof Map<?, ?> map && map.containsKey("api_key")) {
@@ -790,6 +788,8 @@ public final class ConfigRequestHandler {
                 client.remove(key);
             }
         }
+        Map<String, Object> submittedRequest = section(submitted.get(KEY_REQUEST));
+        Map<String, Object> baseRequest = section(merged.get(KEY_REQUEST));
         Map<String, Object> request = deepMerge(baseRequest, submittedRequest);
         if (!client.isEmpty() || !baseClient.isEmpty() || submittedClient != null) {
             merged.put(KEY_CLIENT, client);

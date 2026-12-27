@@ -477,7 +477,6 @@ class McpRequestHandlerTest {
         // Given: a connect with a token the server is about to refuse.
         tokenServer("web");
         connector.block();
-        CountDownLatch oldRelease = connector.release;
         connector.behaviour = spec -> {
             if (spec.headers().containsValue("Bearer " + SECRET)) {
                 throw new McpConnectException("MCP_AUTH_REJECTED", "x", null, null);
@@ -490,6 +489,7 @@ class McpRequestHandlerTest {
         // When: the user corrects the token and connects again.
         ok("mcp.save_credentials", Map.of("name", "web", "tokens", Map.of("T", "corrected")));
         assertThat(shownState("web")).isEqualTo("disconnected");
+        CountDownLatch oldRelease = connector.release;
         connector.release = new CountDownLatch(0);
         Map<String, Object> second = ok("mcp.connect", Map.of("name", "web"));
         oldRelease.countDown();
