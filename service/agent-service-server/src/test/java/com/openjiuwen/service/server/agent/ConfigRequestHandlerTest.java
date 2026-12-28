@@ -4,9 +4,12 @@
 
 package com.openjiuwen.service.server.agent;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessModelProbe;
 import com.openjiuwen.service.e2a.bridge.E2ARequestContext;
 import com.openjiuwen.service.e2a.bridge.HandlerResult;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.yaml.snakeyaml.Yaml;
@@ -25,8 +28,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-
-import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Covers the seven configuration RPCs (use case S11): what each read method answers and from where, the input

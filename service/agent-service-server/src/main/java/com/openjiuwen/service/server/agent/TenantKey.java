@@ -102,16 +102,16 @@ public final class TenantKey {
     private static boolean isUnicodeWhiteSpace(int codePoint) {
         // tab, line feed, vertical tab, form feed, carriage return
         return (codePoint >= 0x09 && codePoint <= 0x0D)
-                || (codePoint >= 0x1C && codePoint <= 0x1F)      // file, group, record, unit separators
-                || codePoint == 0x20                             // space
-                || codePoint == 0x85                             // next line
-                || codePoint == 0xA0                             // no-break space
-                || codePoint == 0x1680                           // Ogham space mark
-                || (codePoint >= 0x2000 && codePoint <= 0x200A)  // en quad .. hair space
-                || codePoint == 0x2028                           // line separator
-                || codePoint == 0x2029                           // paragraph separator
-                || codePoint == 0x202F                           // narrow no-break space
-                || codePoint == 0x205F                           // medium mathematical space
-                || codePoint == 0x3000;                          // ideographic space
+                || (codePoint >= 0x1C && codePoint <= 0x1F) // file, group, record, unit separators
+                || codePoint == 0x20 // space
+                || codePoint == 0x85 // next line
+                || codePoint == 0xA0 // no-break space
+                || codePoint == 0x1680 // Ogham space mark
+                || (codePoint >= 0x2000 && codePoint <= 0x200A) // en quad .. hair space
+                || codePoint == 0x2028 // line separator
+                || codePoint == 0x2029 // paragraph separator
+                || codePoint == 0x202F // narrow no-break space
+                || codePoint == 0x205F // medium mathematical space
+                || codePoint == 0x3000; // ideographic space
     }
 }

@@ -20,12 +20,10 @@ import com.openjiuwen.core.singleagent.rail.ToolCallInputs;
 import com.openjiuwen.harness.rails.DeepAgentRail;
 import com.openjiuwen.harness.tools.TodoTool;
 import com.openjiuwen.service.adapters.agentcore.harness.event.SensitiveDataFilter;
-
 import com.openjiuwen.service.adapters.agentcore.harness.rails.ToolProgressContext;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessJson;
 import com.openjiuwen.service.adapters.agentcore.harness.event.TodoSnapshot;
 import com.openjiuwen.service.adapters.agentcore.harness.event.ToolDisplay;
-
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 

@@ -190,10 +190,27 @@ public final class TodoToolProvider implements HarnessToolProvider {
     }
 
     private record SessionId(String getSessionId) implements AgentSessionApi {
-        @Override public String getSessionId() { return getSessionId; }
-        @Override public Object getState(String key) { return null; }
-        @Override public void updateState(Map<String, Object> state) { }
-        @Override public void writeStream(Object data) { }
-        @Override public Iterator<Object> streamIterator() { return List.of().iterator(); }
+        @Override
+        public String getSessionId() {
+            return getSessionId;
+        }
+
+        @Override
+        public Object getState(String key) {
+            return null;
+        }
+
+        @Override
+        public void updateState(Map<String, Object> state) {
+        }
+
+        @Override
+        public void writeStream(Object data) {
+        }
+
+        @Override
+        public Iterator<Object> streamIterator() {
+            return List.of().iterator();
+        }
     }
 }

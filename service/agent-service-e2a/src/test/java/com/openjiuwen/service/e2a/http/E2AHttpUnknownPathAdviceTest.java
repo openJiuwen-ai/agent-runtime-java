@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
 import jakarta.servlet.http.HttpServletRequest;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 import org.springframework.test.web.servlet.MockMvc;
@@ -61,7 +62,7 @@ class E2AHttpUnknownPathAdviceTest {
     @Test
     void aPathThatMerelyStartsWithThePrefixTextIsNotUnderIt() throws Exception {
         // "/api/v10/..." begins with the text of the prefix but is a different path.
-       MvcResult result = mvc().perform(get("/api/v10/other")).andReturn();
+        MvcResult result = mvc().perform(get("/api/v10/other")).andReturn();
 
         assertThat(result.getResponse().getStatus()).isEqualTo(404);
         assertThat(result.getResponse().getContentAsString()).isEmpty();

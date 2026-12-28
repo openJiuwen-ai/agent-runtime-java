@@ -167,7 +167,9 @@ public final class HistoryAwareCoreAgentHandler extends JiuwenCoreAgentHandler {
                 }
                 case "tool" -> history.add(new ToolMessage(content,
                         String.valueOf(message.get("tool_call_id"))));
-                default -> { /* Persisted history cannot replace the runtime system prompt. */ }
+                default -> {
+                    // Persisted history cannot replace the runtime system prompt.
+                }
             }
         }
         if (context == null) {

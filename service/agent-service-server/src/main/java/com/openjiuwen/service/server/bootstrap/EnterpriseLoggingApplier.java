@@ -4,11 +4,13 @@
 
 package com.openjiuwen.service.server.bootstrap;
 
-import ch.qos.logback.classic.Level;
-import ch.qos.logback.classic.Logger;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseEdition;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseLogging;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.GatewayAccess;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+
 import org.slf4j.LoggerFactory;
 
 /**

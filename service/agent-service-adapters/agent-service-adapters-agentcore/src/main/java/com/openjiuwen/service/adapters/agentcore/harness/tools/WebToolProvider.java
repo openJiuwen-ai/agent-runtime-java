@@ -98,7 +98,9 @@ public final class WebToolProvider implements HarnessToolProvider {
                 int status = connection.getResponseCode();
                 if (List.of(301, 302, 303, 307, 308).contains(status)) {
                     String location = connection.getHeaderField("Location");
-                    if (location == null) throw new IllegalArgumentException("redirect has no location");
+                    if (location == null) {
+                        throw new IllegalArgumentException("redirect has no location");
+                    }
                     destination = uri.resolve(location).toString();
                     continue;
                 }
@@ -126,11 +128,15 @@ public final class WebToolProvider implements HarnessToolProvider {
         for (String entry : exclusions.split(",")) {
             String host = entry.strip();
             if ("*".equals(host) || target.getHost().equalsIgnoreCase(host)
-                    || (host.startsWith(".") && target.getHost().endsWith(host))) return Proxy.NO_PROXY;
+                    || (host.startsWith(".") && target.getHost().endsWith(host))) {
+                return Proxy.NO_PROXY;
+            }
         }
         String key = "https".equalsIgnoreCase(target.getScheme()) ? "HTTPS_PROXY" : "HTTP_PROXY";
         String configured = environment.getOrDefault(key, environment.getOrDefault(key.toLowerCase(Locale.ROOT), ""));
-        if (configured.isBlank()) return Proxy.NO_PROXY;
+        if (configured.isBlank()) {
+            return Proxy.NO_PROXY;
+        }
         URI proxy = URI.create(configured);
         if (!"http".equalsIgnoreCase(proxy.getScheme()) || proxy.getHost() == null || proxy.getUserInfo() != null) {
             throw new IllegalArgumentException("proxy must be an HTTP proxy without embedded credentials");
