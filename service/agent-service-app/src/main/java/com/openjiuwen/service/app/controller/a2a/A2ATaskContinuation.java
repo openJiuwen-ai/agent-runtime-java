@@ -4,6 +4,10 @@
 
 package com.openjiuwen.service.app.controller.a2a;
 
+import com.openjiuwen.service.app.concurrency.ExecutionTicket;
+import com.openjiuwen.service.app.concurrency.PollTicket;
+import com.openjiuwen.service.app.concurrency.TaskAdmissionRuntime;
+import com.openjiuwen.service.app.orchestrator.RecoveryDeferredCallback;
 import com.openjiuwen.service.app.orchestrator.RemoteAsyncDelegationSink;
 import com.openjiuwen.service.app.orchestrator.RemoteAsyncDelegationSink.AsyncParentGate;
 import com.openjiuwen.service.app.orchestrator.RemoteAsyncDelegationSink.AsyncRoundSnapshot;
@@ -11,7 +15,9 @@ import com.openjiuwen.service.app.orchestrator.RemoteAsyncDelegationSink.AsyncRu
 import com.openjiuwen.service.spec.concurrency.TaskAdmissionService;
 import com.openjiuwen.service.spec.dto.ServeRequest;
 
+import org.a2aproject.sdk.server.ServerCallContext;
 import org.a2aproject.sdk.server.agentexecution.RequestContext;
+import org.a2aproject.sdk.server.auth.UnauthenticatedUser;
 import org.a2aproject.sdk.server.events.EventQueue;
 import org.a2aproject.sdk.server.events.QueueManager;
 import org.a2aproject.sdk.server.tasks.AgentEmitter;
@@ -129,6 +135,10 @@ public class A2ATaskContinuation {
 
     private volatile Executor asyncExecutor;
 
+    private volatile TaskAdmissionRuntime admissionRuntime;
+
+    private volatile RecoveryDeferredCallback recoveryDeferredCallback;
+
     /**
      * Creates the continuation adapter with the default retry backoff.
      *
@@ -209,12 +219,36 @@ public class A2ATaskContinuation {
     }
 
     /**
+     * Wires app-internal recovery admission and deferred-attempt callback.
+     *
+     * @param runtime app-internal admission runtime
+     * @param callback deferred-attempt callback (may be null for legacy paths)
+     */
+    public void configureRecovery(TaskAdmissionRuntime runtime, RecoveryDeferredCallback callback) {
+        this.admissionRuntime = runtime;
+        this.recoveryDeferredCallback = callback;
+    }
+
+    /**
      * Schedules a single parent task continuation without adding an inbound message.
      *
      * @param request trusted request restored from the remote batch shadow
      */
     public void submit(ServeRequest request) {
+        submitWithTicket(request, null);
+    }
+
+    /**
+     * Schedules a parent continuation carrying an optional response/recovery poll ticket.
+     * The ticket is bound to the recovery execution context before the executor starts and
+     * is closed/abandoned if scheduling or preparation fails before adoption.
+     *
+     * @param request continuation request restored from the shadow
+     * @param pollTicket response poll ticket, or null for no-permit paths
+     */
+    public void submitWithTicket(ServeRequest request, PollTicket pollTicket) {
         if (isStopped) {
+            closeTicket(pollTicket);
             return;
         }
         boolean isAsync = isAsyncContinuationRequest(request);
@@ -225,11 +259,13 @@ public class A2ATaskContinuation {
             batchId = metadataString(request, REMOTE_BATCH_ID);
             if (taskId.isBlank() || batchId.isBlank()) {
                 log.warn("Skipping async continuation without parent task/batch id");
+                closeTicket(pollTicket);
                 return;
             }
             if (!isAsyncDelegationEnabled || asyncHooks == null) {
                 log.warn("Async continuation rejected: async delegation is not enabled taskId={} batchId={}",
                         taskId, batchId);
+                closeTicket(pollTicket);
                 return;
             }
         } else {
@@ -238,12 +274,13 @@ public class A2ATaskContinuation {
                     : request.getMetadata().get(PARENT_TASK_ID);
             if (!(value instanceof String id) || id.isBlank()) {
                 log.warn("Skipping A2A callback continuation without parent task id");
+                closeTicket(pollTicket);
                 return;
             }
             taskId = id;
             batchId = String.valueOf(request.getMetadata().getOrDefault(REMOTE_BATCH_ID, ""));
         }
-        dispatch(new ContinuationKey(taskId, batchId, taskId + ":" + batchId), request, isAsync, true);
+        dispatch(new ContinuationKey(taskId, batchId, taskId + ":" + batchId), request, isAsync, true, pollTicket);
     }
 
     /**
@@ -255,65 +292,99 @@ public class A2ATaskContinuation {
         submit(request);
     }
 
-    private void dispatch(ContinuationKey key, ServeRequest request, boolean isAsync, boolean shouldDedupe) {
+    private void dispatch(ContinuationKey key, ServeRequest request, boolean isAsync, boolean shouldDedupe,
+            PollTicket pollTicket) {
         if (isStopped) {
             activeContinuations.remove(key.continuationId());
+            closeTicket(pollTicket);
             return;
         }
-        if (shouldDedupe && activeContinuations.putIfAbsent(key.continuationId(), new AtomicInteger()) != null) {
+        AtomicInteger marker = new AtomicInteger();
+        if (shouldDedupe && activeContinuations.putIfAbsent(key.continuationId(), marker) != null) {
             log.debug("Skipping duplicate {} continuation taskId={} batchId={}", isAsync ? "async" : "A2A callback",
                     key.taskId(), key.batchId());
+            // A duplicate submission means another attempt still owns the in-flight marker and
+            // resume claim; only close this attempt's optional ticket and leave claim cleanup to
+            // the active attempt (onDeferred is reserved for a dispatched-but-unadopted attempt).
+            closeTicket(pollTicket);
             return;
         }
+        AtomicInteger token = shouldDedupe ? marker : activeContinuations.get(key.continuationId());
         Executor target = isAsync && asyncExecutor != null ? asyncExecutor : executor;
         // CallerRunsPolicy may execute the entire continuation here. Never hold
         // the lifecycle lock across submission; continueTask rechecks shutdown.
         try {
-            target.execute(() -> continueTask(key, request, isAsync));
+            target.execute(() -> continueTask(key, request, isAsync, pollTicket, token));
         } catch (RejectedExecutionException ex) {
             if (isAsync) {
                 log.warn("Async continuation executor rejected taskId={} batchId={}", key.taskId(), key.batchId(), ex);
-                scheduleRetry(key, request, true);
+                if (recoveryDeferredCallback != null) {
+                    notifyDeferred(key, request, null, pollTicket, "CONTINUATION_REJECTED");
+                } else {
+                    removeMarker(key, token);
+                    closeTicket(pollTicket);
+                    scheduleRetry(key, request, true);
+                }
             } else {
-                activeContinuations.remove(key.continuationId());
+                removeMarker(key, token);
+                closeTicket(pollTicket);
                 log.warn("A2A callback continuation was rejected taskId={}", key.taskId(), ex);
             }
         }
     }
 
-    private void continueTask(ContinuationKey key, ServeRequest request, boolean isAsync) {
+    private void continueTask(ContinuationKey key, ServeRequest request, boolean isAsync, PollTicket pollTicket,
+            AtomicInteger token) {
         if (isStopped) {
-            activeContinuations.remove(key.continuationId());
+            removeMarker(key, token);
+            closeTicket(pollTicket);
             return;
         }
         boolean isRetryPending = false;
         try {
-            Optional<ContinuationTarget> target = prepareContinuation(key, request, isAsync);
+            Optional<ContinuationTarget> target = prepareContinuation(key, request, isAsync, pollTicket);
             if (target.isEmpty()) {
+                if (recoveryDeferredCallback == null) {
+                    closeTicket(pollTicket);
+                }
                 return;
             }
             isRetryPending = dispatchContinuation(target.get(), key, request, isAsync);
         } finally {
             if (!isRetryPending) {
-                activeContinuations.remove(key.continuationId());
+                removeMarker(key, token);
             }
         }
     }
 
+    private void removeMarker(ContinuationKey key, AtomicInteger token) {
+        if (token != null) {
+            activeContinuations.remove(key.continuationId(), token);
+        } else {
+            activeContinuations.remove(key.continuationId());
+        }
+    }
+
     private Optional<ContinuationTarget> prepareContinuation(ContinuationKey key, ServeRequest request,
-            boolean isAsync) {
+            boolean isAsync, PollTicket pollTicket) {
         try {
             return isAsync
-                    ? prepareAsyncContinuation(key.taskId(), key.batchId(), request)
+                    ? prepareAsyncContinuation(key.taskId(), key.batchId(), request, pollTicket)
                     : prepareSyncContinuation(key.taskId());
-        } catch (A2AError | IllegalStateException | IllegalArgumentException
-                | UnsupportedOperationException | TaskStoreException error) {
-            if (isAsync) {
-                log.warn("Async continuation failed taskId={} batchId={}", key.taskId(), key.batchId(), error);
-                failAsyncResume(key.taskId(), key.batchId(), request);
-                return Optional.empty();
+        } catch (RuntimeException | Error failure) {
+            if (failure instanceof Error fatal) {
+                throw fatal;
             }
-            throw error;
+            if (failure instanceof RuntimeException error) {
+                if (isAsync) {
+                    log.warn("Async continuation failed taskId={} batchId={}", key.taskId(), key.batchId(), error);
+                    deferOrFailAsync(key, request, pollTicket, "CONTINUATION_PREPARE_FAILED");
+                    return Optional.empty();
+                }
+                closeTicket(pollTicket);
+                throw error;
+            }
+            return Optional.empty();
         }
     }
 
@@ -324,17 +395,35 @@ public class A2ATaskContinuation {
                     new AgentEmitter(target.context(), target.queue()));
             return false;
         } catch (A2AError error) {
-            return handleContinuationRejection(error, key, request, isAsync);
-        } catch (IllegalStateException | IllegalArgumentException
-                | UnsupportedOperationException | TaskStoreException error) {
-            if (isAsync) {
-                log.warn("Async continuation dispatch failed taskId={} batchId={}", key.taskId(), key.batchId(), error);
-                failAsyncResume(key.taskId(), key.batchId(), request);
+            if (isAsync && recoveryDeferredCallback != null && isRecoverableDeferred(error)) {
+                notifyDeferred(key, request, target, target.pollTicket(),
+                        "CONTINUATION_DEFERRED:" + error.getMessage());
                 return false;
             }
-            log.warn("A2A callback continuation failed taskId={}", key.taskId(), error);
-            throw error;
+            return handleContinuationRejection(error, key, request, isAsync);
+        } catch (RuntimeException | Error failure) {
+            if (failure instanceof Error fatal) {
+                throw fatal;
+            }
+            if (failure instanceof RuntimeException error) {
+                if (isAsync) {
+                    log.warn("Async continuation dispatch failed taskId={} batchId={}", key.taskId(), key.batchId(),
+                            error);
+                    if (recoveryDeferredCallback != null) {
+                        notifyDeferred(key, request, target, target.pollTicket(), "CONTINUATION_DISPATCH_FAILED");
+                    } else {
+                        failAsyncResume(key.taskId(), key.batchId(), request);
+                    }
+                    return false;
+                }
+                log.warn("A2A callback continuation failed taskId={}", key.taskId(), error);
+                throw error;
+            }
+            return false;
         } finally {
+            if (target.pollTicket() != null && target.executionTicket() == null) {
+                target.pollTicket().closeIfCurrent();
+            }
             target.queue().close(false, true);
         }
     }
@@ -374,19 +463,20 @@ public class A2ATaskContinuation {
     }
 
     private Optional<ContinuationTarget> prepareAsyncContinuation(String taskId, String batchId,
-            ServeRequest request) {
+            ServeRequest request, PollTicket pollTicket) {
         AsyncRuntimeHooks hooks = asyncHooks;
         if (hooks == null) {
             return Optional.empty();
         }
         String roundToken = metadataString(request, ROUND_TOKEN);
+        ContinuationKey key = new ContinuationKey(taskId, batchId, taskId + ":" + batchId);
         Task parent;
         try (AsyncParentGate.Permit permit = hooks.parentGate().acquire(taskId)) {
             Optional<AsyncRoundSnapshot> snapshotOpt = hooks.roundSnapshot(taskId);
             if (snapshotOpt.isEmpty()) {
                 log.warn("Async continuation shadow missing; refusing normal execution fallback taskId={} batchId={}",
                         taskId, batchId);
-                failAsyncResume(taskId, batchId, request);
+                deferOrFailAsync(key, request, pollTicket, "SHADOW_MISSING");
                 return Optional.empty();
             }
             AsyncRoundSnapshot snapshot = snapshotOpt.get();
@@ -397,36 +487,111 @@ public class A2ATaskContinuation {
             if (!rejectCode.isEmpty()) {
                 log.warn("Async continuation rejected taskId={} batchId={} reason={} state={}", taskId, batchId,
                         rejectCode, snapshot.state());
-                failAsyncResume(taskId, batchId, request);
+                deferOrFailAsync(key, request, pollTicket, rejectCode);
                 return Optional.empty();
             }
             if (!validateTargetedMembers(request, snapshot)) {
                 log.warn("Async continuation member correlation mismatch taskId={} batchId={}", taskId, batchId);
-                failAsyncResume(taskId, batchId, request);
+                deferOrFailAsync(key, request, pollTicket, "MEMBER_CORRELATION_MISMATCH");
                 return Optional.empty();
             }
             if (parent == null || parent.status() == null
                     || parent.status().state() != TaskState.TASK_STATE_INPUT_REQUIRED) {
                 log.warn("Async continuation parent is unavailable or not resumable taskId={} batchId={}", taskId,
                         batchId);
-                failAsyncResume(taskId, batchId, request);
+                deferOrFailAsync(key, request, pollTicket, "PARENT_NOT_RESUMABLE");
                 return Optional.empty();
             }
         }
         A2AAgentExecutor agentExecutor = agentExecutorProvider.getIfAvailable();
         if (agentExecutor == null) {
             log.warn("Async continuation has no agent executor taskId={} batchId={}", taskId, batchId);
-            failAsyncResume(taskId, batchId, request);
+            deferOrFailAsync(key, request, pollTicket, "NO_AGENT_EXECUTOR");
             return Optional.empty();
         }
-        return Optional.of(buildTarget(parent, agentExecutor));
+        return buildAsyncTarget(parent, agentExecutor, key, request, pollTicket);
+    }
+
+    private Optional<ContinuationTarget> buildAsyncTarget(Task parent, A2AAgentExecutor agentExecutor,
+            ContinuationKey key, ServeRequest request, PollTicket pollTicket) {
+        ServerCallContext callContext = new ServerCallContext(UnauthenticatedUser.INSTANCE, new ConcurrentHashMap<>(),
+                Set.of());
+        RequestContext context;
+        try {
+            context = new RequestContext.Builder().setTaskId(parent.id()).setContextId(parent.contextId())
+                    .setTask(parent).setServerCallContext(callContext).build();
+        } catch (A2AError invalid) {
+            closeTicket(pollTicket);
+            deferOrFailAsync(key, request, null, "REQUEST_CONTEXT_INVALID");
+            return Optional.empty();
+        }
+        EventQueue queue = queueManager.createOrTap(parent.id());
+        ExecutionTicket executionTicket = null;
+        if (pollTicket != null && admissionRuntime != null) {
+            TaskAdmissionRuntime.RecoveryContext recovery = new TaskAdmissionRuntime.RecoveryContext(callContext,
+                    key.taskId(), key.batchId(), metadataString(request, ROUND_TOKEN), key.batchId());
+            Optional<ExecutionTicket> bound = admissionRuntime.bindRecoveryExecution(pollTicket, recovery);
+            if (bound.isEmpty()) {
+                queue.close(false, true);
+                closeTicket(pollTicket);
+                deferOrFailAsync(key, request, null, "RECOVERY_BIND_FAILED");
+                return Optional.empty();
+            }
+            executionTicket = bound.get();
+        }
+        return Optional.of(new ContinuationTarget(agentExecutor, context, queue, pollTicket, executionTicket));
     }
 
     private ContinuationTarget buildTarget(Task parent, A2AAgentExecutor agentExecutor) {
         RequestContext context = new RequestContext.Builder().setTaskId(parent.id())
                 .setContextId(parent.contextId()).setTask(parent).build();
         EventQueue queue = queueManager.createOrTap(parent.id());
-        return new ContinuationTarget(agentExecutor, context, queue);
+        return new ContinuationTarget(agentExecutor, context, queue, null, null);
+    }
+
+    private void closeTicket(PollTicket pollTicket) {
+        if (pollTicket != null) {
+            pollTicket.closeIfCurrent();
+        }
+    }
+
+    private static boolean isRecoverableDeferred(A2AError error) {
+        if (isAdmissionRejection(error)) {
+            return true;
+        }
+        return error != null && error.getDetails() != null
+                && "ADMISSION_TAKEOVER_FAILED".equals(String.valueOf(error.getDetails().get("businessCode")));
+    }
+
+    private void deferOrFailAsync(ContinuationKey key, ServeRequest request, PollTicket pollTicket, String reason) {
+        if (recoveryDeferredCallback != null) {
+            notifyDeferred(key, request, null, pollTicket, reason);
+        } else {
+            closeTicket(pollTicket);
+            failAsyncResume(key.taskId(), key.batchId(), request);
+        }
+    }
+
+    private void notifyDeferred(ContinuationKey key, ServeRequest request, ContinuationTarget target,
+            PollTicket pollTicket, String reason) {
+        ExecutionTicket executionTicket = target == null ? null : target.executionTicket();
+        RecoveryDeferredCallback callback = recoveryDeferredCallback;
+        // Clear the in-flight marker before the callback publishes READY_TO_RESUME/re-adds discovery so a
+        // concurrent pending-advance tick cannot observe READY while the old attempt still owns the marker.
+        activeContinuations.remove(key.continuationId());
+        if (callback == null) {
+            closeTicket(pollTicket);
+            if (executionTicket != null) {
+                executionTicket.abandonBeforeStart();
+            }
+            failAsyncResume(key.taskId(), key.batchId(), request);
+            return;
+        }
+        callback.onDeferred(new RecoveryDeferredCallback.RecoveryDeferred(key.taskId(), key.batchId(),
+                metadataString(request, ROUND_TOKEN), key.batchId(), reason, executionTicket));
+        if (executionTicket == null) {
+            closeTicket(pollTicket);
+        }
     }
 
     private void failAsyncResume(String taskId, String batchId, ServeRequest request) {
@@ -445,7 +610,8 @@ public class A2ATaskContinuation {
     private record ContinuationKey(String taskId, String batchId, String continuationId) {
     }
 
-    private record ContinuationTarget(A2AAgentExecutor agentExecutor, RequestContext context, EventQueue queue) {
+    private record ContinuationTarget(A2AAgentExecutor agentExecutor, RequestContext context, EventQueue queue,
+            PollTicket pollTicket, ExecutionTicket executionTicket) {
     }
 
     private static boolean validateTargetedMembers(ServeRequest request, AsyncRoundSnapshot snapshot) {
@@ -748,7 +914,7 @@ public class A2ATaskContinuation {
                     synchronized (lifecycleLock) {
                         pendingRetries.remove(scheduled[0]);
                     }
-                    dispatch(key, request, isAsync, false);
+                    dispatch(key, request, isAsync, false, null);
                 }, delayMs, TimeUnit.MILLISECONDS);
                 pendingRetries.add(scheduled[0]);
                 return true;

@@ -4,6 +4,9 @@
 
 package com.openjiuwen.service.app.controller.a2a;
 
+import com.openjiuwen.service.app.concurrency.ExecutionTicket;
+import com.openjiuwen.service.app.concurrency.RequestExecutionSignal;
+import com.openjiuwen.service.app.concurrency.TaskAdmissionRuntime;
 import com.openjiuwen.service.spec.concurrency.TaskAdmissionGate;
 import com.openjiuwen.service.spec.concurrency.TaskAdmissionListener;
 import com.openjiuwen.service.spec.concurrency.TaskAdmissionService;
@@ -145,6 +148,8 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
 
     private final AdmissionReleaseCoordinator admissionCoordinator;
 
+    private final TaskAdmissionRuntime admissionRuntime;
+
     private java.util.function.Consumer<ServeRequest> deferredDispatch = request -> {
     };
 
@@ -229,6 +234,7 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
         this.admissionGate = admissionGate;
         this.admissionListener = admissionListener;
         this.admissionCoordinator = admissionCoordinator;
+        this.admissionRuntime = admissionCoordinator == null ? null : admissionCoordinator.taskAdmissionRuntime();
     }
 
     /**
@@ -353,8 +359,10 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
     }
 
     void executeDeferred(RequestContext context, ServeRequest target, AgentEmitter emitter) {
+        AdmissionScope deferredAdmissionScope = AdmissionScope.take(admissionRuntime, context);
         var lease = deferredInputs.claim(inputScope(target), context.getTaskId());
         if (lease.isEmpty()) {
+            deferredAdmissionScope.cleanup();
             return;
         }
         ServeRequest request = lease.get().input();
@@ -363,6 +371,7 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
                 : findStoredInterrupt(context.getTask());
         if (storedInterrupt.filter(A2AAgentExecutor::isPureWaitInterrupt).isPresent()) {
             deferredInputs.release(lease.get(), true);
+            deferredAdmissionScope.cleanup();
             log.info("Discarding deferred input while parent task waits on a remote batch taskId={}",
                     context.getTaskId());
             return;
@@ -371,9 +380,11 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
         storedInterrupt.ifPresent(value -> metadata.put(INTERRUPT, value));
         request.setMetadata(metadata);
         InputRound round = new InputRound(lease.get(), false);
+        round.admissionScope = deferredAdmissionScope;
         try {
             executeOwnedRequest(context, A2AMessageContext.from(context), request, emitter, round);
         } finally {
+            round.admissionScope.cleanup();
             if (round.hasStarted) {
                 releaseInputRound(round, request);
             } else {
@@ -436,7 +447,11 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
      * @param ctx request context carrying the pre-acquired admission marker
      */
     private void returnPreAcquiredAdmissionIfUnused(RequestContext ctx) {
-        if (ctx == null || ctx.getCallContext() == null || ctx.getCallContext().getState() == null) {
+        if (ctx == null || ctx.getCallContext() == null) {
+            return;
+        }
+        abandonUnconsumedAdmissionScope(ctx);
+        if (ctx.getCallContext().getState() == null) {
             return;
         }
         if (ctx.getCallContext().getState().remove(PRE_ACQUIRED_ADMISSION_KEY) == null) {
@@ -455,83 +470,148 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
         }
     }
 
+    private void abandonUnconsumedAdmissionScope(RequestContext ctx) {
+        if (ctx == null || ctx.getCallContext() == null) {
+            return;
+        }
+        AdmissionScope scope = AdmissionScope.take(admissionRuntime, ctx);
+        scope.cleanup();
+    }
+
     void continueTask(RequestContext ctx, ServeRequest request, AgentEmitter emitter) {
-        executeRequest(ctx, A2AMessageContext.from(ctx), request, emitter, false);
+        try {
+            executeRequest(ctx, A2AMessageContext.from(ctx), request, emitter, false);
+        } finally {
+            returnPreAcquiredAdmissionIfUnused(ctx);
+        }
     }
 
     private void executeRequest(RequestContext ctx, A2AMessageContext msgCtx, ServeRequest req, AgentEmitter emitter,
             boolean isNewTask) {
-        boolean isResuming = ctx.getTask() != null && ctx.getTask().status() != null
-                && ctx.getTask().status().state() == TaskState.TASK_STATE_INPUT_REQUIRED;
-        var lease = isResuming
-                ? deferredInputs.resume(inputScope(req), msgCtx.getTaskId())
-                : deferredInputs.begin(inputScope(req), msgCtx.getTaskId());
+        AdmissionScope scope = AdmissionScope.take(admissionRuntime, ctx);
+        Optional<A2ADeferredInputQueue.Lease> lease;
+        try {
+            boolean isResuming = ctx.getTask() != null && ctx.getTask().status() != null
+                    && ctx.getTask().status().state() == TaskState.TASK_STATE_INPUT_REQUIRED;
+            lease = isResuming
+                    ? deferredInputs.resume(inputScope(req), msgCtx.getTaskId())
+                    : deferredInputs.begin(inputScope(req), msgCtx.getTaskId());
+        } catch (RuntimeException | Error failure) {
+            scope.cleanup();
+            throw failure;
+        }
         if (lease.isEmpty()) {
+            scope.markDeterministicNonExecution();
+            scope.cleanup();
             throw new A2AError(A2AErrorCodes.INTERNAL.code(), "Conversation already executing",
                     Map.of("businessCode", "CONVERSATION_BUSY"));
         }
         var round = new InputRound(lease.get(), isNewTask);
         round.taskId = msgCtx.getTaskId();
-        RequestClassification classification = classifyRequest(ctx, msgCtx, req);
-        if (classification.kind == RequestKind.REJECT) {
-            deferredInputs.release(round.lease, false);
-            throw asyncRejected(classification.rejectCode);
-        }
-        round.kind = classification.kind;
-        round.parentTaskId = classification.parentTaskId;
-        round.batchId = classification.batchId;
-        round.requestRoundToken = classification.roundToken;
+        round.admissionScope = scope;
         try {
+            RequestClassification classification = classifyRequest(ctx, msgCtx, req);
+            if (classification.kind == RequestKind.REJECT) {
+                markDeterministicNonExecution(round);
+                deferredInputs.release(round.lease, false);
+                throw asyncRejected(classification.rejectCode);
+            }
+            round.kind = classification.kind;
+            round.parentTaskId = classification.parentTaskId;
+            round.batchId = classification.batchId;
+            round.requestRoundToken = classification.roundToken;
             executeOwnedRequest(ctx, msgCtx, req, emitter, round);
         } finally {
+            round.admissionScope.cleanup();
             releaseInputRound(round, req);
         }
     }
 
     private void executeOwnedRequest(RequestContext ctx, A2AMessageContext msgCtx, ServeRequest req,
             AgentEmitter emitter, InputRound round) {
-        boolean hasPreAcquiredPermit = consumePreAcquiredAdmission(ctx);
-        if (!hasPreAcquiredPermit && admissionGate != null) {
-            Optional<String> eventRejection = admissionCoordinator.checkEventSafety();
-            if (eventRejection.isPresent()) {
-                logRejected(req.getConversationId(), eventRejection.get());
-                throw admissionError(eventRejection.get());
-            }
-            if (!admissionGate.tryAcquire()) {
-                String businessCode = admissionCoordinator.classifyPoolExhaustion();
-                logRejected(req.getConversationId(), businessCode);
-                throw admissionError(businessCode);
-            }
-        }
-        Optional<AdmissionReleaseCoordinator.ReleaseLease> roundLease = admissionCoordinator != null
+        AdmissionScope scope = round.admissionScope;
+        boolean hasExecutionTicket = ensureAdmissionPermit(ctx, req, round);
+        Optional<AdmissionReleaseCoordinator.ReleaseLease> roundLease = !hasExecutionTicket
+                && admissionCoordinator != null
                 ? admissionCoordinator.register(msgCtx.getTaskId(), req.getConversationId(), admissionListener)
                 : Optional.empty();
         boolean shouldCompleteRound = true;
         try {
-            if (admissionGate != null) {
-                log.info("[CONCURRENCY] task_admitted taskId={} conversationId={} currentActive={} maxConcurrent={}",
-                        msgCtx.getTaskId(), req.getConversationId(), admissionGate.currentCount(),
-                        admissionGate.limit());
-            }
-            // Inside the try so a throwing listener still reaches the
-            // finally-side round completion; the release itself belongs to
-            // the coordinator (consequence-landed), not to this block.
-            if (admissionGate != null && admissionListener != null) {
-                admissionListener.onAdmitted(msgCtx.getTaskId(), req.getConversationId());
-            }
+            notifyAdmittedIfNeeded(msgCtx, req, hasExecutionTicket);
             executeAdmitted(ctx, msgCtx, req, emitter, round);
         } catch (AsyncRejectedError rejected) {
             // The admitted round was rejected before startWork emitted any consequence; return the
             // permit immediately instead of parking it until the release TTL (or forever when disabled).
-            if (admissionCoordinator != null) {
-                roundLease.ifPresent(admissionCoordinator::releaseImmediately);
-                shouldCompleteRound = false;
-            }
+            shouldCompleteRound = releaseRejectedRound(hasExecutionTicket, roundLease, scope);
             throw rejected;
         } finally {
-            if (shouldCompleteRound && admissionCoordinator != null) {
-                roundLease.ifPresent(admissionCoordinator::completeRound);
+            if (shouldCompleteRound) {
+                completeOwnedRound(hasExecutionTicket, roundLease, scope);
             }
+        }
+    }
+
+    private boolean ensureAdmissionPermit(RequestContext ctx, ServeRequest req, InputRound round) {
+        AdmissionScope scope = round.admissionScope;
+        boolean hasExecutionTicket = scope != null && scope.hasExecutionTicket();
+        boolean hasLegacyMarker = consumePreAcquiredAdmission(ctx);
+        if (hasExecutionTicket || hasLegacyMarker || admissionGate == null) {
+            return hasExecutionTicket;
+        }
+        Optional<String> eventRejection = admissionCoordinator.checkEventSafety();
+        if (eventRejection.isPresent()) {
+            markDeterministicNonExecution(round);
+            logRejected(req.getConversationId(), eventRejection.get());
+            throw admissionError(eventRejection.get());
+        }
+        if (!admissionGate.tryAcquire()) {
+            markDeterministicNonExecution(round);
+            String businessCode = admissionCoordinator.classifyPoolExhaustion();
+            logRejected(req.getConversationId(), businessCode);
+            throw admissionError(businessCode);
+        }
+        return false;
+    }
+
+    private void notifyAdmittedIfNeeded(A2AMessageContext msgCtx, ServeRequest req, boolean hasExecutionTicket) {
+        if (hasExecutionTicket) {
+            return;
+        }
+        if (admissionGate != null) {
+            log.info("[CONCURRENCY] task_admitted taskId={} conversationId={} currentActive={} "
+                    + "maxConcurrent={}", msgCtx.getTaskId(), req.getConversationId(),
+                    admissionGate.currentCount(), admissionGate.limit());
+        }
+        // Inside the try so a throwing listener still reaches the finally-side round completion;
+        // the release itself belongs to the coordinator (consequence-landed), not to this block.
+        if (admissionGate != null && admissionListener != null) {
+            admissionListener.onAdmitted(msgCtx.getTaskId(), req.getConversationId());
+        }
+    }
+
+    private boolean releaseRejectedRound(boolean hasExecutionTicket,
+            Optional<AdmissionReleaseCoordinator.ReleaseLease> roundLease, AdmissionScope scope) {
+        boolean isLeaseOwned = !hasExecutionTicket && admissionCoordinator != null;
+        if (isLeaseOwned) {
+            roundLease.ifPresent(admissionCoordinator::releaseImmediately);
+            return false;
+        }
+        if (scope != null && scope.isAdopted()) {
+            scope.releaseBeforeStart();
+            return false;
+        }
+        return true;
+    }
+
+    private void completeOwnedRound(boolean hasExecutionTicket,
+            Optional<AdmissionReleaseCoordinator.ReleaseLease> roundLease, AdmissionScope scope) {
+        boolean isLeaseOwned = !hasExecutionTicket && admissionCoordinator != null;
+        if (isLeaseOwned) {
+            roundLease.ifPresent(admissionCoordinator::completeRound);
+            return;
+        }
+        if (scope != null && scope.isAdopted()) {
+            scope.completeRound();
         }
     }
 
@@ -583,6 +663,9 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
             if (cause instanceof AsyncRejectedError error) {
                 throw error;
             }
+            if (cause instanceof A2AError a2aError && isRecoverableAdmissionError(a2aError)) {
+                throw a2aError;
+            }
             if (cause instanceof Error error) {
                 String reason = error instanceof LinkageError
                         ? "class linkage or initialization error; check effective POM and dependency tree "
@@ -595,10 +678,34 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
             RuntimeException runtimeFailure = cause instanceof RuntimeException runtimeException
                     ? runtimeException
                     : new IllegalStateException("Unexpected A2A execution failure", cause);
+            if (round.admissionScope != null && !round.admissionScope.isStarted()
+                    && (round.admissionScope.hasExecutionSignal() || round.admissionScope.hasExecutionTicket())) {
+                log.warn("Agent start failed before first confirmation contextId={}", ctx.getContextId(),
+                        runtimeFailure);
+                A2AAgentExecutor.<RuntimeException>rethrowUnchecked(runtimeFailure);
+                return;
+            }
             log.error("Agent execution failed for contextId={}", ctx.getContextId(), runtimeFailure);
             round.isWaiting = false;
             failAndDrain(emitter, msgCtx, runtimeFailure);
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T extends Throwable> void rethrowUnchecked(Throwable failure) throws T {
+        throw (T) failure;
+    }
+
+    private static boolean isRecoverableAdmissionError(A2AError error) {
+        if (error == null || error.getDetails() == null) {
+            return false;
+        }
+        String businessCode = String.valueOf(error.getDetails().get("businessCode"));
+        return "ADMISSION_TAKEOVER_FAILED".equals(businessCode)
+                || TaskAdmissionService.BUSINESS_CODE_CONCURRENCY_LIMIT_REACHED.equals(businessCode)
+                || TaskAdmissionService.BUSINESS_CODE_EVENT_QUEUE_OVERLOADED.equals(businessCode)
+                || TaskAdmissionService.BUSINESS_CODE_EVENT_QUEUE_STATE_UNAVAILABLE.equals(businessCode)
+                || "CONVERSATION_BUSY".equals(businessCode);
     }
 
     private void runAdmittedRound(RequestContext ctx, A2AMessageContext msgCtx, ServeRequest req,
@@ -610,7 +717,7 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
         if (asyncHooks != null && isAsyncDelegationEnabled && round.kind.isAsyncControlled()) {
             startAsyncRound(ctx, msgCtx, req, emitter, round);
         } else {
-            emitter.startWork();
+            startWithAdmission(msgCtx, req, round, emitter);
         }
         if (req.isStream()) {
             executeStreaming(msgCtx, ctx, req, emitter, round);
@@ -623,7 +730,7 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
             AgentEmitter emitter, InputRound round) {
         AsyncRuntimeHooks hooks = asyncHooks;
         if (hooks == null) {
-            emitter.startWork();
+            startWithAdmission(msgCtx, req, round, emitter);
             return;
         }
         try (var permit = hooks.parentGate().acquire(round.parentTaskId)) {
@@ -631,19 +738,89 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
             String rejectCode = asyncValidationRejectCode(snapshotOpt.orElse(null), req,
                     new AsyncValidationContext(round.kind, round.batchId, round.requestRoundToken, ctx.getTask()));
             if (!rejectCode.isEmpty()) {
+                markDeterministicNonExecution(round);
                 throw asyncRejected(rejectCode);
             }
-            Optional<String> token = hooks.beginExecutionRound(round.parentTaskId, round.batchId);
-            if (token.isEmpty()) {
-                throw asyncRejected("REMOTE_BATCH_PARENT_MISMATCH");
+            AdmissionScope scope = round.admissionScope;
+            boolean isTicketAdopted = false;
+            if (scope != null && !scope.isStarted() && !scope.isAdopted() && scope.hasExecutionTicket()) {
+                // Adopt the pre-start execution ticket before persisting a new round token: if takeover
+                // fails, the persisted shadow still describes the resumable pre-claim state.
+                adoptTicketBeforeStart(msgCtx, req, round);
+                isTicketAdopted = true;
             }
-            round.roundToken = token.get();
-            Map<String, Object> metadata = req.getMetadata() == null ? new LinkedHashMap<>()
-                    : new LinkedHashMap<>(req.getMetadata());
-            metadata.put(ROUND_TOKEN, round.roundToken);
-            req.setMetadata(metadata);
-            emitter.startWork();
+            try {
+                Optional<String> token = hooks.beginExecutionRound(round.parentTaskId, round.batchId);
+                if (token.isEmpty()) {
+                    markDeterministicNonExecution(round);
+                    throw asyncRejected("REMOTE_BATCH_PARENT_MISMATCH");
+                }
+                round.roundToken = token.get();
+                Map<String, Object> metadata = req.getMetadata() == null ? new LinkedHashMap<>()
+                        : new LinkedHashMap<>(req.getMetadata());
+                metadata.put(ROUND_TOKEN, round.roundToken);
+                req.setMetadata(metadata);
+            } catch (RuntimeException | Error failure) {
+                if (isTicketAdopted && scope != null) {
+                    scope.releaseBeforeStart();
+                }
+                throw failure;
+            }
+            startWithAdmission(msgCtx, req, round, emitter);
         }
+    }
+
+    private void startWithAdmission(A2AMessageContext msgCtx, ServeRequest req, InputRound round,
+            AgentEmitter emitter) {
+        AdmissionScope scope = round.admissionScope;
+        if (scope != null && !scope.isStarted() && !scope.isAdopted() && scope.hasExecutionTicket()) {
+            adoptTicketBeforeStart(msgCtx, req, round);
+        }
+        boolean isTicketAdopted = scope != null && scope.isAdopted();
+        try {
+            // Admission callbacks that may fail run before WORKING is published; once WORKING
+            // has landed, a deferred recovery could no longer observe the parent as resumable.
+            if (scope != null && !scope.isStarted() && isTicketAdopted) {
+                if (admissionGate != null) {
+                    log.info("[CONCURRENCY] task_admitted taskId={} conversationId={} currentActive={} "
+                            + "maxConcurrent={}", msgCtx.getTaskId(), req.getConversationId(),
+                            admissionGate.currentCount(), admissionGate.limit());
+                }
+                if (admissionGate != null && admissionListener != null) {
+                    admissionListener.onAdmitted(msgCtx.getTaskId(), req.getConversationId());
+                }
+            }
+            emitter.startWork();
+            if (scope != null && !scope.isStarted()) {
+                scope.markStarted();
+            }
+        } catch (RuntimeException | Error failure) {
+            if (isTicketAdopted) {
+                scope.releaseBeforeStart();
+            }
+            throw failure;
+        }
+    }
+
+    private static void markDeterministicNonExecution(InputRound round) {
+        if (round != null && round.admissionScope != null) {
+            round.admissionScope.markDeterministicNonExecution();
+        }
+    }
+
+    private void adoptTicketBeforeStart(A2AMessageContext msgCtx, ServeRequest req, InputRound round) {
+        AdmissionScope scope = round.admissionScope;
+        String attemptId = !round.roundToken.isBlank() ? round.roundToken
+                : !round.batchId.isBlank() ? round.batchId : msgCtx.getTaskId();
+        Optional<TaskAdmissionRuntime.ExecutionAdmission> admission = admissionRuntime == null
+                ? Optional.empty()
+                : admissionRuntime.takeover(scope.executionTicket(), new TaskAdmissionRuntime.ExecutionIdentity(
+                        msgCtx.getTaskId(), req.getConversationId(), attemptId), admissionListener);
+        if (admission.isEmpty()) {
+            throw new A2AError(A2AErrorCodes.INTERNAL.code(), "Agent Runtime is temporarily unavailable",
+                    Map.of("businessCode", "ADMISSION_TAKEOVER_FAILED"));
+        }
+        scope.adopt(admission.get());
     }
 
     private static A2AError asyncRejected(String businessCode) {
@@ -1325,6 +1502,100 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
         }
     }
 
+    private static final class AdmissionScope {
+        private final ExecutionTicket executionTicket;
+        private final RequestExecutionSignal executionSignal;
+        private TaskAdmissionRuntime.ExecutionAdmission admission;
+        private boolean hasStarted;
+        private boolean isCleaned;
+        private boolean isDeterministicNonExecution;
+
+        private AdmissionScope(ExecutionTicket executionTicket, RequestExecutionSignal executionSignal) {
+            this.executionTicket = executionTicket;
+            this.executionSignal = executionSignal;
+        }
+
+        private static AdmissionScope take(TaskAdmissionRuntime runtime, RequestContext ctx) {
+            if (ctx == null || ctx.getCallContext() == null) {
+                return new AdmissionScope(null, null);
+            }
+            Optional<ExecutionTicket> ticket;
+            Optional<RequestExecutionSignal> signal;
+            if (runtime != null) {
+                ticket = runtime.takeExecutionTicket(ctx.getCallContext());
+                signal = runtime.takeExecutionSignal(ctx.getCallContext());
+            } else {
+                ticket = TaskAdmissionRuntime.takeExecutionTicketFromContext(ctx.getCallContext());
+                signal = TaskAdmissionRuntime.takeExecutionSignalFromContext(ctx.getCallContext());
+            }
+            return new AdmissionScope(ticket.orElse(null), signal.orElse(null));
+        }
+
+        private boolean hasExecutionTicket() {
+            return executionTicket != null;
+        }
+
+        private ExecutionTicket executionTicket() {
+            return executionTicket;
+        }
+
+        private boolean isStarted() {
+            return hasStarted;
+        }
+
+        private boolean isAdopted() {
+            return admission != null;
+        }
+
+        private boolean hasExecutionSignal() {
+            return executionSignal != null;
+        }
+
+        private void markDeterministicNonExecution() {
+            this.isDeterministicNonExecution = true;
+        }
+
+        private void adopt(TaskAdmissionRuntime.ExecutionAdmission adopted) {
+            this.admission = adopted;
+        }
+
+        private void markStarted() {
+            this.hasStarted = true;
+            if (executionSignal != null) {
+                executionSignal.onStarted();
+            }
+        }
+
+        private void completeRound() {
+            if (admission != null) {
+                admission.completeRound();
+            }
+        }
+
+        private void releaseBeforeStart() {
+            if (admission != null) {
+                admission.releaseBeforeStart();
+            }
+        }
+
+        private void cleanup() {
+            if (isCleaned) {
+                return;
+            }
+            isCleaned = true;
+            if (admission == null && executionTicket != null) {
+                executionTicket.abandonBeforeStart();
+            }
+            if (executionSignal != null && !hasStarted) {
+                if (isDeterministicNonExecution) {
+                    executionSignal.onDeterministicNonExecution();
+                } else {
+                    executionSignal.onStartFailed();
+                }
+            }
+        }
+    }
+
     private static final class InputRound {
         private final boolean isNewTask;
         private A2ADeferredInputQueue.Lease lease;
@@ -1337,6 +1608,7 @@ public class A2AAgentExecutor implements AgentExecutor, AutoCloseable {
         private String taskId = "";
         private RequestKind kind = RequestKind.NORMAL;
         private WaitingRound waitingRound;
+        private AdmissionScope admissionScope;
 
         private InputRound(A2ADeferredInputQueue.Lease lease, boolean isNewTask) {
             this.lease = lease;

@@ -4,6 +4,8 @@
 
 package com.openjiuwen.service.app.orchestrator;
 
+import com.openjiuwen.service.app.concurrency.PollTicket;
+import com.openjiuwen.service.app.concurrency.TaskAdmissionHandoff;
 import com.openjiuwen.service.app.controller.a2a.A2aPartContent;
 import com.openjiuwen.service.app.controller.a2a.client.DefaultRemoteProjection;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteAgentCaller;
@@ -49,11 +51,13 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -68,6 +72,7 @@ import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
@@ -112,6 +117,16 @@ final class RemoteInvocationBatchCoordinator {
     private static final String REMOTE_BATCH = "_remote_batch";
 
     private static final String READY_TO_RESUME = "READY_TO_RESUME";
+
+    private static final int CORRELATION_SCAN_BATCH = 8;
+
+    private static final int PENDING_ADVANCE_CAPACITY = 256;
+
+    private static final int PENDING_SCAN_BATCH = 8;
+
+    private static final long PENDING_BACKOFF_BASE_MS = 100L;
+
+    private static final long PENDING_BACKOFF_MAX_MS = 2_000L;
 
     private static final int SHADOW_LOCK_STRIPES = 64;
 
@@ -228,6 +243,24 @@ final class RemoteInvocationBatchCoordinator {
 
     private final Consumer<ServeRequest> continuation;
 
+    private volatile ContinuationDispatcher ticketContinuation;
+
+    private volatile TaskAdmissionHandoff admissionHandoff;
+
+    private final Object pendingAdvanceLock = new Object();
+
+    private final LinkedHashMap<String, PendingAdvanceEntry> pendingAdvance =
+            new LinkedHashMap<>(16, 0.75f, false) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, PendingAdvanceEntry> eldest) {
+                    return size() > PENDING_ADVANCE_CAPACITY;
+                }
+            };
+
+    private final Object correlationScanLock = new Object();
+
+    private Iterator<String> correlationScanIterator = Collections.emptyIterator();
+
     private final BiPredicate<Task, Message> inputNotifier;
 
     private final RemoteInvocationDispatcher dispatcher;
@@ -307,6 +340,9 @@ final class RemoteInvocationBatchCoordinator {
         this.dispatcher = dispatcher;
         this.state = new RemoteInvocationCoordinatorState(dispatcher);
         this.continuation = continuation;
+        this.ticketContinuation = continuation == null
+                ? (request, ticket) -> { }
+                : (request, ticket) -> continuation.accept(request);
         this.projectionHook = projectionHook == null ? new DefaultRemoteProjection() : projectionHook;
         this.batchMapper = new RemoteInvocationBatchMapper(taskResultHook);
         this.inputNotifier = inputNotifier;
@@ -1667,6 +1703,190 @@ final class RemoteInvocationBatchCoordinator {
                 Math.floorMod(correlationId == null ? 0 : correlationId.hashCode(), perCorrelationLocks.size()));
     }
 
+    void admissionHandoff(TaskAdmissionHandoff handoff) {
+        this.admissionHandoff = handoff;
+    }
+
+    void ticketContinuation(ContinuationDispatcher dispatcher) {
+        if (dispatcher != null) {
+            this.ticketContinuation = dispatcher;
+        }
+    }
+
+    AsyncDelegationReceipt acceptAccepted(Optional<PollTicket> pollTicketOrNull,
+            RemoteAsyncDelegationSink.AsyncAccepted accepted) {
+        return acceptFact(accepted.correlationId(), pollTicketOrNull,
+                new SinkFact(SinkFactKind.ACCEPTED, accepted, null, null, null));
+    }
+
+    AsyncDelegationReceipt acceptInputRequired(Optional<PollTicket> pollTicketOrNull,
+            RemoteAsyncDelegationSink.AsyncInputRequired input) {
+        return acceptFact(input.correlationId(), pollTicketOrNull,
+                new SinkFact(SinkFactKind.INPUT_REQUIRED, null, input, null, null));
+    }
+
+    AsyncDelegationReceipt acceptTerminalTask(Optional<PollTicket> pollTicketOrNull,
+            RemoteAsyncDelegationSink.AsyncTerminalTask terminal) {
+        return acceptFact(terminal.correlationId(), pollTicketOrNull,
+                new SinkFact(SinkFactKind.TERMINAL, null, null, terminal, null));
+    }
+
+    AsyncDelegationReceipt acceptFailure(Optional<PollTicket> pollTicketOrNull,
+            RemoteAsyncDelegationSink.AsyncFailure failure) {
+        return acceptFact(failure.correlationId(), pollTicketOrNull,
+                new SinkFact(SinkFactKind.FAILURE, null, null, null, failure));
+    }
+
+    private AsyncDelegationReceipt acceptFact(String correlationId, Optional<PollTicket> pollTicketOrNull,
+            SinkFact fact) {
+        boolean isDispatched = false;
+        boolean isTicketHandled = false;
+        try {
+            if (correlationId == null || correlationId.isBlank()) {
+                return AsyncDelegationReceipt.CONFLICT;
+            }
+            SinkOutcome outcome = applySink(correlationId, fact);
+            AsyncDelegationReceipt receipt = outcome.receipt();
+            if (receipt != AsyncDelegationReceipt.PERSISTED && receipt != AsyncDelegationReceipt.IDEMPOTENT) {
+                return receipt;
+            }
+            PostHandling handling = handleSinkPost(outcome.post(), pollTicketOrNull);
+            isDispatched = handling.isDispatched();
+            isTicketHandled = handling.isTicketHandled();
+            return receipt;
+        } finally {
+            if (!isDispatched && !isTicketHandled) {
+                closeTicket(pollTicketOrNull);
+            }
+        }
+    }
+
+    private PostHandling handleSinkPost(SinkPost post, Optional<PollTicket> pollTicketOrNull) {
+        if (post.kind() == SinkPostKind.PROJECT) {
+            return handleProjectPost(post, pollTicketOrNull);
+        }
+        if (post.kind() == SinkPostKind.ADVANCE) {
+            return handleAdvancePost(post, pollTicketOrNull);
+        }
+        return new PostHandling(false, false);
+    }
+
+    private PostHandling handleProjectPost(SinkPost post, Optional<PollTicket> pollTicketOrNull) {
+        // Return the response permit before any potentially slow input projection; the
+        // projection/notification path is ticket-free and resumes later via pending scan.
+        closeTicket(pollTicketOrNull);
+        boolean isProjected = false;
+        try {
+            isProjected = projectPendingInput(post.parentTaskId(), post.batchId());
+        } catch (A2AError | IllegalStateException | IllegalArgumentException
+                | UnsupportedOperationException | TaskStoreException ex) {
+            log.warn("Pending input projection failed parentTaskId={} batchId={}",
+                    post.parentTaskId(), post.batchId(), ex);
+        }
+        pendingAdvanceAdd(post.parentTaskId(), post.batchId(), post.roundToken(),
+                isProjected && !hasPendingInputNotification(post.parentTaskId()));
+        return new PostHandling(false, true);
+    }
+
+    private PostHandling handleAdvancePost(SinkPost post, Optional<PollTicket> pollTicketOrNull) {
+        Optional<PollTicket> ticket = Objects.requireNonNullElse(pollTicketOrNull, Optional.empty());
+        if (hasPendingInputNotification(post.parentTaskId())) {
+            // Publication must not run while the response permit is held; return the
+            // permit first and let pending advance resume after draining.
+            closeTicket(ticket);
+            drainPendingInputNotificationSafely(post.parentTaskId());
+            pendingAdvanceAdd(post.parentTaskId(), post.batchId(), post.roundToken(),
+                    !hasPendingInputNotification(post.parentTaskId()));
+            return new PostHandling(false, true);
+        }
+        if (ticket.isEmpty() && finiteResponseQuotaEnabled()) {
+            pendingAdvanceAdd(post.parentTaskId(), post.batchId(), post.roundToken(), true);
+            return new PostHandling(false, false);
+        }
+        AdvanceResult result = tryAdvanceWithTicket(post.parentTaskId(), post.batchId(), post.roundToken(),
+                ticket.orElse(null));
+        boolean isDispatched = result == AdvanceResult.DISPATCHED || result == AdvanceResult.HANDED_OFF;
+        if (!isDispatched) {
+            pendingAdvanceAdd(post.parentTaskId(), post.batchId(), post.roundToken(), false);
+        }
+        return new PostHandling(isDispatched, false);
+    }
+
+    private boolean finiteResponseQuotaEnabled() {
+        TaskAdmissionHandoff handoff = admissionHandoff;
+        return handoff != null && handoff.isEnabled(TaskAdmissionHandoff.Scope.RESPONSE);
+    }
+
+    private static void closeTicket(Optional<PollTicket> ticket) {
+        Optional<PollTicket> safeTicket = Objects.requireNonNullElse(ticket, Optional.empty());
+        safeTicket.ifPresent(PollTicket::closeIfCurrent);
+    }
+
+    private static long backoffDelayMillis(int attempts) {
+        int exponent = Math.max(0, Math.min(attempts - 1, 5));
+        return Math.min(PENDING_BACKOFF_MAX_MS, PENDING_BACKOFF_BASE_MS << exponent);
+    }
+
+    private void pendingAdvanceAdd(String parentTaskId, String batchId, String roundToken, boolean isImmediate) {
+        if (parentTaskId == null || parentTaskId.isBlank() || batchId == null || batchId.isBlank()) {
+            return;
+        }
+        String key = parentTaskId + "|" + batchId;
+        String token = roundToken == null ? "" : roundToken;
+        long now = System.currentTimeMillis();
+        synchronized (pendingAdvanceLock) {
+            PendingAdvanceEntry existing = pendingAdvance.get(key);
+            if (existing == null) {
+                PendingAdvanceEntry entry = new PendingAdvanceEntry(parentTaskId, batchId, token);
+                if (!isImmediate) {
+                    entry.attempts = 1;
+                    entry.nextEligibleAt = now + backoffDelayMillis(1);
+                }
+                pendingAdvance.put(key, entry);
+                return;
+            }
+            existing.roundToken = token;
+            if (isImmediate) {
+                existing.attempts = 0;
+                existing.nextEligibleAt = 0L;
+                pendingAdvance.remove(key);
+                pendingAdvance.put(key, existing);
+            } else {
+                existing.attempts = Math.min(existing.attempts + 1, 16);
+                existing.nextEligibleAt = now + backoffDelayMillis(existing.attempts);
+            }
+        }
+    }
+
+    private void pendingAdvanceBackoff(PendingAdvanceEntry entry) {
+        String key = entry.parentTaskId + "|" + entry.batchId;
+        long now = System.currentTimeMillis();
+        synchronized (pendingAdvanceLock) {
+            PendingAdvanceEntry existing = pendingAdvance.get(key);
+            PendingAdvanceEntry target = existing != null ? existing : entry;
+            target.roundToken = "";
+            target.attempts = Math.min(target.attempts + 1, 16);
+            target.nextEligibleAt = now + backoffDelayMillis(target.attempts);
+            if (existing == null) {
+                pendingAdvance.put(key, target);
+            }
+        }
+    }
+
+    private void removePendingAdvance(String parentTaskId, String batchId) {
+        if (parentTaskId == null || parentTaskId.isBlank() || batchId == null || batchId.isBlank()) {
+            return;
+        }
+        synchronized (pendingAdvanceLock) {
+            pendingAdvance.remove(parentTaskId + "|" + batchId);
+        }
+    }
+
+    private boolean hasPendingInputNotification(String parentTaskId) {
+        return parentTaskId != null && !parentTaskId.isBlank()
+                && pendingInputNotifications.containsKey(parentTaskId);
+    }
+
     AsyncDelegationReceipt onAccepted(RemoteAsyncDelegationSink.AsyncAccepted accepted) {
         return dispatchSink(accepted.correlationId(), new SinkFact(SinkFactKind.ACCEPTED, accepted, null, null,
                 null));
@@ -1690,26 +1910,29 @@ final class RemoteInvocationBatchCoordinator {
         if (correlationId == null || correlationId.isBlank()) {
             return AsyncDelegationReceipt.CONFLICT;
         }
+        SinkOutcome outcome = applySink(correlationId, fact);
+        runPost(outcome.post());
+        return outcome.receipt();
+    }
+
+    private SinkOutcome applySink(String correlationId, SinkFact fact) {
         ReentrantLock correlationLock = perCorrelationLock(correlationId);
         correlationLock.lock();
-        SinkOutcome outcome;
         try {
             CorrelationBinding binding = correlationIndex.get(correlationId);
             if (binding == null) {
                 if (isClosedCorrelation(correlationId)) {
                     log.info("Closed correlation for async sink fact correlationId={} reason=CLOSED", correlationId);
-                    return AsyncDelegationReceipt.CLOSED;
+                    return new SinkOutcome(AsyncDelegationReceipt.CLOSED, SinkPost.none());
                 }
                 log.info("Unknown correlation for async sink fact correlationId={} reason=UNKNOWN_CORRELATION",
                         correlationId);
-                return AsyncDelegationReceipt.UNKNOWN_CORRELATION;
+                return new SinkOutcome(AsyncDelegationReceipt.UNKNOWN_CORRELATION, SinkPost.none());
             }
-            outcome = applySinkUnderShadowLock(correlationId, binding, fact);
+            return applySinkUnderShadowLock(correlationId, binding, fact);
         } finally {
             correlationLock.unlock();
         }
-        runPost(outcome.post());
-        return outcome.receipt();
     }
 
     private SinkOutcome applySinkUnderShadowLock(String correlationId, CorrelationBinding binding, SinkFact fact) {
@@ -1819,8 +2042,9 @@ final class RemoteInvocationBatchCoordinator {
     }
 
     private SinkPost postFor(RemoteInvocationBatch batch, CorrelationBinding binding, SinkFact fact) {
-        if (fact.kind() == SinkFactKind.INPUT_REQUIRED && batch.isInputProjectionPending) {
-            return new SinkPost(SinkPostKind.PROJECT, binding.parentTaskId(), binding.batchId(), "");
+        if (batch.isInputProjectionPending) {
+            return new SinkPost(SinkPostKind.PROJECT, binding.parentTaskId(), binding.batchId(),
+                    batch.executionRoundId);
         }
         if (batch.isResultReady && batch.isRoundExited && !batch.executionRoundId.isBlank()) {
             return new SinkPost(SinkPostKind.ADVANCE, binding.parentTaskId(), binding.batchId(),
@@ -2110,36 +2334,236 @@ final class RemoteInvocationBatchCoordinator {
                 saveShadow(batch, asyncShadowState(batch));
             }
         }
-        tryAdvance(parentTaskId, batchId, roundToken);
+        AdvanceOutcome outcome = tryAdvanceOutcome(parentTaskId, batchId, roundToken);
+        if (outcome == AdvanceOutcome.NOT_READY) {
+            pendingAdvanceAdd(parentTaskId, batchId, roundToken, false);
+        }
+        if (outcome == AdvanceOutcome.QUOTA_UNAVAILABLE) {
+            pendingAdvanceAdd(parentTaskId, batchId, roundToken, true);
+        }
         return true;
     }
 
     boolean tryAdvance(String parentTaskId, String batchId, String roundToken) {
+        return tryAdvanceOutcome(parentTaskId, batchId, roundToken) == AdvanceOutcome.ADVANCED;
+    }
+
+    private AdvanceOutcome tryAdvanceOutcome(String parentTaskId, String batchId, String roundToken) {
+        if (parentTaskId == null || parentTaskId.isBlank() || batchId == null || batchId.isBlank()) {
+            return AdvanceOutcome.NOT_READY;
+        }
+        // Project input-required notifications without holding a response permit; only resume
+        // dispatch acquires a ticket.
+        boolean isProjected = projectPendingInput(parentTaskId, batchId);
+        if (hasPendingInputNotification(parentTaskId)) {
+            // Input-required notification must be persisted before any resumed-round events.
+            return AdvanceOutcome.NOT_READY;
+        }
+        Optional<String> readyToken = resumeReadyToken(parentTaskId, batchId, roundToken);
+        if (readyToken.isEmpty()) {
+            return isProjected ? AdvanceOutcome.ADVANCED : AdvanceOutcome.NOT_READY;
+        }
+        PollTicket ticket = null;
+        TaskAdmissionHandoff handoff = admissionHandoff;
+        if (handoff != null && handoff.isEnabled(TaskAdmissionHandoff.Scope.RESPONSE)) {
+            Optional<PollTicket> acquired = handoff.tryAcquireForPoll(TaskAdmissionHandoff.Scope.RESPONSE);
+            if (acquired.isEmpty()) {
+                return AdvanceOutcome.QUOTA_UNAVAILABLE;
+            }
+            ticket = acquired.get();
+        }
+        boolean isHandedOff = false;
+        try {
+            AdvanceResult result = tryAdvanceWithTicket(parentTaskId, batchId, readyToken.get(), ticket);
+            isHandedOff = result == AdvanceResult.DISPATCHED || result == AdvanceResult.HANDED_OFF;
+            if (isHandedOff || result == AdvanceResult.EARLY_RESULT) {
+                return AdvanceOutcome.ADVANCED;
+            }
+            return isProjected ? AdvanceOutcome.ADVANCED : AdvanceOutcome.NOT_READY;
+        } finally {
+            if (!isHandedOff && ticket != null) {
+                ticket.closeIfCurrent();
+            }
+        }
+    }
+
+    private Optional<String> resumeReadyToken(String parentTaskId, String batchId, String roundToken) {
+        String shadowId = shadowTaskId(parentTaskId);
+        try (AsyncParentGate.Permit permit = parentGate().acquire(parentTaskId)) {
+            synchronized (shadowLock(shadowId)) {
+                Optional<RemoteInvocationBatch> loaded = loadAsyncBatch(shadowId, parentTaskId, batchId);
+                if (loaded.isEmpty()) {
+                    return Optional.empty();
+                }
+                RemoteInvocationBatch batch = loaded.get();
+                if (!batch.isResultReady || !batch.isRoundExited || batch.isResuming
+                        || batch.executionRoundId.isBlank()) {
+                    return Optional.empty();
+                }
+                if (roundToken != null && !roundToken.isBlank() && !roundToken.equals(batch.executionRoundId)) {
+                    return Optional.empty();
+                }
+                return Optional.of(batch.executionRoundId);
+            }
+        } catch (A2AError | IllegalStateException | IllegalArgumentException | UnsupportedOperationException
+                | TaskStoreException ex) {
+            log.warn("Resume readiness check failed parentTaskId={} batchId={}", parentTaskId, batchId, ex);
+            return Optional.empty();
+        }
+    }
+
+    private AdvanceResult tryAdvanceWithTicket(String parentTaskId, String batchId, String roundToken,
+            PollTicket ticketOrNull) {
         if (parentTaskId == null || parentTaskId.isBlank() || batchId == null || batchId.isBlank()
                 || roundToken == null || roundToken.isBlank()) {
-            return false;
+            return AdvanceResult.NOT_ADVANCED;
         }
-        AdvanceDecision decision;
-        try {
-            decision = prepareAdvance(parentTaskId, batchId, roundToken);
-        } finally {
-            // Unified exit after prepareAdvance: drain any persisted-but-unpublished input-required
-            // notification before early return or continuation dispatch, so the input-required event
-            // is ordered ahead of the resumed round events.
-            drainPendingInputNotificationSafely(parentTaskId);
-        }
+        AdvanceDecision decision = prepareAdvance(parentTaskId, batchId, roundToken);
         if (decision.isEarlyReturn()) {
-            return decision.isResult();
+            return decision.isResult() ? AdvanceResult.EARLY_RESULT : AdvanceResult.NOT_ADVANCED;
         }
         try {
-            continuation.accept(decision.request().get());
+            ContinuationDispatcher continuationDispatcher = ticketContinuation;
+            if (continuationDispatcher == null) {
+                return AdvanceResult.NOT_ADVANCED;
+            }
+            // Clear any pre-dispatch pending entry before invoking the continuation so a
+            // synchronous defer inside accept() can register its own fresh entry safely.
+            removePendingAdvance(parentTaskId, batchId);
+            continuationDispatcher.accept(decision.request().orElseThrow(), ticketOrNull);
         } catch (A2AError | IllegalStateException | IllegalArgumentException | UnsupportedOperationException
                 | TaskStoreException ex) {
             log.warn("Continuation dispatch failed parentTaskId={} batchId={}", parentTaskId, batchId, ex);
             failResume(parentTaskId, batchId, roundToken, "RESUME_FAILED");
+            return AdvanceResult.NOT_ADVANCED;
+        }
+        if (!hasValidResumeClaim(parentTaskId, batchId)) {
+            return AdvanceResult.HANDED_OFF;
+        }
+        return AdvanceResult.DISPATCHED;
+    }
+
+    boolean tryAdvancePending() {
+        long now = System.currentTimeMillis();
+        List<PendingAdvanceEntry> due = new ArrayList<>(PENDING_SCAN_BATCH);
+        synchronized (pendingAdvanceLock) {
+            for (PendingAdvanceEntry entry : pendingAdvance.values()) {
+                if (due.size() >= PENDING_SCAN_BATCH) {
+                    break;
+                }
+                if (entry.nextEligibleAt <= now) {
+                    due.add(entry);
+                }
+            }
+        }
+        for (PendingAdvanceEntry entry : due) {
+            AdvanceOutcome outcome = tryAdvanceOutcome(entry.parentTaskId, entry.batchId, entry.roundToken);
+            if (outcome == AdvanceOutcome.ADVANCED) {
+                removePendingAdvance(entry);
+                return true;
+            }
+            if (outcome == AdvanceOutcome.NOT_READY) {
+                pendingAdvanceBackoff(entry);
+            }
+            if (outcome == AdvanceOutcome.QUOTA_UNAVAILABLE) {
+                keepPendingAdvanceImmediate(entry);
+            }
+        }
+        List<String> batch = nextCorrelationScanBatch();
+        for (String correlationId : batch) {
+            if (tryAdvanceCorrelation(correlationId)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void removePendingAdvance(PendingAdvanceEntry entry) {
+        synchronized (pendingAdvanceLock) {
+            String key = entry.parentTaskId + "|" + entry.batchId;
+            if (pendingAdvance.get(key) == entry) {
+                pendingAdvance.remove(key);
+            }
+        }
+    }
+
+    private void keepPendingAdvanceImmediate(PendingAdvanceEntry entry) {
+        synchronized (pendingAdvanceLock) {
+            PendingAdvanceEntry existing = pendingAdvance.get(entry.parentTaskId + "|" + entry.batchId);
+            if (existing != null) {
+                existing.nextEligibleAt = 0L;
+                existing.attempts = 0;
+            }
+        }
+    }
+
+    private boolean isBatchBackedOff(String parentTaskId, String batchId, long now) {
+        synchronized (pendingAdvanceLock) {
+            PendingAdvanceEntry entry = pendingAdvance.get(parentTaskId + "|" + batchId);
+            return entry != null && entry.nextEligibleAt > now;
+        }
+    }
+
+    private List<String> nextCorrelationScanBatch() {
+        List<String> batch = new ArrayList<>(CORRELATION_SCAN_BATCH);
+        synchronized (correlationScanLock) {
+            int visited = 0;
+            while (visited < CORRELATION_SCAN_BATCH) {
+                if (!correlationScanIterator.hasNext()) {
+                    correlationScanIterator = correlationIndex.keySet().iterator();
+                    if (!correlationScanIterator.hasNext()) {
+                        break;
+                    }
+                }
+                batch.add(correlationScanIterator.next());
+                visited++;
+            }
+        }
+        return batch;
+    }
+
+    private boolean tryAdvanceCorrelation(String correlationId) {
+        CorrelationBinding binding = correlationIndex.get(correlationId);
+        if (binding == null) {
             return false;
         }
-        return hasValidResumeClaim(parentTaskId, batchId);
+        long now = System.currentTimeMillis();
+        if (now < binding.nextEligibleAt) {
+            return false;
+        }
+        if (isBatchBackedOff(binding.parentTaskId(), binding.batchId(), now)) {
+            return false;
+        }
+        AdvanceOutcome outcome = tryAdvanceOutcome(binding.parentTaskId(), binding.batchId(), "");
+        if (outcome == AdvanceOutcome.ADVANCED) {
+            binding.backoffAttempts.set(0);
+            binding.nextEligibleAt = 0L;
+            return true;
+        }
+        if (outcome == AdvanceOutcome.NOT_READY) {
+            int attempts = Math.min(binding.backoffAttempts.incrementAndGet(), 16);
+            binding.nextEligibleAt = System.currentTimeMillis() + backoffDelayMillis(attempts);
+        } else {
+            binding.backoffAttempts.set(0);
+            binding.nextEligibleAt = 0L;
+        }
+        return false;
+    }
+
+    void onRecoveryDeferred(String parentTaskId, String batchId, String roundToken, String recoveryClaimId,
+            String reason) {
+        if (parentTaskId == null || parentTaskId.isBlank() || batchId == null || batchId.isBlank()) {
+            return;
+        }
+        boolean isReleased = releasePreClaimedResume(parentTaskId, batchId, roundToken);
+        if (isReleased) {
+            log.info("Recovery deferred parentTaskId={} batchId={} roundToken={} claimId={} reason={}", parentTaskId,
+                    batchId, roundToken, recoveryClaimId, reason);
+            pendingAdvanceAdd(parentTaskId, batchId, "", false);
+        } else {
+            log.warn("Recovery deferred release found no resuming batch parentTaskId={} batchId={} roundToken={} "
+                    + "reason={}", parentTaskId, batchId, roundToken, reason);
+        }
     }
 
     private AdvanceDecision prepareAdvance(String parentTaskId, String batchId, String roundToken) {
@@ -2154,19 +2578,11 @@ final class RemoteInvocationBatchCoordinator {
                 if (!roundToken.equals(batch.executionRoundId)) {
                     return AdvanceDecision.early(false);
                 }
-                boolean isResultReady = batch.isResultReady && batch.isRoundExited;
-                boolean isInputPending = batch.isInputProjectionPending;
-                if (!isResultReady && !isInputPending) {
+                if (batch.isInputProjectionPending || hasPendingInputNotification(parentTaskId)
+                        || !batch.isResultReady || !batch.isRoundExited) {
+                    // Projection/notification runs ticket-free before dispatch; if a concurrent
+                    // projection/notification became pending, leave it for the next ticket-free tick.
                     return AdvanceDecision.early(false);
-                }
-                if (isInputPending) {
-                    boolean isProjected = projectInputInline(batch, parentTaskId);
-                    if (isProjected) {
-                        saveShadow(batch, asyncShadowState(batch));
-                    }
-                    if (!isResultReady) {
-                        return AdvanceDecision.early(isProjected);
-                    }
                 }
                 Optional<ServeRequest> request = prepareAdvanceResume(batch, parentTaskId, batchId, roundToken);
                 if (request.isEmpty()) {
@@ -2272,13 +2688,20 @@ final class RemoteInvocationBatchCoordinator {
                     return false;
                 }
                 RemoteInvocationBatch batch = loaded.get();
-                if (roundToken != null && !roundToken.isBlank() && !roundToken.equals(batch.executionRoundId)) {
-                    return false;
-                }
                 if (!batch.isResuming) {
                     return false;
                 }
+                if (roundToken != null && !roundToken.isBlank() && !roundToken.equals(batch.executionRoundId)) {
+                    log.info("Recovery deferred token differs from current pre-claimed round; releasing current "
+                            + "attempt parentTaskId={} batchId={} requestedRoundToken={} currentRoundToken={}",
+                            parentTaskId, batchId, roundToken, batch.executionRoundId);
+                }
+                // A deferred attempt never adopted/started: restore the resumable state even when
+                // the attempt had already persisted a fresh round token that cleared ready flags.
                 batch.isResuming = false;
+                batch.isResultReady = true;
+                batch.isRoundExited = true;
+                batch.isWaitingPersisted = true;
                 saveShadow(batch, asyncShadowState(batch));
                 releaseCoreResumeClaim(parentTaskId, batchId);
                 return true;
@@ -2897,6 +3320,39 @@ final class RemoteInvocationBatchCoordinator {
         return RemoteInvocationBatch.SHADOW_STATE_RESUMING.equals(stringValue(snapshot.get("state")));
     }
 
+    private static final class PendingAdvanceEntry {
+        private final String parentTaskId;
+        private final String batchId;
+        private volatile String roundToken;
+        private volatile long nextEligibleAt;
+        private volatile int attempts;
+
+        private PendingAdvanceEntry(String parentTaskId, String batchId, String roundToken) {
+            this.parentTaskId = parentTaskId;
+            this.batchId = batchId;
+            this.roundToken = roundToken == null ? "" : roundToken;
+        }
+    }
+
+    @FunctionalInterface
+    interface ContinuationDispatcher {
+        /**
+         * Dispatches a continuation request with an optional response poll ticket.
+         *
+         * @param request continuation request
+         * @param pollTicket response poll ticket, or {@code null} for no-permit paths
+         */
+        void accept(ServeRequest request, PollTicket pollTicket);
+    }
+
+    private enum AdvanceResult {
+        NOT_ADVANCED, EARLY_RESULT, DISPATCHED, HANDED_OFF
+    }
+
+    private enum AdvanceOutcome {
+        ADVANCED, NOT_READY, QUOTA_UNAVAILABLE
+    }
+
     enum SinkFactKind {
         ACCEPTED, INPUT_REQUIRED, TERMINAL, FAILURE
     }
@@ -2905,7 +3361,36 @@ final class RemoteInvocationBatchCoordinator {
         NONE, PROJECT, ADVANCE
     }
 
-    record CorrelationBinding(String correlationId, String parentTaskId, String batchId, String toolCallId) {
+    static final class CorrelationBinding {
+        private final String correlationId;
+        private final String parentTaskId;
+        private final String batchId;
+        private final String toolCallId;
+        private final AtomicInteger backoffAttempts = new AtomicInteger();
+        private volatile long nextEligibleAt;
+
+        CorrelationBinding(String correlationId, String parentTaskId, String batchId, String toolCallId) {
+            this.correlationId = correlationId;
+            this.parentTaskId = parentTaskId;
+            this.batchId = batchId;
+            this.toolCallId = toolCallId;
+        }
+
+        String correlationId() {
+            return correlationId;
+        }
+
+        String parentTaskId() {
+            return parentTaskId;
+        }
+
+        String batchId() {
+            return batchId;
+        }
+
+        String toolCallId() {
+            return toolCallId;
+        }
     }
 
     private record DeadlineExpiry(long nextDeadline, String advanceToken) {
@@ -2923,6 +3408,9 @@ final class RemoteInvocationBatchCoordinator {
         static SinkPost none() {
             return new SinkPost(SinkPostKind.NONE, "", "", "");
         }
+    }
+
+    private record PostHandling(boolean isDispatched, boolean isTicketHandled) {
     }
 
     record SinkOutcome(AsyncDelegationReceipt receipt, SinkPost post) {
