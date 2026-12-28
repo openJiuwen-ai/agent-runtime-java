@@ -41,6 +41,7 @@ import java.util.zip.ZipFile;
  */
 final class PackageUnpacker {
     private static final Pattern DRIVE = Pattern.compile("^[A-Za-z]:.*", Pattern.DOTALL);
+
     // Windows drops trailing dots and spaces, so ".. " could become "..".
     private static final Pattern DOTS_AND_SPACES = Pattern.compile("[. ]{2,}");
     private static final int END_HEADER = 0x06054b50;

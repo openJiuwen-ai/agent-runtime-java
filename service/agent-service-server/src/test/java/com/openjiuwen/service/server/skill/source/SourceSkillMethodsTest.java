@@ -423,6 +423,7 @@ class SourceSkillMethodsTest {
 
         Map<String, Object> answer = ask("skills.updates.check");
 
+        assertThat(record()).isEqualTo(before);
         assertThat(answer).containsEntry("success", true).containsEntry("count", 1);
         Map<String, Object> item = maps(answer.get("items")).get(0);
         assertThat(item).containsEntry("current_version_id", "v1").containsEntry("latest_version_id", "v2")
@@ -431,7 +432,6 @@ class SourceSkillMethodsTest {
                 .doesNotContainKeys("downloadable", "error_code", "fingerprint_matched");
         assertThat(item.get("checked_at")).asInstanceOf(InstanceOfAssertFactories.STRING).satisfies(
                 checkedAt -> assertThat(OffsetDateTime.parse(checkedAt).getOffset()).isEqualTo(ZoneOffset.UTC));
-        assertThat(record()).isEqualTo(before);
     }
 
     @Test

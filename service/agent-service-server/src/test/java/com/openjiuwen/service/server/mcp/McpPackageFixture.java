@@ -167,18 +167,16 @@ final class McpPackageFixture {
     static FutureTask<HandlerResult> startThread(String name, Callable<HandlerResult> work) {
         FutureTask<HandlerResult> task = new FutureTask<>(work);
         ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1),
-                runnable -> newThread(runnable, name));
+                runnable -> {
+                    Thread thread = new Thread(runnable, name);
+                    thread.setUncaughtExceptionHandler((failed, cause) -> LOGGER.error("Thread {} of a test failed",
+                            failed.getName(), cause));
+                    return thread;
+                });
         pool.execute(task);
         // The call still runs to its end; only the thread does not wait for more work.
         pool.shutdown();
         return task;
-    }
-
-    private static Thread newThread(Runnable runnable, String name) {
-        Thread thread = new Thread(runnable, name);
-        thread.setUncaughtExceptionHandler(
-                (failed, cause) -> LOGGER.error("Thread {} of a test failed", failed.getName(), cause));
-        return thread;
     }
 
     JsonNode record(String name) throws IOException {

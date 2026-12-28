@@ -38,6 +38,7 @@ final class SkillNetMarket implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(SkillNetMarket.class);
     private static final String KEY_PREFIX = "skills.skillNet.errors.";
     private static final int MAX_FINISHED_JOBS = 200;
+
     // The service has no HTTPS address. Nothing secret is sent, and what is installed comes from GitHub over HTTPS.
     private static final String SEARCH_HOST = "api-skillnet.openkg.cn";
     private static final ArtifactDownloads.Policy SEARCH = new ArtifactDownloads.Policy(List.of(SEARCH_HOST),

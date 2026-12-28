@@ -127,6 +127,10 @@ final class McpCards {
     /**
      * The rule of {@code sanitize.py} of the Python kernel
      * (<a href="https://gitcode.com/openJiuwen/jiuwenswarm">jiuwenswarm</a>, code repository, at {@code f30533dc}).
+     *
+     * @param name name of a header or an environment variable
+     * @param value its value, checked when it is a text
+     * @return true when the name or the value looks like a credential
      */
     private static boolean isSecret(String name, Object value) {
         String lowerName = name.toLowerCase(Locale.ROOT);

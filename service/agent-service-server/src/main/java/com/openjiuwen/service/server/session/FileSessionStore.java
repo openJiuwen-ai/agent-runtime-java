@@ -738,6 +738,8 @@ public final class FileSessionStore implements SessionStore {
     /**
      * Rejects any symbolic link below the canonical session root. The way to the root is trusted: the gateway moves
      * {@code <data>/agent} and leaves a link in its place while this server runs, when it first starts.
+     *
+     * @param path a path below the session root
      */
     private void rejectSymbolicLinkChain(Path path) {
         Path current = root;
