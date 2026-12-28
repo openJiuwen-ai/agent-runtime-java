@@ -58,7 +58,7 @@
             </dependency>
             <dependency>
                 <groupId>com.openjiuwen</groupId>
-                <artifactId>agent-service-api</artifactId>
+                <artifactId>agent-service-management</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
@@ -85,7 +85,7 @@
         <module>agent-service-engine</module>
         <module>agent-service-protocol/agent-service-protocol-rest</module>
         <module>agent-service-protocol/agent-service-protocol-a2a</module>
-        <module>agent-service-api</module>
+        <module>agent-service-management</module>
         <module>agent-service-adapters</module>
         <module>agent-service-app</module>
         <module>agent-service-demo</module>

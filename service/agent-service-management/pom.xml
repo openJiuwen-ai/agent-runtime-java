@@ -12,10 +12,10 @@
         <relativePath>../pom.xml</relativePath>
     </parent>
 
-    <artifactId>agent-service-api</artifactId>
+    <artifactId>agent-service-management</artifactId>
     <packaging>jar</packaging>
 
-    <name>agent-service-api</name>
+    <name>agent-service-management</name>
     <description>Read-only goal queries</description>
 
     <dependencies>
