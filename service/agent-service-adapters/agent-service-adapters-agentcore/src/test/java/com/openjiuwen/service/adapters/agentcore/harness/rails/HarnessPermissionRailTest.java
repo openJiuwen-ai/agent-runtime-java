@@ -38,7 +38,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * registration path uncovered, and that path is where the policy was once silently bypassed.
  */
 class HarnessPermissionRailTest {
-
     private static final String CALL_ID = "call-1";
 
     @TempDir

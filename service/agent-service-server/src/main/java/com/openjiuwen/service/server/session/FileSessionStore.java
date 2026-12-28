@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.session;
@@ -52,7 +52,6 @@ import java.util.regex.Pattern;
  * @since 2026-12-18
  */
 public final class FileSessionStore implements SessionStore {
-
     private static final Pattern SESSION_ID = Pattern.compile("^[A-Za-z0-9_](?:[A-Za-z0-9_.-]{0,78}[A-Za-z0-9_])?$");
     private static final int MAX_CREATE_TOKEN_LENGTH = 512;
     private static final int MAX_PAGE_SIZE = 200;
@@ -105,7 +104,11 @@ public final class FileSessionStore implements SessionStore {
         }
     }
 
-    /** @return the canonical session root */
+    /**
+     * Returns the canonical session root.
+     *
+     * @return the canonical session root
+     */
     public Path root() {
         return root;
     }
@@ -191,11 +194,11 @@ public final class FileSessionStore implements SessionStore {
     }
 
     @Override
-    public long markProcessing(String sessionId, boolean processing) {
+    public long markProcessing(String sessionId, boolean isProcessing) {
         validateSessionId(sessionId);
         return withSessionLock(sessionId, () -> {
             SessionMetadata metadata = requireMetadata(sessionId);
-            SessionMetadata updated = metadata.withProcessing(processing);
+            SessionMetadata updated = metadata.withProcessing(isProcessing);
             writeAtomic(resolveSessionDirectory(sessionId, false).resolve(METADATA_FILE), updated.toMap());
             return updated.runtimeStateRevision();
         });
@@ -389,7 +392,7 @@ public final class FileSessionStore implements SessionStore {
                 // Reading the flag and clearing it happen under one lock, so a session is never reported as
                 // reset while a stale flag is still on disk.
                 withSessionLock(sessionId, () -> {
-                    readMetadata(sessionId).filter(SessionMetadata::processing)
+                    readMetadata(sessionId).filter(SessionMetadata::isProcessing)
                             .ifPresent(metadata -> writeAtomic(resolveSessionDirectory(sessionId, false)
                                     .resolve(METADATA_FILE), metadata.withProcessing(false).toMap()));
                     return null;
@@ -404,6 +407,8 @@ public final class FileSessionStore implements SessionStore {
     /**
      * Reads every valid session, newest first. A session whose metadata cannot be read is skipped: a listing
      * must not fail because one file is damaged (design section 5.6).
+     *
+     * @return every valid session, newest first
      */
     private List<SessionMetadata> listAll() {
         List<SessionMetadata> all = new ArrayList<>();
@@ -419,7 +424,11 @@ public final class FileSessionStore implements SessionStore {
         return List.copyOf(all);
     }
 
-    /** @return directory names under the root that are plausible session identifiers */
+    /**
+     * Returns the directory names under the root that are plausible session identifiers.
+     *
+     * @return directory names under the root that are plausible session identifiers
+     */
     private List<String> sessionDirectoryNames() {
         List<String> names = new ArrayList<>();
         try (DirectoryStream<Path> entries = Files.newDirectoryStream(root)) {
@@ -440,6 +449,9 @@ public final class FileSessionStore implements SessionStore {
     /**
      * Reads the whole history. Blank lines and lines that do not parse are skipped: the last line may have
      * been cut short when the process died mid-append (design section 5.6).
+     *
+     * @param sessionId the session whose history is read
+     * @return the history records of the session
      */
     private List<HistoryRecord> readHistory(String sessionId) {
         Path history = resolveSessionDirectory(sessionId, false).resolve(HISTORY_FILE);
@@ -500,6 +512,7 @@ public final class FileSessionStore implements SessionStore {
         Collections.reverse(lines);
         return lines;
     }
+
     /**
      * Tells whether the WebUI can show a record. The rule is Python's
      * {@code _is_restorable_history_record}: a user record needs text or media, an assistant record without
@@ -520,8 +533,12 @@ public final class FileSessionStore implements SessionStore {
 
     /** One line of the history file and the byte offsets it occupies. */
     private record LineRange(byte[] bytes, int start, int end) {
-
-        /** @return the parsed record, {@code null} for a blank or damaged line */
+        /**
+         * Returns the parsed record, {@code null} for a blank or damaged line.
+         *
+         * @param mapper the mapper that parses the line
+         * @return the parsed record, {@code null} for a blank or damaged line
+         */
         HistoryRecord decode(ObjectMapper mapper) {
             String line = new String(bytes, start, end - start, StandardCharsets.UTF_8);
             if (line.isBlank()) {
@@ -553,14 +570,14 @@ public final class FileSessionStore implements SessionStore {
                 .orElseThrow(() -> new IllegalArgumentException("session not found: " + sessionId));
     }
 
-    private Path resolveSessionDirectory(String sessionId, boolean create) {
+    private Path resolveSessionDirectory(String sessionId, boolean shouldCreate) {
         validateSessionId(sessionId);
         Path candidate = root.resolve(sessionId).normalize();
         if (!candidate.startsWith(root)) {
             throw new IllegalArgumentException("session path escapes session root");
         }
         rejectSymbolicLinkChain(candidate);
-        if (create) {
+        if (shouldCreate) {
             try {
                 Files.createDirectories(candidate);
             } catch (IOException e) {
@@ -662,6 +679,10 @@ public final class FileSessionStore implements SessionStore {
      * Replaces the destination with the temporary file, preferring an atomic move but falling back to a plain
      * replace where the atomic variant is unavailable or transiently denied: Windows rejects
      * {@code ATOMIC_MOVE} with {@code AccessDeniedException} while another handle holds the file.
+     *
+     * @param source the temporary file that replaces the destination
+     * @param destination the file that is replaced
+     * @throws IOException when neither the atomic move nor the plain replace can be done
      */
     private static void moveAtomically(Path source, Path destination) throws IOException {
         try {
@@ -677,7 +698,11 @@ public final class FileSessionStore implements SessionStore {
         }
     }
 
-    /** Rejects any symbolic link below the canonical session root. */
+    /**
+     * Rejects any symbolic link below the canonical session root.
+     *
+     * @param path the path whose chain of directories is checked
+     */
     private static void rejectSymbolicLinkChain(Path path) {
         Path absolute = path.toAbsolutePath().normalize();
         Path current = absolute.getRoot();
@@ -691,7 +716,12 @@ public final class FileSessionStore implements SessionStore {
         return sha256Of(value);
     }
 
-    /** @return lowercase hex SHA-256 of the UTF-8 bytes of the value */
+    /**
+     * Returns lowercase hex SHA-256 of the UTF-8 bytes of the value.
+     *
+     * @param value the value that is digested
+     * @return lowercase hex SHA-256 of the UTF-8 bytes of the value
+     */
     static String sha256Of(String value) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));

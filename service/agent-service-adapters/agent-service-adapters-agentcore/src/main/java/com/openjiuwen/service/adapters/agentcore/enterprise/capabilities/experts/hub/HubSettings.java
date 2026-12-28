@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.experts.hub;
@@ -20,31 +20,39 @@ import java.util.function.Function;
  * @param userToken the bearer token, empty when none is configured
  * @param systemToken the system token, which wins over the user token, empty when none is configured
  * @param timeout the request timeout
- * @param verifySsl whether the TLS certificate of the Hub is verified
+ * @param isVerifySsl whether the TLS certificate of the Hub is verified
  * @param allowedDownloadHosts the hosts a package may be downloaded from
  * @since 2026-12-23
  */
-public record HubSettings(String baseUrl, String userToken, String systemToken, Duration timeout, boolean verifySsl,
+public record HubSettings(String baseUrl, String userToken, String systemToken, Duration timeout, boolean isVerifySsl,
         List<String> allowedDownloadHosts) {
-
     /** Default Hub base URL. */
     public static final String DEFAULT_BASE_URL = "https://swarmskills.openjiuwen.com";
+
     /** Environment variable that names the Hub base URL. */
     public static final String BASE_URL_ENVIRONMENT = "TEAM_SKILLS_HUB_BASE_URL";
+
     /** Environment variable that carries the user bearer token. */
     public static final String USER_TOKEN_ENVIRONMENT = "TEAM_SKILLS_HUB_USER_TOKEN";
+
     /** Environment variable that carries the system token. */
     public static final String SYSTEM_TOKEN_ENVIRONMENT = "TEAM_SKILLS_HUB_SYSTEM_TOKEN";
+
     /** Environment variable that overrides the request timeout, in seconds. */
     public static final String TIMEOUT_ENVIRONMENT = "TEAM_SKILLS_HUB_TIMEOUT";
+
     /** Environment variable that turns the TLS certificate check off. */
     public static final String VERIFY_SSL_ENVIRONMENT = "TEAM_SKILLS_HUB_VERIFY_SSL";
+
     /** Environment variable that allows plain HTTP outside loopback. */
     public static final String ALLOW_INSECURE_HTTP_ENVIRONMENT = "TEAM_SKILLS_HUB_ALLOW_INSECURE_HTTP";
+
     /** Environment variable that overrides the download host whitelist, comma separated. */
     public static final String ALLOWED_DOWNLOAD_HOSTS_ENVIRONMENT = "TEAM_SKILLS_HUB_ALLOWED_DOWNLOAD_HOSTS";
+
     /** Default timeout of one Hub request. */
     public static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(60);
+
     /** Default download host whitelist, the same patterns as the Python downloader. */
     public static final List<String> DEFAULT_ALLOWED_DOWNLOAD_HOSTS = List.of(
             "openjiuwen-market.obs.*.myhuaweicloud.com", "*.obs.*.myhuaweicloud.com");
@@ -70,11 +78,12 @@ public record HubSettings(String baseUrl, String userToken, String systemToken, 
             throw new IllegalArgumentException("Hub base_url must be an absolute HTTP(S) URL", error);
         }
         String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
-        if (host.isEmpty() || !("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))) {
+        if (host.isEmpty() || !("http".equalsIgnoreCase(uri.getScheme())
+                || "https".equalsIgnoreCase(uri.getScheme()))) {
             throw new IllegalArgumentException("Hub base_url must be an absolute HTTP(S) URL");
         }
-        boolean loopback = host.equals("localhost") || host.equals("127.0.0.1") || host.equals("::1");
-        if ("http".equalsIgnoreCase(uri.getScheme()) && !loopback
+        boolean isLoopback = "localhost".equals(host) || "127.0.0.1".equals(host) || "::1".equals(host);
+        if ("http".equalsIgnoreCase(uri.getScheme()) && !isLoopback
                 && !TRUE_VALUES.contains(text(environment.apply(ALLOW_INSECURE_HTTP_ENVIRONMENT)).toLowerCase(
                 Locale.ROOT))) {
             throw new IllegalArgumentException("Hub base_url must use HTTPS outside loopback development");
@@ -88,7 +97,7 @@ public record HubSettings(String baseUrl, String userToken, String systemToken, 
                 // An unreadable timeout keeps the default, as in Python.
             }
         }
-        boolean verifySsl = !FALSE_VALUES.contains(text(environment.apply(VERIFY_SSL_ENVIRONMENT))
+        boolean isVerifySsl = !FALSE_VALUES.contains(text(environment.apply(VERIFY_SSL_ENVIRONMENT))
                 .toLowerCase(Locale.ROOT));
         List<String> hosts = new ArrayList<>(DEFAULT_ALLOWED_DOWNLOAD_HOSTS);
         String rawHosts = text(environment.apply(ALLOWED_DOWNLOAD_HOSTS_ENVIRONMENT));
@@ -101,10 +110,14 @@ public record HubSettings(String baseUrl, String userToken, String systemToken, 
             }
         }
         return new HubSettings(baseUrl, text(environment.apply(USER_TOKEN_ENVIRONMENT)),
-                text(environment.apply(SYSTEM_TOKEN_ENVIRONMENT)), timeout, verifySsl, List.copyOf(hosts));
+                text(environment.apply(SYSTEM_TOKEN_ENVIRONMENT)), timeout, isVerifySsl, List.copyOf(hosts));
     }
 
-    /** @return the headers that carry the configured credential; empty when no token is configured */
+    /**
+     * Returns the headers that carry the configured credential.
+     *
+     * @return the headers that carry the configured credential; empty when no token is configured
+     */
     public java.util.Map<String, String> authHeaders() {
         if (!systemToken.isEmpty()) {
             return java.util.Map.of("X-System-Token", systemToken);

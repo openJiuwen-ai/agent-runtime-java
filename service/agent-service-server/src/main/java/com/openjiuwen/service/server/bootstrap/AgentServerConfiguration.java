@@ -92,7 +92,6 @@ import java.util.function.Function;
 @Configuration(proxyBeanMethods = false)
 @Import(HarnessLifecycleConfiguration.class)
 public class AgentServerConfiguration {
-
     private static final Logger log = LoggerFactory.getLogger(AgentServerConfiguration.class);
 
     /**
@@ -378,6 +377,9 @@ public class AgentServerConfiguration {
     /**
      * The environment the definitions of MCP servers refer to: that of the process, then the {@code .env} file of the
      * gateway, as for the model configuration.
+     *
+     * @param properties the startup parameters that name the {@code .env} file of the gateway
+     * @return the environment the definitions of MCP servers refer to
      */
     private static Function<String, String> environment(AgentServerProperties properties) {
         DotEnv dotenv = new DotEnv(properties.resolveConfigFile().getParent().resolve(".env"));
@@ -405,13 +407,11 @@ public class AgentServerConfiguration {
 
     /**
      * Creates the process-wide handler the SDK orchestrator talks to.
-     *
-     * <p>Each turn runs on an agent built from the model, the skills and the MCP servers the request resolved to, in the
-     * workspace of its session. The personal edition builds a fresh agent for every turn and releases it when the turn
-     * ends; the enterprise edition borrows one from the {@link AgentPool} unless the turn uses MCP servers of its user,
-     * see {@link PooledTurnFactory}. The command runtime an agent borrows and its use of the MCP connections are released
-     * with the agent.
-     *
+     * <p>Each turn runs on an agent built from the model, the skills and the MCP servers the request resolved to,
+     * in the workspace of its session. The personal edition builds a fresh agent for every turn and releases it when
+     * the turn ends; the enterprise edition borrows one from the {@link AgentPool} unless the turn uses MCP servers of
+     * its user, see {@link PooledTurnFactory}. The command runtime an agent borrows and its use of the MCP connections
+     * are released with the agent.
      * <p>An enterprise request assembles its agent with the configuration the instance resolved to: the MCP
      * servers and the permission policy of its templates replace the local ones, and the timeout of its model
      * template replaces the default request time. The MCP servers a user selected for the session are added to those of
@@ -424,6 +424,7 @@ public class AgentServerConfiguration {
      * @param enterpriseOptions the enterprise configuration source, absent for the personal edition
      * @param pool the pool that lends agents to requests
      * @param workspace the workspace interface, which installs prebuilt skills and checks the write quota
+     * @param permissionLayers the permission layers the agents of the requests are built with
      * @return the routing handler
      */
     @Bean
@@ -495,7 +496,7 @@ public class AgentServerConfiguration {
         if (modelTimeout != null) {
             options.timeout(modelTimeout);
         }
-        if (tenantKey != null && workspace.quota().enabled()) {
+        if (tenantKey != null && workspace.quota().isEnabled()) {
             // The write quota runs after the permission rail, the way the Python guard runs inside the write
             // entry: an approved write is still refused when the profile is full.
             Map<?, ?> routing = routingOf(request);
@@ -537,30 +538,51 @@ public class AgentServerConfiguration {
         }
     }
 
-    /** Applies the react keys the harness has: the iteration cap and the task loop switch. */
+    /**
+     * Applies the react keys the harness has: the iteration cap and the task loop switch.
+     *
+     * @param options the builder that receives the react keys
+     * @param react the react block of the configuration
+     */
     private static void applyReact(HarnessOptions.Builder options, Map<String, Object> react) {
         Object maxIterations = react.get("max_iterations");
         if (maxIterations instanceof Number number && number.intValue() > 0) {
             options.maxIterations(number.intValue());
         }
         Object taskLoop = react.get("enable_task_loop");
-        if (taskLoop instanceof Boolean enabled) {
-            options.taskLoop(enabled);
+        if (taskLoop instanceof Boolean isEnabled) {
+            options.taskLoop(isEnabled);
         }
     }
 
-    /** @return the routing block the E2A handler put into the metadata, or {@code null} */
+    /**
+     * Returns the routing block the E2A handler put into the metadata, or {@code null}.
+     *
+     * @param request the request whose metadata is read
+     * @return the routing block the E2A handler put into the metadata, or {@code null}
+     */
     private static Map<?, ?> routingOf(ServeRequest request) {
         return request.getMetadata() == null ? null
                 : request.getMetadata().get("routing") instanceof Map<?, ?> values ? values : null;
     }
 
-    /** A metadata value of any shape as text, empty when it carries none. */
+    /**
+     * A metadata value of any shape as text, empty when it carries none.
+     *
+     * @param value the metadata value that is read
+     * @return the value as text, empty when it carries none
+     */
     private static String textOfObject(Object value) {
         return value instanceof String text ? text : "";
     }
 
-    /** A metadata value of the request as text, empty when the request carries none. */
+    /**
+     * A metadata value of the request as text, empty when the request carries none.
+     *
+     * @param request the request whose metadata is read
+     * @param key the key of the metadata value
+     * @return the metadata value as text, empty when the request carries none
+     */
     private static String textOf(ServeRequest request, String key) {
         Object value = request.getMetadata() == null ? null : request.getMetadata().get(key);
         return value instanceof String text ? text : "";
@@ -654,6 +676,7 @@ public class AgentServerConfiguration {
             ObjectProvider<EnterpriseAgentOptions> enterpriseOptions, EnterpriseWorkspace workspace,
             PermissionRequestHandler permissionRequestHandler, AgentServerExtensions extensions) {
         Path agentHome = properties.resolveDataDirectory();
+
         // A deleted session also drops its Core checkpoints, which Core keeps after a run ends.
         return new AgentServerHandler(store, models, routing, orchestrator, runtimes,
                 agentHome.resolve("workspace"), agentHome, projects, new ConfigRequestHandler(models),
@@ -661,24 +684,6 @@ public class AgentServerConfiguration {
                 permissionRequestHandler, extensions);
     }
 
-    /**
-     * Creates the workspace interface the {@code workspace.*} methods run on. It serves the personal profile
-     * of requests without an identity and the profile of the tenant of every other request; the quota and the
-     * usage reporting are on for the enterprise edition only.
-     *
-     * @param edition the edition the process runs
-     * @param gateway the gateway database access, which receives the usage reports
-     * @param properties startup parameters, for the data directory
-     * @return the workspace interface
-     */
-    /**
-     * Applies the gateway's logging configuration to this process while the context assembles, so the level
-     * the console set survives a Pod rebuild. The personal edition keeps its configured level.
-     *
-     * @param edition the edition the process runs
-     * @param gateway the gateway database access
-     * @return the applier, applied once the bean is initialised
-     */
     /**
      * Registers the filter that identifies the TLS peer by its certificate fingerprint, when the deployment
      * enables the link mTLS (design D9). It runs first over the protocol paths of the e2a ingress; with the
@@ -696,12 +701,30 @@ public class AgentServerConfiguration {
         return registration;
     }
 
+    /**
+     * Applies the gateway's logging configuration to this process while the context assembles, so the level
+     * the console set survives a Pod rebuild. The personal edition keeps its configured level.
+     *
+     * @param edition the edition the process runs
+     * @param gateway the gateway database access
+     * @return the applier, applied once the bean is initialised
+     */
     @Bean(initMethod = "applyNow")
     @ConditionalOnMissingBean(EnterpriseLoggingApplier.class)
     public EnterpriseLoggingApplier enterpriseLoggingApplier(EnterpriseEdition edition, GatewayAccess gateway) {
         return new EnterpriseLoggingApplier(edition, gateway);
     }
 
+    /**
+     * Creates the workspace interface the {@code workspace.*} methods run on. It serves the personal profile
+     * of requests without an identity and the profile of the tenant of every other request; the quota and the
+     * usage reporting are on for the enterprise edition only.
+     *
+     * @param edition the edition the process runs
+     * @param gateway the gateway database access, which receives the usage reports
+     * @param properties startup parameters, for the data directory
+     * @return the workspace interface
+     */
     @Bean(destroyMethod = "close")
     @ConditionalOnMissingBean(EnterpriseWorkspace.class)
     public EnterpriseWorkspace enterpriseWorkspace(EnterpriseEdition edition, GatewayAccess gateway,
@@ -711,6 +734,6 @@ public class AgentServerConfiguration {
 
     private static LlmModelCatalog.ModelDefinition toDefinition(ModelProfile profile) {
         return new LlmModelCatalog.ModelDefinition(profile.provider(), profile.apiKey(), profile.apiBase(),
-                profile.modelName(), profile.verifySsl());
+                profile.modelName(), profile.isVerifySsl());
     }
 }

@@ -54,7 +54,6 @@ import java.util.function.Supplier;
  */
 @Timeout(90)
 class HarnessTurnPromptTest {
-
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private static final String DATE_HEADING = "# 当前日期与时间";

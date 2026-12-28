@@ -31,7 +31,6 @@ import java.util.zip.ZipOutputStream;
  * install and uninstall flow with its ledger.
  */
 class HubPackageFlowTest {
-
     private static final String VERSION_URL = "/api/v1/plugins/demo-agent/versions/1.0.0";
     private static final String ARTIFACT_URL = "/api/v1/artifacts/demo-agent?is_cli_download=false&version=1.0.0";
 
@@ -42,7 +41,7 @@ class HubPackageFlowTest {
     void theSettingsValidateTheAddressAndPickTheCredential() {
         HubSettings defaults = HubSettings.fromEnvironment(name -> null);
         assertThat(defaults.baseUrl()).isEqualTo(HubSettings.DEFAULT_BASE_URL);
-        assertThat(defaults.verifySsl()).isTrue();
+        assertThat(defaults.isVerifySsl()).isTrue();
         assertThat(defaults.authHeaders()).isEmpty();
 
         HubSettings token = HubSettings.fromEnvironment(name -> switch (name) {
@@ -115,7 +114,7 @@ class HubPackageFlowTest {
                 List.of(new ExpertPackages.Package(ExpertPackages.Kind.AGENT_TEMPLATE, "demo-agent")));
 
         AgentTemplateHubInstaller.Result installed = installer.install("demo-agent", "");
-        assertThat(installed.ok()).isTrue();
+        assertThat(installed.isOk()).isTrue();
         assertThat(installed.packageId()).isEqualTo("demo-agent");
         assertThat(installed.version()).isEqualTo("1.0.0");
         assertThat(kindRoot.resolve("local/demo-agent/manifest.json")).exists();
@@ -127,10 +126,10 @@ class HubPackageFlowTest {
         assertThat(registry).contains("\"id\":\"demo-agent\"").contains("\"installed\":false")
                 .contains("\"source\":\"hub\"");
         // Installing again answers the recorded package without another download.
-        assertThat(installer.install("demo-agent", "").ok()).isTrue();
+        assertThat(installer.install("demo-agent", "").isOk()).isTrue();
 
         AgentTemplateHubInstaller.Result uninstalled = installer.uninstall("demo-agent");
-        assertThat(uninstalled.ok()).isTrue();
+        assertThat(uninstalled.isOk()).isTrue();
         assertThat(kindRoot.resolve("local/demo-agent")).doesNotExist();
         assertThat(state.find("demo-agent")).isEmpty();
         assertThat(Files.readString(kindRoot.resolve("marketplace.json"), StandardCharsets.UTF_8))
@@ -160,8 +159,8 @@ class HubPackageFlowTest {
         String hidden = ExpertPackages.HIDDEN_HUB_IDS.iterator().next();
         assertThat(installer.install(hidden, "").error()).contains("not available");
         // A local package is always allowed to uninstall even when it has no ledger record.
-        assertThat(installer.uninstall("demo-agent").ok()).isTrue();
-        assertThat(installer.uninstall("demo-agent").ok()).isFalse();
+        assertThat(installer.uninstall("demo-agent").isOk()).isTrue();
+        assertThat(installer.uninstall("demo-agent").isOk()).isFalse();
     }
 
     private static AgentTemplateHubInstaller installer(Path kindRoot, Map<String, String> json, byte[] archive,

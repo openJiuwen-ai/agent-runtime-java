@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.http;
@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.openjiuwen.service.e2a.bridge.E2ARequestContext;
 import com.openjiuwen.service.e2a.wire.E2AEnvelope;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -20,7 +21,6 @@ import java.util.Map;
  * @since 2026-12-18
  */
 class TransportEquivalenceTest {
-
     @Test
     void context_sameChatRequest_matchesWebSocketContext() {
         // Given
@@ -41,7 +41,7 @@ class TransportEquivalenceTest {
         assertThat(overHttp.requestId()).isEqualTo(overWebSocket.requestId());
         assertThat(overHttp.userId()).isEqualTo(overWebSocket.userId());
         assertThat(overHttp.channel()).isEqualTo(overWebSocket.channel());
-        assertThat(overHttp.stream()).isEqualTo(overWebSocket.stream());
+        assertThat(overHttp.isStream()).isEqualTo(overWebSocket.isStream());
     }
 
     @Test

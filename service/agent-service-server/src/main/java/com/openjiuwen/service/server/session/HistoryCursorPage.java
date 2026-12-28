@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.session;
@@ -22,11 +22,12 @@ import java.util.List;
  */
 public record HistoryCursorPage(List<HistoryRecord> records, String nextCursor, boolean hasMore, String snapshotId,
         long snapshotEnd) {
-
     /** An empty history, as Python returns it when the session has no history file yet. */
     public static final HistoryCursorPage EMPTY = new HistoryCursorPage(List.of(), null, false, null, 0);
 
-    /** Freezes the list. */
+    /**
+     * Freezes the list.
+     */
     public HistoryCursorPage {
         records = List.copyOf(records);
     }
@@ -36,10 +37,11 @@ public record HistoryCursorPage(List<HistoryRecord> records, String nextCursor, 
      * or truncated between two batches. The WebUI restarts the restore when it receives this code.
      */
     public static final class SnapshotChangedException extends RuntimeException {
-
         private static final long serialVersionUID = 1L;
 
-        /** Creates the exception. */
+        /**
+         * Creates the exception.
+         */
         public SnapshotChangedException() {
             super("history snapshot changed during restore");
         }

@@ -29,7 +29,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * rejection path that every other platform takes and the argument list the sandbox would receive.
  */
 class CommandToolProviderTest {
-
     @TempDir
     Path root;
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.session;
@@ -16,8 +16,9 @@ import java.util.List;
  * @since 2026-12-18
  */
 public record HistoryPage(String sessionId, int pageIndex, int totalPages, List<HistoryRecord> records) {
-
-    /** Freezes the list. */
+    /**
+     * Freezes the list.
+     */
     public HistoryPage {
         records = List.copyOf(records);
     }

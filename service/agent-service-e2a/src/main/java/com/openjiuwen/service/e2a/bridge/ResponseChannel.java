@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.bridge;
@@ -25,7 +25,6 @@ import com.openjiuwen.service.e2a.wire.E2AResponse;
  * @since 2026-12-18
  */
 public interface ResponseChannel {
-
     /**
      * Deliver one frame to the gateway.
      *

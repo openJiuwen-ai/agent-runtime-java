@@ -19,7 +19,6 @@ import java.util.Map;
  * Verifies that {@link ScopedAgentTool} changes only the Core resource id of the wrapped tool.
  */
 class ScopedAgentToolTest {
-
     @Test
     void prefixesTheResourceIdAndKeepsTheModelVisibleName() {
         ScopedAgentTool scoped = new ScopedAgentTool("harness.instance.a", new EchoTool());

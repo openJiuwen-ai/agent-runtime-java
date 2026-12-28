@@ -1,11 +1,12 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.ingress;
 
 import com.openjiuwen.service.e2a.dispatch.E2ADispatchConfiguration;
 import com.openjiuwen.service.e2a.dispatch.E2ADispatcher;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -37,14 +38,12 @@ import org.springframework.web.socket.config.annotation.WebSocketConfigurer;
 @ConditionalOnBean(E2ADispatcher.class)
 @EnableWebSocket
 public class E2AWireConfiguration {
-
-    private static final Logger log = LoggerFactory.getLogger(E2AWireConfiguration.class);
-
     /** Path the gateway connects to. */
     public static final String WS_PATH = "/ws";
 
     /** Threads that run dispatch bodies. Follows the private repository's pool size. */
     public static final int DISPATCH_POOL_SIZE = 4;
+    private static final Logger log = LoggerFactory.getLogger(E2AWireConfiguration.class);
 
     /**
      * Create the WebSocket handler and its dispatch pool.

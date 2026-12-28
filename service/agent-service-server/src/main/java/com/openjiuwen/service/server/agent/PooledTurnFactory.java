@@ -24,15 +24,6 @@ import java.util.Set;
  * @since 2026-12-25
  */
 public final class PooledTurnFactory implements RoutingAgentHandler.EquippedFactory {
-
-    /**
-     * What an agent was built for besides its slot; a turn bound to something else gets a rebuilt agent. The content
-     * of the skill directories is not part of it, because an agent reads them again before every model call.
-     */
-    private record Variant(ModelProfile profile, String permissionProfile, List<Path> skillDirectories,
-            Set<String> disabledSkills) {
-    }
-
     private final AgentPool pool;
     private final RoutingAgentHandler.EquippedFactory factory;
 
@@ -45,6 +36,14 @@ public final class PooledTurnFactory implements RoutingAgentHandler.EquippedFact
     public PooledTurnFactory(AgentPool pool, RoutingAgentHandler.EquippedFactory factory) {
         this.pool = pool;
         this.factory = factory;
+    }
+
+    /**
+     * What an agent was built for besides its slot; a turn bound to something else gets a rebuilt agent. The content
+     * of the skill directories is not part of it, because an agent reads them again before every model call.
+     */
+    private record Variant(ModelProfile profile, String permissionProfile, List<Path> skillDirectories,
+            Set<String> disabledSkills) {
     }
 
     @Override
@@ -61,11 +60,17 @@ public final class PooledTurnFactory implements RoutingAgentHandler.EquippedFact
         AgentPool.Disposer<AgentHandler> disposer = AgentHandler::stop;
         AgentPool.Lease<AgentHandler> lease = pool.acquire(textOf(request, AgentServerHandler.TENANT_KEY_KEY), slot,
                 variant, () -> factory.build(profile, equipment, request), disposer);
-        return lease.pooled() ? new PooledAgentHandler(lease.agent(), () -> pool.release(lease, disposer))
+        return lease.isPooled() ? new PooledAgentHandler(lease.agent(), () -> pool.release(lease, disposer))
                 : lease.agent();
     }
 
-    /** A metadata value of the request as text, empty when the request carries none. */
+    /**
+     * A metadata value of the request as text, empty when the request carries none.
+     *
+     * @param request the request whose metadata is read
+     * @param key the key of the metadata value
+     * @return the metadata value as text, empty when the request carries none
+     */
     private static String textOf(ServeRequest request, String key) {
         Object value = request.getMetadata() == null ? null : request.getMetadata().get(key);
         return value instanceof String text ? text : "";

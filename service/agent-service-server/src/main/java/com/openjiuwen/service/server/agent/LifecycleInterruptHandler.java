@@ -26,7 +26,6 @@ import org.slf4j.LoggerFactory;
  * @since 2026-12-19
  */
 public final class LifecycleInterruptHandler implements AgentInterruptHandler {
-
     private static final Logger log = LoggerFactory.getLogger(LifecycleInterruptHandler.class);
 
     private final RoutingAgentHandler routing;
@@ -42,8 +41,8 @@ public final class LifecycleInterruptHandler implements AgentInterruptHandler {
 
     @Override
     public void interrupt(String conversationId, InterruptReason reason) {
-        boolean running = routing.interrupt(conversationId);
-        if (running) {
+        boolean isRunning = routing.interrupt(conversationId);
+        if (isRunning) {
             log.info("Lifecycle interrupt reached the agent of conversation {}, reason={}", conversationId, reason);
         }
     }

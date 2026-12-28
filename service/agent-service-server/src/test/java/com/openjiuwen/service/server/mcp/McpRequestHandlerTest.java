@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.mcp;
@@ -57,9 +57,9 @@ import java.util.function.Function;
  */
 @Timeout(30)
 class McpRequestHandlerTest {
-
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String SECRET = "tok-9f8e7d6c5b4a";
+    private static final List<McpToolInfo> TOOLS = List.of(new McpToolInfo("search", "Searches"));
 
     @TempDir
     private Path dataRoot;
@@ -478,7 +478,6 @@ class McpRequestHandlerTest {
         // Given: a connect with a token the server is about to refuse.
         tokenServer("web");
         connector.block();
-        CountDownLatch oldRelease = connector.release;
         connector.behaviour = spec -> {
             if (spec.headers().containsValue("Bearer " + SECRET)) {
                 throw new McpConnectException("MCP_AUTH_REJECTED", "x", null, null);
@@ -491,6 +490,7 @@ class McpRequestHandlerTest {
         // When: the user corrects the token and connects again.
         ok("mcp.save_credentials", Map.of("name", "web", "tokens", Map.of("T", "corrected")));
         assertThat(shownState("web")).isEqualTo("disconnected");
+        CountDownLatch oldRelease = connector.release;
         connector.release = new CountDownLatch(0);
         Map<String, Object> second = ok("mcp.connect", Map.of("name", "web"));
         oldRelease.countDown();
@@ -848,8 +848,6 @@ class McpRequestHandlerTest {
     private static Map<String, Object> map(Object value) {
         return (Map<String, Object>) value;
     }
-
-    private static final List<McpToolInfo> TOOLS = List.of(new McpToolInfo("search", "Searches"));
 
     /**
      * Behaviour of the mocked connection owner: it keeps connections by scope and name, as the real one does, and can

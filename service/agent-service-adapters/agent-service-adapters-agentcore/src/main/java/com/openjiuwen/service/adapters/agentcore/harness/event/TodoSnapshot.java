@@ -1,7 +1,14 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
+
 package com.openjiuwen.service.adapters.agentcore.harness.event;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -10,12 +17,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 
 /**
  * Todo workspace snapshot helpers for frontend restore, mirroring
@@ -28,9 +29,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * @since 0.3.0
  */
 public final class TodoSnapshot {
-    private TodoSnapshot() {
-    }
-
     private static final Logger LOG = LoggerFactory.getLogger(TodoSnapshot.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -38,7 +36,15 @@ public final class TodoSnapshot {
     private static final Set<String> CANCELLED_STATUSES = Set.of(
             "cancelled", "canceled", "deleted");
 
-    /** Status → frontend status normalization. */
+    private TodoSnapshot() {
+    }
+
+    /**
+     * Normalizes a frontend status value to the status used by the todo snapshot.
+     *
+     * @param raw the status value as the frontend sent it
+     * @return the normalized status
+     */
     private static String normalizeFrontendStatus(Object raw) {
         if (raw == null) {
             return "pending";

@@ -17,7 +17,6 @@ import java.util.Map;
  */
 public record AuthMaterial(Map<String, String> headers, Map<String, String> queryParams,
     Map<String, Object> materialExtensions) {
-
     /**
      * return empty AuthMaterial
      *

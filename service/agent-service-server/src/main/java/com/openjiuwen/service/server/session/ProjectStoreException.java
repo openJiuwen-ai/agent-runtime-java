@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.session;
@@ -13,7 +13,6 @@ package com.openjiuwen.service.server.session;
  * @since 2026-12-21
  */
 public final class ProjectStoreException extends RuntimeException {
-
     private final String code;
 
     /**
@@ -27,7 +26,11 @@ public final class ProjectStoreException extends RuntimeException {
         this.code = code;
     }
 
-    /** @return the stable public error code */
+    /**
+     * Returns the stable public error code.
+     *
+     * @return the stable public error code
+     */
     public String code() {
         return code;
     }

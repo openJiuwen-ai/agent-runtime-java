@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.session;
@@ -27,14 +27,15 @@ import java.util.regex.Pattern;
  * @since 2026-12-23
  */
 public record HistoryCursor(String streamKey, long device, long inode, long end, long position) {
-
     /** Version of the wire format; a token of any other version is rejected. */
     public static final int VERSION = 1;
 
     // Padding is accepted although Python never sends it, so a token from a standard base64 encoder works.
     private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9_-]+=*");
 
-    /** Creates a cursor after checking its offsets are consistent. */
+    /**
+     * Creates a cursor after checking its offsets are consistent.
+     */
     public HistoryCursor {
         if (streamKey == null || streamKey.isBlank()) {
             throw new IllegalArgumentException("history cursor requires a stream key");
@@ -139,10 +140,13 @@ public record HistoryCursor(String streamKey, long device, long inode, long end,
 
     /** Signals that a history cursor cannot be used. The code is the one the WebUI handles. */
     public static final class InvalidHistoryCursorException extends IllegalArgumentException {
-
         private static final long serialVersionUID = 1L;
 
-        /** @param message what is wrong with the cursor */
+        /**
+         * Creates the exception with the message that says what is wrong with the cursor.
+         *
+         * @param message what is wrong with the cursor
+         */
         public InvalidHistoryCursorException(String message) {
             super(message);
         }

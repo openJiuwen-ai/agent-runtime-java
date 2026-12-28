@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.skill;
@@ -38,7 +38,6 @@ import java.util.Set;
  */
 record SkillDocument(Path directory, String name, String agentName, String description,
         Map<String, Object> frontMatter, String body) {
-
     /** Main file of a skill. */
     static final String FILE_NAME = "SKILL.md";
 
@@ -75,7 +74,11 @@ record SkillDocument(Path directory, String name, String agentName, String descr
         }
     }
 
-    /** @return every name the skill goes by: directory, agent-core and front matter */
+    /**
+     * Returns every name the skill goes by: directory, agent-core and front matter.
+     *
+     * @return every name the skill goes by: directory, agent-core and front matter
+     */
     Set<String> names() {
         Set<String> names = new LinkedHashSet<>(List.of(name, agentName));
         if (frontMatter.get("name") instanceof String declared && !declared.isBlank()) {
@@ -110,7 +113,11 @@ record SkillDocument(Path directory, String name, String agentName, String descr
                 .filter(element -> !element.isEmpty()).toList();
     }
 
-    /** @return {@code skillpack}, {@code swarm_skill} or {@code skill} */
+    /**
+     * Returns the type of the skill: {@code skillpack}, {@code swarm_skill} or {@code skill}.
+     *
+     * @return {@code skillpack}, {@code swarm_skill} or {@code skill}
+     */
     String type() {
         return switch (text("kind").toLowerCase(Locale.ROOT)) {
             case "skillpack" -> "skillpack";
@@ -131,7 +138,11 @@ record SkillDocument(Path directory, String name, String agentName, String descr
         return dot < 0 ? "" : fileName.substring(dot).toLowerCase(Locale.ROOT);
     }
 
-    /** @return the texts of {@code skill_display.md}, empty when the skill has none */
+    /**
+     * Returns the texts of {@code skill_display.md}, empty when the skill has none.
+     *
+     * @return the texts of {@code skill_display.md}, empty when the skill has none
+     */
     Map<String, String> display() {
         Path file = directory.resolve(DISPLAY_FILE_NAME);
         Map<String, String> texts = new LinkedHashMap<>();

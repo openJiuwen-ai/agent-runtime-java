@@ -1,11 +1,12 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.dispatch;
 
 import com.openjiuwen.service.e2a.bridge.E2ARequestHandler;
 import com.openjiuwen.service.e2a.ingress.E2AExecutors;
+
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -25,7 +26,6 @@ import java.util.concurrent.ExecutorService;
 @AutoConfiguration
 @ConditionalOnBean(E2ARequestHandler.class)
 public class E2ADispatchConfiguration {
-
     /** Threads that write streamed frames. */
     public static final int SENDER_POOL_SIZE = 4;
 

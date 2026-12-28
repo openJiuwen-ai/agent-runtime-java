@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.prompts;
@@ -14,7 +14,6 @@ package com.openjiuwen.service.adapters.agentcore.harness.prompts;
  * @since 2026-12-18
  */
 public final class HarnessPromptTemplates {
-
     private static final String IDENTITY_AND_TASK_EXECUTION = """
             # 身份
 
@@ -95,12 +94,20 @@ public final class HarnessPromptTemplates {
     private HarnessPromptTemplates() {
     }
 
-    /** @return the agent identity and task-execution rules */
+    /**
+     * Returns the agent identity and task-execution rules.
+     *
+     * @return the agent identity and task-execution rules
+     */
     public static String identityAndTaskExecution() {
         return IDENTITY_AND_TASK_EXECUTION;
     }
 
-    /** @return the input description and final-response rules */
+    /**
+     * Returns the input description and final-response rules.
+     *
+     * @return the input description and final-response rules
+     */
     public static String responseRules() {
         return RESPONSE_RULES;
     }

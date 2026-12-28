@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.tenant;
@@ -13,8 +13,12 @@ import java.nio.file.Path;
  * @since 2026-12-23
  */
 public interface TenantStrategy {
-
-    /** @return the tenant key of a request identity */
+    /**
+     * Returns the tenant key of a request identity.
+     *
+     * @param identity the identity of the request
+     * @return the tenant key of a request identity
+     */
     String tenantKey(TenantIdentity identity);
 
     /**
@@ -27,12 +31,20 @@ public interface TenantStrategy {
      */
     AutoCloseable bindRequest(TenantIdentity identity, Path tenantWorkspaceRoot);
 
-    /** @return the strategy of the personal edition: one logical tenant, the default tenant key */
+    /**
+     * Returns the strategy of the personal edition: one logical tenant, the default tenant key.
+     *
+     * @return the strategy of the personal edition: one logical tenant, the default tenant key
+     */
     static TenantStrategy single() {
         return SingleTenantStrategy.INSTANCE;
     }
 
-    /** @return the strategy of the enterprise edition: one tenant per request identity */
+    /**
+     * Returns the strategy of the enterprise edition: one tenant per request identity.
+     *
+     * @return the strategy of the enterprise edition: one tenant per request identity
+     */
     static TenantStrategy multi() {
         return MultiTenantStrategy.INSTANCE;
     }

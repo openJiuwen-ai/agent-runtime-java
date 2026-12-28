@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.enterprise;
@@ -22,7 +22,6 @@ import java.nio.file.Path;
  * @since 2026-12-22
  */
 public interface EnterpriseRequestScope extends AutoCloseable {
-
     /**
      * Narrows {@link AutoCloseable#close()}: closing never throws, so callers can use try-with-resources
      * without handling a checked exception.

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.file;
@@ -40,7 +40,6 @@ import java.util.function.Function;
  * @since 2026-12-23
  */
 final class FileDownloadSecret {
-
     private static final Logger log = LoggerFactory.getLogger(FileDownloadSecret.class);
 
     private static final String SECRET_ENVIRONMENT = "JIUWENSWARM_FILE_DOWNLOAD_SECRET";
@@ -121,6 +120,8 @@ final class FileDownloadSecret {
     /**
      * Lists the secret files in the order of the Python product. A workspace variable excludes every other place. The
      * configured directory counts only when no variable names a directory.
+     *
+     * @return the secret files in the order of the Python product
      */
     private Locations locations() {
         String workspace = environment.apply(WORKSPACE_ENVIRONMENT);
@@ -148,7 +149,11 @@ final class FileDownloadSecret {
         return directory.toAbsolutePath().normalize().resolve(FILE_NAME);
     }
 
-    /** The home directory as Python's {@code Path.home()} finds it: the variable first, then the account. */
+    /**
+     * The home directory as Python's {@code Path.home()} finds it: the variable first, then the account.
+     *
+     * @return the home directory, as Python's {@code Path.home()} finds it
+     */
     private Path home() {
         String value = environment.apply(File.separatorChar == '\\' ? "USERPROFILE" : "HOME");
         return Path.of(value == null || value.isEmpty() ? System.getProperty("user.home") : value);
@@ -244,6 +249,10 @@ final class FileDownloadSecret {
     /**
      * Gives a complete file its final name unless that name is taken. A link is used because a rename would replace a
      * file that a Python process created meanwhile; its lock and the Java lock do not exclude each other on POSIX.
+     *
+     * @param temporary the complete file waiting for its final name
+     * @param target the final name of the file
+     * @throws IOException when the link cannot be created
      */
     private static void publish(Path temporary, Path target) throws IOException {
         try {

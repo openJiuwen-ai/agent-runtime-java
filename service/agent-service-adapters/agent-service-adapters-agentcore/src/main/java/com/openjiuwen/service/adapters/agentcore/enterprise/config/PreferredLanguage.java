@@ -1,10 +1,11 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.config;
 
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.GatewayAccess;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -23,9 +24,9 @@ import java.util.Map;
  * @since 2026-12-23
  */
 public final class PreferredLanguage {
-
     /** The row that holds the language of users without a preference of their own. */
     public static final String DEFAULT_USER_ID = "__default__";
+
     /** The language used when nothing else applies. */
     public static final String FALLBACK_LANGUAGE = "en";
 
@@ -61,15 +62,15 @@ public final class PreferredLanguage {
     /**
      * Resolves the language of a request.
      *
-     * @param enterprise whether the process runs the enterprise edition
+     * @param isEnterprise whether the process runs the enterprise edition
      * @param gateway the gateway database access
      * @param userId the user of the request, may be blank
      * @param configured the configured language, may be {@code null}
      * @return the prompt language name the Java side uses
      */
-    public static String resolve(boolean enterprise, GatewayAccess gateway, String userId, String configured) {
+    public static String resolve(boolean isEnterprise, GatewayAccess gateway, String userId, String configured) {
         String fallback = normalize(configured) == null ? FALLBACK_LANGUAGE : normalize(configured);
-        if (!enterprise) {
+        if (!isEnterprise) {
             return promptName(fallback);
         }
         String uid = userId == null ? "" : userId.strip();
@@ -97,12 +98,22 @@ public final class PreferredLanguage {
         }
     }
 
-    /** {@code zh} is the {@code zh-CN} prompt language the Java side uses; anything else is {@code en-US}. */
+    /**
+     * {@code zh} is the {@code zh-CN} prompt language the Java side uses; anything else is {@code en-US}.
+     *
+     * @param language the language of the request
+     * @return the name of the prompt file of the language
+     */
     private static String promptName(String language) {
         return "zh".equals(language) ? "zh-CN" : "en-US";
     }
 
-    /** Convenience for one row: the normalized language of a user preference row, {@code null} when none. */
+    /**
+     * Convenience for one row: the normalized language of a user preference row, {@code null} when none.
+     *
+     * @param row a user preference row
+     * @return the normalized language, {@code null} when the row names none
+     */
     public static String fromRow(Map<String, Object> row) {
         return row == null ? null : normalize(row.get("preferred_language"));
     }

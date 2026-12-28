@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.tools;
@@ -16,6 +16,8 @@ import java.nio.file.Path;
  * makes the two spellings of one directory differ; on other systems a symbolic link does the same. A comparison
  * by spelling then rejects a runtime that is confined to exactly the right directory, and the agent is built
  * without its command tool or not at all. Both sides are therefore resolved before they are compared.
+ *
+ * @since 2026-12-22
  */
 public final class WorkspacePaths {
     private WorkspacePaths() {

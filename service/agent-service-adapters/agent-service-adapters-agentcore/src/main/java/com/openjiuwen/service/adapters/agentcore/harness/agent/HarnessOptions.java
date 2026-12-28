@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.agent;
@@ -29,7 +29,6 @@ import java.util.function.Function;
  * @since 0.1.0
  */
 public final class HarnessOptions {
-
     private static final int DEFAULT_MAX_ITERATIONS = 25;
     private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(600);
 
@@ -41,7 +40,7 @@ public final class HarnessOptions {
     private final Duration timeout;
     private final ManagedCommandRuntime commandRuntime;
     private final Function<Path, ManagedCommandRuntime> commandRuntimeFactory;
-    private final boolean permissionPolicyEnabled;
+    private final boolean isPermissionPolicyOn;
     private final List<String> disabledSkills;
     private final McpLease mcpLease;
     private final Map<String, Object> permissionPolicyBody;
@@ -58,7 +57,7 @@ public final class HarnessOptions {
         this.timeout = builder.timeout;
         this.commandRuntime = builder.commandRuntime;
         this.commandRuntimeFactory = builder.commandRuntimeFactory;
-        this.permissionPolicyEnabled = builder.permissionPolicyEnabled;
+        this.isPermissionPolicyOn = builder.isPermissionPolicyOn;
         this.disabledSkills = List.copyOf(builder.disabledSkills);
         this.mcpLease = builder.mcpLease;
         this.permissionPolicyBody = builder.permissionPolicyBody;
@@ -202,7 +201,7 @@ public final class HarnessOptions {
      * @since 2026-12-21
      */
     public boolean isPermissionPolicyEnabled() {
-        return permissionPolicyEnabled;
+        return isPermissionPolicyOn;
     }
 
     /**
@@ -269,7 +268,7 @@ public final class HarnessOptions {
         private Duration timeout = DEFAULT_TIMEOUT;
         private ManagedCommandRuntime commandRuntime;
         private Function<Path, ManagedCommandRuntime> commandRuntimeFactory;
-        private boolean permissionPolicyEnabled = true;
+        private boolean isPermissionPolicyOn = true;
         private final List<String> disabledSkills = new ArrayList<>();
         private McpLease mcpLease = McpLease.none();
         private Map<String, Object> permissionPolicyBody;
@@ -339,11 +338,11 @@ public final class HarnessOptions {
         /**
          * Sets whether the task-loop orchestration is used.
          *
-         * @param enabled whether the task loop is enabled
+         * @param isEnabled whether the task loop is enabled
          * @return this builder
          */
-        public Builder taskLoop(boolean enabled) {
-            this.isTaskLoopEnabled = enabled;
+        public Builder taskLoop(boolean isEnabled) {
+            this.isTaskLoopEnabled = isEnabled;
             return this;
         }
 
@@ -409,12 +408,12 @@ public final class HarnessOptions {
      * Sets whether the permission engine of the built agent is enabled. When it is disabled, every tool call
      * runs without asking the user. The default is {@code true}.
      *
-     * @param enabled whether the permission engine is enabled
+     * @param isEnabled whether the permission engine is enabled
      * @return this builder
      * @since 2026-12-21
      */
-    public Builder permissionPolicy(boolean enabled) {
-        this.permissionPolicyEnabled = enabled;
+    public Builder permissionPolicy(boolean isEnabled) {
+        this.isPermissionPolicyOn = isEnabled;
         return this;
     }
 

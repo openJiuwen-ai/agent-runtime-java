@@ -1,10 +1,11 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.workspace;
 
 import com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.MatchExpressions;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -39,19 +40,24 @@ import java.util.function.Supplier;
  * @since 2026-12-23
  */
 public final class WorkspaceQuota {
-
     /** Error the agent reports when a write is refused. */
     public static final String WORKSPACE_QUOTA_EXCEEDED = "WORKSPACE_QUOTA_EXCEEDED";
+
     /** Limit that applies when no policy does. */
     public static final long DEFAULT_FALLBACK_LIMIT_BYTES = 10L * 1024 * 1024 * 1024 * 1024;
+
     /** Name of the fallback policy in a snapshot. */
     public static final String FALLBACK_POLICY_ID = "local_default";
+
     /** Environment variable that overrides the fallback limit. */
     public static final String FALLBACK_LIMIT_ENVIRONMENT = "AGENT_WORKSPACE_QUOTA_DEFAULT_LIMIT_BYTES";
+
     /** Environment variable that turns the quota on or off; the enterprise edition has it on by default. */
     public static final String FEATURE_ENABLED_ENVIRONMENT = "WORKSPACE_QUOTA_ENABLED";
+
     /** A policy limit of this value means no limit. */
     public static final long UNLIMITED_LIMIT_BYTES = -1L;
+
     /** How long the policies read from the gateway database stay in use. */
     static final Duration POLICY_TTL = Duration.ofSeconds(2);
 
@@ -59,7 +65,10 @@ public final class WorkspaceQuota {
     private static final Set<String> TRUTHY = Set.of("1", "true", "yes", "on");
     private static final Map<String, String> NO_IDENTITY = Map.of();
 
-    /** How full a profile is: {@code ok} below the soft threshold, {@code warn} from there, {@code block} at the hard one. */
+    /**
+     * How full a profile is: {@code ok} below the soft threshold, {@code warn} from there,
+     * {@code block} at the hard one.
+     */
     public enum Status {
         OK, WARN, BLOCK
     }
@@ -74,24 +83,13 @@ public final class WorkspaceQuota {
      * @param sourcePolicyId the policy that applied
      * @param softPercent the threshold {@code warn} starts at
      * @param hardPercent the threshold {@code block} starts at
-     * @param unlimited whether the policy sets no limit
+     * @param isUnlimited whether the policy sets no limit
      */
     public record Snapshot(long usedBytes, long limitBytes, double percent, Status status, String sourcePolicyId,
-            int softPercent, int hardPercent, boolean unlimited) {
+            int softPercent, int hardPercent, boolean isUnlimited) {
     }
 
-    /**
-     * Whether one write may go ahead.
-     *
-     * @param allowed whether the write is within the quota
-     * @param status how full the profile is
-     * @param detail {@link #WORKSPACE_QUOTA_EXCEEDED} when the write is refused, else {@code null}
-     * @param snapshot the quota the decision was made from
-     */
-    public record Decision(boolean allowed, Status status, String detail, Snapshot snapshot) {
-    }
-
-    private final boolean enabled;
+    private final boolean isEnabled;
     private final Supplier<List<Map<String, Object>>> policies;
     private final Function<String, String> environment;
     private final java.time.Clock clock;
@@ -102,26 +100,26 @@ public final class WorkspaceQuota {
     /**
      * Creates the quota of one process.
      *
-     * @param enterprise whether the process runs the enterprise edition; the quota is off otherwise
+     * @param isEnterprise whether the process runs the enterprise edition; the quota is off otherwise
      * @param policies reads the enabled policies from the gateway database
      * @param environment the environment variables
      */
-    public WorkspaceQuota(boolean enterprise, Supplier<List<Map<String, Object>>> policies,
+    public WorkspaceQuota(boolean isEnterprise, Supplier<List<Map<String, Object>>> policies,
             Function<String, String> environment) {
-        this(enterprise, policies, environment, java.time.Clock.systemUTC());
+        this(isEnterprise, policies, environment, java.time.Clock.systemUTC());
     }
 
     /**
      * Creates the quota with a caller-supplied clock, for tests.
      *
-     * @param enterprise whether the process runs the enterprise edition
+     * @param isEnterprise whether the process runs the enterprise edition
      * @param policies reads the enabled policies from the gateway database
      * @param environment the environment variables
      * @param clock the time the policy cache age reads
      */
-    WorkspaceQuota(boolean enterprise, Supplier<List<Map<String, Object>>> policies,
+    WorkspaceQuota(boolean isEnterprise, Supplier<List<Map<String, Object>>> policies,
             Function<String, String> environment, java.time.Clock clock) {
-        this.enabled = enterprise && switchOn(environment.apply(FEATURE_ENABLED_ENVIRONMENT));
+        this.isEnabled = isEnterprise && switchOn(environment.apply(FEATURE_ENABLED_ENVIRONMENT));
         this.policies = Objects.requireNonNull(policies, "policies is required");
         this.environment = Objects.requireNonNull(environment, "environment is required");
         this.clock = Objects.requireNonNull(clock, "clock is required");
@@ -129,9 +127,24 @@ public final class WorkspaceQuota {
         this.policiesReadAt = clock.instant().minus(POLICY_TTL);
     }
 
-    /** @return whether writes are checked against a quota */
-    public boolean enabled() {
-        return enabled;
+    /**
+     * Whether one write may go ahead.
+     *
+     * @param isAllowed whether the write is within the quota
+     * @param status how full the profile is
+     * @param detail {@link #WORKSPACE_QUOTA_EXCEEDED} when the write is refused, else {@code null}
+     * @param snapshot the quota the decision was made from
+     */
+    public record Decision(boolean isAllowed, Status status, String detail, Snapshot snapshot) {
+    }
+
+    /**
+     * Returns whether writes are checked against a quota.
+     *
+     * @return whether writes are checked against a quota
+     */
+    public boolean isEnabled() {
+        return isEnabled;
     }
 
     /**
@@ -158,7 +171,7 @@ public final class WorkspaceQuota {
      * @return the decision
      */
     public static Decision evaluate(Snapshot snapshot, long additionalBytes) {
-        if (snapshot.unlimited() || additionalBytes <= 0) {
+        if (snapshot.isUnlimited() || additionalBytes <= 0) {
             return new Decision(true, snapshot.status(), null, snapshot);
         }
         long hardBytes = snapshot.limitBytes() <= 0 ? 0
@@ -175,12 +188,12 @@ public final class WorkspaceQuota {
      *
      * @param target the file that is written
      * @param content the content that is written
-     * @param append whether the content is appended instead of replacing the file
+     * @param shouldAppend whether the content is appended instead of replacing the file
      * @return the bytes the write adds
      */
-    public static long estimateWrite(Path target, byte[] content, boolean append) {
+    public static long estimateWrite(Path target, byte[] content, boolean shouldAppend) {
         long newSize = Math.max(0, content.length);
-        if (append) {
+        if (shouldAppend) {
             return newSize;
         }
         long oldSize;
@@ -192,7 +205,12 @@ public final class WorkspaceQuota {
         return Math.max(0, newSize - Math.max(0, oldSize));
     }
 
-    /** The bytes of a text written with UTF-8. */
+    /**
+     * The bytes of a text written with UTF-8.
+     *
+     * @param text the text to encode
+     * @return the bytes of the text
+     */
     public static byte[] utf8(String text) {
         return text.getBytes(StandardCharsets.UTF_8);
     }
@@ -227,7 +245,9 @@ public final class WorkspaceQuota {
                 hard, false);
     }
 
-    /** Drops the policies read so far; the next snapshot reads them again. */
+    /**
+     * Drops the policies read so far; the next snapshot reads them again.
+     */
     public void invalidate() {
         synchronized (reload) {
             cachedPolicies = List.of();
@@ -235,7 +255,12 @@ public final class WorkspaceQuota {
         }
     }
 
-    /** The policy that applies to an identity: of those it matches, the one with the smallest priority. */
+    /**
+     * The policy that applies to an identity: of those it matches, the one with the smallest priority.
+     *
+     * @param identity the identity of a request, as {@link #identityOf} writes it
+     * @return the policy that applies, {@code null} when none matches
+     */
     private Map<String, Object> pickPolicy(Map<String, String> identity) {
         Map<String, Object> best = null;
         long bestPriority = 0;
@@ -260,9 +285,13 @@ public final class WorkspaceQuota {
         return best;
     }
 
-    /** The policies read at most two seconds ago; a failed read keeps the policies read before. */
+    /**
+     * The policies read at most two seconds ago; a failed read keeps the policies read before.
+     *
+     * @return the policies read so far, empty when the quota is off
+     */
     private List<Map<String, Object>> currentPolicies() {
-        if (!enabled) {
+        if (!isEnabled) {
             return List.of();
         }
         synchronized (reload) {
@@ -298,17 +327,22 @@ public final class WorkspaceQuota {
         return DEFAULT_FALLBACK_LIMIT_BYTES;
     }
 
-    /** An unset variable keeps the feature on; only an explicit false turns it off. */
+    /**
+     * An unset variable keeps the feature on; only an explicit false turns it off.
+     *
+     * @param raw the raw value of the environment variable, {@code null} when unset
+     * @return whether the feature is on
+     */
     private static boolean switchOn(String raw) {
         return raw == null || raw.strip().isEmpty() || TRUTHY.contains(raw.strip().toLowerCase(Locale.ROOT));
     }
 
-    private static boolean truthy(Object value, boolean fallback) {
+    private static boolean truthy(Object value, boolean isFallbackValue) {
         if (value == null) {
-            return fallback;
+            return isFallbackValue;
         }
-        if (value instanceof Boolean bool) {
-            return bool;
+        if (value instanceof Boolean isParsed) {
+            return isParsed;
         }
         if (value instanceof Number number) {
             return number.doubleValue() != 0.0D;
@@ -316,10 +350,16 @@ public final class WorkspaceQuota {
         if (value instanceof String text) {
             return !text.isEmpty();
         }
-        return fallback;
+        return isFallbackValue;
     }
 
-    /** An integer column that may arrive as a number or as text; anything else is the default. */
+    /**
+     * An integer column that may arrive as a number or as text; anything else is the default.
+     *
+     * @param value the column value as read
+     * @param fallback the default when the column is neither a number nor numeric text
+     * @return the value as a whole number, the default when it is neither a number nor numeric text
+     */
     private static long whole(Object value, long fallback) {
         if (value instanceof Number number) {
             return number.longValue();
@@ -339,7 +379,14 @@ public final class WorkspaceQuota {
         return value == null ? "" : String.valueOf(value);
     }
 
-    /** The fields of the identity of a request, as a policy expression names them. */
+    /**
+     * The fields of the identity of a request, as a policy expression names them.
+     *
+     * @param userId the user id of the request
+     * @param groupId the group id of the request
+     * @param botId the bot id of the request
+     * @return the identity fields keyed by the names a policy expression uses
+     */
     public static Map<String, String> identityOf(String userId, String groupId, String botId) {
         Map<String, String> identity = new java.util.LinkedHashMap<>();
         identity.put("user_id", userId == null ? "" : userId);

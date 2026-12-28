@@ -24,7 +24,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>Only literal addresses are used so that the tests never depend on a DNS resolver or on the network.
  */
 class WebToolProviderTest {
-
     @TempDir
     Path root;
 

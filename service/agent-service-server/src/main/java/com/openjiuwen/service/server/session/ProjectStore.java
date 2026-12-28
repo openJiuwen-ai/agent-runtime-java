@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.session;
@@ -17,14 +17,13 @@ import java.util.Optional;
  * @since 2026-12-21
  */
 public interface ProjectStore {
-
     /**
      * Lists projects, optionally including soft-deleted entries.
      *
-     * @param includeHidden whether hidden projects are included
+     * @param shouldIncludeHidden whether hidden projects are included
      * @return projects ordered by pin order, then by identifier
      */
-    List<ProjectMetadata> list(boolean includeHidden);
+    List<ProjectMetadata> list(boolean shouldIncludeHidden);
 
     /**
      * Reads one project by identifier.
@@ -58,10 +57,10 @@ public interface ProjectStore {
      * Pins or unpins a visible project and compacts all pin orders.
      *
      * @param projectId project identifier
-     * @param pinned new pin state
+     * @param isPinned new pin state
      * @return the updated project, empty when it does not exist or is hidden
      */
-    Optional<ProjectMetadata> pin(String projectId, boolean pinned);
+    Optional<ProjectMetadata> pin(String projectId, boolean isPinned);
 
     /**
      * Soft-deletes a project. Hidden projects keep their sessions, which are no longer listed.

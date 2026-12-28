@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.tools;
@@ -17,6 +17,8 @@ import java.util.Map;
  * Adapts the command runtime to confined, lifecycle-owned harness tools.
  *
  * <p>Migrated from the private repository's {@code jiuwenswarm-agents} module, {@code agents/tools} package.
+ *
+ * @since 2026-12-21
  */
 public final class CommandToolProvider implements HarnessToolProvider {
     @Override
@@ -83,12 +85,12 @@ public final class CommandToolProvider implements HarnessToolProvider {
     private static Map<String, Object> operation(CommandOperation operation) {
         try {
             ManagedCommandRuntime.CommandResult result = operation.run();
-            boolean success = "running".equals(result.state())
+            boolean isSuccess = "running".equals(result.state())
                     || ("exited".equals(result.state()) && Integer.valueOf(0).equals(result.exitCode()));
             Map<String, Object> response = new LinkedHashMap<>();
-            response.put("success", success);
+            response.put("success", isSuccess);
             response.put("data", result.toMap());
-            if (!success && "exited".equals(result.state())
+            if (!isSuccess && "exited".equals(result.state())
                     && result.stderr().contains("not a git repository")) {
                 response.put("error", Map.of("code", "GIT_NOT_INITIALIZED", "message",
                         "The command directory is not a Git repository. Files and tests can still be used. "
@@ -136,6 +138,11 @@ public final class CommandToolProvider implements HarnessToolProvider {
 
     @FunctionalInterface
     private interface CommandOperation {
+        /**
+         * Runs one command tool operation on the runtime.
+         *
+         * @return the result of the operation, in the state {@code running} or {@code exited}
+         */
         ManagedCommandRuntime.CommandResult run();
     }
 }

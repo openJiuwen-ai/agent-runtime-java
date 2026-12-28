@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.ingress;
@@ -12,7 +12,9 @@ import com.openjiuwen.service.e2a.wire.E2AEnvelope;
 import com.openjiuwen.service.e2a.wire.E2AJson;
 import com.openjiuwen.service.e2a.wire.E2AResponse;
 import com.openjiuwen.service.e2a.wire.WireCodec;
+
 import jakarta.annotation.PreDestroy;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.socket.CloseStatus;
@@ -43,9 +45,6 @@ import java.util.concurrent.TimeUnit;
  * @since 2026-12-18
  */
 public class E2AWireHandler extends TextWebSocketHandler {
-
-    private static final Logger log = LoggerFactory.getLogger(E2AWireHandler.class);
-
     /** Send time limit of the per-connection decorator, in milliseconds. */
     static final int SEND_TIME_LIMIT_MS = 30 * 1000;
 
@@ -54,6 +53,7 @@ public class E2AWireHandler extends TextWebSocketHandler {
 
     /** Grace period for pool shutdown, in seconds. */
     private static final long SHUTDOWN_AWAIT_SECONDS = 2;
+    private static final Logger log = LoggerFactory.getLogger(E2AWireHandler.class);
 
     private final E2ADispatcher dispatcher;
     private final ExecutorService dispatchExecutor;
@@ -112,7 +112,9 @@ public class E2AWireHandler extends TextWebSocketHandler {
         log.info("E2A connection closed: {} status={}", session.getId(), status);
     }
 
-    /** Stop the dispatch pool. Runs when the bean is destroyed. */
+    /**
+     * Stop the dispatch pool. Runs when the bean is destroyed.
+     */
     @PreDestroy
     void shutdown() {
         if (dispatchExecutor == null) {
@@ -131,7 +133,6 @@ public class E2AWireHandler extends TextWebSocketHandler {
 
     /** Channel that writes frames to one WebSocket connection. */
     private final class WebSocketChannel implements ResponseChannel {
-
         private final WebSocketSession session;
 
         WebSocketChannel(WebSocketSession session) {
@@ -178,7 +179,7 @@ public class E2AWireHandler extends TextWebSocketHandler {
             return envelope;
         }
         return new E2AEnvelope(envelope.protocolVersion(), UUID.randomUUID().toString(), envelope.sessionId(),
-                envelope.channel(), envelope.userId(), envelope.method(), envelope.params(), envelope.stream(),
+                envelope.channel(), envelope.userId(), envelope.method(), envelope.params(), envelope.isStream(),
                 envelope.timestamp(), envelope.identityOrigin(), envelope.provenance(), envelope.channelContext());
     }
 }

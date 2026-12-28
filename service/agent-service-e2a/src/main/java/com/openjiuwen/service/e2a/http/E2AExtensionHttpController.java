@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.http;
@@ -8,7 +8,9 @@ import com.openjiuwen.service.e2a.bridge.E2ARequestContext;
 import com.openjiuwen.service.e2a.dispatch.E2ADispatcher;
 import com.openjiuwen.service.e2a.wire.E2AConstants;
 import com.openjiuwen.service.e2a.wire.E2AResponse;
+
 import jakarta.servlet.http.HttpServletRequest;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
@@ -52,7 +54,6 @@ import java.util.UUID;
 @RestController
 @RequestMapping(E2AHttpController.PREFIX)
 public class E2AExtensionHttpController {
-
     /**
      * Longest wait for an answer. The gateway gives up on its caller after 120 s; answering before that tells the
      * user what happened instead of leaving the gateway with a broken connection.
@@ -256,7 +257,13 @@ public class E2AExtensionHttpController {
                 .body(HttpFrames.invalidJson("request body is not a JSON object"));
     }
 
-    /** Put the path value back into the parameters. It wins over a parameter of the same name. */
+    /**
+     * Put the path value back into the parameters. It wins over a parameter of the same name.
+     *
+     * @param name the path value that is put back
+     * @param rest the other parameters, may be {@code null}
+     * @return the parameters with the path value under its name
+     */
     private static Map<String, Object> named(String name, Map<String, ?> rest) {
         Map<String, Object> params = new LinkedHashMap<>();
         if (rest != null) {
@@ -266,7 +273,12 @@ public class E2AExtensionHttpController {
         return params;
     }
 
-    /** Text that is no boolean stays as it is, so the handler can refuse it. */
+    /**
+     * Text that is no boolean stays as it is, so the handler can refuse it.
+     *
+     * @param text the text that is parsed
+     * @return the boolean the text names, or the text itself when it is no boolean
+     */
     private static Object parseBoolean(String text) {
         return switch (text.strip().toLowerCase(Locale.ROOT)) {
             case "true", "1" -> true;
@@ -297,7 +309,11 @@ public class E2AExtensionHttpController {
                 ? HttpFrames.failure(response) : HttpFrames.ok(response));
     }
 
-    /** Waits for the answer, which a slow call writes on another thread after the dispatcher has returned. */
+    /**
+     * Waits for the answer, which a slow call writes on another thread after the dispatcher has returned.
+     *
+     * @param channel the channel whose answer is awaited
+     */
     private void awaitClose(UnaryChannel channel) {
         try {
             channel.awaitClose(answerTimeout);

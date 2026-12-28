@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.mcp;
@@ -22,7 +22,6 @@ import java.util.Set;
  * @since 2026-12-23
  */
 final class McpCards {
-
     private static final String LOCAL = "local";
     private static final String DESCRIPTION = "User-defined custom MCP server";
     private static final String DESCRIPTION_ZH = "\u7528\u6237\u81ea\u5b9a\u4e49\u7684 MCP \u670d\u52a1";
@@ -176,7 +175,13 @@ final class McpCards {
         return result;
     }
 
-    /** Any other field leaves the order of the file. */
+    /**
+     * Any other field leaves the order of the file.
+     *
+     * @param cards the cards that are sorted
+     * @param field the field the cards are sorted by, {@code name} or {@code update_time}
+     * @param isAscending whether the order is ascending
+     */
     private static void sort(List<Map<String, Object>> cards, String field, boolean isAscending) {
         Comparator<Map<String, Object>> byName = Comparator.comparing(McpCards::nameOf,
                 String.CASE_INSENSITIVE_ORDER);

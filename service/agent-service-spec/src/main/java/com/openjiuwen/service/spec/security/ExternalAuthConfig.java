@@ -22,7 +22,6 @@ import java.util.Map;
  */
 public record ExternalAuthConfig(String type, String headerName, String token, String encryptedToken,
     String credentialsRef, Map<String, Object> extensions) {
-
     /**
      * Default no-authentication configuration.
      *

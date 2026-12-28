@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.tenant;
@@ -28,7 +28,6 @@ import java.util.List;
  * @since 2026-12-23
  */
 public final class TenantWorkspaceSeeder {
-
     private static final Logger LOG = LoggerFactory.getLogger(TenantWorkspaceSeeder.class);
     private static final String RESOURCE_ROOT = "/enterprise/workspace/";
 

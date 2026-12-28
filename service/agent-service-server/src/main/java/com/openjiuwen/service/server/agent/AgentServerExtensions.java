@@ -23,7 +23,6 @@ import java.util.Objects;
  */
 public record AgentServerExtensions(ExtensionPathResolver paths, SkillRequestHandler skills, McpRequestHandler mcp,
         TurnEquipmentResolver equipment, FileDownloadTokens tokens) {
-
     public AgentServerExtensions {
         Objects.requireNonNull(paths, "paths");
         Objects.requireNonNull(skills, "skills");

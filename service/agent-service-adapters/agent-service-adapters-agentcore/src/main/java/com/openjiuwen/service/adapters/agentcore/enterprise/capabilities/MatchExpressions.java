@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.capabilities;
@@ -27,9 +27,9 @@ import java.util.Set;
  * @since 2026-12-23
  */
 public final class MatchExpressions {
-
     private static final Set<String> FIELDS = Set.of("user_id", "group_id", "bot_id");
     private static final ObjectMapper JSON = new ObjectMapper();
+
     /** Stands for an identity field that is not there; distinct from every literal, including {@code null}. */
     private static final Object MISSING = new Object();
 
@@ -86,11 +86,22 @@ public final class MatchExpressions {
 
     /** A value in an expression: an identity field, or a literal. */
     private interface Operand {
+        /**
+         * Resolves the operand to the value it stands for in this evaluation.
+         *
+         * @return the value of a literal, the identity value of a field, or {@link #MISSING} for a field the
+         *         identity does not carry
+         */
         Object value();
     }
 
     /** A comparison chain, or a boolean constant. */
     private interface Node {
+        /**
+         * Evaluates the node against the identity of this evaluation.
+         *
+         * @return whether the node holds
+         */
         boolean matches();
     }
 
@@ -157,7 +168,14 @@ public final class MatchExpressions {
             return () -> compare(left, operators, comparators);
         }
 
-        /** Evaluates a comparison chain the way Python does: left to right, each result must hold. */
+        /**
+         * Evaluates a comparison chain the way Python does: left to right, each result must hold.
+         *
+         * @param left the left-hand operand the chain starts with
+         * @param operators the comparison operators, one between every two operands
+         * @param comparators the right-hand operands, in the order the operators apply to them
+         * @return whether every comparison of the chain holds
+         */
         private boolean compare(Operand left, List<String> operators, List<Operand> comparators) {
             Object value = left.value();
             for (int index = 0; index < operators.size(); index++) {
@@ -165,13 +183,13 @@ public final class MatchExpressions {
                 if (value == MISSING || right == MISSING) {
                     return false;
                 }
-                boolean matched = switch (operators.get(index)) {
+                boolean isMatched = switch (operators.get(index)) {
                     case "==" -> same(value, right);
                     case "!=" -> !same(value, right);
                     case "in" -> member(value, right);
                     default -> !member(value, right);
                 };
-                if (!matched) {
+                if (!isMatched) {
                     return false;
                 }
                 value = right;
@@ -256,7 +274,7 @@ public final class MatchExpressions {
             return () -> values;
         }
 
-        private Operand literal(boolean allowField) {
+        private Operand literal(boolean isAllowField) {
             char current = text.charAt(position);
             if (current == '\'' || current == '"') {
                 String value = stringLiteral();
@@ -277,7 +295,7 @@ public final class MatchExpressions {
                 if (name.equals("True") || name.equals("False")) {
                     return () -> Boolean.parseBoolean(name);
                 }
-                if (!allowField) {
+                if (!isAllowField) {
                     throw invalid("membership values must be literals");
                 }
                 if (!FIELDS.contains(name)) {
@@ -325,7 +343,12 @@ public final class MatchExpressions {
             return text.substring(start, position);
         }
 
-        /** Consumes the keyword when it follows as a whole word; keywords are case sensitive, as in Python. */
+        /**
+         * Consumes the keyword when it follows as a whole word; keywords are case sensitive, as in Python.
+         *
+         * @param keyword the keyword to consume
+         * @return whether the keyword followed the position and was consumed
+         */
         private boolean keyword(String keyword) {
             skipWhitespace();
             int end = position + keyword.length();

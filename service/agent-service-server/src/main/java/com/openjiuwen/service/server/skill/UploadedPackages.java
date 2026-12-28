@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.skill;
@@ -29,7 +29,6 @@ import java.util.stream.Stream;
  * @since 2026-12-23
  */
 final class UploadedPackages {
-
     private static final String DIRECTORY_PREFIX = "jiuwenswarm_skill_upload";
     private static final String INVALID_PACKAGE = "SKILL_INVALID_PACKAGE";
 

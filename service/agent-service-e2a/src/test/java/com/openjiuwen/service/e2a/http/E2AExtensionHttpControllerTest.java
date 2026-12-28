@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.http;
@@ -16,6 +16,7 @@ import com.openjiuwen.service.e2a.bridge.HandlerResult;
 import com.openjiuwen.service.e2a.dispatch.E2ADispatcher;
 import com.openjiuwen.service.e2a.wire.E2AConstants;
 import com.openjiuwen.service.e2a.wire.E2AJson;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -37,7 +38,6 @@ import java.util.concurrent.RejectedExecutionException;
  * @since 2026-12-23
  */
 class E2AExtensionHttpControllerTest {
-
     private static final String PREFIX = "/api/v1";
 
     private final FamilyHandler handler = new FamilyHandler();
@@ -64,13 +64,13 @@ class E2AExtensionHttpControllerTest {
 
     @ParameterizedTest
     @CsvSource({"True, true", "true, true", "FALSE, false", "1, true", "0, false"})
-    void listSkills_booleanQuery_isParsedWithoutRegardToCase(String text, boolean expected) throws Exception {
+    void listSkills_booleanQuery_isParsedWithoutRegardToCase(String text, boolean isExpected) throws Exception {
         call(get(PREFIX + "/skills").param("with_installed", text).param("refresh_marketplaces", text));
 
         E2ARequestContext seen = handler.last().request();
         assertThat(seen.method()).isEqualTo("skills.list");
-        assertThat(seen.params()).containsOnly(Map.entry("with_installed", expected),
-                Map.entry("refresh_marketplaces", expected));
+        assertThat(seen.params()).containsOnly(Map.entry("with_installed", isExpected),
+                Map.entry("refresh_marketplaces", isExpected));
     }
 
     @Test

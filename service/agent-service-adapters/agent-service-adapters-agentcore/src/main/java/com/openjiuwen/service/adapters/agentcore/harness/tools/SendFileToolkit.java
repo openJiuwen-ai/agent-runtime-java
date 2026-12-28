@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.tools;
@@ -26,14 +26,21 @@ import java.util.Map;
  * <p>Migrated from the private repository's {@code jiuwenswarm-agents} module, {@code agents/harness/common/tools}
  * package, where it also carries a legacy multi-argument constructor and a String-returning entry point for
  * the team and code runtimes. Only the model-visible tool is kept.
+ *
+ * @since 2026-12-21
  */
 public final class SendFileToolkit {
     /** Largest file one delivery may contain. */
     public static final long MAX_FILE_BYTES = 4L * 1024 * 1024;
+
     private final Path workspace;
     private final String channelId;
 
-    /** Create a toolkit bound to one project directory. */
+    /**
+     * Create a toolkit bound to one project directory.
+     *
+     * @param workspace the project directory the toolkit is bound to
+     */
     public SendFileToolkit(Path workspace) {
         this(workspace, "web");
     }
@@ -43,7 +50,13 @@ public final class SendFileToolkit {
         this.channelId = channelId;
     }
 
-    /** Validate the entire batch before publishing any file; no partial or empty success. */
+    /**
+     * Validate the entire batch before publishing any file; no partial or empty success.
+     *
+     * @param paths the paths of the files that are delivered
+     * @param targetChannels the channels the files are delivered to
+     * @return the result of the delivery, either the published files or one failure for the whole batch
+     */
     public Map<String, Object> prepareFiles(Object paths, Object targetChannels) {
         if (Thread.currentThread().isInterrupted()) {
             return failure("CANCELLED", "File delivery was cancelled.");
@@ -83,7 +96,11 @@ public final class SendFileToolkit {
         }
     }
 
-    /** Build the model-visible delivery tool. */
+    /**
+     * Build the model-visible delivery tool.
+     *
+     * @return the model-visible delivery tool
+     */
     public List<Tool> getTools() {
         Map<String, Object> properties = new LinkedHashMap<>();
         properties.put("abs_file_path_list", Map.of("type", "string", "description",
@@ -106,8 +123,7 @@ public final class SendFileToolkit {
         }
         for (Path part : path) {
             String name = part.toString().toLowerCase(Locale.ROOT);
-            if ("..".equals(name) || ".git".equals(name) || name.startsWith(".env") || ".ssh".equals(name)
-                    || name.endsWith(".pem") || name.endsWith(".key") || "apiconfig.json".equals(name)) {
+            if (isPrivateFileName(name)) {
                 throw new SecurityException("private file");
             }
         }
@@ -121,6 +137,11 @@ public final class SendFileToolkit {
             throw new SecurityException("not a project file");
         }
         return real;
+    }
+
+    private static boolean isPrivateFileName(String name) {
+        return "..".equals(name) || ".git".equals(name) || name.startsWith(".env") || ".ssh".equals(name)
+                || name.endsWith(".pem") || name.endsWith(".key") || "apiconfig.json".equals(name);
     }
 
     private static List<String> paths(Object input) throws IOException {

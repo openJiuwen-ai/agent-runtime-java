@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -36,7 +37,6 @@ import java.util.concurrent.TimeUnit;
  * @since 2026-12-19
  */
 class FileSessionStoreTest {
-
     @TempDir
     Path root;
 
@@ -55,9 +55,9 @@ class FileSessionStoreTest {
         assertThat(Files.isRegularFile(directory.resolve("metadata.json"))).isTrue();
         assertThat(Files.isDirectory(root.resolve(".locks"))).isTrue();
         assertThat(Files.isDirectory(root.resolve(".create-tokens"))).isTrue();
-        assertThat(result.created()).isTrue();
+        assertThat(result.isCreated()).isTrue();
         assertThat(result.metadata().userId()).isEqualTo("alice");
-        assertThat(result.metadata().processing()).isFalse();
+        assertThat(result.metadata().isProcessing()).isFalse();
     }
 
     @Test
@@ -65,7 +65,7 @@ class FileSessionStoreTest {
         SessionCreateResult first = store.create(request("token-1", "alice"));
         SessionCreateResult second = store.create(request("token-1", "alice"));
 
-        assertThat(second.created()).isFalse();
+        assertThat(second.isCreated()).isFalse();
         assertThat(second.metadata().sessionId()).isEqualTo(first.metadata().sessionId());
         assertThat(store.list(20, 0).total()).isEqualTo(1);
     }
@@ -99,7 +99,8 @@ class FileSessionStoreTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> store.create(request("token-x" + "x".repeat(600), "alice")))
                 .isInstanceOf(IllegalArgumentException.class);
-        SessionCreateRequest team = new SessionCreateRequest("token-team", "web", "", "", "team", "work", "", "default", "");
+        SessionCreateRequest team = new SessionCreateRequest("token-team", "web", "", "", "team", "work", "",
+                "default", "");
         assertThatThrownBy(() -> store.create(team)).isInstanceOf(UnsupportedOperationException.class);
     }
 
@@ -211,7 +212,8 @@ class FileSessionStoreTest {
         assertThat(second.hasMore()).isTrue();
         assertThat(last.hasMore()).isFalse();
         assertThat(last.nextCursor()).isNull();
-        assertThat(List.of(first.snapshotId(), second.snapshotId(), last.snapshotId())).containsOnly(first.snapshotId());
+        assertThat(List.of(first.snapshotId(), second.snapshotId(), last.snapshotId()))
+                .containsOnly(first.snapshotId());
         assertThat(List.of(first.snapshotEnd(), second.snapshotEnd(), last.snapshotEnd()))
                 .containsOnly(first.snapshotEnd());
     }
@@ -327,8 +329,8 @@ class FileSessionStoreTest {
         List<String> failed = store.resetProcessing();
 
         assertThat(failed).isEmpty();
-        assertThat(store.get(crashed).orElseThrow().processing()).isFalse();
-        assertThat(store.get(idle).orElseThrow().processing()).isFalse();
+        assertThat(store.get(crashed).orElseThrow().isProcessing()).isFalse();
+        assertThat(store.get(idle).orElseThrow().isProcessing()).isFalse();
     }
 
     @Test
@@ -341,7 +343,7 @@ class FileSessionStoreTest {
         List<String> failed = store.resetProcessing();
 
         assertThat(failed).containsExactly(damaged);
-        assertThat(store.get(crashed).orElseThrow().processing()).isFalse();
+        assertThat(store.get(crashed).orElseThrow().isProcessing()).isFalse();
     }
 
     // --- execution state version ---------------------------------------------------------------
@@ -480,7 +482,8 @@ class FileSessionStoreTest {
 
         assertThat(metadata.permissionSelection()).isNull();
         // Nothing is written for a session whose selection was never set: no key in the file (invariant I15).
-        assertThat(Files.readString(root.resolve(sessionId).resolve("metadata.json"))).doesNotContain("permission_selection");
+        assertThat(Files.readString(root.resolve(sessionId).resolve("metadata.json")))
+                .doesNotContain("permission_selection");
     }
 
     @Test

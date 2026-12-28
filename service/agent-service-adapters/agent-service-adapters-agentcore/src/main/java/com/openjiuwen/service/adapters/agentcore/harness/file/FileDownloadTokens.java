@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.file;
@@ -46,7 +46,6 @@ import javax.crypto.spec.SecretKeySpec;
  * @since 2026-12-23
  */
 public final class FileDownloadTokens {
-
     private static final Logger log = LoggerFactory.getLogger(FileDownloadTokens.class);
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -203,7 +202,12 @@ public final class FileDownloadTokens {
         }
     }
 
-    /** Only the shape of a delivered file may omit the expiry; every other token must carry one. */
+    /**
+     * Only the shape of a delivered file may omit the expiry; every other token must carry one.
+     *
+     * @param payload the payload of the token
+     * @return whether the token is current
+     */
     private static boolean isCurrent(JsonNode payload) {
         if (payload.has(EXPIRY)) {
             JsonNode expiry = payload.get(EXPIRY);
@@ -246,7 +250,11 @@ public final class FileDownloadTokens {
         }
     }
 
-    /** The address of a file bridge, which a deployment sets when the WebUI cannot read the agent's files itself. */
+    /**
+     * The address of a file bridge, which a deployment sets when the WebUI cannot read the agent's files itself.
+     *
+     * @return the address of a file bridge, empty when the WebUI reads the agent's files itself
+     */
     private String httpBase() {
         String value = environment.apply(HTTP_BASE_ENVIRONMENT);
         if (value == null || value.isEmpty()) {
@@ -293,7 +301,12 @@ public final class FileDownloadTokens {
                 .collect(Collectors.joining(",", "{", "}"));
     }
 
-    /** Quotes as Python's {@code json.dumps}. Jackson differs: it writes the hex digits of an escape in upper case. */
+    /**
+     * Quotes as Python's {@code json.dumps}. Jackson differs: it writes the hex digits of an escape in upper case.
+     *
+     * @param value the value to quote
+     * @return the quoted value, as Python's {@code json.dumps} writes it
+     */
     private static String quote(String value) {
         StringBuilder quoted = new StringBuilder(value.length() + 2).append('"');
         for (int index = 0; index < value.length(); index++) {

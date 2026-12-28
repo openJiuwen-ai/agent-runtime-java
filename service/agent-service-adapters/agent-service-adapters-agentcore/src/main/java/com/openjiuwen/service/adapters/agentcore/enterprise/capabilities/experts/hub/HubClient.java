@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.experts.hub;
@@ -35,6 +35,34 @@ import javax.net.ssl.X509TrustManager;
  * @since 2026-12-23
  */
 public final class HubClient {
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    private final HubSettings settings;
+    private final JsonFetcher jsonFetcher;
+    private final ByteFetcher byteFetcher;
+
+    /**
+     * Creates the client with the JDK HTTP client.
+     *
+     * @param settings the Hub endpoint and credential
+     */
+    public HubClient(HubSettings settings) {
+        this(settings, null, null);
+    }
+
+    /**
+     * Creates the client with injected fetchers, for tests; a missing fetcher uses the JDK HTTP client.
+     *
+     * @param settings the Hub endpoint and credential
+     * @param jsonFetcher the fetcher of JSON documents, {@code null} for the JDK HTTP client
+     * @param byteFetcher the fetcher of byte content, {@code null} for the JDK HTTP client
+     */
+    public HubClient(HubSettings settings, JsonFetcher jsonFetcher, ByteFetcher byteFetcher) {
+        this.settings = settings;
+        this.jsonFetcher = jsonFetcher != null ? jsonFetcher : path -> text(get(http(settings), settings,
+                settings.baseUrl() + path));
+        this.byteFetcher = byteFetcher != null ? byteFetcher : url -> bytes(get(http(settings), settings, url));
+    }
 
     /** A Hub failure with a message the gateway can show. */
     public static final class HubException extends RuntimeException {
@@ -62,6 +90,8 @@ public final class HubClient {
     @FunctionalInterface
     public interface JsonFetcher {
         /**
+         * Fetches one JSON document.
+         *
          * @param pathAndQuery the path and query starting with {@code /}
          * @return the response body
          */
@@ -72,29 +102,12 @@ public final class HubClient {
     @FunctionalInterface
     public interface ByteFetcher {
         /**
+         * Fetches one URL and returns the raw bytes of the response.
+         *
          * @param url the absolute URL
          * @return the response body
          */
         byte[] get(String url);
-    }
-
-    private static final ObjectMapper JSON = new ObjectMapper();
-
-    private final HubSettings settings;
-    private final JsonFetcher jsonFetcher;
-    private final ByteFetcher byteFetcher;
-
-    /** Creates the client with the JDK HTTP client. */
-    public HubClient(HubSettings settings) {
-        this(settings, null, null);
-    }
-
-    /** Creates the client with injected fetchers, for tests; a missing fetcher uses the JDK HTTP client. */
-    public HubClient(HubSettings settings, JsonFetcher jsonFetcher, ByteFetcher byteFetcher) {
-        this.settings = settings;
-        this.jsonFetcher = jsonFetcher != null ? jsonFetcher : path -> text(get(http(settings), settings,
-                settings.baseUrl() + path));
-        this.byteFetcher = byteFetcher != null ? byteFetcher : url -> bytes(get(http(settings), settings, url));
     }
 
     /**
@@ -199,12 +212,20 @@ public final class HubClient {
         }
     }
 
-    /** @return the byte fetcher, shared with the downloader */
+    /**
+     * Returns the byte fetcher, shared with the downloader.
+     *
+     * @return the byte fetcher, shared with the downloader
+     */
     public ByteFetcher byteFetcher() {
         return byteFetcher;
     }
 
-    /** @return the settings the client runs with */
+    /**
+     * Returns the settings the client runs with.
+     *
+     * @return the settings the client runs with
+     */
     public HubSettings settings() {
         return settings;
     }
@@ -212,7 +233,7 @@ public final class HubClient {
     private static HttpClient http(HubSettings settings) {
         HttpClient.Builder builder = HttpClient.newBuilder().connectTimeout(settings.timeout())
                 .followRedirects(HttpClient.Redirect.NEVER);
-        if (!settings.verifySsl()) {
+        if (!settings.isVerifySsl()) {
             builder.sslContext(trustAll());
         }
         return builder.build();

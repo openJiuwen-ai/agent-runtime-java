@@ -35,24 +35,14 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class CommandRuntimeRegistry implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(CommandRuntimeRegistry.class);
 
-    /** Creates one runtime for a workspace directory. */
-    @FunctionalInterface
-    public interface RuntimeFactory {
-        /**
-         * Creates the runtime of one workspace.
-         *
-         * @param workspace the directory the runtime is confined to
-         * @return the runtime
-         */
-        ManagedCommandRuntime create(Path workspace);
-    }
-
     private final RuntimeFactory factory;
     private final Map<Path, Entry> runtimes = new ConcurrentHashMap<>();
     private final Object lifecycleLock = new Object();
-    private volatile boolean closed;
+    private volatile boolean isClosed;
 
-    /** Creates the registry with the production runtime factory. */
+    /**
+     * Creates the registry with the production runtime factory.
+     */
     public CommandRuntimeRegistry() {
         this(workspace -> new ManagedCommandRuntime(workspace, Map.of()));
     }
@@ -64,6 +54,18 @@ public final class CommandRuntimeRegistry implements AutoCloseable {
      */
     public CommandRuntimeRegistry(RuntimeFactory factory) {
         this.factory = factory;
+    }
+
+    /** Creates one runtime for a workspace directory. */
+    @FunctionalInterface
+    public interface RuntimeFactory {
+        /**
+         * Creates the runtime of one workspace.
+         *
+         * @param workspace the directory the runtime is confined to
+         * @return the runtime
+         */
+        ManagedCommandRuntime create(Path workspace);
     }
 
     /**
@@ -78,10 +80,11 @@ public final class CommandRuntimeRegistry implements AutoCloseable {
     public ManagedCommandRuntime acquire(Path workspace) {
         Path key = workspace.toAbsolutePath().normalize();
         synchronized (lifecycleLock) {
-            if (closed) {
+            if (isClosed) {
                 throw new IllegalStateException("command runtime registry is closed");
             }
-            Entry entry = runtimes.computeIfAbsent(key, directory -> new Entry(factory.create(ensureDirectory(directory))));
+            Entry entry = runtimes.computeIfAbsent(key,
+                    directory -> new Entry(factory.create(ensureDirectory(directory))));
             entry.users.incrementAndGet();
             return entry.runtime;
         }
@@ -116,14 +119,16 @@ public final class CommandRuntimeRegistry implements AutoCloseable {
         runtimes.values().forEach(entry -> entry.runtime.cancelActive(sessionId));
     }
 
-    /** Closes every runtime, terminating every process they own. */
+    /**
+     * Closes every runtime, terminating every process they own.
+     */
     @Override
     public void close() {
         synchronized (lifecycleLock) {
-            if (closed) {
+            if (isClosed) {
                 return;
             }
-            closed = true;
+            isClosed = true;
         }
         runtimes.forEach((key, entry) -> {
             if (runtimes.remove(key, entry)) {

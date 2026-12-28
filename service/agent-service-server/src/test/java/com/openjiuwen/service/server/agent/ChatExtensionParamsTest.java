@@ -30,7 +30,7 @@ class ChatExtensionParamsTest {
         ChatExtensionParams withStored = read(STORED);
         ChatExtensionParams withoutStored = read(null);
 
-        assertThat(withStored.equipmentSent()).isFalse();
+        assertThat(withStored.isEquipmentSent()).isFalse();
         assertThat(withStored.equipment()).isEqualTo(STORED);
         assertThat(withStored.mcpNames()).containsExactly("amap");
         assertThat(withoutStored.equipment()).isNull();
@@ -41,7 +41,7 @@ class ChatExtensionParamsTest {
     void from_list_replacesOnlyThatField() {
         ChatExtensionParams chosen = read(STORED, "mcp", List.of(" files ", "files", "", "web"));
 
-        assertThat(chosen.equipmentSent()).isTrue();
+        assertThat(chosen.isEquipmentSent()).isTrue();
         assertThat(chosen.equipment()).isEqualTo(new SessionEquipment("expert", List.of("plugin"),
                 List.of("files", "web"), List.of("preset")));
     }
@@ -51,7 +51,7 @@ class ChatExtensionParamsTest {
         ChatExtensionParams chosen = read(STORED, "mcp", List.of(), "plugin_names", List.of(), "agent_template_name",
                 "", "preset_mcp_applied", List.of());
 
-        assertThat(chosen.equipmentSent()).isTrue();
+        assertThat(chosen.isEquipmentSent()).isTrue();
         assertThat(chosen.equipment()).isEqualTo(SessionEquipment.EMPTY);
     }
 
@@ -60,7 +60,7 @@ class ChatExtensionParamsTest {
         ChatExtensionParams chosen = read(STORED, "mcp", "files", "plugin_names", null, "agent_template_name", 3,
                 "preset_mcp_applied", Map.of(), "skills", "pdf", "metadata", List.of("scene"));
 
-        assertThat(chosen.equipmentSent()).isFalse();
+        assertThat(chosen.isEquipmentSent()).isFalse();
         assertThat(chosen.equipment()).isEqualTo(STORED);
         assertThat(chosen.modelText("hello")).isEqualTo("hello");
         // A list keeps its usable entries.

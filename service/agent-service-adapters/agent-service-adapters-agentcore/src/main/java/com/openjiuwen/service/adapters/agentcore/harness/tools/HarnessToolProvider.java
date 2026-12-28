@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.tools;
@@ -13,9 +13,10 @@ import java.util.List;
  *
  * <p>Migrated from the private repository's {@code jiuwenswarm-agents} module, {@code agents/tools} package,
  * where it is named {@code SwarmToolProvider}.
+ *
+ * @since 2026-12-21
  */
 public interface HarnessToolProvider {
-
     /**
      * Stable provider identifier used for diagnostics and duplicate detection.
      *

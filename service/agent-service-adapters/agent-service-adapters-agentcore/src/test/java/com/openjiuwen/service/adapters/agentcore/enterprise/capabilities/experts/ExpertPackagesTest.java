@@ -15,7 +15,6 @@ import java.util.Map;
  * Verifies the expert package list a request grants: the entry rules, the size cap and the hidden Hub ids.
  */
 class ExpertPackagesTest {
-
     @Test
     void theHeaderListNormalizesIntoKindsAndIds() {
         Map<String, Object> metadata = Map.of(ExpertPackages.METADATA_KEY,

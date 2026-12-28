@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.session;
@@ -31,7 +31,6 @@ import java.nio.file.Path;
  * @since 2026-12-21
  */
 public record SessionPaths(Path sessionsRoot, Path projectsFile, Path workspaceRoot) {
-
     /**
      * Resolves the personal-edition paths: the session root at {@code <dataRoot>/agent/sessions-java/}, the
      * registry shared with the Python kernel at {@code <dataRoot>/profile/agent/projects.json} and the

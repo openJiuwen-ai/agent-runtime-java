@@ -29,7 +29,6 @@ import java.util.List;
 @TestPropertySource(properties = "openjiuwen.agent-server.edition=enterprise")
 @Import(EnterpriseConversationAssemblyTest.WithoutGateway.class)
 class EnterpriseConversationAssemblyTest extends ConversationAssemblyTest {
-
     /** The enterprise edition without a gateway database: no template applies, every other part is the real one. */
     @TestConfiguration
     static class WithoutGateway {

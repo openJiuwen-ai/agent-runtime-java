@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.config;
@@ -24,31 +24,38 @@ import java.util.Set;
  * @since 2026-12-22
  */
 public final class EnterpriseConfigResolver implements EnterpriseAgentOptions {
-
     private static final Set<TemplateSlot> LOAD_SLOTS = Set.of(TemplateSlot.DEFAULT_MODEL, TemplateSlot.EMBEDDING_MODEL,
             TemplateSlot.SKILL_PREBUILT, TemplateSlot.MCP, TemplateSlot.PERMISSIONS, TemplateSlot.REACT,
             TemplateSlot.EXECUTION_GUARD, TemplateSlot.ADVANCED_CONFIG, TemplateSlot.SOURCE_CONFIG,
             TemplateSlot.EXTENSION_CONFIG, TemplateSlot.A2A_ACCESS_POLICY);
 
     private final EffectiveConfigLoader loader;
-    private final boolean refreshAgentTemplate;
+    private final boolean shouldRefreshAgentTemplate;
 
-    /** Creates a resolver over a loader. */
+    /**
+     * Creates a resolver over a loader.
+     *
+     * @param loader the loader the resolver reads configuration through
+     */
     public EnterpriseConfigResolver(EffectiveConfigLoader loader) {
         this(loader, false);
     }
 
-    private EnterpriseConfigResolver(EffectiveConfigLoader loader, boolean refreshAgentTemplate) {
+    private EnterpriseConfigResolver(EffectiveConfigLoader loader, boolean shouldRefreshAgentTemplate) {
         this.loader = Objects.requireNonNull(loader, "loader is required");
-        this.refreshAgentTemplate = refreshAgentTemplate;
+        this.shouldRefreshAgentTemplate = shouldRefreshAgentTemplate;
     }
 
     @Override
     public EnterpriseAgentOptions forAgentIdentity() {
-        return refreshAgentTemplate ? this : new EnterpriseConfigResolver(loader, true);
+        return shouldRefreshAgentTemplate ? this : new EnterpriseConfigResolver(loader, true);
     }
 
-    /** @return the loader, for the assembly that owns cache invalidation */
+    /**
+     * Returns the loader, for the assembly that owns cache invalidation.
+     *
+     * @return the loader, for the assembly that owns cache invalidation
+     */
     public EffectiveConfigLoader loader() {
         return loader;
     }
@@ -128,7 +135,7 @@ public final class EnterpriseConfigResolver implements EnterpriseAgentOptions {
     }
 
     private EnterpriseEffectiveConfig load(String botId) {
-        return loader.load(botId, LOAD_SLOTS, refreshAgentTemplate).orElse(EnterpriseEffectiveConfig.EMPTY);
+        return loader.load(botId, LOAD_SLOTS, shouldRefreshAgentTemplate).orElse(EnterpriseEffectiveConfig.EMPTY);
     }
 
     private List<EnterpriseConfigAppliers.ModelEntry> modelEntries(String botId) {

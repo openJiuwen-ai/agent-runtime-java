@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.dispatch;
@@ -27,19 +27,18 @@ import java.util.concurrent.atomic.AtomicInteger;
  * @since 2026-12-18
  */
 final class InFlightRegistry {
+    private final Map<String, Active> active = new ConcurrentHashMap<>();
+    private final Map<String, PendingApproval> pending = new ConcurrentHashMap<>();
+    private final Map<String, Set<String>> connectionSessions = new ConcurrentHashMap<>();
 
     /** One accepted chat request that has not ended. */
     record Active(String sessionId, String requestId, String connectionId, AtomicBoolean cancelled,
-        boolean resume, AtomicInteger sequence, OrderedStreamSender outbound) {
+        boolean isResume, AtomicInteger sequence, OrderedStreamSender outbound) {
     }
 
     /** An approval the execution is waiting for. */
     record PendingApproval(String requestId, List<String> toolCallIds, String event, Object interruptData) {
     }
-
-    private final Map<String, Active> active = new ConcurrentHashMap<>();
-    private final Map<String, PendingApproval> pending = new ConcurrentHashMap<>();
-    private final Map<String, Set<String>> connectionSessions = new ConcurrentHashMap<>();
 
     /**
      * Register a request. Fails when the session already has one in flight.
@@ -56,7 +55,12 @@ final class InFlightRegistry {
         return true;
     }
 
-    /** @return the in-flight request of a session, or null */
+    /**
+     * Returns the in-flight request of a session, or {@code null}.
+     *
+     * @param sessionId the session whose in-flight request is looked up
+     * @return the in-flight request of the session, or {@code null}
+     */
     Active active(String sessionId) {
         return active.get(sessionId);
     }
@@ -87,7 +91,12 @@ final class InFlightRegistry {
         pending.put(sessionId, approval);
     }
 
-    /** @return the pending approval of a session, or null */
+    /**
+     * Returns the pending approval of a session, or {@code null}.
+     *
+     * @param sessionId the session whose pending approval is looked up
+     * @return the pending approval of the session, or {@code null}
+     */
     PendingApproval pending(String sessionId) {
         return pending.get(sessionId);
     }
@@ -113,17 +122,27 @@ final class InFlightRegistry {
         return sessions == null ? Set.of() : Set.copyOf(sessions);
     }
 
-    /** @return a snapshot of every in-flight request */
+    /**
+     * Returns a snapshot of every in-flight request.
+     *
+     * @return a snapshot of every in-flight request
+     */
     List<Active> all() {
         return List.copyOf(active.values());
     }
 
-    /** @return a snapshot of every session with a pending approval */
+    /**
+     * Returns a snapshot of every session with a pending approval.
+     *
+     * @return a snapshot of every session with a pending approval
+     */
     Set<String> pendingSessions() {
         return new HashSet<>(pending.keySet());
     }
 
-    /** Remove every entry. Used on shutdown. */
+    /**
+     * Remove every entry. Used on shutdown.
+     */
     void clear() {
         active.clear();
         pending.clear();

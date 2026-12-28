@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.enterprise;
@@ -14,7 +14,6 @@ package com.openjiuwen.service.adapters.agentcore.harness.enterprise;
  * @since 2026-12-23
  */
 public class EnterpriseCapabilityException extends RuntimeException {
-
     private final String code;
 
     /**
@@ -28,7 +27,11 @@ public class EnterpriseCapabilityException extends RuntimeException {
         this.code = code;
     }
 
-    /** @return the error code the response carries */
+    /**
+     * Returns the error code the response carries.
+     *
+     * @return the error code the response carries
+     */
     public String code() {
         return code;
     }

@@ -1,11 +1,12 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.http;
 
 import com.openjiuwen.service.e2a.bridge.ResponseChannel;
 import com.openjiuwen.service.e2a.wire.E2AResponse;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
@@ -21,26 +22,27 @@ import java.util.concurrent.ScheduledExecutorService;
  * fall due while the sender pool writes a frame. Both writes therefore go through this channel's lock.
  */
 final class SseChannel implements ResponseChannel {
-
     private static final Logger log = LoggerFactory.getLogger(SseChannel.class);
 
     private final SseEmitter emitter;
     private final SseKeepalive keepalive;
-    private boolean ended;
+    private boolean isEnded;
 
     SseChannel(SseEmitter emitter, ScheduledExecutorService keepaliveScheduler) {
         this.emitter = emitter;
         this.keepalive = new SseKeepalive(keepaliveScheduler, this::writeKeepalive);
     }
 
-    /** Start the idle timer once the emitter has been handed to the container. */
+    /**
+     * Start the idle timer once the emitter has been handed to the container.
+     */
     void start() {
         keepalive.start();
     }
 
     @Override
     public synchronized void send(E2AResponse frame) {
-        if (ended) {
+        if (isEnded) {
             return;
         }
         write(HttpFrames.sseData(frame));
@@ -49,16 +51,16 @@ final class SseChannel implements ResponseChannel {
 
     @Override
     public synchronized void close() {
-        if (ended) {
+        if (isEnded) {
             return;
         }
-        ended = true;
+        isEnded = true;
         keepalive.stop();
         emitter.complete();
     }
 
     private synchronized void writeKeepalive() {
-        if (ended) {
+        if (isEnded) {
             return;
         }
         try {
@@ -76,10 +78,14 @@ final class SseChannel implements ResponseChannel {
         }
     }
 
-    /** The gateway went away. The stream is over; the dispatcher releases the request when it closes. */
+    /**
+     * The gateway went away. The stream is over; the dispatcher releases the request when it closes.
+     *
+     * @param cause the exception that reports that the gateway went away
+     */
     private void abort(Exception cause) {
         log.debug("SSE stream closed by the peer: {}", cause.getMessage());
-        ended = true;
+        isEnded = true;
         keepalive.stop();
         emitter.completeWithError(cause);
     }

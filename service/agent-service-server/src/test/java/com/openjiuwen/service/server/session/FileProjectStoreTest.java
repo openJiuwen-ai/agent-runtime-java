@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.session;
@@ -28,7 +28,6 @@ import java.util.Map;
  * @since 2026-12-21
  */
 class FileProjectStoreTest {
-
     private static final TypeReference<LinkedHashMap<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
 
@@ -46,22 +45,22 @@ class FileProjectStoreTest {
         FileProjectStore store = store();
 
         ProjectCreateResult created = store.createOrRestore("Alpha", "", "work");
-        assertThat(created.restored()).isFalse();
+        assertThat(created.isRestored()).isFalse();
         assertThat(created.project().projectId()).matches("proj_[0-9a-f]{8}");
         assertThat(Path.of(created.project().projectDir())).isDirectory();
         assertThat(store.rename(created.project().projectId(), "Beta"))
                 .get().extracting(ProjectMetadata::name).isEqualTo("Beta");
         assertThat(store.hide(created.project().projectId()))
-                .get().extracting(ProjectMetadata::hidden).isEqualTo(true);
+                .get().extracting(ProjectMetadata::isHidden).isEqualTo(true);
         assertThat(store.list(false)).isEmpty();
         assertThat(store.list(true)).hasSize(1);
 
         FileProjectStore restarted = store();
         assertThat(restarted.list(false)).isEmpty();
         assertThat(restarted.get(created.project().projectId())).get()
-                .extracting(ProjectMetadata::hidden).isEqualTo(true);
+                .extracting(ProjectMetadata::isHidden).isEqualTo(true);
         assertThat(restarted.restore(created.project().projectId())).get().satisfies(project -> {
-            assertThat(project.hidden()).isFalse();
+            assertThat(project.isHidden()).isFalse();
             assertThat(project.name()).isEqualTo("Beta");
         });
         assertThat(Files.exists(temporaryDirectory.resolve("projects.json.lock"))).isTrue();
@@ -76,7 +75,7 @@ class FileProjectStoreTest {
         store.hide(original.projectId());
 
         ProjectCreateResult restored = store.createOrRestore("Restored", explicit.toString(), "code");
-        assertThat(restored.restored()).isTrue();
+        assertThat(restored.isRestored()).isTrue();
         assertThat(restored.project().projectId()).isEqualTo(original.projectId());
         assertThat(restored.project().name()).isEqualTo("Restored");
         assertThat(store.list(true)).hasSize(1);
@@ -127,12 +126,12 @@ class FileProjectStoreTest {
         store.pin(second, false);
         assertThat(store.get(first)).get().extracting(ProjectMetadata::pinOrder).isEqualTo(2);
         assertThat(store.get(third)).get().extracting(ProjectMetadata::pinOrder).isEqualTo(1);
-        assertThat(store.get(second)).get().extracting(ProjectMetadata::pinned).isEqualTo(false);
+        assertThat(store.get(second)).get().extracting(ProjectMetadata::isPinned).isEqualTo(false);
         assertThat(store.get(second)).get().extracting(ProjectMetadata::pinOrder).isEqualTo(0);
 
         store.pin(third, false);
         store.pin(first, false);
-        assertThat(store.list(false)).extracting(ProjectMetadata::pinned).containsOnly(false);
+        assertThat(store.list(false)).extracting(ProjectMetadata::isPinned).containsOnly(false);
     }
 
     @Test
@@ -145,7 +144,7 @@ class FileProjectStoreTest {
         store.pin(second, true);
 
         ProjectMetadata hidden = store.hide(first).orElseThrow();
-        assertThat(hidden.pinned()).isFalse();
+        assertThat(hidden.isPinned()).isFalse();
         assertThat(hidden.pinOrder()).isZero();
         assertThat(store.get(second)).get().extracting(ProjectMetadata::pinOrder).isEqualTo(1);
     }
@@ -249,7 +248,6 @@ class FileProjectStoreTest {
     void unknownFieldsSurviveAWrite() throws Exception {
         Path registry = temporaryDirectory.resolve("projects.json");
         Files.createDirectories(registry.getParent());
-        ObjectMapper mapper = new ObjectMapper();
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("project_id", "proj_0123abcd");
         entry.put("name", "Legacy");
@@ -263,6 +261,7 @@ class FileProjectStoreTest {
         entry.put("git", Map.of("available", false));
         entry.put("additional_dirs", List.of("C:/extra"));
         entry.put("future_field", "kept");
+        ObjectMapper mapper = new ObjectMapper();
         Files.writeString(registry, mapper.writeValueAsString(Map.of("version", 1, "projects", List.of(entry))));
 
         FileProjectStore store = new FileProjectStore(registry, temporaryDirectory.resolve("workspace"));

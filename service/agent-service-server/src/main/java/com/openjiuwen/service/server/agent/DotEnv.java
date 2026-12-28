@@ -34,7 +34,6 @@ import java.util.Optional;
  * @since 2026-12-19
  */
 public final class DotEnv {
-
     private final Path file;
     private volatile CacheEntry cache;
 
@@ -47,7 +46,11 @@ public final class DotEnv {
         this.file = file.toAbsolutePath().normalize();
     }
 
-    /** @return the file this reader consults */
+    /**
+     * Returns the file this reader consults.
+     *
+     * @return the file this reader consults
+     */
     public Path file() {
         return file;
     }

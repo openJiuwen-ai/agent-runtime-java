@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.skill;
@@ -33,17 +33,29 @@ public final class SkillPackageException extends RuntimeException {
         this.detailParams = detailParams == null ? Map.of() : Map.copyOf(detailParams);
     }
 
-    /** @return the business code */
+    /**
+     * Returns the business code.
+     *
+     * @return the business code
+     */
     public String code() {
         return code;
     }
 
-    /** @return the translation key of the WebUI, {@code null} when it has none */
+    /**
+     * Returns the translation key of the WebUI, {@code null} when it has none.
+     *
+     * @return the translation key of the WebUI, {@code null} when it has none
+     */
     public String detailKey() {
         return detailKey;
     }
 
-    /** @return the values the translation inserts, never {@code null} */
+    /**
+     * Returns the values the translation inserts, never {@code null}.
+     *
+     * @return the values the translation inserts, never {@code null}
+     */
     public Map<String, Object> detailParams() {
         return detailParams == null ? Map.of() : detailParams;
     }

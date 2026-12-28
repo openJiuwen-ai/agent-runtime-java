@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.mcp;
@@ -31,7 +31,6 @@ import java.util.stream.Stream;
  * @since 2026-12-23
  */
 class McpCredentialStoreTest {
-
     private static final String SECRET = "tok-\u4e2d-9f8e7d6c";
 
     @TempDir

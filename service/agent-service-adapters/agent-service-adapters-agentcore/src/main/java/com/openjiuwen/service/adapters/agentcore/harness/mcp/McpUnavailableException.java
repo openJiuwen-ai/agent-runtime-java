@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.mcp;
@@ -26,7 +26,11 @@ public final class McpUnavailableException extends RuntimeException {
         this.names = List.copyOf(names);
     }
 
-    /** @return the servers that are not available */
+    /**
+     * Returns the servers that are not available.
+     *
+     * @return the servers that are not available
+     */
     public List<String> names() {
         return names;
     }

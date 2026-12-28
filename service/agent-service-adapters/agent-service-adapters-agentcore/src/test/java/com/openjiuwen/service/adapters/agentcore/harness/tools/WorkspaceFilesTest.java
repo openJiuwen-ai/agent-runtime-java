@@ -27,7 +27,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * active root; one test binds a tenant root to prove it takes precedence.
  */
 class WorkspaceFilesTest {
-
     @TempDir
     Path root;
 

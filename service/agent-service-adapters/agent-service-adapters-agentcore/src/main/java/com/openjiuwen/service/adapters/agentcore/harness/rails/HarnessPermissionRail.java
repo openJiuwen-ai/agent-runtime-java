@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.rails;
@@ -65,12 +65,16 @@ import java.util.function.Function;
  * {@code reject}. The three allowing actions all let the call through; the two that remember the decision are
  * written to the callback context under {@link #REMEMBER_KEY}, so the instance, which owns the permission
  * files, can persist them when the resumed turn ends. The rail itself writes no file.
+ *
+ * @since 2026-12-21
  */
 public final class HarnessPermissionRail extends BaseInterruptRail {
     /** Tool name the private repository's external-script tools use; intercepted defensively, never registered. */
     public static final String EXTERNAL_SCRIPT_TOOL = "run_external_script";
+
     /** Name of the sandboxed shell tool. */
     public static final String COMMAND_TOOL = "bash";
+
     /** Classpath location of the built-in policy. */
     public static final String DEFAULT_POLICY_RESOURCE = "/harness/harness-permissions.yaml";
 
@@ -139,7 +143,11 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
         this(FixedPolicy.of(permissions), permissions, workspaceRoot, null);
     }
 
-    /** Create a rail that applies the built-in policy for one workspace. */
+    /**
+     * Create a rail that applies the built-in policy for one workspace.
+     *
+     * @param workspaceRoot the root of the workspace the rail applies the policy to
+     */
     public HarnessPermissionRail(Path workspaceRoot) {
         this(builtInPermissions(), workspaceRoot);
     }
@@ -186,7 +194,11 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
         this.decisionSink = decisionSink;
     }
 
-    /** Load the built-in policy from the classpath. */
+    /**
+     * Load the built-in policy from the classpath.
+     *
+     * @return the built-in policy
+     */
     public static Map<String, Object> builtInPermissions() {
         try (InputStream stream = HarnessPermissionRail.class.getResourceAsStream(DEFAULT_POLICY_RESOURCE)) {
             if (stream == null) {
@@ -215,8 +227,8 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
      * @return the action, or {@code null} when the answer names none
      */
     public static String resolveAction(Object value) {
-        if (value instanceof Boolean decision) {
-            return decision ? ALLOW_ONCE : REJECT;
+        if (value instanceof Boolean isApproved) {
+            return isApproved ? ALLOW_ONCE : REJECT;
         }
         String normalized = normalizeOption(value);
         return normalized.isEmpty() ? null : ACTION_ALIASES.get(normalized);
@@ -563,8 +575,8 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
     }
 
     private static boolean approved(Object value) {
-        if (value instanceof Boolean decision) {
-            return decision;
+        if (value instanceof Boolean isApproved) {
+            return isApproved;
         }
         String normalized = String.valueOf(value).strip().toLowerCase(Locale.ROOT);
         return Set.of("true", "yes", "approve", "allow", "approved", "\u5141\u8bb8", "\u540c\u610f")

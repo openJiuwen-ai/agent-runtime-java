@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.http;
@@ -20,7 +20,6 @@ import java.util.concurrent.TimeUnit;
  * data frames.
  */
 final class SseKeepalive {
-
     /** Idle time after which a comment is written, in milliseconds (design section 3.5). */
     static final long IDLE_MILLIS = 10_000L;
 
@@ -28,7 +27,7 @@ final class SseKeepalive {
     private final Runnable onIdle;
     private final long idleMillis;
     private ScheduledFuture<?> timer;
-    private boolean stopped;
+    private boolean isStopped;
 
     SseKeepalive(ScheduledExecutorService scheduler, Runnable onIdle) {
         this(scheduler, onIdle, IDLE_MILLIS);
@@ -45,7 +44,7 @@ final class SseKeepalive {
      * was stopped.
      */
     synchronized void start() {
-        if (timer != null || stopped) {
+        if (timer != null || isStopped) {
             return;
         }
         arm();
@@ -62,9 +61,11 @@ final class SseKeepalive {
         arm();
     }
 
-    /** Stop the timer. No further comment is written after this call. */
+    /**
+     * Stop the timer. No further comment is written after this call.
+     */
     synchronized void stop() {
-        stopped = true;
+        isStopped = true;
         if (timer != null) {
             timer.cancel(false);
             timer = null;
@@ -77,13 +78,13 @@ final class SseKeepalive {
             // stream was closed meanwhile.
             synchronized (SseKeepalive.this) {
                 timer = null;
-                if (stopped) {
+                if (isStopped) {
                     return;
                 }
             }
             onIdle.run();
             synchronized (SseKeepalive.this) {
-                if (timer == null && !stopped) {
+                if (timer == null && !isStopped) {
                     arm();
                 }
             }

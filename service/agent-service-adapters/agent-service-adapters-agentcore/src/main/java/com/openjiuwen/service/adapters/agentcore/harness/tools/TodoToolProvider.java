@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.tools;
@@ -29,6 +29,8 @@ import java.util.stream.Stream;
  * Session-scoped persistent todo tools compatible with the Python harness names.
  *
  * <p>Migrated from the private repository's {@code jiuwenswarm-agents} module, {@code agents/tools} package.
+ *
+ * @since 2026-12-21
  */
 public final class TodoToolProvider implements HarnessToolProvider {
     @Override
@@ -188,10 +190,27 @@ public final class TodoToolProvider implements HarnessToolProvider {
     }
 
     private record SessionId(String getSessionId) implements AgentSessionApi {
-        @Override public String getSessionId() { return getSessionId; }
-        @Override public Object getState(String key) { return null; }
-        @Override public void updateState(Map<String, Object> state) { }
-        @Override public void writeStream(Object data) { }
-        @Override public Iterator<Object> streamIterator() { return List.of().iterator(); }
+        @Override
+        public String getSessionId() {
+            return getSessionId;
+        }
+
+        @Override
+        public Object getState(String key) {
+            return null;
+        }
+
+        @Override
+        public void updateState(Map<String, Object> state) {
+        }
+
+        @Override
+        public void writeStream(Object data) {
+        }
+
+        @Override
+        public Iterator<Object> streamIterator() {
+            return List.of().iterator();
+        }
     }
 }

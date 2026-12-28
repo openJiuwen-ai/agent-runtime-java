@@ -23,11 +23,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * @since 2026-12-19
  */
 class LifecycleInterruptHandlerTest {
-
     @Test
     void interruptsTheThreadThatRunsTheConversation() throws Exception {
-        RoutingAgentHandler routing = new RoutingAgentHandler((profile, request) -> null);
-        String conversationId = "c-1";
         CountDownLatch running = new CountDownLatch(1);
         AtomicBoolean interrupted = new AtomicBoolean();
         Thread runner = new Thread(() -> {
@@ -40,6 +37,8 @@ class LifecycleInterruptHandlerTest {
         });
         runner.start();
         assertThat(running.await(5, TimeUnit.SECONDS)).isTrue();
+        RoutingAgentHandler routing = new RoutingAgentHandler((profile, request) -> null);
+        String conversationId = "c-1";
         registerRunner(routing, conversationId, runner);
 
         new LifecycleInterruptHandler(routing).interrupt(conversationId, InterruptReason.LIFECYCLE_SHUTDOWN);
@@ -52,7 +51,6 @@ class LifecycleInterruptHandlerTest {
     @Test
     void everyReasonReachesTheAgent() throws Exception {
         for (InterruptReason reason : InterruptReason.values()) {
-            RoutingAgentHandler routing = new RoutingAgentHandler((profile, request) -> null);
             CountDownLatch running = new CountDownLatch(1);
             AtomicBoolean interrupted = new AtomicBoolean();
             Thread runner = new Thread(() -> {
@@ -65,6 +63,7 @@ class LifecycleInterruptHandlerTest {
             });
             runner.start();
             assertThat(running.await(5, TimeUnit.SECONDS)).isTrue();
+            RoutingAgentHandler routing = new RoutingAgentHandler((profile, request) -> null);
             registerRunner(routing, "c", runner);
 
             new LifecycleInterruptHandler(routing).interrupt("c", reason);
@@ -79,13 +78,17 @@ class LifecycleInterruptHandlerTest {
         RoutingAgentHandler routing = new RoutingAgentHandler((profile, request) -> null);
 
         new LifecycleInterruptHandler(routing).interrupt("nobody", InterruptReason.LIFECYCLE_INTERRUPT);
-
         // nothing runs, so there is no thread to interrupt and nothing to assert beyond the absence of an error
     }
 
     /**
      * Puts a thread under a conversation the way {@code streamQuery} does. The routing handler keeps its runner
      * table private and only a real stream would populate it, so the test enters the table directly.
+     *
+     * @param routing the routing handler whose runner table is entered
+     * @param conversationId the conversation to put the thread under
+     * @param runner the thread to register
+     * @throws Exception if the runner table of the routing handler cannot be accessed by reflection
      */
     @SuppressWarnings("unchecked")
     private static void registerRunner(RoutingAgentHandler routing, String conversationId, Thread runner)

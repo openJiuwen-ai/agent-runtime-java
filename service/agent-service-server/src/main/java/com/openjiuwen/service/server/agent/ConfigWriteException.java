@@ -15,7 +15,6 @@ package com.openjiuwen.service.server.agent;
  * @since 2026-12-21
  */
 public final class ConfigWriteException extends RuntimeException {
-
     /**
      * Creates the failure.
      *

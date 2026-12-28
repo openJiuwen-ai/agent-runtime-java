@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.tools;
@@ -14,22 +14,12 @@ import java.util.regex.Pattern;
  * Classifies model-authored shell requests before approval and execution.
  *
  * <p>Migrated from the private repository's {@code jiuwenswarm-agents} module, {@code agents/tools} package.
+ *
+ * @since 2026-12-21
  */
 public final class CommandRiskClassifier {
     /** Matches the start of a command or a shell separator, optionally followed by a system binary prefix. */
     private static final String COMMAND_BOUNDARY = "(^|[;&|\\s])(?:/(?:usr/)?(?:s?bin)/)?";
-
-    /** Approval categories surfaced to the permission rail. */
-    public enum Risk {
-        /** Package manager installs that pull remote dependencies. */
-        DEPENDENCY_INSTALL,
-        /** Commands that reach the network. */
-        NETWORK_ACCESS,
-        /** Interpreters, build tools and project-local executables. */
-        SCRIPT_EXECUTION,
-        /** Explicit writable paths outside the workspace. */
-        OUTSIDE_WORKSPACE_WRITE
-    }
 
     private static final Pattern PRIVILEGE_COMMAND = Pattern.compile(
             "(?i)" + COMMAND_BOUNDARY + "(sudo|doas|pkexec|su)(?=\\s|$)");
@@ -69,7 +59,24 @@ public final class CommandRiskClassifier {
     private CommandRiskClassifier() {
     }
 
-    /** Return a reason when a command is forbidden even in full-access mode. */
+    /** Approval categories surfaced to the permission rail. */
+    public enum Risk {
+        /** Package manager installs that pull remote dependencies. */
+        DEPENDENCY_INSTALL,
+        /** Commands that reach the network. */
+        NETWORK_ACCESS,
+        /** Interpreters, build tools and project-local executables. */
+        SCRIPT_EXECUTION,
+        /** Explicit writable paths outside the workspace. */
+        OUTSIDE_WORKSPACE_WRITE
+    }
+
+    /**
+     * Return a reason when a command is forbidden even in full-access mode.
+     *
+     * @param command the command to check
+     * @return the reason the command is forbidden, {@code null} when it is allowed even in full-access mode
+     */
     public static String prohibitedReason(String command) {
         String value = command == null ? "" : command.strip();
         if (value.isEmpty()) {
@@ -93,7 +100,12 @@ public final class CommandRiskClassifier {
         return "";
     }
 
-    /** Determine the independent approval categories represented by tool arguments. */
+    /**
+     * Determine the independent approval categories represented by tool arguments.
+     *
+     * @param arguments the arguments of the tool call
+     * @return the independent approval categories the arguments fall into
+     */
     public static List<Risk> classify(Map<String, Object> arguments) {
         Map<String, Object> values = arguments == null ? Map.of() : arguments;
         String command = String.valueOf(values.getOrDefault("command", ""));
@@ -114,7 +126,12 @@ public final class CommandRiskClassifier {
         return List.copyOf(risks);
     }
 
-    /** Stable lower-case values used in WebUI interrupt context. */
+    /**
+     * Stable lower-case values used in WebUI interrupt context.
+     *
+     * @param arguments the arguments of the tool call
+     * @return the stable lower-case labels of the categories, as the WebUI interrupt context uses them
+     */
     public static List<String> labels(Map<String, Object> arguments) {
         return classify(arguments).stream().map(risk -> risk.name().toLowerCase(Locale.ROOT)).toList();
     }

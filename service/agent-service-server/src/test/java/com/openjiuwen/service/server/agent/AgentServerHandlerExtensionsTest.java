@@ -69,11 +69,12 @@ class AgentServerHandlerExtensionsTest {
     /** Equipment of every built agent, oldest first. */
     private final List<TurnEquipment> equipped = new ArrayList<>();
     private final List<ServeRequest> served = new ArrayList<>();
+
     /** The recorded selection at the moment the agent runs. */
     private final List<SessionEquipment> recordedDuringTurn = new ArrayList<>();
     private Set<String> down = Set.of();
     private RuntimeException resolveFailure;
-    private boolean askForApproval;
+    private boolean isAskForApproval;
     private FileSessionStore store;
     private CommandRuntimeRegistry runtimes;
     private AgentServerHandler handler;
@@ -91,16 +92,6 @@ class AgentServerHandlerExtensionsTest {
                 """, StandardCharsets.UTF_8);
         store = new FileSessionStore(home.resolve("sessions"));
         runtimes = new CommandRuntimeRegistry();
-        YamlModelConfigReader models = new YamlModelConfigReader(config, name -> null);
-        RoutingAgentHandler routing = new RoutingAgentHandler((profile, equipment, request) -> {
-            List<String> unavailable = equipment.mcpServers().stream().map(McpServerSpec::name)
-                    .filter(down::contains).toList();
-            if (!unavailable.isEmpty()) {
-                throw new McpUnavailableException(unavailable);
-            }
-            equipped.add(equipment);
-            return new FakeAgent();
-        });
         ExtensionPathResolver paths = new ExtensionPathResolver(home);
         SkillStores stores = new SkillStores(paths, home.resolve("builtin"), home.resolve("skills"));
         FileDownloadTokens tokens = new FileDownloadTokens(home.resolve("config"), name -> null);
@@ -114,6 +105,16 @@ class AgentServerHandlerExtensionsTest {
                     paths.resolve(request).scope(),
                     names.stream().map(AgentServerHandlerExtensionsTest::spec).toList());
         }, tokens);
+        YamlModelConfigReader models = new YamlModelConfigReader(config, name -> null);
+        RoutingAgentHandler routing = new RoutingAgentHandler((profile, equipment, request) -> {
+            List<String> unavailable = equipment.mcpServers().stream().map(McpServerSpec::name)
+                    .filter(down::contains).toList();
+            if (!unavailable.isEmpty()) {
+                throw new McpUnavailableException(unavailable);
+            }
+            equipped.add(equipment);
+            return new FakeAgent();
+        });
         handler = new AgentServerHandler(store, models, routing,
                 new DefaultServeOrchestrator(routing, new ActiveStreamRegistry()), runtimes, home.resolve("workspace"),
                 home, null, null, null, EnterpriseAgentOptions.EMPTY, null, null, extensions);
@@ -187,10 +188,10 @@ class AgentServerHandlerExtensionsTest {
         assertThat(failed.events()).filteredOn(event -> "chat.error".equals(event.get("event_type")))
                 .singleElement().satisfies(event -> assertThat(event.toString())
                 .contains("Requested MCP capability unavailable: amap"));
-        assertThat(failed.closed).isTrue();
+        assertThat(failed.isClosed).isTrue();
         assertThat(served).hasSize(1);
         SessionMetadata after = store.get(session).orElseThrow();
-        assertThat(after.processing()).isFalse();
+        assertThat(after.isProcessing()).isFalse();
         assertThat(after.sessionEquipment().mcp()).containsExactly("files");
         // The session is usable at once.
         chat(session, "query", "three");
@@ -206,17 +207,17 @@ class AgentServerHandlerExtensionsTest {
 
         assertThat(failed.frames).singleElement().satisfies(frame -> assertThat(frame.body().toString())
                 .contains("state is damaged"));
-        assertThat(failed.closed).isTrue();
-        assertThat(store.get(session).orElseThrow().processing()).isFalse();
+        assertThat(failed.isClosed).isTrue();
+        assertThat(store.get(session).orElseThrow().isProcessing()).isFalse();
         assertThat(store.recentHistory(session, 10)).isEmpty();
     }
 
     @Test
     void chat_approvalAnswer_resumesWithTheServersOfThePausedTurn() {
         String session = createSession();
-        askForApproval = true;
+        isAskForApproval = true;
         chat(session, "query", "one", "mcp", List.of("amap"));
-        askForApproval = false;
+        isAskForApproval = false;
 
         // The WebUI repeats its switches with the answer, and the user may have changed them meanwhile.
         chat(session, "answers", List.of(Map.of("selected_options", List.of("approve"))), "mcp", List.of("files"));
@@ -233,7 +234,7 @@ class AgentServerHandlerExtensionsTest {
     @Test
     void chat_approvalAnswerWithoutSelection_resumesWithTheServersOfThePausedTurn() {
         String session = createSession();
-        askForApproval = true;
+        isAskForApproval = true;
         chat(session, "query", "one", "mcp", List.of("amap"));
 
         chat(session, "answers", List.of(Map.of("selected_options", List.of("approve"))));
@@ -365,7 +366,7 @@ class AgentServerHandlerExtensionsTest {
             served.add(request);
             store.get(request.getConversationId()).map(SessionMetadata::sessionEquipment)
                     .ifPresent(recordedDuringTurn::add);
-            if (askForApproval) {
+            if (isAskForApproval) {
                 observer.onNext(new QueryChunk(QueryChunk.TYPE_INTERRUPT, Map.of("source", "permission_interrupt",
                         "toolCallId", "call-1", "toolName", "mcp_amap_search")));
             }
@@ -375,7 +376,7 @@ class AgentServerHandlerExtensionsTest {
 
     private static final class RecordingChannel implements ResponseChannel {
         private final List<E2AResponse> frames = new ArrayList<>();
-        private boolean closed;
+        private boolean isClosed;
 
         @Override
         public void send(E2AResponse response) {
@@ -384,13 +385,14 @@ class AgentServerHandlerExtensionsTest {
 
         @Override
         public void close() {
-            closed = true;
+            isClosed = true;
         }
 
         private List<Map<?, ?>> events() {
             List<Map<?, ?>> events = new ArrayList<>();
             for (E2AResponse frame : frames) {
-                Object event = frame.body().get(frame.finalFrame() ? E2AResponse.BODY_RESULT : E2AResponse.BODY_DELTA);
+                Object event = frame.body().get(frame.isFinalFrame() ? E2AResponse.BODY_RESULT
+                        : E2AResponse.BODY_DELTA);
                 if (event instanceof Map<?, ?> map) {
                     events.add(map);
                 }

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.http;
@@ -41,13 +41,12 @@ import java.util.concurrent.TimeUnit;
  * frame alone would produce.
  */
 final class UnaryChannel implements ResponseChannel {
-
     /** Key of the collected records inside the answered result. */
     static final String RECORDS_KEY = "messages";
 
     private static final String EVENT_ERROR = "error";
 
-    private final boolean collectRecords;
+    private final boolean shouldCollectRecords;
     private final CountDownLatch closedSignal = new CountDownLatch(1);
 
     private E2AResponse terminal;
@@ -59,14 +58,14 @@ final class UnaryChannel implements ResponseChannel {
         this(false);
     }
 
-    UnaryChannel(boolean collectRecords) {
-        this.collectRecords = collectRecords;
+    UnaryChannel(boolean shouldCollectRecords) {
+        this.shouldCollectRecords = shouldCollectRecords;
     }
 
     @Override
     public synchronized void send(E2AResponse frame) {
         last = frame;
-        if (collectRecords && !frame.finalFrame() && isRecord(frame)) {
+        if (shouldCollectRecords && !frame.isFinalFrame() && isRecord(frame)) {
             records.add(frame.body().get(E2AResponse.BODY_DELTA));
             return;
         }
@@ -75,12 +74,14 @@ final class UnaryChannel implements ResponseChannel {
             Map<String, Object> event = (Map<String, Object>) frame.body().get(E2AResponse.BODY_DELTA);
             chatError = event;
         }
-        if (frame.finalFrame()) {
+        if (frame.isFinalFrame()) {
             terminal = frame;
         }
     }
 
-    /** Signals that every frame of the answer has been delivered. */
+    /**
+     * Signals that every frame of the answer has been delivered.
+     */
     @Override
     public void close() {
         closedSignal.countDown();
@@ -91,15 +92,20 @@ final class UnaryChannel implements ResponseChannel {
      *
      * @param timeout how long to wait
      * @return whether the answer was closed in time
+     * @throws InterruptedException when the waiting thread is interrupted
      */
     boolean awaitClose(Duration timeout) throws InterruptedException {
         return closedSignal.await(timeout.toMillis(), TimeUnit.MILLISECONDS);
     }
 
     /**
-     * @return the frame that answers the request: the failure of a chat that ended with a {@code chat.error}
-     *         event, else the terminal frame, else the last frame, else null when nothing was written. When
-     *         records were collected, the result of the frame carries them.
+     * Returns the frame that answers the request: the failure of a chat that ended with a {@code chat.error} event,
+     *         else the terminal frame, else the last frame, else {@code null} when nothing was written. When records
+     *         were collected, the result of the frame carries them.
+     *
+     * @return the frame that answers the request: the failure of a chat that ended with a {@code chat.error} event,
+     *         else the terminal frame, else the last frame, else {@code null} when nothing was written. When records
+     *         were collected, the result of the frame carries them
      */
     synchronized E2AResponse response() {
         if (chatError != null) {
@@ -120,18 +126,28 @@ final class UnaryChannel implements ResponseChannel {
         Map<String, Object> body = new LinkedHashMap<>(frame.body());
         body.put(E2AResponse.BODY_RESULT, merged);
         return new E2AResponse(frame.protocolVersion(), frame.responseId(), frame.requestId(), frame.sequence(),
-                frame.finalFrame(), frame.status(), frame.responseKind(), frame.timestamp(), body,
-                frame.channel(), frame.stream());
+                frame.isFinalFrame(), frame.status(), frame.responseKind(), frame.timestamp(), body,
+                frame.channel(), frame.isStream());
     }
 
-    /** True when a frame carries one {@code history.message} record as its delta. */
+    /**
+     * Returns whether a frame carries one {@code history.message} record as its delta.
+     *
+     * @param frame the frame that is checked
+     * @return whether the frame carries one {@code history.message} record as its delta
+     */
     private static boolean isRecord(E2AResponse frame) {
         Object delta = frame.body().get(E2AResponse.BODY_DELTA);
         return delta instanceof Map<?, ?> event
                 && E2AResponse.EVENT_HISTORY_MESSAGE.equals(event.get(E2AResponse.BODY_EVENT_TYPE));
     }
 
-    /** True when a frame carries a {@code chat.error} event as its delta. */
+    /**
+     * Returns whether a frame carries a {@code chat.error} event as its delta.
+     *
+     * @param frame the frame that is checked
+     * @return whether the frame carries a {@code chat.error} event as its delta
+     */
     private static boolean isChatError(E2AResponse frame) {
         Object delta = frame.body().get(E2AResponse.BODY_DELTA);
         return delta instanceof Map<?, ?> event

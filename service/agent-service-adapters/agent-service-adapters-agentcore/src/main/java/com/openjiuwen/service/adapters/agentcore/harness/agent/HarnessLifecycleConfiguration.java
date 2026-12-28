@@ -23,7 +23,6 @@ import org.springframework.context.annotation.Configuration;
  */
 @Configuration(proxyBeanMethods = false)
 public class HarnessLifecycleConfiguration {
-
     /**
      * Creates the process owner of the Runner from the registrars the adapter's auto-configurations provide.
      *

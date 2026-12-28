@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.tools;
@@ -22,6 +22,8 @@ import java.util.stream.Stream;
  * Workspace-confined persistent memory tools.
  *
  * <p>Migrated from the private repository's {@code jiuwenswarm-agents} module, {@code agents/tools} package.
+ *
+ * @since 2026-12-21
  */
 public final class MemoryToolProvider implements HarnessToolProvider {
     @Override
@@ -78,6 +80,7 @@ public final class MemoryToolProvider implements HarnessToolProvider {
     private static final class MemoryStore {
         private static final long MAX_BYTES = 1024L * 1024L;
         private static final int MAX_FILES_SCANNED = 10_000;
+
         private final Path root;
 
         private MemoryStore(Path root) {
@@ -106,10 +109,10 @@ public final class MemoryToolProvider implements HarnessToolProvider {
             }
         }
 
-        synchronized Map<String, Object> write(String value, String content, boolean append) {
+        synchronized Map<String, Object> write(String value, String content, boolean shouldAppend) {
             try {
                 Path target = forWrite(value);
-                String previous = append && Files.exists(target, LinkOption.NOFOLLOW_LINKS)
+                String previous = shouldAppend && Files.exists(target, LinkOption.NOFOLLOW_LINKS)
                         ? Files.readString(existingFile(value), StandardCharsets.UTF_8) : "";
                 String combined = previous + content;
                 if (combined.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) {

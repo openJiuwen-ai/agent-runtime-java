@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.wire;
@@ -15,7 +15,6 @@ import java.util.Set;
  * @since 2026-12-18
  */
 public final class E2AConstants {
-
     /** Value of {@code protocol_version} on every envelope and response. */
     public static final String PROTOCOL_VERSION = "1.0";
 

@@ -87,7 +87,9 @@ public final class CommandScopedAgentHandler implements AgentHandler {
         return delegate.supportsSessionOperations();
     }
 
-    /** Stops the agent, then releases the runtime, then the MCP servers; a failure of one does not skip the others. */
+    /**
+     * Stops the agent, then releases the runtime, then the MCP servers; a failure of one does not skip the others.
+     */
     @Override
     public void stop() {
         try {

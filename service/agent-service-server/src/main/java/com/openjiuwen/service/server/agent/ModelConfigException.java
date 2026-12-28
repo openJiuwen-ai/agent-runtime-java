@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.agent;
@@ -13,7 +13,6 @@ package com.openjiuwen.service.server.agent;
  * @since 2026-12-18
  */
 public class ModelConfigException extends IllegalStateException {
-
     private static final long serialVersionUID = 1L;
 
     /**

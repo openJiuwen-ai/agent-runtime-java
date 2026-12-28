@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.bootstrap;
@@ -28,7 +28,6 @@ import java.util.function.Function;
  */
 @ConfigurationProperties(prefix = "openjiuwen.agent-server")
 public class AgentServerProperties {
-
     /** Default data directory under the user home, the one the gateway uses. */
     static final String DEFAULT_DATA_DIR_NAME = ".jiuwenswarm";
 
@@ -38,7 +37,9 @@ public class AgentServerProperties {
     private final Paths paths = new Paths();
     private final Function<String, String> environment;
 
-    /** Creates the parameters bound to the process environment. */
+    /**
+     * Creates the parameters bound to the process environment.
+     */
     public AgentServerProperties() {
         this(System::getenv);
     }
@@ -52,14 +53,17 @@ public class AgentServerProperties {
         this.environment = environment;
     }
 
-    /** Session storage and model configuration. */
+    /**
+     * Session storage and model configuration.
+     *
+     * @return session storage and model configuration
+     */
     public Paths getPaths() {
         return paths;
     }
 
     /** Path settings. */
     public static class Paths {
-
         private String dataDirectory;
         private String sessionsDirectory;
         private String configFile;
@@ -85,7 +89,11 @@ public class AgentServerProperties {
             this.dataDirectory = dataDirectory;
         }
 
-        /** @return the session root, null when derived from the data directory */
+        /**
+         * Returns the session root, {@code null} when derived from the data directory.
+         *
+         * @return the session root, {@code null} when derived from the data directory
+         */
         public String getSessionsDirectory() {
             return sessionsDirectory;
         }
@@ -99,7 +107,11 @@ public class AgentServerProperties {
             this.sessionsDirectory = sessionsDirectory;
         }
 
-        /** @return the gateway config file, null when derived from the data directory */
+        /**
+         * Returns the gateway config file, {@code null} when derived from the data directory.
+         *
+         * @return the gateway config file, {@code null} when derived from the data directory
+         */
         public String getConfigFile() {
             return configFile;
         }
@@ -113,7 +125,11 @@ public class AgentServerProperties {
             this.configFile = configFile;
         }
 
-        /** @return the project registry file, null when derived from the data directory */
+        /**
+         * Returns the project registry file, {@code null} when derived from the data directory.
+         *
+         * @return the project registry file, {@code null} when derived from the data directory
+         */
         public String getProjectsFile() {
             return projectsFile;
         }

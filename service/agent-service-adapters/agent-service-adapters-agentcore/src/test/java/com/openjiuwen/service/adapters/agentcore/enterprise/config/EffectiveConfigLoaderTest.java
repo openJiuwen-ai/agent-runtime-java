@@ -24,7 +24,6 @@ import java.util.Set;
  * and the three cache lifetimes.
  */
 class EffectiveConfigLoaderTest {
-
     private static final String BOT = "bot-1";
     private static final String AGENT_TEMPLATE = "tpl-agent-1";
 
@@ -177,7 +176,6 @@ class EffectiveConfigLoaderTest {
     }
 
     static final class MutableClock extends Clock {
-
         private long millis;
 
         MutableClock(long startMillis) {

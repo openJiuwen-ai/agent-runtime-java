@@ -38,6 +38,10 @@ import java.util.Map;
  * @since 2026-12-21
  */
 class ProjectRequestHandlerTest {
+    /** The stable codes the design fixes; kept as literals to make every assertion self-describing. */
+    private static final String E2A_BAD_REQUEST = "BAD_REQUEST";
+    private static final String E2A_NOT_FOUND = "NOT_FOUND";
+    private static final String FORBIDDEN = "FORBIDDEN";
 
     @TempDir
     Path home;
@@ -231,7 +235,7 @@ class ProjectRequestHandlerTest {
 
         assertThat(invalid.getCode()).isEqualTo(E2A_BAD_REQUEST);
         assertThat(pinned.isSuccess()).isTrue();
-        assertThat(projects.get(stored.projectId()).orElseThrow().pinned()).isTrue();
+        assertThat(projects.get(stored.projectId()).orElseThrow().isPinned()).isTrue();
     }
 
     @Test
@@ -247,7 +251,7 @@ class ProjectRequestHandlerTest {
         assertThat(result.getResult().get("project_id")).isEqualTo(stored.projectId());
         assertThat(result.getResult().get("hidden")).isEqualTo(true);
         assertThat(result.getResult().get("affected_sessions")).isEqualTo(2L);
-        assertThat(projects.get(stored.projectId()).orElseThrow().hidden()).isTrue();
+        assertThat(projects.get(stored.projectId()).orElseThrow().isHidden()).isTrue();
     }
 
     @Test
@@ -269,7 +273,7 @@ class ProjectRequestHandlerTest {
         HandlerResult restore = handler.restoreProject(request("project.restore", "project_id",
                 stored.projectId()));
         assertThat(restore.isSuccess()).isTrue();
-        assertThat(projects.get(stored.projectId()).orElseThrow().hidden()).isFalse();
+        assertThat(projects.get(stored.projectId()).orElseThrow().isHidden()).isFalse();
 
         HandlerResult infoAfter = handler.getProject(request("project.info", "project_id",
                 stored.projectId()));
@@ -286,7 +290,13 @@ class ProjectRequestHandlerTest {
         assertThat(result.getCode()).isEqualTo("CONFLICT");
     }
 
-    /** Builds a request context with alternating parameter name and value arguments. */
+    /**
+     * Builds a request context with alternating parameter name and value arguments.
+     *
+     * @param method the method of the request
+     * @param pairs the request parameters, as alternating names and values
+     * @return the request context
+     */
     private static E2ARequestContext request(String method, Object... pairs) {
         java.util.LinkedHashMap<String, Object> params = new java.util.LinkedHashMap<>();
         for (int index = 0; index + 1 < pairs.length; index += 2) {
@@ -305,7 +315,14 @@ class ProjectRequestHandlerTest {
         return entries.stream().map(entry -> String.valueOf(entry.get("project_id"))).toList();
     }
 
-    /** Creates one session bound to the project, stamps it with a user message, answers its id. */
+    /**
+     * Creates one session bound to the project, stamps it with a user message, answers its id.
+     *
+     * @param project the project the session is bound to
+     * @param token the token that identifies the session in this test; also the text of its user message
+     * @param at the timestamp of the user message
+     * @return the id of the session
+     */
     private String sessionIn(ProjectMetadata project, String token, double at) {
         SessionCreateRequest createRequest = new SessionCreateRequest(token, "web", "u1", "", "agent",
                 project.workMode(), "", project.projectId(), project.projectDir());
@@ -313,9 +330,4 @@ class ProjectRequestHandlerTest {
         sessions.appendHistory(sessionId, HistoryRecord.user("r-" + token, "web", "message " + token, at));
         return sessionId;
     }
-
-    /** The stable codes the design fixes; kept as literals to make every assertion self-describing. */
-    private static final String E2A_BAD_REQUEST = "BAD_REQUEST";
-    private static final String E2A_NOT_FOUND = "NOT_FOUND";
-    private static final String FORBIDDEN = "FORBIDDEN";
 }

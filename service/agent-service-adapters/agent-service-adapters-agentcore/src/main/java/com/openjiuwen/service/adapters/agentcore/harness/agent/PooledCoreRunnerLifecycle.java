@@ -1,6 +1,7 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
+
 package com.openjiuwen.service.adapters.agentcore.harness.agent;
 
 import com.openjiuwen.core.runner.Runner;
@@ -27,7 +28,7 @@ public final class PooledCoreRunnerLifecycle implements AutoCloseable {
     private final MiddlewareAdapterRegistrar middleware;
     private final ExternalSvcAdapterRegistrar registrar;
     private CoreRunnerLifecycleCoordinator owner;
-    private boolean closed;
+    private boolean isClosed;
 
     /**
      * Creates the application-scoped owner without a middleware registrar.
@@ -64,7 +65,7 @@ public final class PooledCoreRunnerLifecycle implements AutoCloseable {
      * @param handler new pool entry, never a previously started handler
      */
     public synchronized void attach(JiuwenCoreAgentHandler handler) {
-        if (closed) {
+        if (isClosed) {
             throw new IllegalStateException("Core pool lifecycle is closed");
         }
         // Runtime's declarations are immutable. Prepare each lazy entry independently,
@@ -73,12 +74,12 @@ public final class PooledCoreRunnerLifecycle implements AutoCloseable {
         binding.prepare("harness", HostedAgentDefinitions.builder().add("pooled-agent", handler).build());
         if (owner == null) {
             owner = binding;
-            boolean started = false;
+            boolean isStarted = false;
             try {
                 owner.start();
-                started = true;
+                isStarted = true;
             } finally {
-                if (!started) {
+                if (!isStarted) {
                     close();
                 }
             }
@@ -102,7 +103,7 @@ public final class PooledCoreRunnerLifecycle implements AutoCloseable {
     public void releaseSession(String sessionId) {
         CoreRunnerLifecycleCoordinator running;
         synchronized (this) {
-            running = closed ? null : owner;
+            running = isClosed ? null : owner;
         }
         if (running == null) {
             return;
@@ -117,8 +118,8 @@ public final class PooledCoreRunnerLifecycle implements AutoCloseable {
     /** {@inheritDoc} */
     @Override
     public synchronized void close() {
-        if (!closed) {
-            closed = true;
+        if (!isClosed) {
+            isClosed = true;
             if (owner != null) {
                 owner.stop();
             }

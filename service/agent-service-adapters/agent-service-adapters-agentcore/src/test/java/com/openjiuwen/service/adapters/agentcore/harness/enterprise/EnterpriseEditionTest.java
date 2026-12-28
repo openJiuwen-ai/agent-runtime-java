@@ -15,7 +15,6 @@ import java.util.function.Function;
  * then the personal edition (design D3).
  */
 class EnterpriseEditionTest {
-
     @Test
     void thePropertySelectsTheEnterpriseEdition() {
         assertThat(EnterpriseEdition.resolve("enterprise", absent()).isEnterprise()).isTrue();

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.enterprise;
@@ -25,16 +25,6 @@ import java.util.Optional;
  * @since 2026-12-22
  */
 public interface EnterpriseAgentOptions {
-
-    /**
-     * A model resolved from the templates, with the request timeout its template declares.
-     *
-     * @param definition the model connection
-     * @param timeout the request timeout of the model template
-     */
-    record EnterpriseModel(ModelDefinition definition, Duration timeout) {
-    }
-
     /** The no-op answer: every lookup comes back empty, the local configuration applies unchanged. */
     EnterpriseAgentOptions EMPTY = new EnterpriseAgentOptions() {
         @Override
@@ -57,6 +47,15 @@ public interface EnterpriseAgentOptions {
             return false;
         }
     };
+
+    /**
+     * A model resolved from the templates, with the request timeout its template declares.
+     *
+     * @param definition the model connection
+     * @param timeout the request timeout of the model template
+     */
+    record EnterpriseModel(ModelDefinition definition, Duration timeout) {
+    }
 
     /**
      * Resolves the model of one instance from its {@code default_model} slot.

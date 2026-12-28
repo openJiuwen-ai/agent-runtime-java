@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.session;
@@ -19,9 +19,9 @@ import java.util.Set;
  * @param projectId {@code proj_} followed by 8 hex digits
  * @param name display name
  * @param projectDir absolute directory, empty for a project without one
- * @param pinned whether the project is pinned
+ * @param isPinned whether the project is pinned
  * @param pinOrder position among the pinned projects, 1-based, 0 when not pinned
- * @param hidden whether the project is soft-deleted
+ * @param isHidden whether the project is soft-deleted
  * @param createdAt epoch seconds of creation
  * @param updatedAt epoch seconds of the last modification
  * @param workMode {@code work} or {@code code}
@@ -29,20 +29,21 @@ import java.util.Set;
  * @param extras fields of the entry this instance does not interpret
  * @since 2026-12-21
  */
-public record ProjectMetadata(String projectId, String name, String projectDir, boolean pinned, int pinOrder,
-        boolean hidden, double createdAt, double updatedAt, String workMode, Map<String, Object> git,
+public record ProjectMetadata(String projectId, String name, String projectDir, boolean isPinned, int pinOrder,
+        boolean isHidden, double createdAt, double updatedAt, String workMode, Map<String, Object> git,
         Map<String, Object> extras) {
-
     /** Field names this record interprets; everything else goes to {@link #extras}. */
     private static final Set<String> OWN_FIELDS = Set.of("project_id", "name", "project_dir", "pinned",
             "pin_order", "hidden", "created_at", "updated_at", "work_mode", "git");
 
-    /** Normalizes mutable input and makes nested metadata immutable. */
+    /**
+     * Normalizes mutable input and makes nested metadata immutable.
+     */
     public ProjectMetadata {
         projectId = text(projectId);
         name = text(name);
         projectDir = text(projectDir);
-        pinOrder = pinned ? Math.max(1, pinOrder) : 0;
+        pinOrder = isPinned ? Math.max(1, pinOrder) : 0;
         workMode = WorkMode.normalizeWorkMode(workMode);
         git = copy(git);
         extras = copy(extras);
@@ -58,9 +59,9 @@ public record ProjectMetadata(String projectId, String name, String projectDir, 
         value.put("project_id", projectId);
         value.put("name", name);
         value.put("project_dir", projectDir);
-        value.put("pinned", pinned);
+        value.put("pinned", isPinned);
         value.put("pin_order", pinOrder);
-        value.put("hidden", hidden);
+        value.put("hidden", isHidden);
         value.put("created_at", createdAt);
         value.put("updated_at", updatedAt);
         value.put("work_mode", workMode);
@@ -88,22 +89,41 @@ public record ProjectMetadata(String projectId, String name, String projectDir, 
                 WorkMode.normalizeWorkMode(value.get("work_mode")), map(value.get("git")), extras);
     }
 
-    /** Returns a copy with a changed display name. */
+    /**
+     * Returns a copy with a changed display name.
+     *
+     * @param value the new display name
+     * @param now the stamp of the change
+     * @return a copy with the changed display name
+     */
     public ProjectMetadata withName(String value, double now) {
-        return new ProjectMetadata(projectId, value, projectDir, pinned, pinOrder, hidden,
+        return new ProjectMetadata(projectId, value, projectDir, isPinned, pinOrder, isHidden,
                 createdAt, now, workMode, git, extras);
     }
 
-    /** Returns a copy with a changed visibility. */
-    public ProjectMetadata withHidden(boolean value, double now) {
-        return new ProjectMetadata(projectId, name, projectDir, value ? false : pinned,
-                value ? 0 : pinOrder, value, createdAt, now, workMode, git, extras);
+    /**
+     * Returns a copy with a changed visibility.
+     *
+     * @param isValue the new visibility
+     * @param now the stamp of the change
+     * @return a copy with the changed visibility
+     */
+    public ProjectMetadata withHidden(boolean isValue, double now) {
+        return new ProjectMetadata(projectId, name, projectDir, isValue ? false : isPinned,
+                isValue ? 0 : pinOrder, isValue, createdAt, now, workMode, git, extras);
     }
 
-    /** Returns a copy with a changed pin state. */
-    public ProjectMetadata withPin(boolean value, int order, double now) {
-        return new ProjectMetadata(projectId, name, projectDir, value, value ? order : 0,
-                hidden, createdAt, now, workMode, git, extras);
+    /**
+     * Returns a copy with a changed pin state.
+     *
+     * @param isValue the new pin state
+     * @param order the position among the pinned projects, when the project is pinned
+     * @param now the stamp of the change
+     * @return a copy with the changed pin state
+     */
+    public ProjectMetadata withPin(boolean isValue, int order, double now) {
+        return new ProjectMetadata(projectId, name, projectDir, isValue, isValue ? order : 0,
+                isHidden, createdAt, now, workMode, git, extras);
     }
 
     private static String text(Object value) {
@@ -111,7 +131,7 @@ public record ProjectMetadata(String projectId, String name, String projectDir, 
     }
 
     private static boolean bool(Object value) {
-        return value instanceof Boolean bool ? bool : Boolean.parseBoolean(text(value));
+        return value instanceof Boolean isParsed ? isParsed : Boolean.parseBoolean(text(value));
     }
 
     private static int integer(Object value) {

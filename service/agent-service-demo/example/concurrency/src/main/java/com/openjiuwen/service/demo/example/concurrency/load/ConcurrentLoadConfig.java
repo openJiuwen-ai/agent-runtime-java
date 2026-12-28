@@ -15,7 +15,6 @@ import java.util.Locale;
 public record ConcurrentLoadConfig(String mode, String baseUrl, String a2aBaseUrl, int sessions, int concurrency,
     boolean isStream, int warmupSessions, Duration requestTimeout, double minSuccessRate, int lookupDelayMs,
     int roundsPerSession) {
-
     /**
      * System property prefix for load runner settings.
      */

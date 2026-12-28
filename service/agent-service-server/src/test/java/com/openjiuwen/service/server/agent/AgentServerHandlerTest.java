@@ -54,8 +54,9 @@ import java.util.Optional;
  * @since 2026-12-19
  */
 class AgentServerHandlerTest {
-
     private static final String MODEL_NOT_CONFIGURED = "MODEL_NOT_CONFIGURED";
+    private static final java.util.concurrent.atomic.AtomicLong REQUEST_COUNTER =
+            new java.util.concurrent.atomic.AtomicLong();
 
     @TempDir
     Path home;
@@ -342,7 +343,12 @@ class AgentServerHandlerTest {
         assertThat(released).isEmpty();
     }
 
-    /** Rebuilds the handler under test so that a deletion reports the session to the given releaser. */
+    /**
+     * Rebuilds the handler under test so that a deletion reports the session to the given releaser.
+     *
+     * @param releaser the consumer that a session deletion reports the session id to
+     * @return a handler built on the fields of this test
+     */
     private AgentServerHandler handlerWithSessionReleaser(java.util.function.Consumer<String> releaser) {
         return new AgentServerHandler(store, models, routing, orchestrator, commandRuntimes,
                 home.resolve("workspace"), home, null, new ConfigRequestHandler(models), releaser,
@@ -398,6 +404,8 @@ class AgentServerHandlerTest {
     /**
      * The first request of a tenant in the process clears its stale processing flags once; later requests of
      * the same tenant must not reset again, so a session the user deliberately keeps processing stays so.
+     *
+     * @throws IOException if the test cannot read or write the files of its temporary home
      */
     @Test
     void aTenantIsResetOnlyOnItsFirstRequestInTheProcess() throws IOException {
@@ -418,16 +426,21 @@ class AgentServerHandlerTest {
 
         // The very first tenant request of this process performs the reset (requirement R6, lazy form).
         assertThat(handler.listSessions(forTenant(groupId, botId, userId, "session.list")).isSuccess()).isTrue();
-        assertThat(tenantStore.get(firstStuck).orElseThrow().processing()).isFalse();
-        assertThat(tenantStore.get(secondStuck).orElseThrow().processing()).isFalse();
+        assertThat(tenantStore.get(firstStuck).orElseThrow().isProcessing()).isFalse();
+        assertThat(tenantStore.get(secondStuck).orElseThrow().isProcessing()).isFalse();
 
         // A session that starts processing afterwards is the user's business: no later request may clear it.
         tenantStore.markProcessing(firstStuck, true);
         assertThat(handler.listSessions(forTenant(groupId, botId, userId, "session.list")).isSuccess()).isTrue();
-        assertThat(tenantStore.get(firstStuck).orElseThrow().processing()).isTrue();
+        assertThat(tenantStore.get(firstStuck).orElseThrow().isProcessing()).isTrue();
     }
 
-    /** The session ids of a {@code session.list} answer. */
+    /**
+     * The session ids of a {@code session.list} answer.
+     *
+     * @param listing the {@code result} of a {@code session.list} answer
+     * @return the session ids, in the order of the listing
+     */
     private static List<String> ids(List<Map<?, ?>> listing) {
         return listing.stream().map(entry -> String.valueOf(entry.get("session_id"))).toList();
     }
@@ -452,10 +465,10 @@ class AgentServerHandlerTest {
         assertThat(event(channel.frames.get(0)).get("page_idx")).isEqualTo(1);
         assertThat(message(channel.frames.get(1))).containsEntry("content", "first");
         // Frame numbers are assigned by the dispatcher on the way out, not by the handler.
-        assertThat(channel.frames.get(2).finalFrame()).isTrue();
+        assertThat(channel.frames.get(2).isFinalFrame()).isTrue();
         assertThat(channel.frames.get(2).body().get("result")).isInstanceOfSatisfying(Map.class,
                 event -> assertThat(event.get("status")).isEqualTo("done"));
-        assertThat(channel.closed).isTrue();
+        assertThat(channel.isClosed).isTrue();
     }
 
     @Test
@@ -487,7 +500,7 @@ class AgentServerHandlerTest {
         assertThat(done.get("next_cursor")).isEqualTo(first.get("next_cursor"));
         assertThat(done.get("snapshot_id")).isEqualTo(first.get("snapshot_id"));
         assertThat(done.get("snapshot_end")).isEqualTo(first.get("snapshot_end"));
-        assertThat(channel.closed).isTrue();
+        assertThat(channel.isClosed).isTrue();
     }
 
     @Test
@@ -523,13 +536,13 @@ class AgentServerHandlerTest {
                 channel);
 
         assertThat(channel.frames).hasSize(1);
-        assertThat(channel.frames.get(0).finalFrame()).isTrue();
+        assertThat(channel.frames.get(0).isFinalFrame()).isTrue();
         Map<?, ?> failure = (Map<?, ?>) channel.frames.get(0).body().get("result");
         assertThat(failure.get("event_type")).isEqualTo(E2AResponse.EVENT_HISTORY_MESSAGE);
         assertThat(failure.get("status")).isEqualTo("error");
         assertThat(failure.get("code")).isEqualTo("INVALID_HISTORY_CURSOR");
         assertThat(failure.get("session_id")).isEqualTo(sessionId);
-        assertThat(channel.closed).isTrue();
+        assertThat(channel.isClosed).isTrue();
     }
 
     @Test
@@ -757,7 +770,7 @@ class AgentServerHandlerTest {
         // the user message is on disk before the turn starts and the assistant record closes it
         assertThat(store.recentHistory(sessionId, 10)).extracting(record -> record.role())
                 .containsExactly("user", "assistant");
-        assertThat(store.get(sessionId).orElseThrow().processing()).isFalse();
+        assertThat(store.get(sessionId).orElseThrow().isProcessing()).isFalse();
         assertThat(store.get(sessionId).orElseThrow().title()).isEqualTo("hello");
     }
 
@@ -775,7 +788,8 @@ class AgentServerHandlerTest {
         handler.chat(request("chat.send", "session_id", sessionId, "query", "hello"), channel);
 
         List<Object> types = channel.frames.stream().map(AgentServerHandlerTest::eventType).toList();
-        assertThat(types.subList(types.size() - 2, types.size())).containsExactly("chat.processing_status", "chat.final");
+        assertThat(types.subList(types.size() - 2, types.size()))
+                .containsExactly("chat.processing_status", "chat.final");
         assertThat(types).contains("context.usage");
 
         E2AResponse statusFrame = channel.frames.get(channel.frames.size() - 2);
@@ -784,8 +798,8 @@ class AgentServerHandlerTest {
         assertThat(status.get("is_complete")).isEqualTo(true);
         assertThat(status.get("session_id")).isEqualTo(sessionId);
         assertThat(status.get("request_id")).isEqualTo(statusFrame.requestId());
-        assertThat(statusFrame.finalFrame()).isFalse();
-        assertThat(channel.frames.get(channel.frames.size() - 1).finalFrame()).isTrue();
+        assertThat(statusFrame.isFinalFrame()).isFalse();
+        assertThat(channel.frames.get(channel.frames.size() - 1).isFinalFrame()).isTrue();
     }
 
     /**
@@ -814,7 +828,7 @@ class AgentServerHandlerTest {
         // The version outlives the request: it is part of the session metadata on disk.
         assertThat(store.get(sessionId).orElseThrow().runtimeStateRevision())
                 .isEqualTo((long) secondStatus.get("runtime_state_revision"));
-        assertThat(store.get(sessionId).orElseThrow().processing()).isFalse();
+        assertThat(store.get(sessionId).orElseThrow().isProcessing()).isFalse();
     }
 
     @Test
@@ -845,8 +859,8 @@ class AgentServerHandlerTest {
                 "chat.processing_status", "chat.final");
         assertThat(lastStatusEvent(channel).get("is_processing")).isEqualTo(false);
         assertThat(lastStatusEvent(channel).get("runtime_state_revision")).isEqualTo(1L);
-        assertThat(channel.frames).extracting(frame -> frame.finalFrame()).containsExactly(false, false, true);
-        assertThat(store.get(sessionId).orElseThrow().processing()).isFalse();
+        assertThat(channel.frames).extracting(frame -> frame.isFinalFrame()).containsExactly(false, false, true);
+        assertThat(store.get(sessionId).orElseThrow().isProcessing()).isFalse();
     }
 
     @Test
@@ -1185,12 +1199,23 @@ class AgentServerHandlerTest {
         return (List<Map<?, ?>>) result.getResult().get("sessions");
     }
 
-    /** The business code of an error frame, which the protocol layer nests under {@code body.details}. */
+    /**
+     * The business code of an error frame, which the protocol layer nests under {@code body.details}.
+     *
+     * @param frame the error frame to read
+     * @return the business code of the frame
+     */
     private static Object businessCode(E2AResponse frame) {
         return ((Map<?, ?>) frame.body().get(E2AResponse.BODY_DETAILS)).get(E2AResponse.BODY_CODE);
     }
 
-    /** The {@code permission_selection} object of an answer; {@code Map.of} refuses the {@code null} revision. */
+    /**
+     * The {@code permission_selection} object of an answer; {@code Map.of} refuses the {@code null} revision.
+     *
+     * @param profile the profile of the selection
+     * @param revision the revision of the selection, or {@code null} when the answer carries none
+     * @return the {@code permission_selection} object of the answer
+     */
     private static Map<String, Object> selection(String profile, Integer revision) {
         Map<String, Object> expected = new LinkedHashMap<>();
         expected.put("profile", profile);
@@ -1198,27 +1223,48 @@ class AgentServerHandlerTest {
         return expected;
     }
 
-    /** The visible event of a {@code custom} chunk frame, which the protocol layer places under {@code body.delta}. */
+    /**
+     * The visible event of a {@code custom} chunk frame, which the protocol layer places under {@code body.delta}.
+     *
+     * @param frame the chunk frame to read
+     * @return the event the frame carries
+     */
     @SuppressWarnings("unchecked")
     private static Map<String, Object> event(E2AResponse frame) {
         return (Map<String, Object>) frame.body().get(E2AResponse.BODY_DELTA);
     }
 
-    /** The {@code event_type} of any frame: the event under {@code body.delta}, or the closing event under {@code body.result}. */
+    /**
+     * The {@code event_type} of any frame: the event under {@code body.delta}, or the closing event under {@code
+     *     body.result}.
+     *
+     * @param frame the frame to read
+     * @return the event type of the frame
+     */
     private static Object eventType(E2AResponse frame) {
-        Map<?, ?> source = frame.finalFrame()
+        Map<?, ?> source = frame.isFinalFrame()
                 ? (Map<?, ?>) frame.body().get(E2AResponse.BODY_RESULT)
                 : (Map<?, ?>) frame.body().get(E2AResponse.BODY_DELTA);
         return source.get("event_type");
     }
 
-    /** The history record of a {@code history.message} chunk frame, which the handler puts under {@code message}. */
+    /**
+     * The history record of a {@code history.message} chunk frame, which the handler puts under {@code message}.
+     *
+     * @param frame the chunk frame to read
+     * @return the history record the frame carries
+     */
     @SuppressWarnings("unchecked")
     private static Map<String, Object> message(E2AResponse frame) {
         return (Map<String, Object>) event(frame).get("message");
     }
 
-    /** The {@code chat.processing_status} event of a chat stream, which a finished turn sends before its closing frame. */
+    /**
+     * The {@code chat.processing_status} event of a chat stream, which a finished turn sends before its closing frame.
+     *
+     * @param channel the channel that received the stream
+     * @return the last {@code chat.processing_status} event of the stream
+     */
     private static Map<String, Object> lastStatusEvent(RecordingChannel channel) {
         return event(channel.frames.get(channel.frames.size() - 2));
     }
@@ -1227,7 +1273,14 @@ class AgentServerHandlerTest {
         return forUser(null, method, keyValues);
     }
 
-    /** A permission request: the envelope and the params carry the same {@code session_id}, as the gateway sends it. */
+    /**
+     * A permission request: the envelope and the params carry the same {@code session_id}, as the gateway sends it.
+     *
+     * @param method the method of the request
+     * @param sessionId the session id that both the envelope and the params carry
+     * @param keyValues additional request parameters, as alternating names and values
+     * @return the permission request
+     */
     private static E2ARequestContext permission(String method, String sessionId, Object... keyValues) {
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("session_id", sessionId);
@@ -1251,6 +1304,13 @@ class AgentServerHandlerTest {
     /**
      * A request that arrived over the enterprise HTTP ingress: it carries the raw identity triple, so the
      * handler resolves the tenant's directories instead of the personal ones (design D11, section 5.15).
+     *
+     * @param groupId the group of the tenant the request belongs to
+     * @param botId the bot of the tenant the request belongs to
+     * @param userId the user the request is made for
+     * @param method the method of the request
+     * @param keyValues additional request parameters, as alternating names and values
+     * @return the request context
      */
     private static E2ARequestContext forTenant(String groupId, String botId, String userId, String method,
             Object... keyValues) {
@@ -1264,12 +1324,10 @@ class AgentServerHandlerTest {
                 new E2ARequestContext.TenantIdentity(groupId, botId, userId));
     }
 
-    private static final java.util.concurrent.atomic.AtomicLong REQUEST_COUNTER = new java.util.concurrent.atomic.AtomicLong();
-
     /** Collects the frames a streaming handler writes. */
     private static final class RecordingChannel implements ResponseChannel {
         private final List<E2AResponse> frames = new ArrayList<>();
-        private boolean closed;
+        private boolean isClosed;
 
         @Override
         public void send(E2AResponse response) {
@@ -1278,7 +1336,7 @@ class AgentServerHandlerTest {
 
         @Override
         public void close() {
-            closed = true;
+            isClosed = true;
         }
     }
 

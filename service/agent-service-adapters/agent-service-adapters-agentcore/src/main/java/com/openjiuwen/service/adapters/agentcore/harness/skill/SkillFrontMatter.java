@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.skill;
@@ -37,6 +37,7 @@ final class SkillFrontMatter {
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Pattern PLAIN_KEY = Pattern.compile("[A-Za-z0-9_.-]+");
+
     // U+0085, U+2028 and U+2029 end a line in YAML 1.1 as well.
     private static final Pattern LINE_BREAKS = Pattern.compile("[\\p{Cntrl}\\u0085\\u2028\\u2029]+");
     private static final Pattern OUTER_QUOTES = Pattern.compile("^['\"]|['\"]$");
@@ -198,7 +199,14 @@ final class SkillFrontMatter {
         return lines;
     }
 
-    /** JSON is valid YAML, so every value fits on one line whatever its structure. */
+    /**
+     * JSON is valid YAML, so every value fits on one line whatever its structure.
+     *
+     * @param sections the parts of the file, which provide the line break of the entries
+     * @param values the value of every entry
+     * @param replacements the complete line of an entry, by key, when it is written in place of the generated one
+     * @return the entries as one line each
+     */
     private static String everyEntryOnOneLine(Sections sections, Map<String, Object> values,
             Map<String, String> replacements) {
         StringBuilder result = new StringBuilder();

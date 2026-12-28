@@ -19,7 +19,6 @@ import java.util.Set;
  * Verifies the link mTLS profile: the modes, the profile file and the endpoint rules of the agentserver role.
  */
 class LinkMtlsProfileTest {
-
     @TempDir
     Path directory;
 

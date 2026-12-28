@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.rails;
@@ -20,12 +20,10 @@ import com.openjiuwen.core.singleagent.rail.ToolCallInputs;
 import com.openjiuwen.harness.rails.DeepAgentRail;
 import com.openjiuwen.harness.tools.TodoTool;
 import com.openjiuwen.service.adapters.agentcore.harness.event.SensitiveDataFilter;
-
 import com.openjiuwen.service.adapters.agentcore.harness.rails.ToolProgressContext;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessJson;
 import com.openjiuwen.service.adapters.agentcore.harness.event.TodoSnapshot;
 import com.openjiuwen.service.adapters.agentcore.harness.event.ToolDisplay;
-
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -64,7 +62,6 @@ import java.util.regex.Pattern;
  * @since 0.3.0
  */
 public class HarnessStreamEventRail extends DeepAgentRail {
-
     private static final Logger LOG = LoggerFactory.getLogger(HarnessStreamEventRail.class);
 
     private static final Set<String> TODO_TOOL_NAMES = Set.of(
@@ -79,6 +76,17 @@ public class HarnessStreamEventRail extends DeepAgentRail {
     /** Matches an absolute path or URL inside a failure message. */
     private static final Pattern FAILURE_LOCATION = Pattern.compile(
             "(?i)(?:https?://|[a-z]:[\\\\/]|/)[^\\s\"'<>]*");
+    private static final Pattern SUCCESS_FALSE_PATTERN = Pattern.compile(
+            "\\bsuccess\\s*[:=]\\s*False\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern EXIT_CODE_PATTERN = Pattern.compile(
+            "\\b(?:exit(?:[_ ]?code)?|returncode|return[_ ]code)\\s*[:= ]\\s*(-?\\d+)\\b",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern WINDOWS_PATH_PATTERN = Pattern.compile(
+            ":\\s+([A-Za-z]:/[^\\{\\[]*?)(?=\\s*[,\\}\\]])");
+    private static final Pattern MISSING_END_QUOTE_PATTERN = Pattern.compile(
+            ":\\s+(?!\"|true|false|null|\\d+|\\{|\\[|:|[A-Za-z]:/)([^\\s,}\\[\\]\"]+?)(?=\\s*[,}\\]])");
+    private static final Pattern MISSING_KEY_QUOTE_PATTERN = Pattern.compile(
+            "\\{\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\s*:");
 
     private Object deepAgent;
     private final String memberName;
@@ -87,13 +95,17 @@ public class HarnessStreamEventRail extends DeepAgentRail {
     // Per-session pause/abort state. Keyed by session_id (conversation_id).
     private final Map<String, Boolean> abortRequested = new HashMap<>();
     private final Map<String, PauseGate> pauseEvents = new HashMap<>();
+
     // Per-session conversation context
     private final Map<String, String> conversationIds = new HashMap<>();
     private final Map<String, AgentSessionApi> mainSessions = new HashMap<>();
+
     // Shared across sessions (same workspace -> same tool instance)
     private TodoTool mainTodoTool;
+
     // Track in-flight tool calls for cancellation status emission
     private final Map<String, Map<String, Object>> inflightToolCalls = new HashMap<>();
+
     // Store cancelled tool info for interrupt response (per-session)
     private final Map<String, List<Map<String, Object>>> cancelledToolResults = new HashMap<>();
 
@@ -109,7 +121,9 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         this.role = role == null ? "" : role.strip().toLowerCase();
     }
 
-    /** Default constructor. */
+    /**
+     * Default constructor.
+     */
     public HarnessStreamEventRail() {
         this(null, null);
     }
@@ -383,104 +397,6 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         return null;
     }
 
-    /**
-     * Infer whether a tool result represents an error.
-     *
-     * @param value the tool result (may be Map, List, String, or other)
-     * @return {@code Boolean.TRUE} for error, {@code Boolean.FALSE} for success, or {@code null} if unknown
-     */
-    @SuppressWarnings("unchecked")
-    private static Boolean inferToolResultError(Object value) {
-        if (value instanceof Map) {
-            Map<String, Object> m = (Map<String, Object>) value;
-            if (m.containsKey("success")) {
-                if (boolishFalse(m.get("success"))) {
-                    return Boolean.TRUE;
-                }
-                if (boolishTrue(m.get("success"))) {
-                    return Boolean.FALSE;
-                }
-            }
-            if (boolishTrue(m.get("is_error")) || boolishTrue(m.get("isError"))) {
-                return Boolean.TRUE;
-            }
-            Object status = m.get("status");
-            if (status instanceof String s) {
-                String t = s.strip().toLowerCase();
-                if (t.equals("error") || t.equals("failed") || t.equals("failure")) {
-                    return Boolean.TRUE;
-                }
-            }
-            for (String key : new String[]{"exit_code", "exitCode", "returncode", "return_code"}) {
-                Boolean exitFailed = nonzeroExit(m.get(key));
-                if (exitFailed != null) {
-                    return exitFailed;
-                }
-            }
-            for (String key : new String[]{"data", "raw_output", "rawOutput", "result"}) {
-                Object nested = m.get(key);
-                if (nested instanceof Map || nested instanceof List) {
-                    Boolean nestedError = inferToolResultError(nested);
-                    if (nestedError != null) {
-                        return nestedError;
-                    }
-                }
-            }
-            return null;
-        }
-
-        if (value instanceof List) {
-            for (Object item : (List<?>) value) {
-                Boolean itemError = inferToolResultError(item);
-                if (Boolean.TRUE.equals(itemError)) {
-                    return Boolean.TRUE;
-                }
-            }
-            return null;
-        }
-
-        if (value instanceof String) {
-            String text = ((String) value).strip();
-            if (text.isEmpty()) {
-                return null;
-            }
-            Object parsed = null;
-            try {
-                parsed = MAPPER.readValue(text, new TypeReference<Object>() {
-                });
-            } catch (Exception e) {
-                parsed = null;
-            }
-            if (parsed instanceof Map || parsed instanceof List) {
-                Boolean parsedError = inferToolResultError(parsed);
-                if (parsedError != null) {
-                    return parsedError;
-                }
-            }
-            if (SUCCESS_FALSE_PATTERN.matcher(text).find()) {
-                return Boolean.TRUE;
-            }
-            if (text.startsWith("[ERROR]")) {
-                return Boolean.TRUE;
-            }
-            Matcher exitMatch = EXIT_CODE_PATTERN.matcher(text);
-            if (exitMatch.find()) {
-                try {
-                    return Integer.parseInt(exitMatch.group(1)) != 0;
-                } catch (NumberFormatException e) {
-                    return null;
-                }
-            }
-        }
-        return null;
-    }
-
-    private static final Pattern SUCCESS_FALSE_PATTERN = Pattern.compile(
-            "\\bsuccess\\s*[:=]\\s*False\\b", Pattern.CASE_INSENSITIVE);
-    private static final Pattern EXIT_CODE_PATTERN = Pattern.compile(
-            "\\b(?:exit(?:[_ ]?code)?|returncode|return[_ ]code)\\s*[:= ]\\s*(-?\\d+)\\b",
-            Pattern.CASE_INSENSITIVE);
-
     // ------------------------------------------------------------------
     // Pause / resume / abort API for interface.py
     // ------------------------------------------------------------------
@@ -488,6 +404,9 @@ public class HarnessStreamEventRail extends DeepAgentRail {
     /**
      * Lazily get/create the pause gate for a session. New gates start in the
      * unpaused (open) state.
+     *
+     * @param sid the session id
+     * @return the pause gate of the session
      */
     private synchronized PauseGate getPauseEvent(String sid) {
         PauseGate event = pauseEvents.get(sid);
@@ -499,13 +418,21 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         return event;
     }
 
-    /** Block the calling thread while the session is paused. */
+    /**
+     * Block the calling thread while the session is paused.
+     *
+     * @param sessionId the id of the session
+     */
     public void pause(String sessionId) {
         String sid = sessionId == null || sessionId.isEmpty() ? "default" : sessionId;
         getPauseEvent(sid).close();
     }
 
-    /** Resume a paused session and clear its abort flag. */
+    /**
+     * Resume a paused session and clear its abort flag.
+     *
+     * @param sessionId the id of the session
+     */
     public void resume(String sessionId) {
         String sid = sessionId == null || sessionId.isEmpty() ? "default" : sessionId;
         synchronized (this) {
@@ -514,7 +441,11 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         getPauseEvent(sid).open();
     }
 
-    /** Request abort for a session and unblock any pause wait. */
+    /**
+     * Request abort for a session and unblock any pause wait.
+     *
+     * @param sessionId the id of the session
+     */
     public void abort(String sessionId) {
         String sid = sessionId == null || sessionId.isEmpty() ? "default" : sessionId;
         synchronized (this) {
@@ -523,8 +454,6 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         getPauseEvent(sid).open();
         if (!sid.isEmpty()) {
             try {
-                // TODO(jiuwenswarm): wire kill_shell_processes_for_session_tree
-                //  (openjiuwen.core.sys_operation.shell_process_registry) once translated.
                 Integer killed = killShellProcessesForSessionTree(sid);
                 if (killed != null && killed > 0) {
                     LOG.info("[StreamEventRail] killed {} shell process(es) for session={}", killed, sid);
@@ -535,7 +464,11 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         }
     }
 
-    /** Clear the abort flag for a session. */
+    /**
+     * Clear the abort flag for a session.
+     *
+     * @param sessionId the id of the session
+     */
     public void resetAbort(String sessionId) {
         String sid = sessionId == null || sessionId.isEmpty() ? "default" : sessionId;
         synchronized (this) {
@@ -545,9 +478,10 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
     /**
      * Unblock the pause event for the next task without touching the abort flag.
-     *
      * <p>Called on cancel so a new task can start without being stuck at the
      * pause checkpoint. The abort flag is intentionally NOT cleared here.
+     *
+     * @param sessionId the id of the session
      */
     public void resetForNewTask(String sessionId) {
         String sid = sessionId == null || sessionId.isEmpty() ? "default" : sessionId;
@@ -558,7 +492,11 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         }
     }
 
-    /** Remove ALL per-session state for a session. */
+    /**
+     * Remove ALL per-session state for a session.
+     *
+     * @param sessionId the id of the session
+     */
     public void cleanupSession(String sessionId) {
         String sid = sessionId == null || sessionId.isEmpty() ? "default" : sessionId;
         synchronized (this) {
@@ -570,7 +508,12 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         }
     }
 
-    /** Get cancelled tool results collected during interrupt. */
+    /**
+     * Get cancelled tool results collected during interrupt.
+     *
+     * @param sessionId the id of the session
+     * @return the cancelled tool results collected during the interrupt
+     */
     public synchronized List<Map<String, Object>> getCancelledToolResults(String sessionId) {
         String sid = sessionId == null || sessionId.isEmpty() ? "default" : sessionId;
         List<Map<String, Object>> bucket = cancelledToolResults.get(sid);
@@ -580,7 +523,11 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         return new ArrayList<>(bucket);
     }
 
-    /** Clear cancelled tool results after they've been retrieved. */
+    /**
+     * Clear cancelled tool results after they've been retrieved.
+     *
+     * @param sessionId the id of the session
+     */
     public synchronized void clearCancelledToolResults(String sessionId) {
         String sid = sessionId == null || sessionId.isEmpty() ? "default" : sessionId;
         cancelledToolResults.remove(sid);
@@ -709,10 +656,11 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
     /**
      * Inject {@code call_goal} into the ToolInfo parameters sent to the LLM.
-     *
      * <p>Mirrors Python {@code _inject_tool_call_goal_schema}. Must deep-copy the
      * parameters map so the injected {@code call_goal} does not leak into the
      * execution-side schema.
+     *
+     * @param ctx the callback context of the tool call
      */
     @SuppressWarnings("unchecked")
     private static void injectToolCallGoalSchema(AgentCallbackContext ctx) {
@@ -733,7 +681,7 @@ public class HarnessStreamEventRail extends DeepAgentRail {
             return;
         }
         List<Object> nextTools = new ArrayList<>();
-        boolean changed = false;
+        boolean isChanged = false;
         for (Object toolObj : tools) {
             Object paramsObj = getAttribute(toolObj, "parameters");
             if (!(paramsObj instanceof Map)) {
@@ -761,7 +709,7 @@ public class HarnessStreamEventRail extends DeepAgentRail {
                             .description(ti.getDescription())
                             .parameters(cloned)
                             .build());
-                    changed = true;
+                    isChanged = true;
                     continue;
                 } catch (Exception exc) {
                     LOG.warn("[StreamEventRail] model_copy for call_goal failed; skip inject tool={} err={}",
@@ -773,14 +721,14 @@ public class HarnessStreamEventRail extends DeepAgentRail {
                 Object copied = modelCopyWithParameters(toolObj, cloned);
                 if (copied != null) {
                     nextTools.add(copied);
-                    changed = true;
+                    isChanged = true;
                     continue;
                 }
             }
             // No model_copy / copy failed: never write back the original ToolInfo.
             nextTools.add(toolObj);
         }
-        if (changed) {
+        if (isChanged) {
             try {
                 if (ctx.getInputs() instanceof ModelCallInputs mci) {
                     // setTools expects List<ToolInfo>; we built a mixed list, so cast.
@@ -823,7 +771,6 @@ public class HarnessStreamEventRail extends DeepAgentRail {
             rawArgs = inputs.getToolArgs();
         }
         ToolDisplay.ExtractResult extracted = ToolDisplay.extractCallGoal(rawArgs);
-        String modelDisplay = extracted.name();
         Object cleanedArgs = extracted.cleaned();
 
         if (tc != null) {
@@ -843,6 +790,7 @@ public class HarnessStreamEventRail extends DeepAgentRail {
             }
             inputs.setToolArgs(cleanedArgs);
         }
+        String modelDisplay = extracted.name();
         emitToolCall(session, tc, modelDisplay);
         emitToolUpdate(session, tc, "in_progress");
         // Track in-flight tool call for cancellation
@@ -877,7 +825,8 @@ public class HarnessStreamEventRail extends DeepAgentRail {
             }
         }
 
-        if (inputs.getToolResult() instanceof com.openjiuwen.core.singleagent.interrupt.ToolInterruptException interrupt) {
+        if (inputs.getToolResult()
+                instanceof com.openjiuwen.core.singleagent.interrupt.ToolInterruptException interrupt) {
             // A pending approval is not a successful tool result. Forward the
             // typed interruption explicitly through Runtime's stream boundary.
             Map<String, Object> approval = new LinkedHashMap<>();
@@ -1008,6 +957,9 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
     /**
      * Map tool_call_id to the exact placeholder content emitted by this rail.
+     *
+     * @param messages the messages of the conversation
+     * @return the tool call id to the placeholder content the rail emitted for it
      */
     private Map<String, String> toolInterruptPlaceholdersById(List<BaseMessage> messages) {
         Map<String, String> placeholders = new LinkedHashMap<>();
@@ -1032,6 +984,9 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
     /**
      * Map tool_call_id back to the originating assistant tool name.
+     *
+     * @param messages the messages of the conversation
+     * @return the tool call id to the name of the tool the assistant called
      */
     private static Map<String, String> toolCallNamesById(List<BaseMessage> messages) {
         Map<String, String> names = new LinkedHashMap<>();
@@ -1106,6 +1061,10 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
     /**
      * Resolve the per-session key used by this rail.
+     *
+     * @param ctx the callback context of the request
+     * @param session the session API of the agent
+     * @return the per-session key the rail uses
      */
     private String resolveSid(AgentCallbackContext ctx, AgentSessionApi session) {
         Map<String, Object> extra = ctx.getExtra();
@@ -1184,11 +1143,11 @@ public class HarnessStreamEventRail extends DeepAgentRail {
             if (rawOutput != null) {
                 toolResultPayload.put("raw_output", rawOutput);
             }
-            Boolean errorState = inferToolResultError(
+            Boolean isErrorState = inferToolResultError(
                     rawOutput != null ? rawOutput : result);
-            if (errorState != null) {
-                toolResultPayload.put("success", !errorState);
-                if (errorState) {
+            if (isErrorState != null) {
+                toolResultPayload.put("success", !isErrorState);
+                if (isErrorState) {
                     toolResultPayload.put("status", "error");
                     toolResultPayload.put("is_error", true);
                 }
@@ -1273,6 +1232,8 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
     /**
      * Build and cache a {@link TodoTool} from the main agent's deep_config workspace.
+     *
+     * @return the todo tool, built on first use from the main agent's deep_config workspace
      */
     private TodoTool getTodoTool() {
         if (mainTodoTool != null) {
@@ -1304,12 +1265,14 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
     /**
      * Resolve the TODO workspace path from a deep_config object.
-     *
      * <p>Python uses {@code deep_config.workspace.get_node_path(WorkspaceNode.TODO)}.
      * The Java equivalent of {@code WorkspaceNode} is not yet available, so this
      * resolves via reflection on a {@code workspace} attribute's
      * {@code getTodoPath}/{@code get_node_path} method, falling back to a
      * {@code workspaceDir/todo} directory.
+     *
+     * @param deepConfig the deep_config object of the agent
+     * @return the path of the TODO file in the workspace
      */
     private static String resolveWorkspaceTodoPath(Object deepConfig) {
         Object workspace = getAttribute(deepConfig, "workspace");
@@ -1378,14 +1341,11 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         }
 
         try {
-            Integer contextWindowTokens = (Integer) getAttribute(context, "_context_window_tokens");
             Object modelContextWindowTokensObj = getAttribute(context, "_model_context_window_tokens");
             Map<String, Integer> modelContextWindowTokens = null;
             if (modelContextWindowTokensObj instanceof Map) {
                 modelContextWindowTokens = (Map<String, Integer>) modelContextWindowTokensObj;
             }
-            int rawTotalTokens = ContextUtils.resolveContextMax(
-                    modelName, contextWindowTokens, modelContextWindowTokens);
 
             Object response = null;
             if (ctx.getInputs() instanceof ModelCallInputs mci) {
@@ -1409,6 +1369,9 @@ public class HarnessStreamEventRail extends DeepAgentRail {
                     }
                 }
             }
+            Integer contextWindowTokens = (Integer) getAttribute(context, "_context_window_tokens");
+            int rawTotalTokens = ContextUtils.resolveContextMax(
+                    modelName, contextWindowTokens, modelContextWindowTokens);
 
             double rate = rawTotalTokens != 0
                     ? (double) currentContextTokens / rawTotalTokens * 100
@@ -1437,10 +1400,12 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
     /**
      * Ensure tool call arguments are a valid JSON string.
-     *
      * <p>If arguments is a Map, convert to a JSON string. If arguments is a string,
      * attempt multi-stage repair before returning valid JSON. Returns {@code "{}"}
      * if all repair attempts fail.
+     *
+     * @param arguments the arguments of the tool call
+     * @return the arguments as a valid JSON string, {@code "{}"} when every repair attempt fails
      */
     @SuppressWarnings("unchecked")
     private String ensureJsonArguments(Object arguments) {
@@ -1484,10 +1449,104 @@ public class HarnessStreamEventRail extends DeepAgentRail {
     }
 
     /**
-     * Attempt to fix missing quotes in a JSON string.
+     * Infer whether a tool result represents an error.
      *
+     * @param value the tool result (may be Map, List, String, or other)
+     * @return {@code Boolean.TRUE} for error, {@code Boolean.FALSE} for success, or {@code null} if unknown
+     */
+    @SuppressWarnings("unchecked")
+    private static Boolean inferToolResultError(Object value) {
+        if (value instanceof Map) {
+            Map<String, Object> m = (Map<String, Object>) value;
+            if (m.containsKey("success")) {
+                if (boolishFalse(m.get("success"))) {
+                    return Boolean.TRUE;
+                }
+                if (boolishTrue(m.get("success"))) {
+                    return Boolean.FALSE;
+                }
+            }
+            if (boolishTrue(m.get("is_error")) || boolishTrue(m.get("isError"))) {
+                return Boolean.TRUE;
+            }
+            Object status = m.get("status");
+            if (status instanceof String s) {
+                String t = s.strip().toLowerCase();
+                if (t.equals("error") || t.equals("failed") || t.equals("failure")) {
+                    return Boolean.TRUE;
+                }
+            }
+            for (String key : new String[]{"exit_code", "exitCode", "returncode", "return_code"}) {
+                Boolean isExitFailed = nonzeroExit(m.get(key));
+                if (isExitFailed != null) {
+                    return isExitFailed;
+                }
+            }
+            for (String key : new String[]{"data", "raw_output", "rawOutput", "result"}) {
+                Object nested = m.get(key);
+                if (nested instanceof Map || nested instanceof List) {
+                    Boolean isNestedError = inferToolResultError(nested);
+                    if (isNestedError != null) {
+                        return isNestedError;
+                    }
+                }
+            }
+            return null;
+        }
+
+        if (value instanceof List) {
+            for (Object item : (List<?>) value) {
+                Boolean isItemError = inferToolResultError(item);
+                if (Boolean.TRUE.equals(isItemError)) {
+                    return Boolean.TRUE;
+                }
+            }
+            return null;
+        }
+
+        if (value instanceof String) {
+            String text = ((String) value).strip();
+            if (text.isEmpty()) {
+                return null;
+            }
+            Object parsed = null;
+            try {
+                parsed = MAPPER.readValue(text, new TypeReference<Object>() {
+                });
+            } catch (Exception e) {
+                parsed = null;
+            }
+            if (parsed instanceof Map || parsed instanceof List) {
+                Boolean isParsedError = inferToolResultError(parsed);
+                if (isParsedError != null) {
+                    return isParsedError;
+                }
+            }
+            if (SUCCESS_FALSE_PATTERN.matcher(text).find()) {
+                return Boolean.TRUE;
+            }
+            if (text.startsWith("[ERROR]")) {
+                return Boolean.TRUE;
+            }
+            Matcher exitMatch = EXIT_CODE_PATTERN.matcher(text);
+            if (exitMatch.find()) {
+                try {
+                    return Integer.parseInt(exitMatch.group(1)) != 0;
+                } catch (NumberFormatException e) {
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Attempt to fix missing quotes in a JSON string.
      * <p>Repairs: Windows paths, missing end quotes for string values, and missing
      * key quotes.
+     *
+     * @param jsonStr the JSON string to repair
+     * @return the repaired JSON string
      */
     static String fixMissingQuotes(String jsonStr) {
         String s = jsonStr.strip();
@@ -1504,26 +1563,20 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         return s;
     }
 
-    private static final Pattern WINDOWS_PATH_PATTERN = Pattern.compile(
-            ":\\s+([A-Za-z]:/[^\\{\\[]*?)(?=\\s*[,\\}\\]])");
-    private static final Pattern MISSING_END_QUOTE_PATTERN = Pattern.compile(
-            ":\\s+(?!\"|true|false|null|\\d+|\\{|\\[|:|[A-Za-z]:/)([^\\s,}\\[\\]\"]+?)(?=\\s*[,}\\]])");
-    private static final Pattern MISSING_KEY_QUOTE_PATTERN = Pattern.compile(
-            "\\{\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\s*:");
-
     // ------------------------------------------------------------------
     // _fix_incomplete_tool_context
     // ------------------------------------------------------------------
 
     /**
      * Repair incomplete tool-call history with minimal, rule-based replay.
-     *
      * <p>For each assistant tool_calls block, only the window before the next
      * UserMessage counts as the "immediate response" area. If a tool_call_id has
      * no ToolMessage in that window, insert one immediately after the assistant.
      * If a placeholder ToolMessage exists and a later real ToolMessage with the
      * same tool_call_id exists, replace the placeholder in-place with the real
      * ToolMessage and drop the later duplicate.
+     *
+     * @param ctx the callback context holding the tool-call history
      */
     @SuppressWarnings("unchecked")
     private void fixIncompleteToolContext(AgentCallbackContext ctx) {
@@ -1532,7 +1585,6 @@ public class HarnessStreamEventRail extends DeepAgentRail {
             if (context == null) {
                 return;
             }
-            List<BaseMessage> messages = context.getMessages();
 
             // Defensive normalization: ensure tools have a parameters map.
             if (ctx.getInputs() instanceof ModelCallInputs mci && mci.getTools() != null) {
@@ -1558,6 +1610,7 @@ public class HarnessStreamEventRail extends DeepAgentRail {
             }
             injectToolCallGoalSchema(ctx);
 
+            List<BaseMessage> messages = context.getMessages();
             if (messages.isEmpty()) {
                 return;
             }
@@ -1603,7 +1656,7 @@ public class HarnessStreamEventRail extends DeepAgentRail {
             }
 
             List<BaseMessage> rebuiltMessages = new ArrayList<>();
-            boolean changed = false;
+            boolean isChanged = false;
             int inserted = 0;
             int removedOrphan = 0;
             int removedDuplicate = 0;
@@ -1616,7 +1669,7 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
                 if (message instanceof ToolMessage) {
                     removedOrphan++;
-                    changed = true;
+                    isChanged = true;
                     idx++;
                     continue;
                 }
@@ -1645,13 +1698,13 @@ public class HarnessStreamEventRail extends DeepAgentRail {
                     String toolMessageId = String.valueOf(
                             toolMessage.getToolCallId() == null ? "" : toolMessage.getToolCallId());
                     if (!expectedIds.contains(toolMessageId)) {
-                        changed = true;
+                        isChanged = true;
                         removedOrphan++;
                         idx++;
                         continue;
                     }
                     if (seenIds.contains(toolMessageId)) {
-                        changed = true;
+                        isChanged = true;
                         removedDuplicate++;
                         idx++;
                         continue;
@@ -1667,7 +1720,7 @@ public class HarnessStreamEventRail extends DeepAgentRail {
                         rebuiltMessages.add(replacement);
                         consumedRealIds.add(toolMessageId);
                         replacedPlaceholder++;
-                        changed = true;
+                        isChanged = true;
                     } else {
                         rebuiltMessages.add(toolMessage);
                     }
@@ -1689,11 +1742,11 @@ public class HarnessStreamEventRail extends DeepAgentRail {
                                 toolInterruptedMessage(toolCallName(tcObj)), tcid));
                     }
                     inserted++;
-                    changed = true;
+                    isChanged = true;
                 }
             }
 
-            if (!changed) {
+            if (!isChanged) {
                 return;
             }
 
@@ -1794,6 +1847,8 @@ public class HarnessStreamEventRail extends DeepAgentRail {
      * Attempt a Pydantic-style {@code model_copy(update={"parameters": cloned})}
      * for non-ToolInfo tool objects via reflection.
      *
+     * @param tool the tool object to copy
+     * @param cloned the parameters to put into the copy
      * @return a copy of {@code tool} with its {@code parameters} replaced, or {@code null}
      */
     private static Object modelCopyWithParameters(Object tool, Map<String, Object> cloned) {
@@ -1815,10 +1870,12 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
     /**
      * Convert a list of interaction outputs to an {@code ask_user_question} payload.
-     *
      * <p>TODO(jiuwenswarm): the Python {@code convert_interactions_to_ask_user_question}
      * helper in {@code interrupt_helpers} is not yet translated. This stub returns
      * {@code null} so the ask_user interrupt path is inert until the helper lands.
+     *
+     * @param stateOutputs the outputs of the interactions
+     * @return the {@code ask_user_question} payload, {@code null} until the helper is translated
      */
     private static Map<String, Object> convertInteractionsToAskUserQuestion(
             List<Map<String, Object>> stateOutputs) {
@@ -1830,26 +1887,34 @@ public class HarnessStreamEventRail extends DeepAgentRail {
 
     /**
      * Set the shell session id for the duration of an invoke.
-     *
      * <p>TODO(jiuwenswarm): wire {@code openjiuwen.core.sys_operation.shell_process_registry}
      * once translated. Returns {@code null} (no token) for now.
+     *
+     * @param sessionId the shell session id to set
+     * @return the token that restores the previous id, {@code null} when nothing is set
      */
     private static Object setShellSessionId(String sessionId) {
         LOG.debug("[StreamEventRail] set_shell_session_id stub for session={}", sessionId);
         return null;
     }
 
-    /** Reset the shell session id previously set via {@link #setShellSessionId}. */
+    /**
+     * Reset the shell session id previously set via {@link #setShellSessionId}.
+     *
+     * @param token the token returned by {@link #setShellSessionId}
+     */
     private static void resetShellSessionId(Object token) {
         LOG.debug("[StreamEventRail] reset_shell_session_id stub for token={}", token);
     }
 
     /**
      * Kill shell processes for a session tree.
-     *
      * <p>TODO(jiuwenswarm): wire
      * {@code openjiuwen.core.sys_operation.shell_process_registry.kill_shell_processes_for_session_tree}
      * once translated. Returns {@code null} (no kills) for now.
+     *
+     * @param sid the id of the session tree
+     * @return the number of processes killed, {@code null} until the registry is translated
      */
     private static Integer killShellProcessesForSessionTree(String sid) {
         LOG.debug("[StreamEventRail] kill_shell_processes_for_session_tree stub for session={}", sid);

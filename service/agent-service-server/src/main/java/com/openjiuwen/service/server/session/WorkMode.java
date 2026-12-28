@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.session;
@@ -17,7 +17,6 @@ import java.util.Set;
  * @since 2026-12-21
  */
 public final class WorkMode {
-
     /** Default work mode for web clients. */
     public static final String DEFAULT_WEB_WORK_MODE = "work";
 

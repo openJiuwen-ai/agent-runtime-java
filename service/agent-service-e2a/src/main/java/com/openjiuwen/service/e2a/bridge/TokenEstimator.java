@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.bridge;
@@ -17,7 +17,6 @@ import com.openjiuwen.service.spec.dto.ServeRequest;
  */
 @FunctionalInterface
 public interface TokenEstimator {
-
     /**
      * Estimate the tokens of a request.
      *

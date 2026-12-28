@@ -53,10 +53,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
 @SpringBootTest(classes = AgentServerApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @DirtiesContext
 class ConversationAssemblyTest {
-    private static final ObjectMapper JSON = new ObjectMapper();
     static final List<JsonNode> MODEL_REQUESTS = new CopyOnWriteArrayList<>();
     static final E2ARequestContext.TenantIdentity TENANT = new E2ARequestContext.TenantIdentity("group", "bot",
             "user");
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     @TempDir
     static Path data;
@@ -67,10 +67,9 @@ class ConversationAssemblyTest {
     private static HttpServer model;
 
     @Autowired
-    private ConfigurableApplicationContext context;
-
-    @Autowired
     AgentServerHandler handler;
+    @Autowired
+    private ConfigurableApplicationContext context;
 
     @DynamicPropertySource
     static void startModelServer(DynamicPropertyRegistry registry) throws IOException {
@@ -78,7 +77,7 @@ class ConversationAssemblyTest {
         model.createContext("/", exchange -> {
             JsonNode request = JSON.readTree(exchange.getRequestBody());
             MODEL_REQUESTS.add(request);
-            boolean stream = request.path("stream").asBoolean();
+            boolean isStream = request.path("stream").asBoolean();
             String call = nextToolCall;
             nextToolCall = "";
             String message = call.isEmpty() ? "{\"role\":\"assistant\",\"content\":\"done\"}"
@@ -87,11 +86,11 @@ class ConversationAssemblyTest {
                     + "\",\"arguments\":\"{\\\"" + ("bash".equals(call) ? "command" : "text")
                     + "\\\":\\\"hi\\\"}\"}}]}";
             String answer = "{\"id\":\"1\",\"object\":\"chat.completion\",\"model\":\"model-a\",\"choices\":["
-                    + "{\"index\":0,\"" + (stream ? "delta" : "message") + "\":" + message + ",\"finish_reason\":\""
+                    + "{\"index\":0,\"" + (isStream ? "delta" : "message") + "\":" + message + ",\"finish_reason\":\""
                     + (call.isEmpty() ? "stop" : "tool_calls") + "\"}]}";
-            byte[] body = (stream ? "data: " + answer + "\n\ndata: [DONE]\n\n" : answer)
+            byte[] body = (isStream ? "data: " + answer + "\n\ndata: [DONE]\n\n" : answer)
                     .getBytes(StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().set("Content-Type", stream ? "text/event-stream" : "application/json");
+            exchange.getResponseHeaders().set("Content-Type", isStream ? "text/event-stream" : "application/json");
             exchange.sendResponseHeaders(200, body.length);
             exchange.getResponseBody().write(body);
             exchange.close();
@@ -258,7 +257,8 @@ class ConversationAssemblyTest {
     }
 
     void connect(E2ARequestContext.TenantIdentity tenant, String name, EchoMcpServer server) {
-        assertThat(handler.mcp(request(tenant, "mcp.register_custom", "name", name, "transport", "streamable-http", "url",
+        assertThat(handler.mcp(request(tenant, "mcp.register_custom", "name", name, "transport",
+                "streamable-http", "url",
                 server.url())).isSuccess()).isTrue();
         assertThat(handler.mcp(request(tenant, "mcp.connect", "name", name)).isSuccess()).isTrue();
     }
@@ -267,7 +267,14 @@ class ConversationAssemblyTest {
         assertThat(send(tenant, session, keyValues)).noneMatch(body -> body.contains("chat.error"));
     }
 
-    /** Runs a turn on this thread and returns the bodies of its frames. */
+    /**
+     * Runs a turn on this thread and returns the bodies of its frames.
+     *
+     * @param tenant the tenant the request is made for
+     * @param session the id of the session the turn runs in
+     * @param keyValues additional request parameters, as alternating names and values
+     * @return the bodies of the frames the turn emitted
+     */
     private List<String> send(E2ARequestContext.TenantIdentity tenant, String session, Object... keyValues) {
         List<Object> all = new ArrayList<>(List.of("session_id", session));
         all.addAll(List.of(keyValues));
@@ -302,7 +309,11 @@ class ConversationAssemblyTest {
         return names;
     }
 
-    /** @return the system message of the first model call since the requests were last cleared */
+    /**
+     * Returns the system message of the first model call since the requests were last cleared.
+     *
+     * @return the system message of the first model call since the requests were last cleared
+     */
     static String systemPrompt() {
         return MODEL_REQUESTS.get(0).path("messages").get(0).path("content").asText();
     }

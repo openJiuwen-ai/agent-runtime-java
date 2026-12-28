@@ -21,7 +21,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * <p>The bridge keeps its subscriptions in a static map, so every test uses its own session id.
  */
 class ResumedToolEventsTest {
-
     private static String newSession() {
         return "test-" + UUID.randomUUID();
     }

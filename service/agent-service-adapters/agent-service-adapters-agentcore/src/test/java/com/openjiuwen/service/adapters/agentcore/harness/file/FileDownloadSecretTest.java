@@ -37,7 +37,6 @@ import java.util.concurrent.TimeUnit;
 
 /** Tests where the shared secret is looked up and how a missing one is created. */
 class FileDownloadSecretTest {
-
     private static final String FILE_NAME = ".file_download_secret";
 
     @TempDir
