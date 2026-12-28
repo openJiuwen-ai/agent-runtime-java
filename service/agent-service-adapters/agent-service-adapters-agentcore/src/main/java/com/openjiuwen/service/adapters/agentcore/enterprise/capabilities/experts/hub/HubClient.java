@@ -35,6 +35,8 @@ import javax.net.ssl.X509TrustManager;
  * @since 2026-12-23
  */
 public final class HubClient {
+    private static final ObjectMapper JSON = new ObjectMapper();
+
     /** A Hub failure with a message the gateway can show. */
     public static final class HubException extends RuntimeException {
         /**
@@ -68,8 +70,6 @@ public final class HubClient {
          */
         String get(String pathAndQuery);
     }
-
-    private static final ObjectMapper JSON = new ObjectMapper();
 
     private final HubSettings settings;
     private final JsonFetcher jsonFetcher;

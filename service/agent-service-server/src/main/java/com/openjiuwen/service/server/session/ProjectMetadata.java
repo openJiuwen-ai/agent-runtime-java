@@ -73,7 +73,7 @@ public record ProjectMetadata(String projectId, String name, String projectDir, 
     /**
      * Parses one persisted project entry.
      *
-     * @param isValue the persisted map
+     * @param value the persisted map
      * @return the project
      */
     public static ProjectMetadata fromMap(Map<String, Object> value) {
@@ -92,7 +92,7 @@ public record ProjectMetadata(String projectId, String name, String projectDir, 
     /**
      * Returns a copy with a changed display name.
      *
-     * @param isValue the new display name
+     * @param value the new display name
      * @param now the stamp of the change
      * @return a copy with the changed display name
      */

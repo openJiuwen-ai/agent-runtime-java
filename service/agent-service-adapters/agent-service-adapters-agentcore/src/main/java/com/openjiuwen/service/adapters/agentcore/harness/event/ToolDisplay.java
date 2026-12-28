@@ -1,6 +1,7 @@
 /*
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
+
 package com.openjiuwen.service.adapters.agentcore.harness.event;
 
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -30,8 +31,16 @@ import java.util.Set;
  * @since 0.3.0
  */
 public final class ToolDisplay {
-    static final String[] CALL_GOAL_KEYS = {"call_goal", "callGoal"};
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    /** JSON schema for the optional {@code call_goal} parameter. */
+    public static final Map<String, Object> CALL_GOAL_SCHEMA = Map.of(
+            "type", "string",
+            "description",
+                    "一句简短中文，说明这次工具调用要达成的目标（仅界面展示），"
+                    + "例如「调研 openJiuwen 官网信息」「创建三子棋对战团队」「通知 player-x 落子」。"
+                    + "不要只写工具名或裸 URL；不影响工具实际执行。"
+                    + "与工具自带的 display_name（成员/团队展示名）以及 send_message.summary 都不是同一个字段，"
+                    + "调用 spawn_member / spawn_teammate / send_message / build_team 时也必须填写。"
+    );
 
     static final Map<String, String> VERB_BY_TOOL = Map.ofEntries(
             Map.entry("write", "写入"), Map.entry("write_file", "写入"), Map.entry("write_text_file", "写入"),
@@ -93,22 +102,12 @@ public final class ToolDisplay {
     static final String[] COMMAND_ARG_KEYS = {"command", "cmd", "script", "code", "source"};
     static final String[] URL_ARG_KEYS = {"url", "uri", "link", "webpage"};
     static final String[] SKILL_ARG_KEYS = {"skill_name", "skillName", "name"};
-
-    /** JSON schema for the optional {@code call_goal} parameter. */
-    public static final Map<String, Object> CALL_GOAL_SCHEMA = Map.of(
-            "type", "string",
-            "description",
-                    "一句简短中文，说明这次工具调用要达成的目标（仅界面展示），"
-                    + "例如「调研 openJiuwen 官网信息」「创建三子棋对战团队」「通知 player-x 落子」。"
-                    + "不要只写工具名或裸 URL；不影响工具实际执行。"
-                    + "与工具自带的 display_name（成员/团队展示名）以及 send_message.summary 都不是同一个字段，"
-                    + "调用 spawn_member / spawn_teammate / send_message / build_team 时也必须填写。"
-    );
+    static final int CALL_GOAL_MAX_LEN = 200;
+    static final String[] CALL_GOAL_KEYS = {"call_goal", "callGoal"};
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private ToolDisplay() {
     }
-
-    static final int CALL_GOAL_MAX_LEN = 200;
 
     // ---- normalization helpers ----
 

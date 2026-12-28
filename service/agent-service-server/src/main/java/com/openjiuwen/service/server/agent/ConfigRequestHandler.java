@@ -84,6 +84,33 @@ public final class ConfigRequestHandler {
      */
     private static final ReentrantLock SAVE_LOCK = new ReentrantLock();
 
+    /** Prefix of every {@code model_id}; the rest is 32 lower-case hex digits. */
+    private static final String MODEL_ID_PREFIX = "mdl_";
+    private static final String KEY_MODEL_ID = "model_id";
+
+    /** The four fields of a {@code models.get} answer that describe the entry rather than configure it. */
+    private static final List<String> READ_ONLY_FIELDS = List.of("source", "is_agentos", "read_only",
+            "write_only_fields");
+
+    /** Fields the page sends as {@code null} or empty when the user left them blank; a blank removes the key. */
+    private static final List<String> BLANK_REMOVES = List.of("vendor_key", "plan", "endpoint_profile");
+
+    /**
+     * The reasoning levels the reference implementation knows, in its spelling, and the spellings each is
+     * written as in the file. The table is the reference implementation's {@code normalize_reasoning_level};
+     * whether a given model accepts a level is not checked here, as agent-core answers no such query.
+     */
+    private static final Map<String, String> REASONING_LEVEL_ALIASES = Map.ofEntries(
+            Map.entry("off", "off"), Map.entry("none", "off"), Map.entry("false", "off"),
+            Map.entry("disable", "off"), Map.entry("disabled", "off"),
+            Map.entry("on", "on"), Map.entry("true", "on"), Map.entry("enable", "on"), Map.entry("enabled", "on"),
+            Map.entry("minimum", "minimal"), Map.entry("minimal", "minimal"),
+            Map.entry("low", "low"),
+            Map.entry("medium", "medium"), Map.entry("med", "medium"), Map.entry("mid", "medium"),
+            Map.entry("high", "high"),
+            Map.entry("xhigh", "xhigh"), Map.entry("extra_high", "xhigh"),
+            Map.entry("max", "max"), Map.entry("maximum", "max"), Map.entry("ultra", "max"));
+
     private final YamlModelConfigReader models;
 
     /** The probe entry of the adapter: answers whether an endpoint serves a model. */
@@ -399,17 +426,6 @@ public final class ConfigRequestHandler {
 
     // ------------------------------------------------------------------ one model: models.get, models.upsert
 
-    /** Prefix of every {@code model_id}; the rest is 32 lower-case hex digits. */
-    private static final String MODEL_ID_PREFIX = "mdl_";
-    private static final String KEY_MODEL_ID = "model_id";
-
-    /** The four fields of a {@code models.get} answer that describe the entry rather than configure it. */
-    private static final List<String> READ_ONLY_FIELDS = List.of("source", "is_agentos", "read_only",
-            "write_only_fields");
-
-    /** Fields the page sends as {@code null} or empty when the user left them blank; a blank removes the key. */
-    private static final List<String> BLANK_REMOVES = List.of("vendor_key", "plan", "endpoint_profile");
-
     /**
      * {@code models.get}: one entry of {@code models.defaults}, by {@code model_id}, in the shape the model
      * dialog of the settings page reads.
@@ -489,25 +505,10 @@ public final class ConfigRequestHandler {
         return outcome;
     }
 
-    /**
-     * The reasoning levels the reference implementation knows, in its spelling, and the spellings each is
-     * written as in the file. The table is the reference implementation's {@code normalize_reasoning_level};
-     * whether a given model accepts a level is not checked here, as agent-core answers no such query.
-     */
-    private static final Map<String, String> REASONING_LEVEL_ALIASES = Map.ofEntries(
-            Map.entry("off", "off"), Map.entry("none", "off"), Map.entry("false", "off"),
-            Map.entry("disable", "off"), Map.entry("disabled", "off"),
-            Map.entry("on", "on"), Map.entry("true", "on"), Map.entry("enable", "on"), Map.entry("enabled", "on"),
-            Map.entry("minimum", "minimal"), Map.entry("minimal", "minimal"),
-            Map.entry("low", "low"),
-            Map.entry("medium", "medium"), Map.entry("med", "medium"), Map.entry("mid", "medium"),
-            Map.entry("high", "high"),
-            Map.entry("xhigh", "xhigh"), Map.entry("extra_high", "xhigh"),
-            Map.entry("max", "max"), Map.entry("maximum", "max"), Map.entry("ultra", "max"));
-
     /** The request {@code config.validate_model} hands to the probe. */
     record Probe(String apiBase, String apiKey, String modelName) {
     }
+
     /**
      * Replaces every occurrence of the key in the text with the mask, also when the key is empty.
      *
@@ -521,6 +522,7 @@ public final class ConfigRequestHandler {
         }
         return secret.isEmpty() ? text : text.replace(secret, ModelProfile.MASKED_SECRET);
     }
+
     /**
      * Checks the submitted model against the rules of the reference implementation. The entries of the file
      * are those read before the lock was taken; the alias rule only needs them to know which names are taken.

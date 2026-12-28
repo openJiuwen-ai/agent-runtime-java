@@ -55,6 +55,8 @@ import java.util.Optional;
  */
 class AgentServerHandlerTest {
     private static final String MODEL_NOT_CONFIGURED = "MODEL_NOT_CONFIGURED";
+    private static final java.util.concurrent.atomic.AtomicLong REQUEST_COUNTER =
+            new java.util.concurrent.atomic.AtomicLong();
 
     @TempDir
     Path home;
@@ -1298,9 +1300,6 @@ class AgentServerHandlerTest {
         return new E2ARequestContext(method, params, sessionId, "req-" + REQUEST_COUNTER.incrementAndGet(),
                 user == null ? E2ARequestContext.ANONYMOUS_USER : user, "web", true, Map.of());
     }
-
-    private static final java.util.concurrent.atomic.AtomicLong REQUEST_COUNTER =
-            new java.util.concurrent.atomic.AtomicLong();
 
     /**
      * A request that arrived over the enterprise HTTP ingress: it carries the raw identity triple, so the

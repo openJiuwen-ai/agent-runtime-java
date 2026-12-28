@@ -341,7 +341,6 @@ public final class PrebuiltSkillInstaller {
     }
 
     private static Item item(Map<String, Object> row) {
-        String packageUrl = text(row.get("package_url"));
         Object dataRaw = row.get("data");
         Map<?, ?> data = dataRaw instanceof Map<?, ?> values ? values : Map.of();
         String sourceId = !text(row.get("source_id")).isEmpty() ? text(row.get("source_id"))
@@ -353,6 +352,7 @@ public final class PrebuiltSkillInstaller {
             sha = text(row.get("sha256"));
         }
         String id = text(row.get("skill_id"));
+        String packageUrl = text(row.get("package_url"));
         return new Item(id, packageUrl, sourceId, versionId, sha);
     }
 

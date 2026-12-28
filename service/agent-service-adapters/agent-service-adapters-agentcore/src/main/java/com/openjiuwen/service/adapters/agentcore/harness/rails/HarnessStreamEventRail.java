@@ -76,6 +76,17 @@ public class HarnessStreamEventRail extends DeepAgentRail {
     /** Matches an absolute path or URL inside a failure message. */
     private static final Pattern FAILURE_LOCATION = Pattern.compile(
             "(?i)(?:https?://|[a-z]:[\\\\/]|/)[^\\s\"'<>]*");
+    private static final Pattern SUCCESS_FALSE_PATTERN = Pattern.compile(
+            "\\bsuccess\\s*[:=]\\s*False\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern EXIT_CODE_PATTERN = Pattern.compile(
+            "\\b(?:exit(?:[_ ]?code)?|returncode|return[_ ]code)\\s*[:= ]\\s*(-?\\d+)\\b",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern WINDOWS_PATH_PATTERN = Pattern.compile(
+            ":\\s+([A-Za-z]:/[^\\{\\[]*?)(?=\\s*[,\\}\\]])");
+    private static final Pattern MISSING_END_QUOTE_PATTERN = Pattern.compile(
+            ":\\s+(?!\"|true|false|null|\\d+|\\{|\\[|:|[A-Za-z]:/)([^\\s,}\\[\\]\"]+?)(?=\\s*[,}\\]])");
+    private static final Pattern MISSING_KEY_QUOTE_PATTERN = Pattern.compile(
+            "\\{\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\s*:");
 
     private Object deepAgent;
     private final String memberName;
@@ -385,12 +396,6 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         }
         return null;
     }
-
-    private static final Pattern SUCCESS_FALSE_PATTERN = Pattern.compile(
-            "\\bsuccess\\s*[:=]\\s*False\\b", Pattern.CASE_INSENSITIVE);
-    private static final Pattern EXIT_CODE_PATTERN = Pattern.compile(
-            "\\b(?:exit(?:[_ ]?code)?|returncode|return[_ ]code)\\s*[:= ]\\s*(-?\\d+)\\b",
-            Pattern.CASE_INSENSITIVE);
 
     // ------------------------------------------------------------------
     // Pause / resume / abort API for interface.py
@@ -1336,7 +1341,6 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         }
 
         try {
-            Integer contextWindowTokens = (Integer) getAttribute(context, "_context_window_tokens");
             Object modelContextWindowTokensObj = getAttribute(context, "_model_context_window_tokens");
             Map<String, Integer> modelContextWindowTokens = null;
             if (modelContextWindowTokensObj instanceof Map) {
@@ -1365,6 +1369,7 @@ public class HarnessStreamEventRail extends DeepAgentRail {
                     }
                 }
             }
+            Integer contextWindowTokens = (Integer) getAttribute(context, "_context_window_tokens");
             int rawTotalTokens = ContextUtils.resolveContextMax(
                     modelName, contextWindowTokens, modelContextWindowTokens);
 
@@ -1442,13 +1447,6 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         }
         return "{}";
     }
-
-    private static final Pattern WINDOWS_PATH_PATTERN = Pattern.compile(
-            ":\\s+([A-Za-z]:/[^\\{\\[]*?)(?=\\s*[,\\}\\]])");
-    private static final Pattern MISSING_END_QUOTE_PATTERN = Pattern.compile(
-            ":\\s+(?!\"|true|false|null|\\d+|\\{|\\[|:|[A-Za-z]:/)([^\\s,}\\[\\]\"]+?)(?=\\s*[,}\\]])");
-    private static final Pattern MISSING_KEY_QUOTE_PATTERN = Pattern.compile(
-            "\\{\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\s*:");
 
     /**
      * Infer whether a tool result represents an error.
@@ -1541,6 +1539,7 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         }
         return null;
     }
+
     /**
      * Attempt to fix missing quotes in a JSON string.
      * <p>Repairs: Windows paths, missing end quotes for string values, and missing

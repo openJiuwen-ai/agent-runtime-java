@@ -25,6 +25,30 @@ import java.util.Collection;
  * @since 2026-12-23
  */
 public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedFactory {
+    private final LeaseSource leases;
+    private final CommandRuntimeRegistry runtimes;
+    private final Path fallbackWorkspace;
+    private final InstanceOptions instanceOptions;
+    private final AgentBuilder builder;
+
+    /**
+     * Creates the factory.
+     *
+     * @param leases source of the MCP servers; not asked for a turn without servers
+     * @param runtimes owner of the command runtimes
+     * @param fallbackWorkspace the directory an agent works in when its request names none
+     * @param instanceOptions adds the options of the instance a request names
+     * @param builder builds the agent
+     */
+    public EquippedAgentFactory(LeaseSource leases, CommandRuntimeRegistry runtimes, Path fallbackWorkspace,
+            InstanceOptions instanceOptions, AgentBuilder builder) {
+        this.leases = leases;
+        this.runtimes = runtimes;
+        this.fallbackWorkspace = fallbackWorkspace;
+        this.instanceOptions = instanceOptions;
+        this.builder = builder;
+    }
+
     /** Obtains the MCP servers of one turn. */
     @FunctionalInterface
     public interface LeaseSource {
@@ -50,30 +74,6 @@ public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedF
          * @return a handler that has not been started
          */
         AgentHandler build(ModelProfile profile, Path workspace, HarnessOptions options);
-    }
-
-    private final LeaseSource leases;
-    private final CommandRuntimeRegistry runtimes;
-    private final Path fallbackWorkspace;
-    private final InstanceOptions instanceOptions;
-    private final AgentBuilder builder;
-
-    /**
-     * Creates the factory.
-     *
-     * @param leases source of the MCP servers; not asked for a turn without servers
-     * @param runtimes owner of the command runtimes
-     * @param fallbackWorkspace the directory an agent works in when its request names none
-     * @param instanceOptions adds the options of the instance a request names
-     * @param builder builds the agent
-     */
-    public EquippedAgentFactory(LeaseSource leases, CommandRuntimeRegistry runtimes, Path fallbackWorkspace,
-            InstanceOptions instanceOptions, AgentBuilder builder) {
-        this.leases = leases;
-        this.runtimes = runtimes;
-        this.fallbackWorkspace = fallbackWorkspace;
-        this.instanceOptions = instanceOptions;
-        this.builder = builder;
     }
 
     /** Adds what the configuration of an instance prescribes for the agents of its requests. */

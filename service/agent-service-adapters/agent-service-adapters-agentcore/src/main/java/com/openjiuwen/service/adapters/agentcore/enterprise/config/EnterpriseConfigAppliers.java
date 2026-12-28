@@ -46,6 +46,14 @@ public final class EnterpriseConfigAppliers {
 
     private static final String EXEC_PREFIX = "exec:";
 
+    /** The react keys the model slot owns; a react template that carries them is ignored on those keys. */
+    private static final List<String> REACT_MODEL_KEYS = List.of("model_name", "model_client_config",
+            "model_config_obj");
+
+    /** The four advanced config switches, in the order the Python applier writes them. */
+    private static final List<String> ADVANCED_SWITCH_KEYS = List.of("progressive_tool_enabled",
+            "progressive_tool_optimize", "a4p_enabled", "enable_kv_cache_affinity");
+
     private EnterpriseConfigAppliers() {
     }
 
@@ -197,14 +205,6 @@ public final class EnterpriseConfigAppliers {
         }
         return Optional.empty();
     }
-
-    /** The react keys the model slot owns; a react template that carries them is ignored on those keys. */
-    private static final List<String> REACT_MODEL_KEYS = List.of("model_name", "model_client_config",
-            "model_config_obj");
-
-    /** The four advanced config switches, in the order the Python applier writes them. */
-    private static final List<String> ADVANCED_SWITCH_KEYS = List.of("progressive_tool_enabled",
-            "progressive_tool_optimize", "a4p_enabled", "enable_kv_cache_affinity");
 
     /**
      * Ports {@code embedding_entity_to_config_section}: the first fully populated embedding row.

@@ -391,7 +391,8 @@ class AgentServerHandlerExtensionsTest {
         private List<Map<?, ?>> events() {
             List<Map<?, ?>> events = new ArrayList<>();
             for (E2AResponse frame : frames) {
-                Object event = frame.body().get(frame.isFinalFrame() ? E2AResponse.BODY_RESULT : E2AResponse.BODY_DELTA);
+                Object event = frame.body().get(frame.isFinalFrame() ? E2AResponse.BODY_RESULT
+                        : E2AResponse.BODY_DELTA);
                 if (event instanceof Map<?, ?> map) {
                     events.add(map);
                 }

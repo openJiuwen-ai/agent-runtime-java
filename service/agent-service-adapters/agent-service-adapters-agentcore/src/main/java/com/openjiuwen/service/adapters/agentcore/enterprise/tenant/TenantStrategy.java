@@ -16,6 +16,7 @@ public interface TenantStrategy {
     /**
      * Returns the tenant key of a request identity.
      *
+     * @param identity the identity of the request
      * @return the tenant key of a request identity
      */
     String tenantKey(TenantIdentity identity);

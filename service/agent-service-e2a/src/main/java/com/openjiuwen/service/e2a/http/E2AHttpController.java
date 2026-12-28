@@ -66,6 +66,10 @@ public class E2AHttpController {
 
     /** Gap between two keepalive comments on a push connection, in milliseconds. */
     private static final long PUSH_KEEPALIVE_MILLIS = 15_000L;
+
+    /** Longest the aggregated variant of {@code chat.send} waits for the answer to be closed. */
+    private static final Duration AGGREGATED_ANSWER_TIMEOUT = Duration.ofMinutes(10);
+
     private static final Logger log = LoggerFactory.getLogger(E2AHttpController.class);
 
     private final E2ADispatcher dispatcher;
@@ -590,6 +594,7 @@ public class E2AHttpController {
     private static Map<String, Object> orEmpty(Map<String, Object> body) {
         return body == null ? Map.of() : body;
     }
+
     /**
      * Install an agent template package.
      *
@@ -751,6 +756,7 @@ public class E2AHttpController {
         }
         return params;
     }
+
     /**
      * List a directory of the workspace.
      *
@@ -1011,9 +1017,6 @@ public class E2AHttpController {
             }
         }
     }
-
-    /** Longest the aggregated variant of {@code chat.send} waits for the answer to be closed. */
-    private static final Duration AGGREGATED_ANSWER_TIMEOUT = Duration.ofMinutes(10);
 
     private ResponseEntity<Map<String, Object>> unary(String method, Map<String, Object> body, String sessionId,
             String requestId, String userId, String channelId, E2ARequestContext.TenantIdentity identity,

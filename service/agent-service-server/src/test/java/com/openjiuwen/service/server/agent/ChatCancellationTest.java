@@ -58,10 +58,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 class ChatCancellationTest {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final AtomicInteger REQUESTS = new AtomicInteger();
-    private static final long LIMIT_SECONDS = 5;
     @TempDir
     static Path data;
     private static final String TRANSPORT = "streamable-http";
+    private static final long LIMIT_SECONDS = 5;
 
     private static HttpServer model;
 

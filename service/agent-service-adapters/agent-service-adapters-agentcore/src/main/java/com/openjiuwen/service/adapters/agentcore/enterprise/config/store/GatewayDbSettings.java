@@ -67,9 +67,6 @@ public record GatewayDbSettings(String type, String host, int port, String user,
         String type = rawType.toLowerCase(Locale.ROOT);
         boolean isMysql = "mysql".equals(type) || "mariadb".equals(type);
         boolean isPostgresql = "postgresql".equals(type) || "postgres".equals(type) || "pg".equals(type);
-        boolean isSqliteType = "sqlite".equals(type);
-        int port = isMysql ? portOf(environment, DEFAULT_MYSQL_PORT)
-                : isPostgresql ? portOf(environment, DEFAULT_POSTGRESQL_PORT) : 0;
         String user = text(environment.apply(USER_ENVIRONMENT));
         if (user.isEmpty()) {
             user = isMysql ? "root" : isPostgresql ? "postgres" : "";
@@ -79,10 +76,13 @@ public record GatewayDbSettings(String type, String host, int port, String user,
         if (schema.isEmpty() && isPostgresql) {
             schema = "public";
         }
+        boolean isSqliteType = "sqlite".equals(type);
         Path sqlitePath = isSqliteType ? absoluteSqlitePath(environment.apply(SQLITE_PATH_ENVIRONMENT)) : null;
         String normalizedType = isMysql ? "mysql" : isPostgresql ? "postgresql" : isSqliteType ? "sqlite" : type;
         String host = text(environment.apply(HOST_ENVIRONMENT));
         String name = text(environment.apply(NAME_ENVIRONMENT));
+        int port = isMysql ? portOf(environment, DEFAULT_MYSQL_PORT)
+                : isPostgresql ? portOf(environment, DEFAULT_POSTGRESQL_PORT) : 0;
         return new GatewayDbSettings(normalizedType, host, port, user, password, name, schema, sqlitePath);
     }
 

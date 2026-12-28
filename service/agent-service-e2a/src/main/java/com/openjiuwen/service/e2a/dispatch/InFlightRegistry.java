@@ -27,14 +27,14 @@ import java.util.concurrent.atomic.AtomicInteger;
  * @since 2026-12-18
  */
 final class InFlightRegistry {
+    private final Map<String, Active> active = new ConcurrentHashMap<>();
+    private final Map<String, PendingApproval> pending = new ConcurrentHashMap<>();
+    private final Map<String, Set<String>> connectionSessions = new ConcurrentHashMap<>();
+
     /** One accepted chat request that has not ended. */
     record Active(String sessionId, String requestId, String connectionId, AtomicBoolean cancelled,
         boolean isResume, AtomicInteger sequence, OrderedStreamSender outbound) {
     }
-
-    private final Map<String, Active> active = new ConcurrentHashMap<>();
-    private final Map<String, PendingApproval> pending = new ConcurrentHashMap<>();
-    private final Map<String, Set<String>> connectionSessions = new ConcurrentHashMap<>();
 
     /** An approval the execution is waiting for. */
     record PendingApproval(String requestId, List<String> toolCallIds, String event, Object interruptData) {

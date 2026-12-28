@@ -45,6 +45,11 @@ class ProjectRequestHandlerTest {
     private SessionStore sessions;
     private ProjectRequestHandler handler;
 
+    /** The stable codes the design fixes; kept as literals to make every assertion self-describing. */
+    private static final String E2A_BAD_REQUEST = "BAD_REQUEST";
+    private static final String E2A_NOT_FOUND = "NOT_FOUND";
+    private static final String FORBIDDEN = "FORBIDDEN";
+
     @BeforeEach
     void setUp() throws IOException {
         projects = new FileProjectStore(home.resolve("profile").resolve("agent").resolve("projects.json"),
@@ -309,11 +314,6 @@ class ProjectRequestHandlerTest {
     private static List<String> ids(List<Map<String, Object>> entries) {
         return entries.stream().map(entry -> String.valueOf(entry.get("project_id"))).toList();
     }
-
-    /** The stable codes the design fixes; kept as literals to make every assertion self-describing. */
-    private static final String E2A_BAD_REQUEST = "BAD_REQUEST";
-    private static final String E2A_NOT_FOUND = "NOT_FOUND";
-    private static final String FORBIDDEN = "FORBIDDEN";
 
     /**
      * Creates one session bound to the project, stamps it with a user message, answers its id.

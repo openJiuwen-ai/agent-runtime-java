@@ -50,10 +50,6 @@ import java.util.regex.Pattern;
  * @since 2026-12-18
  */
 public final class YamlModelConfigReader {
-    private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?}");
-    private static final String PLACEHOLDER_MODEL_NAME = "your-model-name";
-    private static final String PLACEHOLDER_API_KEY = "sk-xxxxxxxxx";
-
     /** Default sampling temperature; the enterprise model resolution reuses it for its own profiles. */
     static final double DEFAULT_TEMPERATURE = 0.95D;
 
@@ -62,6 +58,10 @@ public final class YamlModelConfigReader {
 
     /** Default request timeout in seconds. */
     static final long DEFAULT_TIMEOUT_SECONDS = 360L;
+
+    private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?}");
+    private static final String PLACEHOLDER_MODEL_NAME = "your-model-name";
+    private static final String PLACEHOLDER_API_KEY = "sk-xxxxxxxxx";
     private static final String PLACEHOLDER_API_BASE = "https://example.com/compatible-mode/v1";
 
     private final Path configFile;

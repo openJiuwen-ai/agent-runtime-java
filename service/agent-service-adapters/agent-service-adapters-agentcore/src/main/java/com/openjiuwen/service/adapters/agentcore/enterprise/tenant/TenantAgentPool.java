@@ -55,20 +55,6 @@ public final class TenantAgentPool implements AgentPool {
 
     private static final Logger LOG = LoggerFactory.getLogger(TenantAgentPool.class);
 
-    /** One agent of a tenant slot, with what it was built for. */
-    private static final class Instance {
-        private final Object agent;
-        private final Object variant;
-        private final Disposer<Object> disposer;
-        private boolean isBusy;
-
-        private Instance(Object agent, Object variant, Disposer<Object> disposer) {
-            this.agent = agent;
-            this.variant = variant;
-            this.disposer = disposer;
-        }
-    }
-
     private final Integer maxSize;
     private final Duration ttl;
     private final Set<String> pinnedTenantKeys;
@@ -92,6 +78,20 @@ public final class TenantAgentPool implements AgentPool {
         this.ttl = ttl == null || ttl.isNegative() ? null : ttl;
         this.pinnedTenantKeys = Set.copyOf(pinnedTenantKeys);
         this.clock = Objects.requireNonNull(clock, "clock is required");
+    }
+
+    /** One agent of a tenant slot, with what it was built for. */
+    private static final class Instance {
+        private final Object agent;
+        private final Object variant;
+        private final Disposer<Object> disposer;
+        private boolean isBusy;
+
+        private Instance(Object agent, Object variant, Disposer<Object> disposer) {
+            this.agent = agent;
+            this.variant = variant;
+            this.disposer = disposer;
+        }
     }
 
     /** The agents of one tenant. */

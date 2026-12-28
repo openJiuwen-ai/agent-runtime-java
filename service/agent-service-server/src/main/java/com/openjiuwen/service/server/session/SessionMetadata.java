@@ -86,8 +86,8 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
             boolean isPinned, int pinOrder, String cronId, String teamName, String teamTemplateId,
             PermissionSelection permissionSelection, long runtimeStateRevision) {
         this(sessionId, channelId, userId, title, mode, workMode, model, projectId, projectDir, status, messageCount,
-                createdAt, updatedAt, lastMessageAt, lastUserMessageAt, isProcessing, isPinned, pinOrder, cronId, teamName,
-                teamTemplateId, permissionSelection, runtimeStateRevision, null);
+                createdAt, updatedAt, lastMessageAt, lastUserMessageAt, isProcessing, isPinned, pinOrder, cronId,
+                teamName, teamTemplateId, permissionSelection, runtimeStateRevision, null);
     }
 
     /** Key of the execution state version in the metadata file and in {@code chat.processing_status} frames. */
@@ -142,7 +142,7 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
          * Parses the selection written by this implementation or by Python 0.2.5. A map without a readable
          * profile or revision is treated as no selection.
          *
-         * @param isValue the persisted map, may be {@code null}
+         * @param value the persisted map, may be {@code null}
          * @return the selection, or {@code null}
          */
         public static PermissionSelection fromMap(Object value) {
@@ -216,7 +216,7 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
          * Parses the equipment written by this implementation or by Python 0.2.5. A field of the wrong type reads as
          * empty.
          *
-         * @param isValue the persisted map, may be {@code null}
+         * @param value the persisted map, may be {@code null}
          * @return the equipment, or {@code null} when none is recorded
          */
         public static SessionEquipment fromMap(Object value) {
@@ -295,7 +295,7 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
     /**
      * Copy with a normalized title. An empty title clears it.
      *
-     * @param isValue new title
+     * @param value new title
      * @return the copy
      */
     public SessionMetadata withTitle(String value) {
@@ -328,7 +328,7 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
     /**
      * Copy with another permission selection and a refreshed update time.
      *
-     * @param isValue the new selection, or {@code null} to remove it
+     * @param value the new selection, or {@code null} to remove it
      * @return the copy
      * @since 2026-12-21
      */
@@ -343,7 +343,7 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
     /**
      * Copy with another equipment and a refreshed update time.
      *
-     * @param isValue the new equipment, or {@code null} to remove it
+     * @param value the new equipment, or {@code null} to remove it
      * @return the copy
      * @since 2026-12-23
      */
@@ -401,7 +401,7 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
     /**
      * Parses metadata written by this implementation or by Python 0.2.5.
      *
-     * @param isValue the persisted map
+     * @param value the persisted map
      * @return the metadata
      */
     public static SessionMetadata fromMap(Map<String, Object> value) {

@@ -1,6 +1,7 @@
 /*
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
+
 package com.openjiuwen.service.adapters.agentcore.harness.agent;
 
 import com.openjiuwen.core.context.ModelContext;
@@ -153,6 +154,8 @@ public final class HistoryAwareCoreAgentHandler extends JiuwenCoreAgentHandler {
         // Core consumes lastUserQuery separately; adding it here would duplicate the current turn.
         for (Map<String, Object> message : messages.subList(0, messages.size() - 1)) {
             String content = String.valueOf(message.getOrDefault("content", ""));
+            // Roles other than user, assistant and tool are skipped: persisted history cannot replace the runtime
+            // system prompt.
             switch (String.valueOf(message.get("role"))) {
                 case "user" -> history.add(new UserMessage(content));
                 case "assistant" -> {
@@ -167,9 +170,6 @@ public final class HistoryAwareCoreAgentHandler extends JiuwenCoreAgentHandler {
                 }
                 case "tool" -> history.add(new ToolMessage(content,
                         String.valueOf(message.get("tool_call_id"))));
-                default -> {
-                    // Persisted history cannot replace the runtime system prompt.
-                }
             }
         }
         if (context == null) {

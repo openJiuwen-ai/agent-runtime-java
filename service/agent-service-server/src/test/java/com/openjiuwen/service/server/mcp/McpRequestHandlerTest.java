@@ -59,6 +59,7 @@ import java.util.function.Function;
 class McpRequestHandlerTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String SECRET = "tok-9f8e7d6c5b4a";
+    private static final List<McpToolInfo> TOOLS = List.of(new McpToolInfo("search", "Searches"));
 
     @TempDir
     private Path dataRoot;
@@ -842,8 +843,6 @@ class McpRequestHandlerTest {
     private static List<Map<String, Object>> items(Map<String, Object> answer) {
         return ((List<?>) answer.get("items")).stream().map(McpRequestHandlerTest::map).toList();
     }
-
-    private static final List<McpToolInfo> TOOLS = List.of(new McpToolInfo("search", "Searches"));
 
     @SuppressWarnings("unchecked")
     private static Map<String, Object> map(Object value) {

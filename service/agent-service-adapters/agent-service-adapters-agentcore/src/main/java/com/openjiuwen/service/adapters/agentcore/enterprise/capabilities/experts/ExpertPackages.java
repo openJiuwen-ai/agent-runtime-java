@@ -39,6 +39,11 @@ public final class ExpertPackages {
             "794db1bfe8884d6897d62d3584894a59", "f633b145c3ab4e42b89e36fa369b2c00",
             "32c223d69b834c35b40bc3935c6f9f67", "359f38ea0e77416b8d96d23ae2c12be5");
 
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    private ExpertPackages() {
+    }
+
     /** The kinds a package entry may name. */
     public enum Kind {
         AGENT_TEMPLATE("agent_template"), AGENT_GROUP("agent_group");
@@ -72,11 +77,6 @@ public final class ExpertPackages {
                 default -> null;
             };
         }
-    }
-
-    private static final ObjectMapper JSON = new ObjectMapper();
-
-    private ExpertPackages() {
     }
 
     /** One allowed package. */

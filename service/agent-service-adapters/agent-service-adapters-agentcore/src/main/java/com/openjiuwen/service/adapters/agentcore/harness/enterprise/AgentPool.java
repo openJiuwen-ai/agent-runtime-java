@@ -23,18 +23,6 @@ import java.util.function.Supplier;
  * @since 2026-12-23
  */
 public interface AgentPool extends AutoCloseable {
-    /**
-     * What one request holds.
-     *
-     * @param tenantKey the tenant the agent belongs to
-     * @param slot the slot inside the tenant, for instance the session mode and project directory
-     * @param agent the agent
-     * @param isPooled whether the pool keeps the agent for later requests
-     * @param <T> the agent type
-     */
-    record Lease<T>(String tenantKey, String slot, T agent, boolean isPooled) {
-    }
-
     /** The pool of the personal edition: every request gets a fresh agent, released when the request ends. */
     AgentPool PER_REQUEST = new AgentPool() {
         @Override
@@ -53,6 +41,18 @@ public interface AgentPool extends AutoCloseable {
             // Nothing is kept.
         }
     };
+
+    /**
+     * What one request holds.
+     *
+     * @param tenantKey the tenant the agent belongs to
+     * @param slot the slot inside the tenant, for instance the session mode and project directory
+     * @param agent the agent
+     * @param isPooled whether the pool keeps the agent for later requests
+     * @param <T> the agent type
+     */
+    record Lease<T>(String tenantKey, String slot, T agent, boolean isPooled) {
+    }
 
     /** Releases an agent the pool no longer serves. */
     @FunctionalInterface

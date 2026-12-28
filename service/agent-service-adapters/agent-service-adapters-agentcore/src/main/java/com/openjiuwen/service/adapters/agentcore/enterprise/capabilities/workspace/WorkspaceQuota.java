@@ -357,6 +357,7 @@ public final class WorkspaceQuota {
      * An integer column that may arrive as a number or as text; anything else is the default.
      *
      * @param value the column value as read
+     * @param fallback the default when the column is neither a number nor numeric text
      * @return the value as a whole number, the default when it is neither a number nor numeric text
      */
     private static long whole(Object value, long fallback) {

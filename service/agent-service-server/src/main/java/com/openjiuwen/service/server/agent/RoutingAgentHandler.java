@@ -41,6 +41,35 @@ import java.util.function.BooleanSupplier;
 public final class RoutingAgentHandler implements AgentHandler {
     private static final Logger log = LoggerFactory.getLogger(RoutingAgentHandler.class);
 
+    private final EquippedFactory factory;
+    private final Map<String, AgentHandler> active = new ConcurrentHashMap<>();
+
+    /**
+     * The thread that builds or runs the agent of a conversation. {@link #interrupt(String)} interrupts it inside an
+     * atomic operation on its entry, so once the entry is removed no interrupt can hit the thread any more; it may
+     * already work for another request then.
+     */
+    private final ConcurrentHashMap<String, Thread> runners = new ConcurrentHashMap<>();
+    private final Map<String, Binding> bound = new ConcurrentHashMap<>();
+
+    /**
+     * Creates the routing handler.
+     *
+     * @param factory builds the handler of one request from the bound model
+     */
+    public RoutingAgentHandler(ModelBoundFactory factory) {
+        this((profile, equipment, request) -> factory.build(profile, request));
+    }
+
+    /**
+     * Creates the routing handler for agents that use skills and MCP servers.
+     *
+     * @param factory builds the handler of one request from the bound model and equipment
+     */
+    public RoutingAgentHandler(EquippedFactory factory) {
+        this.factory = factory;
+    }
+
     /** Builds the handler that runs one request. */
     @FunctionalInterface
     public interface RequestHandlerFactory {
@@ -78,35 +107,6 @@ public final class RoutingAgentHandler implements AgentHandler {
          * @return a handler that has not been started
          */
         AgentHandler build(ModelProfile profile, TurnEquipment equipment, ServeRequest request);
-    }
-
-    private final EquippedFactory factory;
-    private final Map<String, AgentHandler> active = new ConcurrentHashMap<>();
-
-    /**
-     * The thread that builds or runs the agent of a conversation. {@link #interrupt(String)} interrupts it inside an
-     * atomic operation on its entry, so once the entry is removed no interrupt can hit the thread any more; it may
-     * already work for another request then.
-     */
-    private final ConcurrentHashMap<String, Thread> runners = new ConcurrentHashMap<>();
-    private final Map<String, Binding> bound = new ConcurrentHashMap<>();
-
-    /**
-     * Creates the routing handler.
-     *
-     * @param factory builds the handler of one request from the bound model
-     */
-    public RoutingAgentHandler(ModelBoundFactory factory) {
-        this((profile, equipment, request) -> factory.build(profile, request));
-    }
-
-    /**
-     * Creates the routing handler for agents that use skills and MCP servers.
-     *
-     * @param factory builds the handler of one request from the bound model and equipment
-     */
-    public RoutingAgentHandler(EquippedFactory factory) {
-        this.factory = factory;
     }
 
     /** What the E2A handler decided about an upcoming request. */

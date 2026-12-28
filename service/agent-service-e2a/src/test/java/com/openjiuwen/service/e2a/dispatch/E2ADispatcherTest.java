@@ -29,6 +29,31 @@ import java.util.Map;
  * @since 2026-12-18
  */
 class E2ADispatcherTest {
+    private ScriptedHandler handler;
+    private E2ADispatcher dispatcher;
+
+    /** Channel that records frames and whether it was closed. */
+    private static final class RecordingChannel implements ResponseChannel {
+        private final List<E2AResponse> frames = new ArrayList<>();
+        private boolean isClosed;
+
+        @Override
+        public void send(E2AResponse response) {
+            frames.add(response);
+        }
+
+        @Override
+        public void close() {
+            isClosed = true;
+        }
+    }
+
+    @BeforeEach
+    void setUp() {
+        handler = new ScriptedHandler();
+        dispatcher = new E2ADispatcher(handler, null);
+    }
+
     /** Handler whose answers are scripted per method, and which records the chat channels it received. */
     private static class ScriptedHandler implements E2ARequestHandler {
         private final Map<String, HandlerResult> results = new LinkedHashMap<>();
@@ -234,31 +259,6 @@ class E2ADispatcherTest {
         public HandlerResult setPermissionPolicy(E2ARequestContext request) {
             return results.getOrDefault("permissions.policy.set", HandlerResult.ok(Map.of("tools", Map.of())));
         }
-    }
-
-    private ScriptedHandler handler;
-    private E2ADispatcher dispatcher;
-
-    /** Channel that records frames and whether it was closed. */
-    private static final class RecordingChannel implements ResponseChannel {
-        private final List<E2AResponse> frames = new ArrayList<>();
-        private boolean isClosed;
-
-        @Override
-        public void send(E2AResponse response) {
-            frames.add(response);
-        }
-
-        @Override
-        public void close() {
-            isClosed = true;
-        }
-    }
-
-    @BeforeEach
-    void setUp() {
-        handler = new ScriptedHandler();
-        dispatcher = new E2ADispatcher(handler, null);
     }
 
     private static E2ARequestContext request(String method, String sessionId, Map<String, Object> params) {

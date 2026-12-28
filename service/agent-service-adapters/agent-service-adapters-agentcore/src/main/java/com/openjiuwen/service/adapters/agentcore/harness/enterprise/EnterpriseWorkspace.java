@@ -354,7 +354,11 @@ public final class EnterpriseWorkspace implements AutoCloseable {
         }
     }
 
-    /** @return the usage cache of the profiles */
+    /**
+     * Returns the usage cache of the profiles.
+     *
+     * @return the usage cache of the profiles
+     */
     public WorkspaceUsage usageCache() {
         return usage;
     }

@@ -41,6 +41,9 @@ public final class WorkspaceUsage implements AutoCloseable {
     /** Most profiles one pass measures; the rest follow in the next pass. */
     static final int RECONCILE_BATCH = 8;
 
+    private static final Logger LOG = LoggerFactory.getLogger(WorkspaceUsage.class);
+    private static final AtomicInteger THREADS = new AtomicInteger();
+
     /** Where a measurement is reported: the identity a tenant resolves to. */
     @FunctionalInterface
     public interface Reporter {
@@ -54,9 +57,6 @@ public final class WorkspaceUsage implements AutoCloseable {
          */
         void report(String userId, String groupId, String botId, long usedBytes);
     }
-
-    private static final Logger LOG = LoggerFactory.getLogger(WorkspaceUsage.class);
-    private static final AtomicInteger THREADS = new AtomicInteger();
 
     private final Map<Path, Entry> entries = new ConcurrentHashMap<>();
     private final Reporter reporter;
@@ -89,6 +89,7 @@ public final class WorkspaceUsage implements AutoCloseable {
     /** The identity a tenant resolves to. */
     public record Identity(String userId, String groupId, String botId) {
     }
+
     /** The measurement of one profile; its fields are guarded by the entry's monitor. */
     private static final class Entry {
         private long usedBytes;

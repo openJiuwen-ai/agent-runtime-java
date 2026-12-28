@@ -60,6 +60,40 @@ public final class WorkspaceService {
             Map.entry("jpg", "image/jpeg"), Map.entry("jpeg", "image/jpeg"), Map.entry("gif", "image/gif"),
             Map.entry("svg", "image/svg+xml"), Map.entry("webp", "image/webp"), Map.entry("zip", "application/zip"));
 
+    private final Path tenantRoot;
+    private final WorkspaceZones zones;
+    private final int maxDeleteDepth;
+    private final int maxDeleteEntries;
+    private final long maxDownloadBytes;
+
+    /**
+     * Creates the service of one tenant profile.
+     *
+     * @param tenantRoot the tenant profile directory, the one that holds {@code agent/}
+     */
+    public WorkspaceService(Path tenantRoot) {
+        this(tenantRoot, new WorkspaceZones(), DEFAULT_MAX_DELETE_DEPTH, DEFAULT_MAX_DELETE_ENTRIES,
+                DEFAULT_MAX_DOWNLOAD_BYTES);
+    }
+
+    /**
+     * Creates the service with explicit limits, for tests.
+     *
+     * @param tenantRoot the tenant profile directory
+     * @param zones the zone rules
+     * @param maxDeleteDepth deepest directory level a deletion may reach
+     * @param maxDeleteEntries most entries a deletion may remove
+     * @param maxDownloadBytes most bytes a download carries
+     */
+    public WorkspaceService(Path tenantRoot, WorkspaceZones zones, int maxDeleteDepth, int maxDeleteEntries,
+            long maxDownloadBytes) {
+        this.tenantRoot = tenantRoot.toAbsolutePath().normalize();
+        this.zones = zones;
+        this.maxDeleteDepth = Math.max(1, maxDeleteDepth);
+        this.maxDeleteEntries = Math.max(1, maxDeleteEntries);
+        this.maxDownloadBytes = Math.max(1, maxDownloadBytes);
+    }
+
     /** A business failure of the workspace interface. The code is the one the gateway and the console expect. */
     public static final class WorkspaceException extends RuntimeException {
         private final String code;
@@ -105,40 +139,6 @@ public final class WorkspaceService {
         public Map<String, Object> details() {
             return details;
         }
-    }
-
-    private final Path tenantRoot;
-    private final WorkspaceZones zones;
-    private final int maxDeleteDepth;
-    private final int maxDeleteEntries;
-    private final long maxDownloadBytes;
-
-    /**
-     * Creates the service of one tenant profile.
-     *
-     * @param tenantRoot the tenant profile directory, the one that holds {@code agent/}
-     */
-    public WorkspaceService(Path tenantRoot) {
-        this(tenantRoot, new WorkspaceZones(), DEFAULT_MAX_DELETE_DEPTH, DEFAULT_MAX_DELETE_ENTRIES,
-                DEFAULT_MAX_DOWNLOAD_BYTES);
-    }
-
-    /**
-     * Creates the service with explicit limits, for tests.
-     *
-     * @param tenantRoot the tenant profile directory
-     * @param zones the zone rules
-     * @param maxDeleteDepth deepest directory level a deletion may reach
-     * @param maxDeleteEntries most entries a deletion may remove
-     * @param maxDownloadBytes most bytes a download carries
-     */
-    public WorkspaceService(Path tenantRoot, WorkspaceZones zones, int maxDeleteDepth, int maxDeleteEntries,
-            long maxDownloadBytes) {
-        this.tenantRoot = tenantRoot.toAbsolutePath().normalize();
-        this.zones = zones;
-        this.maxDeleteDepth = Math.max(1, maxDeleteDepth);
-        this.maxDeleteEntries = Math.max(1, maxDeleteEntries);
-        this.maxDownloadBytes = Math.max(1, maxDownloadBytes);
     }
 
     /** A prepared download: the bytes, the file name and the content type. */

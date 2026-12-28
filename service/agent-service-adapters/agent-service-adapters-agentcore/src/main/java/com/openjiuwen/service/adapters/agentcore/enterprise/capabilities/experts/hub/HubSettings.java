@@ -82,7 +82,7 @@ public record HubSettings(String baseUrl, String userToken, String systemToken, 
                 || "https".equalsIgnoreCase(uri.getScheme()))) {
             throw new IllegalArgumentException("Hub base_url must be an absolute HTTP(S) URL");
         }
-        boolean isLoopback = host.equals("localhost") || host.equals("127.0.0.1") || host.equals("::1");
+        boolean isLoopback = "localhost".equals(host) || "127.0.0.1".equals(host) || "::1".equals(host);
         if ("http".equalsIgnoreCase(uri.getScheme()) && !isLoopback
                 && !TRUE_VALUES.contains(text(environment.apply(ALLOW_INSECURE_HTTP_ENVIRONMENT)).toLowerCase(
                 Locale.ROOT))) {

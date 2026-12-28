@@ -145,8 +145,7 @@ public record E2AResponse(String protocolVersion, String responseId, String requ
         int sequence) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put(BODY_RESULT, result == null ? new LinkedHashMap<>() : result);
-        return of(requestId, sequence, true, E2AConstants.STATUS_SUCCEEDED, E2AConstants.KIND_COMPLETE, body,
-                channel, isStream);
+        return of(Shape.COMPLETE, requestId, sequence, body, new Ingress(channel, isStream));
     }
 
     /**
@@ -183,8 +182,7 @@ public record E2AResponse(String protocolVersion, String responseId, String requ
             body.put(BODY_DELTA, event);
             body.put(BODY_EVENT_TYPE, eventType);
         }
-        return of(requestId, sequence, false, E2AConstants.STATUS_IN_PROGRESS, E2AConstants.KIND_CHUNK, body,
-                channel, true);
+        return of(Shape.CHUNK, requestId, sequence, body, new Ingress(channel, true));
     }
 
     /**
@@ -237,8 +235,7 @@ public record E2AResponse(String protocolVersion, String responseId, String requ
         body.put(BODY_CODE, E2AConstants.BODY_CODE_AGENT_ERROR);
         body.put(BODY_MESSAGE, details.get("error"));
         body.put(BODY_DETAILS, details);
-        return of(requestId, sequence, true, E2AConstants.STATUS_FAILED, E2AConstants.KIND_ERROR, body, channel,
-                isStream);
+        return of(Shape.ERROR, requestId, sequence, body, new Ingress(channel, isStream));
     }
 
     /**
@@ -258,11 +255,40 @@ public record E2AResponse(String protocolVersion, String responseId, String requ
                 E2AConstants.STATUS_FAILED, E2AConstants.KIND_ERROR, Instant.now().toString(), body, null, false);
     }
 
-    private static E2AResponse of(String requestId, int sequence, boolean isFinalFrame, String status, String kind,
-        Map<String, Object> body, String channel, boolean isStream) {
+    private static E2AResponse of(Shape shape, String requestId, int sequence, Map<String, Object> body,
+        Ingress ingress) {
         String responseId = RESPONSE_ID_PREFIX + (requestId == null ? "" : requestId);
-        return new E2AResponse(E2AConstants.PROTOCOL_VERSION, responseId, requestId, sequence, isFinalFrame, status,
-                kind, Instant.now().toString(), body, channel, isStream);
+        return new E2AResponse(E2AConstants.PROTOCOL_VERSION, responseId, requestId, sequence, shape.isFinalFrame,
+                shape.status, shape.kind, Instant.now().toString(), body, ingress.channel, ingress.isStream);
+    }
+
+    /** Fixed frame shapes with their final flag, status and response kind. */
+    private enum Shape {
+        /** Terminal success frame. */
+        COMPLETE(true, E2AConstants.STATUS_SUCCEEDED, E2AConstants.KIND_COMPLETE),
+        /** Intermediate frame carrying a visible event. */
+        CHUNK(false, E2AConstants.STATUS_IN_PROGRESS, E2AConstants.KIND_CHUNK),
+        /** Terminal failure frame. */
+        ERROR(true, E2AConstants.STATUS_FAILED, E2AConstants.KIND_ERROR);
+
+        private final boolean isFinalFrame;
+        private final String status;
+        private final String kind;
+
+        Shape(boolean isFinalFrame, String status, String kind) {
+            this.isFinalFrame = isFinalFrame;
+            this.status = status;
+            this.kind = kind;
+        }
+    }
+
+    /**
+     * Ingress attributes echoed by a frame.
+     *
+     * @param channel echoed ingress name, may be null
+     * @param isStream whether the answered request was streamed
+     */
+    private record Ingress(String channel, boolean isStream) {
     }
 
     /**

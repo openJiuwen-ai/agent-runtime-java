@@ -39,6 +39,36 @@ class ConfigRequestHandlerTest {
     @TempDir
     Path directory;
 
+    /** A configuration file with one fully commented entry, the shape the settings page edits. */
+    private static final String SAMPLE = """
+            # Model settings
+            preferred_language: zh
+            models:
+              defaults:
+                - model_client_config:
+                    api_base: https://provider.real-domain.test/v1
+                    api_key: ${API_KEY}
+                    model_name: model-a
+                    client_provider: OpenAI
+                    timeout: 1800
+                    vendor_key: vendor-a
+                    plan: plan-a
+                    endpoint_profile: profile-a
+                  model_config_obj:
+                    temperature: 0.3
+                    context_window: 64000
+                    max_tokens: 4096
+                    reasoning_level: low
+                  is_default: true
+                  alias: fast
+            """;
+
+    /** A second entry after the sample one: name {@code model-b}, alias {@code second}. */
+    private static final String SECOND_ENTRY = "    - model_client_config:\n"
+            + "        api_base: https://b.real-domain.test/v1\n"
+            + "        api_key: key-b\n        model_name: model-b\n        client_provider: OpenAI\n"
+            + "      is_default: false\n      alias: second\n";
+
     private Path configFile() {
         return directory.resolve("config.yaml");
     }
@@ -74,30 +104,6 @@ class ConfigRequestHandlerTest {
     private ConfigRequestHandler handler() {
         return handler(true, "OK");
     }
-
-    /** A configuration file with one fully commented entry, the shape the settings page edits. */
-    private static final String SAMPLE = """
-            # Model settings
-            preferred_language: zh
-            models:
-              defaults:
-                - model_client_config:
-                    api_base: https://provider.real-domain.test/v1
-                    api_key: ${API_KEY}
-                    model_name: model-a
-                    client_provider: OpenAI
-                    timeout: 1800
-                    vendor_key: vendor-a
-                    plan: plan-a
-                    endpoint_profile: profile-a
-                  model_config_obj:
-                    temperature: 0.3
-                    context_window: 64000
-                    max_tokens: 4096
-                    reasoning_level: low
-                  is_default: true
-                  alias: fast
-            """;
 
     private void write(String text) throws IOException {
         Files.writeString(configFile(), text, StandardCharsets.UTF_8);
@@ -1013,16 +1019,11 @@ class ConfigRequestHandlerTest {
         assertThat(read()).contains("api_key: ${API_KEY}");
     }
 
-    /** A second entry after the sample one: name {@code model-b}, alias {@code second}. */
-    private static final String SECOND_ENTRY = "    - model_client_config:\n"
-            + "        api_base: https://b.real-domain.test/v1\n"
-            + "        api_key: key-b\n        model_name: model-b\n        client_provider: OpenAI\n"
-            + "      is_default: false\n      alias: second\n";
-
     private static E2ARequestContext request(String method, Map<String, Object> params) {
         return new E2ARequestContext(method, params, null, "req-1", E2ARequestContext.ANONYMOUS_USER, "web", false,
                 Map.of());
     }
+
     @Test
     void upsertWritesTheSubmittedKeyWhenItDiffersFromTheResolvedOne() throws IOException {
         write(SAMPLE);
