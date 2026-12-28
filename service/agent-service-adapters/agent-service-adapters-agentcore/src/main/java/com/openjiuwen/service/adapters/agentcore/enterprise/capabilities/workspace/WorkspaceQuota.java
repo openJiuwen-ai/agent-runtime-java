@@ -65,30 +65,6 @@ public final class WorkspaceQuota {
     private static final Set<String> TRUTHY = Set.of("1", "true", "yes", "on");
     private static final Map<String, String> NO_IDENTITY = Map.of();
 
-    /**
-     * How full a profile is: {@code ok} below the soft threshold, {@code warn} from there,
-     * {@code block} at the hard one.
-     */
-    public enum Status {
-        OK, WARN, BLOCK
-    }
-
-    /**
-     * The quota of one profile at one moment.
-     *
-     * @param usedBytes the bytes the profile uses
-     * @param limitBytes the limit, or {@link #UNLIMITED_LIMIT_BYTES}
-     * @param percent how much of the limit is used
-     * @param status how full the profile is
-     * @param sourcePolicyId the policy that applied
-     * @param softPercent the threshold {@code warn} starts at
-     * @param hardPercent the threshold {@code block} starts at
-     * @param isUnlimited whether the policy sets no limit
-     */
-    public record Snapshot(long usedBytes, long limitBytes, double percent, Status status, String sourcePolicyId,
-            int softPercent, int hardPercent, boolean isUnlimited) {
-    }
-
     private final boolean isEnabled;
     private final Supplier<List<Map<String, Object>>> policies;
     private final Function<String, String> environment;
@@ -263,7 +239,7 @@ public final class WorkspaceQuota {
      */
     private Map<String, Object> pickPolicy(Map<String, String> identity) {
         Map<String, Object> best = null;
-        long bestPriority = 0;
+        long bestPriority = 0L;
         for (Map<String, Object> policy : currentPolicies()) {
             if (!truthy(policy.get("enabled"), true)) {
                 continue;
@@ -393,5 +369,29 @@ public final class WorkspaceQuota {
         identity.put("group_id", groupId == null ? "" : groupId);
         identity.put("bot_id", botId == null ? "" : botId);
         return identity;
+    }
+
+    /**
+     * How full a profile is: {@code ok} below the soft threshold, {@code warn} from there,
+     * {@code block} at the hard one.
+     */
+    public enum Status {
+        OK, WARN, BLOCK
+    }
+
+    /**
+     * The quota of one profile at one moment.
+     *
+     * @param usedBytes the bytes the profile uses
+     * @param limitBytes the limit, or {@link #UNLIMITED_LIMIT_BYTES}
+     * @param percent how much of the limit is used
+     * @param status how full the profile is
+     * @param sourcePolicyId the policy that applied
+     * @param softPercent the threshold {@code warn} starts at
+     * @param hardPercent the threshold {@code block} starts at
+     * @param isUnlimited whether the policy sets no limit
+     */
+    public record Snapshot(long usedBytes, long limitBytes, double percent, Status status, String sourcePolicyId,
+            int softPercent, int hardPercent, boolean isUnlimited) {
     }
 }

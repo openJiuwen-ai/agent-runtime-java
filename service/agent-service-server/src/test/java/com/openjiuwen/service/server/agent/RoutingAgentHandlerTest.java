@@ -166,14 +166,14 @@ class RoutingAgentHandlerTest {
     @Test
     void theRunnerIsForgottenOnceTheStreamEnds() {
         RecordingHandler handler = new RecordingHandler();
-        RoutingAgentHandler routing = new RoutingAgentHandler((profile, request) -> handler);
-        routing.bind(profile(), CONVERSATION);
-        Optional<Object> token = routing.prepareTask(request(CONVERSATION));
-        routing.streamQuery(request(CONVERSATION), observer());
+        RoutingAgentHandler router = new RoutingAgentHandler((profile, request) -> handler);
+        router.bind(profile(), CONVERSATION);
+        Optional<Object> token = router.prepareTask(request(CONVERSATION));
+        router.streamQuery(request(CONVERSATION), observer());
 
-        assertThat(routing.interrupt(CONVERSATION)).isFalse();
+        assertThat(router.interrupt(CONVERSATION)).isFalse();
 
-        routing.completeTask(token);
+        router.completeTask(token);
         assertThat(handler.stopped.get()).isEqualTo(1);
     }
 

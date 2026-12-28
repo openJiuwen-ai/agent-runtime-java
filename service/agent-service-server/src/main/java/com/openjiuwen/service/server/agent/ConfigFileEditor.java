@@ -7,9 +7,7 @@ package com.openjiuwen.service.server.agent;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.Yaml;
-import org.yaml.snakeyaml.comments.CommentLine;
 import org.yaml.snakeyaml.error.Mark;
-import org.yaml.snakeyaml.nodes.CollectionNode;
 import org.yaml.snakeyaml.nodes.MappingNode;
 import org.yaml.snakeyaml.nodes.Node;
 import org.yaml.snakeyaml.nodes.NodeTuple;
@@ -293,8 +291,8 @@ final class ConfigFileEditor {
         mappings.put(KEY_REQUEST, mappingOf(item.node(), KEY_REQUEST, entry.request()));
 
         for (Map.Entry<String, MappingNode> owner : mappings.entrySet()) {
-            Map<String, Object> fields = owner.getKey().equals(KEY_CLIENT) ? entry.client()
-                : owner.getKey().equals(KEY_REQUEST) ? entry.request() : topLevel(entry);
+            Map<String, Object> fields = KEY_CLIENT.equals(owner.getKey()) ? entry.client()
+                : KEY_REQUEST.equals(owner.getKey()) ? entry.request() : topLevel(entry);
             if (fields == null) {
                 continue;
             }

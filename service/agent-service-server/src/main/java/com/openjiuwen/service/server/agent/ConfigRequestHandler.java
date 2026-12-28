@@ -15,10 +15,10 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.math.BigDecimal;
-import java.nio.channels.FileChannel;import java.nio.channels.FileLock;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
@@ -75,7 +75,7 @@ public final class ConfigRequestHandler {
     private static final String KEY_ALIAS = "alias";
 
     /** How long a save waits for each lock before it gives up. */
-    private static final long LOCK_WAIT_SECONDS = 10;
+    private static final long LOCK_WAIT_SECONDS = 10L;
 
     /**
      * Serialises the read-merge-write cycle of concurrent saves inside this process, so that two saves never
@@ -245,7 +245,7 @@ public final class ConfigRequestHandler {
      */
     static String normalizedLanguage(String value) {
         String text = value == null ? "" : value.strip().toLowerCase(Locale.ROOT);
-        return text.equals("zh") || text.startsWith("zh-") ? "zh" : "en";
+        return "zh".equals(text) || text.startsWith("zh-") ? "zh" : "en";
     }
 
     /**
@@ -802,7 +802,7 @@ public final class ConfigRequestHandler {
         }
         for (Map.Entry<String, Object> field : submitted.entrySet()) {
             String key = field.getKey();
-            if (READ_ONLY_FIELDS.contains(key) || key.equals(KEY_CLIENT) || key.equals(KEY_REQUEST)) {
+            if (READ_ONLY_FIELDS.contains(key) || KEY_CLIENT.equals(key) || KEY_REQUEST.equals(key)) {
                 continue;
             }
             merged.put(key, field.getValue());
@@ -1158,7 +1158,7 @@ public final class ConfigRequestHandler {
      * @return the reason to answer, or {@code null} when every entry passes
      */
     private String validate(List<Map<String, Object>> submitted) {
-        List<String> providers = supportedProviders();
+        List<String> supported = supportedProviders();
         Set<String> names = new HashSet<>();
         for (Map<String, Object> entry : submitted) {
             names.add(text(entry.get("model_name")));
@@ -1175,7 +1175,7 @@ public final class ConfigRequestHandler {
                 return prefix + "api_key is required for a new model";
             }
             String provider = text(entry.get("model_provider"));
-            if (!providers.contains(provider)) {
+            if (!supported.contains(provider)) {
                 return prefix + "model_provider is not supported: " + provider;
             }
             String alias = text(entry.get("alias"));

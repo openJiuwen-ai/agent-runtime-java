@@ -56,10 +56,10 @@ class ConversationAssemblyTest {
     static final List<JsonNode> MODEL_REQUESTS = new CopyOnWriteArrayList<>();
     static final E2ARequestContext.TenantIdentity TENANT = new E2ARequestContext.TenantIdentity("group", "bot",
             "user");
-    private static final ObjectMapper JSON = new ObjectMapper();
-
     @TempDir
     static Path data;
+
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     /** Name of the tool the model calls in answer to the next request, empty to answer with text. */
     private static volatile String nextToolCall = "";

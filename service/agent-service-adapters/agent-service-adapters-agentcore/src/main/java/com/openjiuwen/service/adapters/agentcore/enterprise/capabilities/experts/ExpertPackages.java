@@ -157,7 +157,7 @@ public final class ExpertPackages {
      * @return whether the id may name a package
      */
     public static boolean usableId(String id) {
-        return !id.isEmpty() && !id.equals(".") && !id.equals("..") && !id.contains("/") && !id.contains("\\")
+        return !id.isEmpty() && !".".equals(id) && !"..".equals(id) && !id.contains("/") && !id.contains("\\")
                 && id.length() <= 128;
     }
 }

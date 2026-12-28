@@ -292,7 +292,7 @@ public final class MatchExpressions {
             }
             if (Character.isLetter(current) || current == '_') {
                 String name = name();
-                if (name.equals("True") || name.equals("False")) {
+                if ("True".equals(name) || "False".equals(name)) {
                     return () -> Boolean.parseBoolean(name);
                 }
                 if (!isAllowField) {

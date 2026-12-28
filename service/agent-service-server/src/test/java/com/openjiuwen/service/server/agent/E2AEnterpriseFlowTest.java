@@ -238,10 +238,10 @@ class E2AEnterpriseFlowTest {
         Map<String, Object> agentIdentity = (Map<String, Object>) metadata.get("agent_identity");
         assertThat(agentIdentity).containsEntry("agent_id", "agent-e2e");
         // The turn opened the tenant scope: the workspace was seeded and the Agent identity noted.
-        Path workspace = EnterprisePaths.tenantWorkspaceRoot(home, tenantKey);
-        assertThat(workspace.resolve("AGENT.md")).exists();
-        assertThat(workspace.resolve("memory/MEMORY.md")).exists();
-        assertThat(workspace.resolve(".agent_identity.json")).exists();
+        Path tenantWorkspace = EnterprisePaths.tenantWorkspaceRoot(home, tenantKey);
+        assertThat(tenantWorkspace.resolve("AGENT.md")).exists();
+        assertThat(tenantWorkspace.resolve("memory/MEMORY.md")).exists();
+        assertThat(tenantWorkspace.resolve(".agent_identity.json")).exists();
     }
 
     @Test

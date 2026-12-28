@@ -4,22 +4,20 @@
 
 package com.openjiuwen.service.adapters.agentcore.harness.event;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * Todo workspace snapshot helpers for frontend restore, mirroring
+ * Task list snapshot helpers for the frontend to restore a session, mirroring
  * {@code jiuwenswarm/common/todo_snapshot.py}.
  *
  * <p>Reads {@code ~/.jiuwenswarm-java/agent/workspace/todo/{session_id}/todo.json}
@@ -50,7 +48,7 @@ public final class TodoSnapshot {
             return "pending";
         }
         String key = raw instanceof Enum<?> e ? e.name().toLowerCase()
-                : String.valueOf(raw).toLowerCase();
+                : String.valueOf(raw).toLowerCase(Locale.ROOT);
         switch (key) {
             case "pending":
             case "waiting":
@@ -90,7 +88,7 @@ public final class TodoSnapshot {
             Map<String, Object> item = (Map<String, Object>) rawMap;
 
             Object statusRaw = item.getOrDefault("status", "pending");
-            String statusStr = String.valueOf(statusRaw).toLowerCase();
+            String statusStr = String.valueOf(statusRaw).toLowerCase(Locale.ROOT);
             if (CANCELLED_STATUSES.contains(statusStr)) {
                 continue;
             }

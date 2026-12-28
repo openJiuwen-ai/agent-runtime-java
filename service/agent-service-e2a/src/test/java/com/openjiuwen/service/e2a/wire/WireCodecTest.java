@@ -26,11 +26,8 @@ class WireCodecTest {
     class ConnectionAck {
         @Test
         void encodeConnectionAck_noArgs_carriesReadinessPayload() {
-            // Given
-            Map<String, Object> frame;
-
             // When
-            frame = E2AJson.readMap(WireCodec.encodeConnectionAck());
+            Map<String, Object> frame = E2AJson.readMap(WireCodec.encodeConnectionAck());
 
             // Then
             assertThat(frame).containsEntry("type", "event").containsEntry("event", "connection.ack");
@@ -155,11 +152,8 @@ class WireCodecTest {
     class Response {
         @Test
         void complete_result_putsResultInBodyAndOmitsNulls() {
-            // Given
-            E2AResponse response;
-
             // When
-            response = E2AResponse.complete("r1", Map.of("session_id", "s1"), "web");
+            E2AResponse response = E2AResponse.complete("r1", Map.of("session_id", "s1"), "web");
 
             // Then
             Map<String, Object> wire = response.toMap();

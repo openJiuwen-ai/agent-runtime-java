@@ -364,7 +364,7 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         }
         if (value instanceof String s) {
             String t = s.strip().toLowerCase();
-            return t.equals("false") || t.equals("0") || t.equals("no");
+            return "false".equals(t) || "0".equals(t) || "no".equals(t);
         }
         return false;
     }
@@ -375,7 +375,7 @@ public class HarnessStreamEventRail extends DeepAgentRail {
         }
         if (value instanceof String s) {
             String t = s.strip().toLowerCase();
-            return t.equals("true") || t.equals("1") || t.equals("yes");
+            return "true".equals(t) || "1".equals(t) || "yes".equals(t);
         }
         return false;
     }
@@ -1472,7 +1472,7 @@ public class HarnessStreamEventRail extends DeepAgentRail {
             Object status = m.get("status");
             if (status instanceof String s) {
                 String t = s.strip().toLowerCase();
-                if (t.equals("error") || t.equals("failed") || t.equals("failure")) {
+                if ("error".equals(t) || "failed".equals(t) || "failure".equals(t)) {
                     return Boolean.TRUE;
                 }
             }
