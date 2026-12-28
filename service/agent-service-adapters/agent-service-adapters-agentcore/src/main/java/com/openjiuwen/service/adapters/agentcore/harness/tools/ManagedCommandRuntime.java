@@ -196,7 +196,9 @@ public final class ManagedCommandRuntime implements AutoCloseable {
     private ManagedProcess startProcessLocked(String ownerId, String command, int outputLimit,
             List<String> writablePaths, boolean background) {
         requireOpen();
-        String prohibited = CommandRiskClassifier.prohibitedReason(command);
+        // The runtime is reached without the permission rail by a caller that starts a process itself, so
+        // the guard is asked here as well; a command that wraps a prohibited one is refused at the process.
+        String prohibited = CommandGuard.prohibitedReason(command);
         if (!prohibited.isEmpty()) {
             throw new IllegalArgumentException(prohibited);
         }

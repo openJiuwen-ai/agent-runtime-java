@@ -67,6 +67,26 @@ class CommandToolProviderTest {
     }
 
     @Test
+    void prohibitedCommandWrappedInAnotherCommandIsRejectedByTheRuntime() throws IOException {
+        ManagedCommandRuntime runtime = new ManagedCommandRuntime(root, Map.of(), Clock.systemUTC(),
+                fakeBubblewrap());
+        // The runtime refuses the wrapped command by itself, so a caller that skips the permission rail
+        // does not start a process for it.
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> runtime.execute("s", "bash -c \"sudo ls\"", null, 1_024, List.of()));
+        assertEquals("privilege escalation commands are disabled", error.getMessage());
+    }
+
+    @Test
+    void commandThatCannotBeReadIsRejectedByTheRuntime() throws IOException {
+        ManagedCommandRuntime runtime = new ManagedCommandRuntime(root, Map.of(), Clock.systemUTC(),
+                fakeBubblewrap());
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> runtime.execute("s", "echo \"$(ls", null, 1_024, List.of()));
+        assertEquals(CommandGuard.REASON_PREFIX + "a wrapping form could not be read", error.getMessage());
+    }
+
+    @Test
     void writablePathsWithoutHostRootsAreAcceptedAndOthersRejected() throws IOException {
         ManagedCommandRuntime runtime = new ManagedCommandRuntime(root, Map.of(), Clock.systemUTC(),
                 fakeBubblewrap());

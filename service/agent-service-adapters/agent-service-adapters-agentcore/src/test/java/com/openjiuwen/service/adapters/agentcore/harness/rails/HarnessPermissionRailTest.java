@@ -7,6 +7,7 @@ package com.openjiuwen.service.adapters.agentcore.harness.rails;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessOptions;
+import com.openjiuwen.service.adapters.agentcore.harness.tools.CommandGuard;
 import com.openjiuwen.core.foundation.llm.schema.ToolCall;
 import com.openjiuwen.core.singleagent.interrupt.InterruptConstants;
 import com.openjiuwen.core.singleagent.interrupt.ToolInterruptException;
@@ -193,6 +194,45 @@ class HarnessPermissionRailTest {
         AgentCallbackContext ctx = context("bash", Map.of("command", "sudo rm -rf /"));
         fire(rail, ctx);
         assertEquals("privilege escalation commands are disabled", error(ctx).get("message"));
+    }
+
+    @Test
+    void aProhibitedCommandWrappedInAnotherCommandIsRejected() {
+        HarnessPermissionRail rail = new HarnessPermissionRail(root);
+        for (String command : List.of("bash -c \"sudo apt-get install x\"",
+                "bash -c 'systemctl stop nginx'", "bash -c \"rm -rf / --no-preserve-root\"", "echo $(sudo id)")) {
+            AgentCallbackContext ctx = context("bash", Map.of("command", command));
+            rail.getCallbacks().get(AgentCallbackEvent.BEFORE_TOOL_CALL).handle(ctx).toCompletableFuture().join();
+            assertTrue(Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool")), command);
+            assertNotNull(error(ctx).get("message"), command);
+        }
+    }
+
+    @Test
+    void aDisabledPolicyStillRejectsAWrappedProhibitedCommand() {
+        HarnessPermissionRail rail = disabledPolicyRail();
+
+        // The guard sits where the classifier sat, ahead of the policy, so wrapping gains nothing when off.
+        AgentCallbackContext ctx = context("bash", Map.of("command", "bash -c \"sudo apt-get install x\""));
+        fire(rail, ctx);
+        assertEquals("system-level or global dependency installation is disabled", error(ctx).get("message"));
+    }
+
+    @Test
+    void anUnreadableWrappedCommandIsRejectedWithoutAsking() {
+        HarnessPermissionRail rail = new HarnessPermissionRail(root);
+        AgentCallbackContext ctx = context("bash", Map.of("command", "bash -c \"sudo id"));
+        rail.getCallbacks().get(AgentCallbackEvent.BEFORE_TOOL_CALL).handle(ctx).toCompletableFuture().join();
+        assertTrue(Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool")));
+        assertTrue(String.valueOf(error(ctx).get("message")).startsWith(CommandGuard.REASON_PREFIX));
+    }
+
+    @Test
+    void aHarmlessWrappedCommandIsNotRejectedByTheGuard() {
+        HarnessPermissionRail rail = disabledPolicyRail();
+        AgentCallbackContext ctx = context("bash", Map.of("command", "bash -c \"ls\""));
+        fire(rail, ctx);
+        assertNull(toolResult(ctx));
     }
 
     @Test

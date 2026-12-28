@@ -20,6 +20,7 @@ import com.openjiuwen.harness.security.PermissionEngine;
 import com.openjiuwen.harness.security.PermissionLevel;
 import com.openjiuwen.harness.security.PermissionResult;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessOptions.RememberedPermission;
+import com.openjiuwen.service.adapters.agentcore.harness.tools.CommandGuard;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.CommandRiskClassifier;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessJson;
 
@@ -504,7 +505,9 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
         if (!COMMAND_TOOL.equals(toolCall.getName())) {
             return "";
         }
-        return CommandRiskClassifier.prohibitedReason(String.valueOf(
+        // The guard judges the outer text with the classifier and then every command nested in it, so the hard
+        // refusal holds when a command wraps another command.
+        return CommandGuard.prohibitedReason(String.valueOf(
                 toolArguments(toolCall.getArguments()).getOrDefault("command", "")));
     }
 
