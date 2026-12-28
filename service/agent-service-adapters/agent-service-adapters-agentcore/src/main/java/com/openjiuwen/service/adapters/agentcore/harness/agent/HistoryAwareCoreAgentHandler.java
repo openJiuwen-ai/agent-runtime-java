@@ -170,6 +170,10 @@ public final class HistoryAwareCoreAgentHandler extends JiuwenCoreAgentHandler {
                 }
                 case "tool" -> history.add(new ToolMessage(content,
                         String.valueOf(message.get("tool_call_id"))));
+                default -> {
+                    // Other roles carry nothing the runtime can replay; the system prompt is not restored from
+                    // persisted history.
+                }
             }
         }
         if (context == null) {

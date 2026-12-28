@@ -36,9 +36,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  * @since 2026-12-21
  */
 class ConfigRequestHandlerTest {
-    @TempDir
-    Path directory;
-
     /** A configuration file with one fully commented entry, the shape the settings page edits. */
     private static final String SAMPLE = """
             # Model settings
@@ -68,6 +65,9 @@ class ConfigRequestHandlerTest {
             + "        api_base: https://b.real-domain.test/v1\n"
             + "        api_key: key-b\n        model_name: model-b\n        client_provider: OpenAI\n"
             + "      is_default: false\n      alias: second\n";
+
+    @TempDir
+    Path directory;
 
     private Path configFile() {
         return directory.resolve("config.yaml");

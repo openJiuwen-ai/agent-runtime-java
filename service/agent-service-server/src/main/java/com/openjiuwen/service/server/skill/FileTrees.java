@@ -46,7 +46,8 @@ final class FileTrees {
                 fileChannel.force(true);
             }
             try {
-                Files.move(temporaryPath, targetPath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                Files.move(temporaryPath, targetPath, StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING);
             } catch (AtomicMoveNotSupportedException | AccessDeniedException ignored) {
                 Files.move(temporaryPath, targetPath, StandardCopyOption.REPLACE_EXISTING);
             }

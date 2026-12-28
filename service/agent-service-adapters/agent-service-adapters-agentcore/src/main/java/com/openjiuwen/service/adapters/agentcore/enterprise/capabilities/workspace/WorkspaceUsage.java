@@ -44,20 +44,6 @@ public final class WorkspaceUsage implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(WorkspaceUsage.class);
     private static final AtomicInteger THREADS = new AtomicInteger();
 
-    /** Where a measurement is reported: the identity a tenant resolves to. */
-    @FunctionalInterface
-    public interface Reporter {
-        /**
-         * Reports the usage of one identity.
-         *
-         * @param userId the user of the identity
-         * @param groupId the group of the identity
-         * @param botId the bot of the identity
-         * @param usedBytes the bytes the profile uses
-         */
-        void report(String userId, String groupId, String botId, long usedBytes);
-    }
-
     private final Map<Path, Entry> entries = new ConcurrentHashMap<>();
     private final Reporter reporter;
     private final ScheduledThreadPoolExecutor reconciler;
@@ -84,6 +70,20 @@ public final class WorkspaceUsage implements AutoCloseable {
         this.reconciler.setRemoveOnCancelPolicy(true);
         this.reconciler.scheduleWithFixedDelay(this::reconcileQuietly, interval.toMillis(), interval.toMillis(),
                 TimeUnit.MILLISECONDS);
+    }
+
+    /** Where a measurement is reported: the identity a tenant resolves to. */
+    @FunctionalInterface
+    public interface Reporter {
+        /**
+         * Reports the usage of one identity.
+         *
+         * @param userId the user of the identity
+         * @param groupId the group of the identity
+         * @param botId the bot of the identity
+         * @param usedBytes the bytes the profile uses
+         */
+        void report(String userId, String groupId, String botId, long usedBytes);
     }
 
     /** The identity a tenant resolves to. */

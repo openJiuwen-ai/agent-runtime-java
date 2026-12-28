@@ -56,10 +56,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 @SpringBootTest(classes = AgentServerApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @DirtiesContext
 class ChatCancellationTest {
-    private static final ObjectMapper JSON = new ObjectMapper();
-    private static final AtomicInteger REQUESTS = new AtomicInteger();
     @TempDir
     static Path data;
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final AtomicInteger REQUESTS = new AtomicInteger();
     private static final String TRANSPORT = "streamable-http";
     private static final long LIMIT_SECONDS = 5;
 

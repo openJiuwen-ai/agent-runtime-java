@@ -32,12 +32,12 @@ import java.util.List;
  * @since 0.2.5
  */
 public class MultimodalImageRail extends DeepAgentRail {
-    private static final Logger LOG = LoggerFactory.getLogger(MultimodalImageRail.class);
-
     /** Placeholder text left in a message whose image blocks were all removed. */
     static final String IMAGE_CONTENT_OMITTED =
             "[Image content omitted from chat-model context. Use the original image "
                     + "path or a vision tool when image analysis is required.]";
+
+    private static final Logger LOG = LoggerFactory.getLogger(MultimodalImageRail.class);
     private static final Set<String> IMAGE_CONTENT_TYPES = Set.of("image", "image_url", "input_image");
 
     private Boolean isEnableImageMultimodal;

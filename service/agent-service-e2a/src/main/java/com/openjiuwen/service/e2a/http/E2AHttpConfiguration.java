@@ -34,10 +34,10 @@ import java.util.concurrent.ScheduledExecutorService;
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @ConditionalOnBean(E2ADispatcher.class)
 public class E2AHttpConfiguration {
-    private static final Logger log = LoggerFactory.getLogger(E2AHttpConfiguration.class);
-
     /** Threads that run streamed HTTP dispatch bodies off the servlet thread. */
     public static final int HTTP_DISPATCH_POOL_SIZE = 4;
+
+    private static final Logger log = LoggerFactory.getLogger(E2AHttpConfiguration.class);
 
     /**
      * Create the configuration.

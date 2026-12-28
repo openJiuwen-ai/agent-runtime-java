@@ -37,6 +37,33 @@ import javax.net.ssl.X509TrustManager;
 public final class HubClient {
     private static final ObjectMapper JSON = new ObjectMapper();
 
+    private final HubSettings settings;
+    private final JsonFetcher jsonFetcher;
+    private final ByteFetcher byteFetcher;
+
+    /**
+     * Creates the client with the JDK HTTP client.
+     *
+     * @param settings the Hub endpoint and credential
+     */
+    public HubClient(HubSettings settings) {
+        this(settings, null, null);
+    }
+
+    /**
+     * Creates the client with injected fetchers, for tests; a missing fetcher uses the JDK HTTP client.
+     *
+     * @param settings the Hub endpoint and credential
+     * @param jsonFetcher the fetcher of JSON documents, {@code null} for the JDK HTTP client
+     * @param byteFetcher the fetcher of byte content, {@code null} for the JDK HTTP client
+     */
+    public HubClient(HubSettings settings, JsonFetcher jsonFetcher, ByteFetcher byteFetcher) {
+        this.settings = settings;
+        this.jsonFetcher = jsonFetcher != null ? jsonFetcher : path -> text(get(http(settings), settings,
+                settings.baseUrl() + path));
+        this.byteFetcher = byteFetcher != null ? byteFetcher : url -> bytes(get(http(settings), settings, url));
+    }
+
     /** A Hub failure with a message the gateway can show. */
     public static final class HubException extends RuntimeException {
         /**
@@ -69,33 +96,6 @@ public final class HubClient {
          * @return the response body
          */
         String get(String pathAndQuery);
-    }
-
-    private final HubSettings settings;
-    private final JsonFetcher jsonFetcher;
-    private final ByteFetcher byteFetcher;
-
-    /**
-     * Creates the client with the JDK HTTP client.
-     *
-     * @param settings the Hub endpoint and credential
-     */
-    public HubClient(HubSettings settings) {
-        this(settings, null, null);
-    }
-
-    /**
-     * Creates the client with injected fetchers, for tests; a missing fetcher uses the JDK HTTP client.
-     *
-     * @param settings the Hub endpoint and credential
-     * @param jsonFetcher the fetcher of JSON documents, {@code null} for the JDK HTTP client
-     * @param byteFetcher the fetcher of byte content, {@code null} for the JDK HTTP client
-     */
-    public HubClient(HubSettings settings, JsonFetcher jsonFetcher, ByteFetcher byteFetcher) {
-        this.settings = settings;
-        this.jsonFetcher = jsonFetcher != null ? jsonFetcher : path -> text(get(http(settings), settings,
-                settings.baseUrl() + path));
-        this.byteFetcher = byteFetcher != null ? byteFetcher : url -> bytes(get(http(settings), settings, url));
     }
 
     /** Fetches one URL. */

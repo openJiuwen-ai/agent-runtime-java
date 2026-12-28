@@ -13,6 +13,7 @@ import jakarta.servlet.http.HttpServletRequest;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -355,24 +356,15 @@ public class E2AHttpController {
      *
      * @param body carries {@code model_selection}, the model the user picked for the session
      * @param sessionId session id
-     * @param requestId correlation id header
-     * @param userId user id header
-     * @param groupId group id header for the tenant key
-     * @param botId bot id header for the tenant key
-     * @param channelId channel id header
+     * @param headers the request headers; the correlation, user, group, bot and channel ids are read from them
      * @return the stored selection
      */
     @PostMapping("/sessions/{session_id}/actions/selection")
     public ResponseEntity<Map<String, Object>> setSessionSelection(
             @RequestBody(required = false) Map<String, Object> body,
         @PathVariable(SESSION_ID) String sessionId,
-        @RequestHeader(value = "X-Request-Id", required = false) String requestId,
-        @RequestHeader(value = "X-User-Id", required = false) String userId,
-        @RequestHeader(value = "X-Group-Id", required = false) String groupId,
-        @RequestHeader(value = "X-Bot-Id", required = false) String botId,
-        @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
-        return unary("session.selection.set", body == null ? Map.of() : body, sessionId, requestId, userId, channelId,
-                identity(groupId, botId, userId), false);
+        @RequestHeader HttpHeaders headers) {
+        return unary("session.selection.set", body == null ? Map.of() : body, sessionId, headers, false);
     }
 
     /**
@@ -1018,6 +1010,23 @@ public class E2AHttpController {
         }
     }
 
+    /**
+     * Dispatches a unary call whose correlation, user, channel and identity headers are read from the request
+     * headers, so an endpoint needs one header parameter instead of five.
+     *
+     * @param method the E2A method tag
+     * @param body the request parameters, may be {@code null}
+     * @param sessionId session id from the path, may be {@code null}
+     * @param headers the request headers that carry the correlation, user, channel and identity ids
+     * @param shouldCollectRecords whether the handler's records are collected
+     * @return the answer of the handler
+     */
+    private ResponseEntity<Map<String, Object>> unary(String method, Map<String, Object> body, String sessionId,
+            HttpHeaders headers, boolean shouldCollectRecords) {
+        return unary(method, body, sessionId, header(headers, "X-Request-Id"), header(headers, "X-User-Id"),
+                header(headers, "X-Channel-Id"), identity(headers), shouldCollectRecords);
+    }
+
     private ResponseEntity<Map<String, Object>> unary(String method, Map<String, Object> body, String sessionId,
             String requestId, String userId, String channelId, E2ARequestContext.TenantIdentity identity,
             boolean shouldCollectRecords) {
@@ -1159,6 +1168,19 @@ public class E2AHttpController {
     }
 
     /**
+     * Returns the header value, {@code null} when the header is absent or blank; the same reading as
+     * {@link #header(HttpServletRequest, String)}, for endpoints that take all headers at once.
+     *
+     * @param headers the request headers, never {@code null}
+     * @param name the name of the header
+     * @return the header value, {@code null} when the header is absent or blank
+     */
+    private static String header(HttpHeaders headers, String name) {
+        String value = headers.getFirst(name);
+        return value == null || value.isBlank() ? null : value;
+    }
+
+    /**
      * Puts a non-null, non-blank value under the key; blank strings and absent values contribute nothing.
      *
      * @param target the map that receives the value
@@ -1204,6 +1226,17 @@ public class E2AHttpController {
      */
     private static E2ARequestContext.TenantIdentity identity(String groupId, String botId, String userId) {
         return new E2ARequestContext.TenantIdentity(groupId, botId, userId);
+    }
+
+    /**
+     * Collects the identity headers of one request in their raw form, read from the request headers; the
+     * absent headers stay {@code null}, as for {@link #identity(String, String, String)}.
+     *
+     * @param headers the request headers that carry the group, bot and user ids, never {@code null}
+     * @return the raw identity triple
+     */
+    private static E2ARequestContext.TenantIdentity identity(HttpHeaders headers) {
+        return identity(header(headers, "X-Group-Id"), header(headers, "X-Bot-Id"), header(headers, "X-User-Id"));
     }
 
     private static String text(Object value) {

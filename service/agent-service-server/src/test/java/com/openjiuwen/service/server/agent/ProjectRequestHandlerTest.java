@@ -38,17 +38,17 @@ import java.util.Map;
  * @since 2026-12-21
  */
 class ProjectRequestHandlerTest {
+    /** The stable codes the design fixes; kept as literals to make every assertion self-describing. */
+    private static final String E2A_BAD_REQUEST = "BAD_REQUEST";
+    private static final String E2A_NOT_FOUND = "NOT_FOUND";
+    private static final String FORBIDDEN = "FORBIDDEN";
+
     @TempDir
     Path home;
 
     private ProjectStore projects;
     private SessionStore sessions;
     private ProjectRequestHandler handler;
-
-    /** The stable codes the design fixes; kept as literals to make every assertion self-describing. */
-    private static final String E2A_BAD_REQUEST = "BAD_REQUEST";
-    private static final String E2A_NOT_FOUND = "NOT_FOUND";
-    private static final String FORBIDDEN = "FORBIDDEN";
 
     @BeforeEach
     void setUp() throws IOException {

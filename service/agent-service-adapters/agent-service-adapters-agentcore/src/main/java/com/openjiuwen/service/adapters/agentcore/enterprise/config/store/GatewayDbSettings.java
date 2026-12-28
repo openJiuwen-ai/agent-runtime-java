@@ -71,7 +71,6 @@ public record GatewayDbSettings(String type, String host, int port, String user,
         if (user.isEmpty()) {
             user = isMysql ? "root" : isPostgresql ? "postgres" : "";
         }
-        String password = text(environment.apply(PASSWORD_ENVIRONMENT));
         String schema = text(environment.apply(SCHEMA_ENVIRONMENT));
         if (schema.isEmpty() && isPostgresql) {
             schema = "public";
@@ -83,6 +82,7 @@ public record GatewayDbSettings(String type, String host, int port, String user,
         String name = text(environment.apply(NAME_ENVIRONMENT));
         int port = isMysql ? portOf(environment, DEFAULT_MYSQL_PORT)
                 : isPostgresql ? portOf(environment, DEFAULT_POSTGRESQL_PORT) : 0;
+        String password = text(environment.apply(PASSWORD_ENVIRONMENT));
         return new GatewayDbSettings(normalizedType, host, port, user, password, name, schema, sqlitePath);
     }
 
