@@ -756,13 +756,16 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         return result == null ? null : result instanceof CharSequence ? result.toString() : null;
     }
 
-    private static Map<String, String> remoteResults(InboundMessage input) {
-        Map<String, String> results = new LinkedHashMap<>();
+    private static RemoteCoordinator.Results remoteResults(InboundMessage input) {
         Object raw = input.metadata().get(Requests.KEY_REMOTE_RESULTS);
+        if (raw instanceof RemoteCoordinator.Results batch) {
+            return batch;
+        }
+        Map<String, String> results = new LinkedHashMap<>();
         if (raw instanceof Map<?, ?> map) {
             map.forEach((key, value) -> results.put(String.valueOf(key), String.valueOf(value)));
         }
-        return results;
+        return new RemoteCoordinator.Results(results, Map.of());
     }
 
     private synchronized Receipt receiptOf(MessageKey key) {
@@ -808,7 +811,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
     private final class RemoteListener implements RemoteCoordinator.Listener {
 
         @Override
-        public void onResults(GoalRecord record, Map<String, String> results, boolean failed) {
+        public void onResults(GoalRecord record, RemoteCoordinator.Results results, boolean failed) {
             InboundMessage origin = record.remoteOrigin();
             if (origin == null || !record.isOpen()) {
                 return;

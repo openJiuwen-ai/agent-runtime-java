@@ -165,7 +165,7 @@ class DefaultRuntimeEngineTest {
         private final List<String> released = new CopyOnWriteArrayList<>();
         private final List<InputContext> decisions = new CopyOnWriteArrayList<>();
         private Function<ServeRequest, String> answer = request -> "done";
-        private Function<ServeRequest, Map<String, Object>> interrupt = request -> null;
+        private Function<ServeRequest, ?> interrupt = request -> null;
         private boolean asksRemoteOnFirstCall;
         private Function<InputContext, InputDecision> decision = context -> InputDecision.newGoal();
         private GoalService goals;
@@ -198,7 +198,7 @@ class DefaultRuntimeEngineTest {
                                 call.capability()), "toolCallId", call.toolCallId(), "toolName", "delegate")));
                 return;
             }
-            Map<String, Object> pending = interrupt.apply(request);
+            Object pending = interrupt.apply(request);
             if (pending != null) {
                 observer.onNext(new QueryChunk(QueryChunk.TYPE_INTERRUPT, pending));
             }
@@ -520,7 +520,8 @@ class DefaultRuntimeEngineTest {
             @Override
             public Mono<RemoteResult> invoke(RemoteCall call) {
                 calls.add(call);
-                return Mono.just(new RemoteResult(call.operationId(), RemoteOutcome.COMPLETED, "ticket-ok", null));
+                return Mono.just(new RemoteResult(call.operationId(), RemoteOutcome.COMPLETED, "ticket-ok", null,
+                        Map.of("leadOut", "hotel")));
             }
 
             @Override
@@ -553,6 +554,8 @@ class DefaultRuntimeEngineTest {
             assertThat(handler.requests).hasSize(2);
             assertThat(handler.requests.get(1).getMetadata().get(Requests.KEY_REMOTE_RESULTS))
                     .isEqualTo(Map.of("call-1", "ticket-ok"));
+            assertThat(handler.requests.get(1).getRemoteResponseMetadata())
+                    .isEqualTo(Map.of("call-1", Map.of("leadOut", "hotel")));
             assertThat(lastRunState(events)).isEqualTo(RunState.ENDED);
         }
 
@@ -579,7 +582,7 @@ class DefaultRuntimeEngineTest {
             assertThat(goals.read(goalId).getSuspendReason()).isEqualTo(GoalSuspendReason.USER_PAUSED);
             assertThat(goals.read(goalId).getResumeInfo().operationId()).isEqualTo(remote.calls.get(0).operationId());
             boolean waited = remote.deliver(new RemoteResult(remote.calls.get(0).operationId(), RemoteOutcome.COMPLETED,
-                    "late ticket", null));
+                    "late ticket", null, Map.of("leadOut", "hotel")));
             // A paused goal still owns the operation. Receipt never implies automatic execution.
             assertThat(waited).isTrue();
             waitUntil(() -> {
@@ -597,7 +600,40 @@ class DefaultRuntimeEngineTest {
             assertThat(handler.requests).hasSize(2);
             assertThat(handler.requests.get(1).getMetadata().get(Requests.KEY_REMOTE_RESULTS).toString())
                     .contains("late ticket");
+            assertThat(handler.requests.get(1).getRemoteResponseMetadata())
+                    .isEqualTo(Map.of("call-1", Map.of("leadOut", "hotel")));
             assertThat(handler.requests.get(1).lastUserQuery()).isEqualTo("book a flight");
+        }
+
+        @Test
+        void callbacksInReverseOrderKeepMetadataWithEachToolCallAndOutOfText() {
+            LateRemote remote = new LateRemote();
+            engine.close();
+            engine = new DefaultRuntimeEngine(agentId -> registration(), remote, goals);
+            handler.withGoals = true;
+            handler.interrupt = request -> handler.calls.get() == 1
+                    ? List.of(delegation("call-1"), delegation("call-2")) : null;
+
+            engine.submit(userInput("two", "book")).block(TIMEOUT);
+            waitUntil(() -> remote.calls.size() == 2);
+            assertThat(remote.deliver(new RemoteResult(remote.calls.get(1).operationId(), RemoteOutcome.COMPLETED,
+                    "second", null, Map.of("leadOut", "taxi")))).isTrue();
+            assertThat(remote.deliver(new RemoteResult(remote.calls.get(0).operationId(), RemoteOutcome.COMPLETED,
+                    "first", null, Map.of("leadOut", "hotel")))).isTrue();
+            waitUntil(() -> handler.requests.size() == 2);
+
+            ServeRequest resumed = handler.requests.get(1);
+            assertThat(resumed.getRemoteResponseMetadata()).isEqualTo(Map.of(
+                    "call-1", Map.of("leadOut", "hotel"), "call-2", Map.of("leadOut", "taxi")));
+            assertThat(resumed.getMetadata().get(Requests.KEY_REMOTE_RESULTS))
+                    .isEqualTo(Map.of("call-1", "first", "call-2", "second"));
+            assertThat(resumed.getMetadata().toString()).doesNotContain("leadOut", "taxi", "hotel");
+        }
+
+        private Map<String, Object> delegation(String id) {
+            return Map.of("context", Map.of(RemoteCallRequest.INTERRUPT_KIND_KEY,
+                    RemoteCallRequest.REMOTE_CALL_KIND, "agentName", "ticket-agent"),
+                    "toolCallId", id, "toolName", "delegate");
         }
 
         @Test

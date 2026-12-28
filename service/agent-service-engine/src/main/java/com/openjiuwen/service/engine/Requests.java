@@ -73,13 +73,13 @@ final class Requests {
      *
      * @param record the goal, or the run without a goal, that receives the input
      * @param input the input
-     * @param remoteToolResults results of remote operations, keyed by tool call identifier; empty
+     * @param remoteResults results of remote operations, keyed by tool call identifier; empty
      *     when the input delivers none
      * @param control control request carried by the input; {@code null} when there is none
      * @param runId identifier of the run that is started
      * @return the request
      */
-    static ServeRequest forInput(GoalRecord record, InboundMessage input, Map<String, String> remoteToolResults,
+    static ServeRequest forInput(GoalRecord record, InboundMessage input, RemoteCoordinator.Results remoteResults,
             String control, String runId, java.util.function.Function<GoalRecord, Object> sharedPartOf) {
         ServeRequest request = new ServeRequest();
         // A goal works in a session of its own, so that goals never mix what they keep.
@@ -96,8 +96,11 @@ final class Requests {
         metadata.put(KEY_RUN_ID, runId);
         metadata.put(KEY_TRIGGER, input.trigger().name());
         metadata.put(KEY_CONVERSATION_ID, record.sessionId());
-        if (!remoteToolResults.isEmpty()) {
-            metadata.put(KEY_REMOTE_RESULTS, Map.copyOf(remoteToolResults));
+        if (!remoteResults.text().isEmpty()) {
+            metadata.put(KEY_REMOTE_RESULTS, Map.copyOf(remoteResults.text()));
+        }
+        if (!remoteResults.responseMetadata().isEmpty()) {
+            request.setRemoteResponseMetadata(new LinkedHashMap<>(remoteResults.responseMetadata()));
         }
         if (control != null) {
             metadata.put(KEY_CONTROL, control);

@@ -5,6 +5,7 @@
 package com.openjiuwen.service.app.engine;
 
 import com.openjiuwen.service.app.a2a.catalog.A2ARemoteAgentCardRegistry;
+import com.openjiuwen.service.app.controller.a2a.A2aPartContent;
 import com.openjiuwen.service.app.controller.a2a.client.A2ARemoteAgentClient;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteAgentCaller;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteCallOutcome;
@@ -63,11 +64,12 @@ class A2aRemoteInvokerTest {
     void withCallback_remoteAnswersAtOnce_answerIsUsedNotTreatedAsAccepted() {
         A2aRemoteInvoker invoker = invoker("http://127.0.0.1/callback");
         caller.answer = new RemoteCallOutcome("task-1", TaskState.TASK_STATE_COMPLETED, "COMPLETED", "booked", null,
-                null);
+                null, Map.of("leadOut", "hotel"));
 
         StepVerifier.create(invoker.invoke(call("op-1"))).assertNext(result -> {
             assertThat(result.outcome()).isEqualTo(RemoteOutcome.COMPLETED);
             assertThat(result.result()).isEqualTo("booked");
+            assertThat(result.responseMetadata()).isEqualTo(Map.of("leadOut", "hotel"));
         }).verifyComplete();
     }
 
@@ -75,11 +77,12 @@ class A2aRemoteInvokerTest {
     void withCallback_remoteFailsAtOnce_failureIsUsed() {
         A2aRemoteInvoker invoker = invoker("http://127.0.0.1/callback");
         caller.answer = new RemoteCallOutcome("task-1", TaskState.TASK_STATE_FAILED, "FAILED", "sold out", null,
-                null);
+                null, Map.of("leadOut", "ignore"));
 
         StepVerifier.create(invoker.invoke(call("op-1"))).assertNext(result -> {
             assertThat(result.outcome()).isEqualTo(RemoteOutcome.FAILED);
             assertThat(result.result()).isEqualTo("sold out");
+            assertThat(result.responseMetadata()).isEmpty();
         }).verifyComplete();
     }
 
@@ -90,6 +93,7 @@ class A2aRemoteInvokerTest {
                 A2ARemoteAgentClient.CALLBACK_PENDING_PROMPT, null);
         AtomicInteger delivered = new AtomicInteger();
         invoker.bind(result -> {
+            assertThat(result.responseMetadata()).isEqualTo(Map.of("leadOut", "taxi"));
             delivered.incrementAndGet();
             return true;
         });
@@ -97,7 +101,11 @@ class A2aRemoteInvokerTest {
         StepVerifier.create(invoker.invoke(call("op-1"))).assertNext(result -> {
             assertThat(result.outcome()).isEqualTo(RemoteOutcome.ACCEPTED);
             // The outcome says which task the remote agent opened, so that the callback is matched.
-            assertThat(invoker.accept(task("task-1", TaskState.TASK_STATE_COMPLETED))).isTrue();
+            Task completed = Task.builder().id("task-1").contextId("ctx").history(List.of())
+                    .status(new TaskStatus(TaskState.TASK_STATE_COMPLETED))
+                    .metadata(Map.of(A2aPartContent.RESPONSE_METADATA, Map.of("leadOut", "taxi"),
+                            "transport", "internal")).build();
+            assertThat(invoker.accept(completed)).isTrue();
             assertThat(delivered.get()).isEqualTo(1);
         }).verifyComplete();
     }
