@@ -58,36 +58,36 @@ final class FileTrees {
     /**
      * Deletes a directory tree without following links out of it.
      *
-     * @param root the tree, may be missing or itself a link
+     * @param rootPath the tree, may be missing or itself a link
      * @throws IOException when an entry cannot be deleted
      */
-    static void delete(Path root) throws IOException {
-        if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) {
+    static void delete(Path rootPath) throws IOException {
+        if (!Files.exists(rootPath, LinkOption.NOFOLLOW_LINKS)) {
             return;
         }
-        Files.walkFileTree(root, new SimpleFileVisitor<>() {
+        Files.walkFileTree(rootPath, new SimpleFileVisitor<>() {
             @Override
-            public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes)
+            public FileVisitResult preVisitDirectory(Path directoryPath, BasicFileAttributes attributes)
                     throws IOException {
                 if (isLink(attributes)) {
-                    Files.delete(directory);
+                    Files.delete(directoryPath);
                     return FileVisitResult.SKIP_SUBTREE;
                 }
                 return FileVisitResult.CONTINUE;
             }
 
             @Override
-            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
-                Files.delete(file);
+            public FileVisitResult visitFile(Path filePath, BasicFileAttributes attributes) throws IOException {
+                Files.delete(filePath);
                 return FileVisitResult.CONTINUE;
             }
 
             @Override
-            public FileVisitResult postVisitDirectory(Path directory, IOException error) throws IOException {
+            public FileVisitResult postVisitDirectory(Path directoryPath, IOException error) throws IOException {
                 if (error != null) {
                     throw error;
                 }
-                Files.delete(directory);
+                Files.delete(directoryPath);
                 return FileVisitResult.CONTINUE;
             }
         });
