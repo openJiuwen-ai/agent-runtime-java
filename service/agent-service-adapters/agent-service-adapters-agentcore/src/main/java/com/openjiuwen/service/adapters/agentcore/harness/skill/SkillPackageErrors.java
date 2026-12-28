@@ -61,6 +61,12 @@ final class SkillPackageErrors {
                 KEY_PREFIX + "uploadUnsafePath", null);
     }
 
+    /** An entry has a name no file can have; the parameter tells it from a path that leaves the package. */
+    static SkillPackageException invalidFileName(String entryName) {
+        return new SkillPackageException(UNSAFE_PATH, "The package contains an invalid file name: " + shown(entryName),
+                KEY_PREFIX + "uploadUnsafePath", Map.of("reason", "file_name"));
+    }
+
     /**
      * The package brings its own version archive.
      *

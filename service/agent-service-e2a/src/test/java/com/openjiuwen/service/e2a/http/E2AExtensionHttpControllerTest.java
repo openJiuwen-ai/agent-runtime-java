@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
 import com.openjiuwen.service.e2a.bridge.E2ARequestContext;
@@ -27,6 +28,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 
 import java.net.URI;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
@@ -103,7 +105,14 @@ class E2AExtensionHttpControllerTest {
         "/mcp/actions/register-custom, mcp.register_custom", "/mcp/actions/connect, mcp.connect",
         "/mcp/actions/cancel-connect, mcp.cancel_connect", "/mcp/actions/disconnect, mcp.disconnect",
         "/mcp/actions/delete-custom, mcp.delete_custom", "/mcp/actions/uninstall, mcp.uninstall",
-        "/mcp/actions/save-credentials, mcp.save_credentials"})
+        "/mcp/actions/save-credentials, mcp.save_credentials", "/mcp/actions/install, mcp.install",
+        "/mcp/actions/import-local, mcp.import_local", "/mcp/actions/wait-auth, mcp.wait_auth",
+        "/mcp/actions/sources-providers, mcp.sources.providers",
+        "/skills/clawhub/actions/download, skills.clawhub.download",
+        "/skills/skillnet/install, skills.skillnet.install",
+        "/skills/teamskillshub/install, skills.teamskillshub.install",
+        "/skills/online-search, skills.online_search.search", "/skills/sources/install, skills.source.install",
+        "/skills/actions/update, skills.update"})
     void post_path_reachesItsMethodWithTheBody(String path, String method) throws Exception {
         Map<String, Object> answer = call(json(post(PREFIX + path), "{\"enabled\":false}"));
 
@@ -112,8 +121,59 @@ class E2AExtensionHttpControllerTest {
         assertThat(handler.last().request().params()).containsEntry("enabled", false);
     }
 
+    @Test
+    void put_clawHubToken_reachesItsMethodWithTheBody() throws Exception {
+        call(json(put(PREFIX + "/skills/clawhub/token"), "{\"token\":\"t1\"}"));
+
+        assertThat(handler.last().request().method()).isEqualTo("skills.clawhub.set_token");
+        assertThat(handler.last().request().params()).containsOnly(Map.entry("token", "t1"));
+    }
+
     @ParameterizedTest
-    @ValueSource(strings = {"installed", "marketplace", "evolution", "sources", "updates"})
+    @CsvSource({"/skills/clawhub/token, skills.clawhub.get_token", "/skills/clawhub/search, skills.clawhub.search",
+        "/skills/skillnet/search, skills.skillnet.search",
+        "/skills/skillnet/install-status, skills.skillnet.install_status",
+        "/skills/teamskillshub/info, skills.teamskillshub.info",
+        "/skills/teamskillshub/search, skills.teamskillshub.search", "/skills/sources, skills.source.providers",
+        "/skills/sources/search, skills.source.search", "/skills/updates, skills.updates.check"})
+    void get_marketPath_reachesItsMethodWithTheQuery(String path, String method) throws Exception {
+        call(get(PREFIX + path).param("session_id", "s1").param("q", "42"));
+
+        assertThat(handler.last().request().method()).isEqualTo(method);
+        // A search for a number stays a text: only parameters that are numbers over WebSocket are converted.
+        assertThat(handler.last().request().params()).containsOnly(Map.entry("session_id", "s1"),
+                Map.entry("q", "42"));
+    }
+
+    @Test
+    void get_marketQuery_restoresNumbersObjectsAndLists() throws Exception {
+        call(get(PREFIX + "/skills/sources/search").param("page", "2").param("page_size", "50")
+                .param("threshold", "0.5").param("filter", "{\"tag\":[\"a\"]}").param("source_ids", "[\"s1\",\"s2\"]"));
+
+        assertThat(handler.last().request().params()).containsOnly(Map.entry("page", 2), Map.entry("page_size", 50),
+                Map.entry("threshold", 0.5), Map.entry("filter", Map.of("tag", List.of("a"))),
+                Map.entry("source_ids", List.of("s1", "s2")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "ten", "10 abc", "1,2", "True", "{\"a\":"})
+    void get_marketQueryThatIsNotJson_isLeftToTheHandler(String value) throws Exception {
+        call(get(PREFIX + "/skills/sources/search").param("page", value));
+
+        assertThat(handler.last().request().params()).containsOnly(Map.entry("page", value));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/skills/retrieval/status", "/skills/evolution/archives", "/sessions/s1/commands/mcp"})
+    void path_ofAFunctionThatDoesNotExist_answersNotFound(String path) throws Exception {
+        MockHttpServletResponse response = perform(handler, null, get(PREFIX + path));
+
+        assertThat(response.getStatus()).isEqualTo(404);
+        assertThat(handler.calls).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"installed", "marketplace", "evolution"})
     void get_fixedPathOfAnotherMethod_isNotReadAsASkillName(String segment) throws Exception {
         MockHttpServletResponse response = perform(handler, null, get(PREFIX + "/skills/" + segment));
 
@@ -124,7 +184,7 @@ class E2AExtensionHttpControllerTest {
 
     @Test
     void post_unknownMcpAction_answersMethodNotFound() throws Exception {
-        Map<String, Object> answer = call(json(post(PREFIX + "/mcp/actions/wait-auth"), "{}"));
+        Map<String, Object> answer = call(json(post(PREFIX + "/mcp/actions/server-list"), "{}"));
 
         assertThat(error(answer)).containsEntry("code", E2AConstants.CODE_METHOD_NOT_FOUND);
         assertThat(handler.calls).isEmpty();

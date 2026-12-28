@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.experts.hub;
@@ -9,11 +9,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.experts.ExpertPackages;
 
+import com.sun.net.httpserver.HttpServer;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,6 +27,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -137,6 +142,47 @@ class HubPackageFlowTest {
     }
 
     @Test
+    void theEnvelopeOfTheRealHubIsReadAndTheCredentialStaysWithTheHub() throws Exception {
+        Map<String, String> json = Map.of(
+                "/api/v1/plugins?asset_id=demo-agent&page=1&page_size=100",
+                "{\"items\":[{\"asset_id\":\"demo-agent\",\"public_latest_version\":\"1.0.0\"}]}",
+                VERSION_URL, "{\"version\":\"1.0.0\",\"name\":\"demo\",\"update_time\":7}",
+                ARTIFACT_URL, "{\"asset_id\":\"demo-agent\",\"version\":\"1.0.0\",\"download_url\":\"https://x/p\"}");
+        List<String> credentials = new CopyOnWriteArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
+        server.createContext("/", exchange -> {
+            String credential = exchange.getRequestHeaders().getFirst("Authorization");
+            credentials.add(exchange.getRequestURI().getPath() + " " + credential);
+            String data = json.get(exchange.getRequestURI().toString());
+            byte[] body = ("{\"code\":200,\"message\":\"ok\",\"data\":" + data + "}")
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(data == null ? 403 : 200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        try {
+            String address = "http://127.0.0.1:" + server.getAddress().getPort();
+            HubClient client = new HubClient(HubSettings.fromEnvironment(name -> switch (name) {
+                case HubSettings.BASE_URL_ENVIRONMENT -> address;
+                case HubSettings.USER_TOKEN_ENVIRONMENT -> "user-token";
+                case HubSettings.ALLOWED_DOWNLOAD_HOSTS_ENVIRONMENT -> "127.0.0.1";
+                default -> null;
+            }));
+
+            assertThat(client.queryAsset("demo-agent", ""))
+                    .isEqualTo(new HubClient.AssetDetail("demo-agent", "1.0.0", "demo", "demo", 7));
+            assertThat(client.resolveDownload("demo-agent", "1.0.0").downloadUrl()).isEqualTo("https://x/p");
+            assertThatThrownBy(() -> client.byteFetcher().get(address + "/package?signature=secret"))
+                    .isInstanceOf(HubClient.HubException.class).hasMessageContaining("403")
+                    .hasMessageNotContaining("secret");
+            assertThat(credentials).hasSize(4).contains(VERSION_URL + " Bearer user-token", "/package null");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void aHiddenUngrantedOrConflictingPackageIsRefused() throws Exception {
         byte[] archive = zip(Map.of("demo-agent/manifest.json", manifest("demo-agent")));
         Map<String, String> json = new HashMap<>();
@@ -196,5 +242,38 @@ class HubPackageFlowTest {
     private static String sha256(byte[] body) throws Exception {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(body))
                 .toLowerCase(Locale.ROOT);
+    }
+
+    @Test
+    void aPackageDownloadStopsAtTheSizeLimitAndAtForeignHosts() throws Exception {
+        java.util.concurrent.atomic.AtomicLong sent = new java.util.concurrent.atomic.AtomicLong();
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/endless", exchange -> {
+            exchange.sendResponseHeaders(200, 0);
+            byte[] block = new byte[1024 * 1024];
+            try (var body = exchange.getResponseBody()) {
+                while (sent.get() < 4 * HubPackageDownloader.MAX_DOWNLOAD_BYTES) {
+                    body.write(block);
+                    sent.addAndGet(block.length);
+                }
+            }
+        });
+        server.start();
+        try {
+            String address = "http://127.0.0.1:" + server.getAddress().getPort() + "/endless?signature=secret";
+            HubClient allowed = new HubClient(HubSettings.fromEnvironment(name ->
+                    HubSettings.ALLOWED_DOWNLOAD_HOSTS_ENVIRONMENT.equals(name) ? "127.0.0.1" : null));
+            assertThatThrownBy(() -> allowed.byteFetcher().get(address)).isInstanceOf(HubClient.HubException.class)
+                    .hasMessageNotContaining("secret");
+            assertThat(sent.get()).isPositive().isLessThan(4 * HubPackageDownloader.MAX_DOWNLOAD_BYTES);
+
+            sent.set(0);
+            HubClient other = new HubClient(HubSettings.fromEnvironment(name -> null));
+            assertThatThrownBy(() -> other.byteFetcher().get(address)).isInstanceOf(HubClient.HubException.class);
+            assertThat(sent.get()).isZero();
+        } finally {
+            server.stop(0);
+        }
     }
 }

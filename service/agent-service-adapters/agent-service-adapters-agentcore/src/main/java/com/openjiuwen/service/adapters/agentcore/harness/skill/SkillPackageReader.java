@@ -153,7 +153,7 @@ final class SkillPackageReader {
 
     private static List<String> segments(String raw) {
         if (raw.indexOf('\0') >= 0) {
-            throw SkillPackageErrors.unsafePath("The package contains an invalid file name", raw);
+            throw SkillPackageErrors.invalidFileName(raw);
         }
         if (raw.startsWith("/") || DRIVE.matcher(raw).matches()) {
             throw SkillPackageErrors.unsafePath("The package contains an absolute path", raw);
@@ -217,7 +217,7 @@ final class SkillPackageReader {
             target = root.resolve(path).normalize();
         } catch (InvalidPathException error) {
             throw SkillPackageErrors.causedBy(
-                    SkillPackageErrors.unsafePath("The package contains an invalid file name", path), error);
+                    SkillPackageErrors.invalidFileName(path), error);
         }
         if (!target.startsWith(root) || target.equals(root)) {
             throw SkillPackageErrors.unsafePath("The package contains a path that leaves its directory", path);

@@ -181,12 +181,12 @@ final class McpConnector implements AutoCloseable {
             error = failed.getCause();
         }
         if (deadline - System.nanoTime() <= 0 || McpClientErrors.isTimeout(error)) {
-            throw failure("MCP_CONNECT_TIMEOUT", "The MCP server did not answer in time", error);
+            throw failure("MCP_CONNECT_TIMEOUT", "Connect timed out; check the server", error);
         }
         if (probe != null) {
             diagnose(probe, deadline);
         }
-        throw failure("MCP_HANDSHAKE_FAILED", "The MCP handshake failed", error);
+        throw failure("MCP_HANDSHAKE_FAILED", "MCP handshake failed; check the connector configuration", error);
     }
 
     /**
@@ -265,15 +265,15 @@ final class McpConnector implements AutoCloseable {
             Thread.currentThread().interrupt();
             throw failure("MCP_CONNECT_FAILED", "Connecting the MCP server was interrupted", interrupted);
         } catch (HttpTimeoutException error) {
-            throw failure("MCP_CONNECT_TIMEOUT", "The MCP server did not answer in time", error);
+            throw failure("MCP_CONNECT_TIMEOUT", "Connect timed out; check the server", error);
         } catch (IOException error) {
-            throw failure("MCP_UNREACHABLE", "The MCP server cannot be reached", error);
+            throw failure("MCP_UNREACHABLE", "Cannot reach the server; check the address and network", error);
         }
         if (status == UNAUTHORIZED || status == FORBIDDEN) {
-            throw failure("MCP_AUTH_REJECTED", "The MCP server rejected the credentials", null);
+            throw failure("MCP_AUTH_REJECTED", "Authentication rejected by the server; check the token", null);
         }
         if (status >= BAD_REQUEST) {
-            throw new McpConnectException("MCP_HTTP_ERROR", "The MCP server answered with HTTP status " + status,
+            throw new McpConnectException("MCP_HTTP_ERROR", "Server returned HTTP " + status,
                     Map.of("status", String.valueOf(status)), null);
         }
     }
@@ -311,10 +311,13 @@ final class McpConnector implements AutoCloseable {
             throw failure("MCP_INVALID_CONFIG", "The MCP server has no command", null);
         }
         Path program = findProgram(command).orElseThrow(() -> new McpConnectException("MCP_COMMAND_NOT_FOUND",
-                "Command '" + command + "' was not found", Map.of("command", command), null));
+                "Command '" + command + "' not found on PATH", Map.of("command", command), null));
         // Agent-core accepts any program here, but only a few as params.command.
-        return config(id, serverPart, spec, "stdio").serverPath(program.toString())
-                .params(Map.of("args", spec.args(), "env", spec.env())).build();
+        Map<String, Object> params = new LinkedHashMap<>(Map.of("args", spec.args(), "env", spec.env()));
+        if (!spec.cwd().isEmpty()) {
+            params.put("cwd", spec.cwd());
+        }
+        return config(id, serverPart, spec, "stdio").serverPath(program.toString()).params(params).build();
     }
 
     private static McpServerConfig remoteConfig(String id, String serverPart, McpServerSpec spec, String clientType) {

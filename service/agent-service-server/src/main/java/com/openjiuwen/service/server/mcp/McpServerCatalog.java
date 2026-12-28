@@ -83,6 +83,10 @@ public final class McpServerCatalog {
         for (String name : selected) {
             Map<String, Object> server = servers.get(name);
             if (server == null) {
+                if (McpNames.isPathSafe(name) && state.isPackaged(name)) {
+                    // McpPackageConnections resolves it.
+                    continue;
+                }
                 log.info("Selected MCP server ignored: it is not registered, server={}",
                         McpNames.isPathSafe(name) ? name : "(invalid name)");
             } else if (!McpStateStore.CONNECTED.equals(server.get(McpStateStore.STATE))) {

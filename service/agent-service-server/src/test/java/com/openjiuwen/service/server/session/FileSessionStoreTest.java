@@ -408,6 +408,23 @@ class FileSessionStoreTest {
         assertThat(store.get(sessionId).orElseThrow().runtimeStateRevision()).isZero();
     }
 
+    /** The gateway moves {@code <data>/agent} under the running server and leaves a link, when it first starts. */
+    @Test
+    void keepsWorkingWhenAParentDirectoryIsMovedAndLinked() throws IOException {
+        Path agent = root.resolve("agent");
+        FileSessionStore moved = new FileSessionStore(agent.resolve("sessions"));
+        String before = moved.create(request("token-1", "alice")).metadata().sessionId();
+        Path target = root.resolve("profile-agent");
+        Files.move(agent, target);
+        tryCreateSymbolicLink(agent, target);
+
+        String after = moved.create(request("token-2", "alice")).metadata().sessionId();
+
+        assertThat(moved.get(before)).isPresent();
+        assertThat(moved.get(after)).isPresent();
+        assertThat(target.resolve("sessions").resolve(after)).isDirectory();
+    }
+
     @Test
     void neverWritesThroughASymbolicLink() throws IOException {
         String sessionId = store.create(request("token-1", "alice")).metadata().sessionId();
@@ -575,6 +592,36 @@ class FileSessionStoreTest {
         // The comparison and the write share one lock on the session: exactly one request wins.
         assertThat(winners).isEqualTo(1);
         assertThat(store.get(sessionId).orElseThrow().permissionSelection().revision()).isEqualTo(1);
+    }
+
+    @Test
+    void locks_afterEveryOperation_leaveNothingBehind() {
+        String sessionId = store.create(request("token-1", "alice")).metadata().sessionId();
+        store.get(sessionId);
+
+        assertThat(store.locksInUse()).isEmpty();
+    }
+
+    @Test
+    void locks_twoStoresOnOneRoot_excludeEachOtherAndLeaveNothingBehind() throws Exception {
+        String sessionId = store.create(request("token-1", "alice")).metadata().sessionId();
+        FileSessionStore other = new FileSessionStore(root);
+        ExecutorService pool = Executors.newFixedThreadPool(8);
+        List<Future<?>> outcomes = new ArrayList<>();
+        try {
+            for (int i = 0; i < 400; i++) {
+                FileSessionStore used = i % 2 == 0 ? store : other;
+                outcomes.add(pool.submit(() -> used.get(sessionId).orElseThrow()));
+            }
+            // Two locks for one file would let a thread meet the file lock of the other: OverlappingFileLockException.
+            for (Future<?> outcome : outcomes) {
+                outcome.get(30, TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(store.locksInUse()).isEmpty();
     }
 
     private static SessionCreateRequest request(String token, String user) {

@@ -6,10 +6,6 @@ package com.openjiuwen.service.server.mcp;
 
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpToolInfo;
 
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collection;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -17,7 +13,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Builds the answers of {@code mcp.list} and {@code mcp.show}: the cards, their selection and their order.
+ * Builds the cards and the details of the servers a user registered. {@link McpPackageCards} does so for packages.
  *
  * @since 2026-12-23
  */
@@ -26,8 +22,10 @@ final class McpCards {
     private static final String DESCRIPTION = "User-defined custom MCP server";
     private static final String DESCRIPTION_ZH = "\u7528\u6237\u81ea\u5b9a\u4e49\u7684 MCP \u670d\u52a1";
     private static final Set<String> MINE_FILTERS = Set.of("mine", LOCAL);
-    private static final int DEFAULT_PAGE_SIZE = 20;
-    private static final int MAX_PAGE_SIZE = 100;
+    private static final String MASK = "***";
+    private static final List<String> SECRET_NAMES = List.of("api_key", "access_key", "secret_key", "project_id",
+            "auth_code", "auth_token", "amap_key", "map_ak", "token", "authorization", "secret");
+    private static final List<String> SECRET_VALUES = List.of("bearer ", "api-key ", "secret-");
 
     private McpCards() {
     }
@@ -95,8 +93,8 @@ final class McpCards {
     }
 
     /**
-     * Builds the {@code item} of register and connect answers. No client reads it, so every value of
-     * {@code env} and {@code headers} is masked. The address and the arguments are returned as the user typed them.
+     * Builds the {@code item} of register and connect answers. As in the Python kernel, a value is masked when its name
+     * or its content looks like a secret; the other values are returned as the user typed them.
      *
      * @param name server name
      * @param server its record
@@ -113,13 +111,13 @@ final class McpCards {
         for (String key : List.of("transport", "server_id_scope", "integration_type", "command", "args", "url",
                 "timeout_s", "update_time")) {
             if (server.get(key) != null) {
-                item.put(key, server.get(key));
+                item.put(key, isSecret(key, server.get(key)) ? MASK : server.get(key));
             }
         }
         for (String key : List.of("env", "headers")) {
             if (server.get(key) != null) {
                 Map<String, String> masked = McpServerDefinition.textMap(server.get(key));
-                masked.replaceAll((entry, value) -> "***");
+                masked.replaceAll((entry, value) -> isSecret(entry, value) ? MASK : value);
                 item.put(key, masked);
             }
         }
@@ -127,92 +125,35 @@ final class McpCards {
     }
 
     /**
-     * Tells whether a list request asks for the user's own servers. Everything else is a view of the marketplace, which
-     * this kernel does not have.
+     * The rule of {@code sanitize.py} of the Python kernel
+     * (<a href="https://gitcode.com/openJiuwen/jiuwenswarm">jiuwenswarm</a>, code repository, at {@code f30533dc}).
+     */
+    private static boolean isSecret(String name, Object value) {
+        String lowerName = name.toLowerCase(Locale.ROOT);
+        String lowerValue = value instanceof String text ? text.toLowerCase(Locale.ROOT) : "";
+        return SECRET_NAMES.stream().anyMatch(lowerName::contains)
+                || SECRET_VALUES.stream().anyMatch(lowerValue::contains);
+    }
+
+    /**
+     * Tells whether a list request asks for the user's own connectors. Everything else is a view of the store.
      *
      * @param params parameters of the request
      * @return true for {@code mine} and its older name {@code local}
      */
     static boolean isMine(Map<String, Object> params) {
-        return MINE_FILTERS.contains(option(params, "filter"));
+        return MINE_FILTERS.contains(McpServerDefinition.text(params.get("filter")).toLowerCase(Locale.ROOT));
     }
 
     /**
-     * Selects, sorts and pages the cards of a list request. The WebUI also sends options that make sense for the
-     * marketplace only, for example a category or an order by popularity; they are accepted and have no effect.
+     * Selects, sorts and pages the cards of a list request.
      *
      * @param cards every card of the requested view
      * @param params parameters of the request
      * @return the answer
+     * @throws McpRequestException when a parameter has a value the list cannot honour
      */
     static Map<String, Object> list(List<Map<String, Object>> cards, Map<String, Object> params) {
-        Object source = params.get("source");
-        List<String> sources = source instanceof Collection<?> ? McpServerDefinition.textList(source)
-                : List.of(option(params, "source"));
-        boolean isSelected = sources.isEmpty() || sources.contains("") || sources.contains(LOCAL);
-        String[] terms = option(params, "query").split("\\s+");
-        List<Map<String, Object>> found = new ArrayList<>(cards.stream()
-                .filter(card -> isSelected && matches(card, terms)).toList());
-        sort(found, option(params, "sort_by"), "asc".equals(option(params, "order")));
-
-        int size = number(params.get("page_size"), DEFAULT_PAGE_SIZE);
-        size = size < 1 ? DEFAULT_PAGE_SIZE : Math.min(size, MAX_PAGE_SIZE);
-        // The chat panel sends no page and expects everything.
-        boolean isPaged = !option(params, "page").isEmpty();
-        int page = isPaged ? Math.max(1, number(params.get("page"), 1)) : 1;
-        int from = isPaged ? (int) Math.min((page - 1L) * size, found.size()) : 0;
-        int to = isPaged ? Math.min(from + size, found.size()) : found.size();
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("type", "list");
-        result.put("items", List.copyOf(found.subList(from, to)));
-        result.put("total", found.size());
-        result.put("page", page);
-        result.put("page_size", size);
-        result.put("has_more", to < found.size());
-        result.put("degraded", false);
-        result.put("truncated", false);
-        result.put("categories", List.of());
-        return result;
-    }
-
-    /**
-     * Any other field leaves the order of the file.
-     *
-     * @param cards the cards that are sorted
-     * @param field the field the cards are sorted by, {@code name} or {@code update_time}
-     * @param isAscending whether the order is ascending
-     */
-    private static void sort(List<Map<String, Object>> cards, String field, boolean isAscending) {
-        Comparator<Map<String, Object>> byName = Comparator.comparing(McpCards::nameOf,
-                String.CASE_INSENSITIVE_ORDER);
-        if ("name".equals(field)) {
-            cards.sort(isAscending ? byName : byName.reversed());
-        } else if ("update_time".equals(field)) {
-            Comparator<Map<String, Object>> byTime = Comparator.comparingLong(card -> (Long) card.get("update_time"));
-            cards.sort((isAscending ? byTime : byTime.reversed()).thenComparing(byName));
-        }
-    }
-
-    private static boolean matches(Map<String, Object> card, String[] terms) {
-        String searched = (nameOf(card) + " " + card.get("description")).toLowerCase(Locale.ROOT);
-        return Arrays.stream(terms).allMatch(searched::contains);
-    }
-
-    private static String nameOf(Map<String, Object> card) {
-        return String.valueOf(card.get("name"));
-    }
-
-    private static String option(Map<String, Object> params, String key) {
-        return McpServerDefinition.text(params.get(key)).toLowerCase(Locale.ROOT);
-    }
-
-    private static int number(Object value, int fallback) {
-        try {
-            return value instanceof Number given ? given.intValue()
-                    : Integer.parseInt(McpServerDefinition.text(value));
-        } catch (NumberFormatException e) {
-            // The Python kernel answers with the default as well.
-            return fallback;
-        }
+        return McpListQuery.of(params).answer(cards);
     }
 }

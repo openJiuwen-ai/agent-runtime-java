@@ -12,6 +12,7 @@ import com.openjiuwen.service.server.agent.ConfigRequestHandler;
 import com.openjiuwen.service.server.extension.ExtensionPathResolver;
 import com.openjiuwen.service.server.extension.ExtensionPaths;
 import com.openjiuwen.service.server.extension.SkillStores;
+import com.openjiuwen.service.server.mcp.McpPackageConnections;
 import com.openjiuwen.service.server.skill.SkillRequestHandler;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -51,7 +52,7 @@ class ExtensionBeansTest {
     void skillRequestHandler_languageChanged_namesFollowAtTheNextRequest() throws IOException {
         SkillRequestHandler handler = configuration.skillRequestHandler(stores,
                 new ConfigRequestHandler(configuration.modelConfigReader(properties)),
-                new FileDownloadTokens(data.resolve("config"), name -> null));
+                new FileDownloadTokens(data.resolve("config"), name -> null), List.of());
 
         assertThat(builtinName(handler)).isEqualTo("Skill Creator");
         language("zh-CN");
@@ -68,7 +69,8 @@ class ExtensionBeansTest {
                  "state":"connected"}}}""");
         Files.writeString(data.resolve("config/.env"), "EXTENSION_BEANS_TEST_KEY=from-file\n");
 
-        assertThat(configuration.turnEquipmentResolver(stores, paths, properties)
+        assertThat(configuration.turnEquipmentResolver(stores, paths, properties,
+                new McpPackageConnections(null, null, name -> null))
                 .resolve(request("chat.send"), List.of("web")).mcpServers()).singleElement()
                 .satisfies(server -> assertThat(server.headers()).containsEntry("X", "from-file"));
     }

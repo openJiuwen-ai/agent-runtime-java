@@ -7,6 +7,7 @@ package com.openjiuwen.service.server.agent;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessOptions;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpLease;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpServerSpec;
+import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpUnavailableException;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.ManagedCommandRuntime;
 import com.openjiuwen.service.server.extension.TurnEquipment;
 import com.openjiuwen.service.server.session.SessionMetadata;
@@ -15,6 +16,7 @@ import com.openjiuwen.service.spec.spi.AgentHandler;
 
 import java.nio.file.Path;
 import java.util.Collection;
+import java.util.List;
 
 /**
  * Assembles the agent of one turn: connects its MCP servers, borrows its command runtime, then builds it.
@@ -26,6 +28,7 @@ import java.util.Collection;
  */
 public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedFactory {
     private final LeaseSource leases;
+    private final InstanceServers instanceServers;
     private final CommandRuntimeRegistry runtimes;
     private final Path fallbackWorkspace;
     private final InstanceOptions instanceOptions;
@@ -42,7 +45,23 @@ public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedF
      */
     public EquippedAgentFactory(LeaseSource leases, CommandRuntimeRegistry runtimes, Path fallbackWorkspace,
             InstanceOptions instanceOptions, AgentBuilder builder) {
+        this(leases, request -> McpLease.none(), runtimes, fallbackWorkspace, instanceOptions, builder);
+    }
+
+    /**
+     * Creates the factory for instances that prescribe MCP servers.
+     *
+     * @param leases source of the MCP servers; not asked for a turn without servers
+     * @param instanceServers source of the MCP servers of the instance a request names
+     * @param runtimes owner of the command runtimes
+     * @param fallbackWorkspace the directory an agent works in when its request names none
+     * @param instanceOptions adds the options of the instance a request names
+     * @param builder builds the agent
+     */
+    public EquippedAgentFactory(LeaseSource leases, InstanceServers instanceServers, CommandRuntimeRegistry runtimes,
+            Path fallbackWorkspace, InstanceOptions instanceOptions, AgentBuilder builder) {
         this.leases = leases;
+        this.instanceServers = instanceServers;
         this.runtimes = runtimes;
         this.fallbackWorkspace = fallbackWorkspace;
         this.instanceOptions = instanceOptions;
@@ -60,6 +79,18 @@ public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedF
          * @return the lease
          */
         McpLease acquire(String scope, Collection<McpServerSpec> servers);
+    }
+
+    /** Obtains the MCP servers the configuration of an instance prescribes. */
+    @FunctionalInterface
+    public interface InstanceServers {
+        /**
+         * Connects the servers and marks them as used. One that is not available is left out.
+         *
+         * @param request the request of the turn
+         * @return the lease, {@link McpLease#none()} when the instance prescribes no servers
+         */
+        McpLease acquire(ServeRequest request);
     }
 
     /** Builds the agent once everything it needs is available. */
@@ -96,6 +127,14 @@ public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedF
                 : leases.acquire(equipment.mcpScope(), equipment.mcpServers());
         AgentHandler agent = null;
         try {
+            McpLease prescribed = instanceServers.acquire(request);
+            // Both are released together from here on. A server of the user hides a prescribed one of the same name.
+            lease = McpLease.of(lease, prescribed);
+            List<String> refused = prescribed.missing().stream().filter(equipment.mcpNames()::contains)
+                    .filter(name -> equipment.mcpServers().stream().noneMatch(own -> own.name().equals(name))).toList();
+            if (!refused.isEmpty()) {
+                throw new McpUnavailableException(refused, true);
+            }
             agent = buildWithRuntime(profile, equipment, request, workspace, lease);
         } finally {
             if (agent == null) {

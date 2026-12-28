@@ -8,6 +8,9 @@ description: Create a new skill or edit an existing skill. Use when the user ask
 A skill is a directory with a `SKILL.md` file. It teaches the agent how to do one kind of task.
 You write a draft, package it and send the package. The user saves it with a click.
 
+When the request names an output directory and says that the system installs the result, follow only the last section,
+"When the system installs the result". Otherwise continue here.
+
 Talk to the user in the user's language. Follow the steps in order. The task is finished only after step 6.
 
 ## 1. Know what to build
@@ -101,3 +104,16 @@ When it reports an error, correct the draft and call it again. Do not build the 
 3. Do not say that the skill is installed. Only the click installs it.
 
 When the user asks for changes, edit the draft and repeat steps 5 and 6.
+
+## When the system installs the result
+
+Nobody reads your messages and nobody can answer a question or approve a tool call. Do these steps without asking.
+
+1. Read the material the request names: a file with `read_file`, a link with `web_fetch_webpage`. When it cannot be
+   read, write nothing and stop. Do not invent its content.
+2. Choose the name by step 2, unless the request gives one. Do not use a name the request lists as taken.
+3. Write the files of step 4 with `write_file` into the output directory of the request instead of `skill-drafts/`:
+   `<output directory>/<name>/SKILL.md`, `skill_display.md` and `references/` when needed. The rules of step 4 apply.
+4. Check with `list_files` that the output directory holds exactly one skill, then stop.
+
+Do not call `package_skill` or `send_file_to_user`, do not run commands, and do not write anywhere else.

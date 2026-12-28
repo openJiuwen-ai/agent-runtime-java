@@ -275,7 +275,7 @@ class ConversationAssemblyTest {
      * @param keyValues additional request parameters, as alternating names and values
      * @return the bodies of the frames the turn emitted
      */
-    private List<String> send(E2ARequestContext.TenantIdentity tenant, String session, Object... keyValues) {
+    List<String> send(E2ARequestContext.TenantIdentity tenant, String session, Object... keyValues) {
         List<Object> all = new ArrayList<>(List.of("session_id", session));
         all.addAll(List.of(keyValues));
         List<String> frames = new ArrayList<>();
@@ -300,7 +300,8 @@ class ConversationAssemblyTest {
             params.put(String.valueOf(keyValues[i]), keyValues[i + 1]);
         }
         return new E2ARequestContext(method, params, params.get("session_id") instanceof String id ? id : null,
-                "req-" + System.nanoTime(), E2ARequestContext.ANONYMOUS_USER, "web", true, Map.of(), tenant);
+                "req-" + System.nanoTime(), E2ARequestContext.ANONYMOUS_USER, "web", true,
+                tenant == null ? Map.of() : Map.of("routing", Map.of("bot_id", tenant.botId())), tenant);
     }
 
     static List<String> tools(int request) {
@@ -372,7 +373,7 @@ class ConversationAssemblyTest {
             };
         }
 
-        private String url() {
+        String url() {
             return "http://127.0.0.1:" + server.getAddress().getPort() + "/mcp";
         }
 

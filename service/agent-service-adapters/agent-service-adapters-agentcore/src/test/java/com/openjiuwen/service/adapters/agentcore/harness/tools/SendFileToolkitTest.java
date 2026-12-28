@@ -1,9 +1,10 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.tools;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -61,6 +62,43 @@ class SendFileToolkitTest {
         Files.writeString(file, "x");
         assertEquals("FORBIDDEN_PATH", error(toolkit.prepareFiles(List.of(file.toString()), null)).get("code"));
         assertEquals("FORBIDDEN_PATH", error(toolkit.prepareFiles(List.of("relative.txt"), null)).get("code"));
+    }
+
+    /** The gateway replaces {@code <data>/workspace} by a link to {@code <data>/profile}. */
+    @Test
+    void acceptsAProjectThatIsReachedThroughALink() throws IOException {
+        Path project = Files.createDirectories(root.resolve("profile/projects/p"));
+        Files.writeString(project.resolve("made.skill"), "x");
+        Path linked = link(root.resolve("workspace"), root.resolve("profile")).resolve("projects/p");
+
+        SendFileToolkit linkedToolkit = new SendFileToolkit(linked);
+
+        for (String path : List.of("made.skill", "./made.skill")) {
+            assertEquals(true, linkedToolkit.prepareFiles(List.of(linked + "/" + path), null).get("success"), path);
+        }
+    }
+
+    @Test
+    void rejectsLinksInsideTheProject() throws IOException {
+        Path outside = Files.createDirectories(root.resolve("outside"));
+        Files.writeString(outside.resolve("secret.txt"), "x");
+        Path project = Files.createDirectories(root.resolve("project"));
+        SendFileToolkit projectToolkit = new SendFileToolkit(project);
+        Path linkedFile = link(project.resolve("file.txt"), outside.resolve("secret.txt"));
+        Path linkedDirectory = link(project.resolve("dir"), outside);
+
+        for (Path path : List.of(linkedFile, linkedDirectory.resolve("secret.txt"))) {
+            assertEquals("FORBIDDEN_PATH", error(projectToolkit.prepareFiles(List.of(path.toString()), null))
+                    .get("code"), path.toString());
+        }
+    }
+
+    private static Path link(Path link, Path target) {
+        try {
+            return Files.createSymbolicLink(link, target);
+        } catch (IOException | UnsupportedOperationException e) {
+            return Assumptions.abort("symbolic links are not available here");
+        }
     }
 
     @Test

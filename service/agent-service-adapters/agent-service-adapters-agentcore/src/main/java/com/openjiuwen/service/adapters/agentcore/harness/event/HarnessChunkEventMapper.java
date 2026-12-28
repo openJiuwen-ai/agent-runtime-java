@@ -470,6 +470,8 @@ public final class HarnessChunkEventMapper implements ChunkEventMapper {
             emittedToolCallIds.add(pending.id);
             Map<String, Object> toolCall = new LinkedHashMap<>();
             toolCall.put("id", pending.id);
+            // Clients of the Python kernel read this name.
+            toolCall.put("tool_call_id", pending.id);
             toolCall.put("name", pending.name);
             toolCall.put("arguments", SensitiveDataFilter.sanitize(pending.arguments.toString()));
             toolCall.put("type", pending.type.isBlank() ? "function" : pending.type);

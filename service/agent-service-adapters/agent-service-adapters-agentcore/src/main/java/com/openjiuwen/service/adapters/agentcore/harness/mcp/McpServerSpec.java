@@ -21,10 +21,11 @@ import java.util.Map;
  * @param url address of a remote server, empty otherwise
  * @param headers request headers of a remote server
  * @param timeout limit of one operation, {@code null} for the default
+ * @param cwd working directory of a stdio server, empty for that of this process
  * @since 2026-12-23
  */
 public record McpServerSpec(String name, String transport, String command, List<String> args,
-        Map<String, String> env, String url, Map<String, String> headers, Duration timeout) {
+        Map<String, String> env, String url, Map<String, String> headers, Duration timeout, String cwd) {
     /** Child process speaking MCP over its standard streams. */
     public static final String STDIO = "stdio";
 
@@ -40,6 +41,24 @@ public record McpServerSpec(String name, String transport, String command, List<
         env = env == null ? Map.of() : Map.copyOf(env);
         url = url == null ? "" : url;
         headers = headers == null ? Map.of() : Map.copyOf(headers);
+        cwd = cwd == null ? "" : cwd;
+    }
+
+    /**
+     * Creates a server that runs in the working directory of this process.
+     *
+     * @param name server name
+     * @param transport transport
+     * @param command program of a stdio server
+     * @param args arguments of a stdio server
+     * @param env additional environment of a stdio server
+     * @param url address of a remote server
+     * @param headers request headers of a remote server
+     * @param timeout limit of one operation, {@code null} for the default
+     */
+    public McpServerSpec(String name, String transport, String command, List<String> args, Map<String, String> env,
+            String url, Map<String, String> headers, Duration timeout) {
+        this(name, transport, command, args, env, url, headers, timeout, "");
     }
 
     @Override

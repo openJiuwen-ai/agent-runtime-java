@@ -35,16 +35,21 @@ import java.util.concurrent.TimeUnit;
  * other requests the intermediate frames are partial output that must not end up in the answer.
  *
  * <p>A failed chat is an exception to "the terminal frame wins". The handler ends a chat the same way on every
- * ingress: a {@code chat.error} event, then the closing {@code chat.final}. Over WebSocket the gateway reads the
+ * ingress: a {@code chat.error} event, then {@code chat.final} and the closing status. Over WebSocket the gateway
+ * reads the
  * event and treats it as the failure. An aggregated answer has no events, so the {@code chat.error} frame is kept
  * here and the answer is turned into a failure that carries its code, instead of the empty success the closing
  * frame alone would produce.
+ *
+ * <p>The answer of a chat is its {@code chat.final} event, which comes right before the terminal frame. When the
+ * terminal frame is only the {@code chat.processing_status} of the turn, the answer is taken from that event.
  */
 final class UnaryChannel implements ResponseChannel {
     /** Key of the collected records inside the answered result. */
     static final String RECORDS_KEY = "messages";
 
     private static final String EVENT_ERROR = "error";
+    private static final String EVENT_STATUS = "chat.processing_status";
 
     private final boolean shouldCollectRecords;
     private final CountDownLatch closedSignal = new CountDownLatch(1);
@@ -52,6 +57,7 @@ final class UnaryChannel implements ResponseChannel {
     private E2AResponse terminal;
     private E2AResponse last;
     private Map<String, Object> chatError;
+    private Map<String, Object> chatFinal;
     private List<Object> records = new ArrayList<>();
 
     UnaryChannel() {
@@ -69,10 +75,11 @@ final class UnaryChannel implements ResponseChannel {
             records.add(frame.body().get(E2AResponse.BODY_DELTA));
             return;
         }
-        if (chatError == null && isChatError(frame)) {
-            @SuppressWarnings("unchecked")
-            Map<String, Object> event = (Map<String, Object>) frame.body().get(E2AResponse.BODY_DELTA);
-            chatError = event;
+        if (chatError == null && isEvent(frame, E2AResponse.BODY_DELTA, E2AResponse.EVENT_CHAT_ERROR)) {
+            chatError = event(frame);
+        }
+        if (isEvent(frame, E2AResponse.BODY_DELTA, E2AResponse.EVENT_CHAT_FINAL)) {
+            chatFinal = event(frame);
         }
         if (frame.isFinalFrame()) {
             terminal = frame;
@@ -112,6 +119,11 @@ final class UnaryChannel implements ResponseChannel {
             return failedChat();
         }
         E2AResponse frame = terminal != null ? terminal : last;
+        if (chatFinal != null && frame != null && isEvent(frame, E2AResponse.BODY_RESULT, EVENT_STATUS)) {
+            Map<String, Object> body = new LinkedHashMap<>(frame.body());
+            body.put(E2AResponse.BODY_RESULT, chatFinal);
+            return withBody(frame, body);
+        }
         if (frame == null || records.isEmpty()) {
             return frame;
         }
@@ -125,6 +137,10 @@ final class UnaryChannel implements ResponseChannel {
         merged.put(RECORDS_KEY, List.copyOf(records));
         Map<String, Object> body = new LinkedHashMap<>(frame.body());
         body.put(E2AResponse.BODY_RESULT, merged);
+        return withBody(frame, body);
+    }
+
+    private static E2AResponse withBody(E2AResponse frame, Map<String, Object> body) {
         return new E2AResponse(frame.protocolVersion(), frame.responseId(), frame.requestId(), frame.sequence(),
                 frame.isFinalFrame(), frame.status(), frame.responseKind(), frame.timestamp(), body,
                 frame.channel(), frame.isStream());
@@ -142,16 +158,14 @@ final class UnaryChannel implements ResponseChannel {
                 && E2AResponse.EVENT_HISTORY_MESSAGE.equals(event.get(E2AResponse.BODY_EVENT_TYPE));
     }
 
-    /**
-     * Returns whether a frame carries a {@code chat.error} event as its delta.
-     *
-     * @param frame the frame that is checked
-     * @return whether the frame carries a {@code chat.error} event as its delta
-     */
-    private static boolean isChatError(E2AResponse frame) {
-        Object delta = frame.body().get(E2AResponse.BODY_DELTA);
-        return delta instanceof Map<?, ?> event
-                && E2AResponse.EVENT_CHAT_ERROR.equals(event.get(E2AResponse.BODY_EVENT_TYPE));
+    /** True when a frame carries an event of the given type in the given part of its body. */
+    private static boolean isEvent(E2AResponse frame, String part, String type) {
+        return frame.body().get(part) instanceof Map<?, ?> event && type.equals(event.get(E2AResponse.BODY_EVENT_TYPE));
+    }
+
+    @SuppressWarnings("unchecked") // The body is built from maps with text keys only.
+    private static Map<String, Object> event(E2AResponse frame) {
+        return (Map<String, Object>) frame.body().get(E2AResponse.BODY_DELTA);
     }
 
     /**

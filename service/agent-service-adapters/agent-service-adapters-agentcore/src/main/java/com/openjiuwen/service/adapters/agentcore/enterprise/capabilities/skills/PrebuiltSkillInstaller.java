@@ -4,20 +4,23 @@
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.skills;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.experts.hub.HubClient;
 import com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.experts.hub.HubPackageDownloader;
 import com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.experts.hub.HubSettings;
-
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.PrebuiltSkillDownload;
+import com.openjiuwen.service.adapters.agentcore.harness.skill.SkillDirectoryLocks;
+import com.openjiuwen.service.adapters.agentcore.harness.skill.SkillManifest;
+import com.openjiuwen.service.adapters.agentcore.harness.skill.SkillPackages;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -28,6 +31,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
@@ -44,20 +50,34 @@ import java.util.stream.Stream;
  * version still match is kept without another download. Prebuilt records of the workspace whose skill id is
  * no longer referenced are removed with their directory.
  *
- * <p>The provider path goes through the Python {@code SkillManager}'s skill provider API, which the Java
- * runtime does not have; such a row is reported as failed with {@code provider_unsupported} and the rest of
- * the rows continue.
+ * <p>The provider path downloads through {@link PrebuiltSkillDownload} and never falls back to the
+ * {@code package_url} of the row. Without such a download the row is reported as failed with
+ * {@code provider_unsupported} and the rest of the rows continue.
  *
  * @since 2026-12-23
  */
 public final class PrebuiltSkillInstaller {
     private static final Logger LOG = LoggerFactory.getLogger(PrebuiltSkillInstaller.class);
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String PREBUILT = "prebuilt";
+    private static final String STAGING_PREFIX = ".prebuilt-";
+    private static final PrebuiltFailures<Item> FAILURES = new PrebuiltFailures<>(Clock.systemUTC());
 
     private final Path skillsDir;
     private final HubPackageDownloader downloader;
     private final HubClient client;
     private final SkillState state;
+    private final PrebuiltSkillDownload sources;
+
+    /**
+     * Creates the synchroniser of one workspace without skill sources.
+     *
+     * @param workspace the workspace directory, holding {@code skills/}
+     * @param settings the Hub settings, for the download host whitelist
+     * @param client the Hub client, for its byte fetcher
+     */
+    public PrebuiltSkillInstaller(Path workspace, HubSettings settings, HubClient client) {
+        this(workspace, settings, client, null);
+    }
 
     /**
      * Creates the synchroniser of one workspace.
@@ -65,12 +85,15 @@ public final class PrebuiltSkillInstaller {
      * @param workspace the workspace directory, holding {@code skills/}
      * @param settings the Hub settings, for the download host whitelist
      * @param client the Hub client, for its byte fetcher
+     * @param sources downloads the rows that name a source, {@code null} when there is no access to sources
      */
-    public PrebuiltSkillInstaller(Path workspace, HubSettings settings, HubClient client) {
+    public PrebuiltSkillInstaller(Path workspace, HubSettings settings, HubClient client,
+            PrebuiltSkillDownload sources) {
         this.skillsDir = workspace.toAbsolutePath().normalize().resolve("skills");
         this.downloader = new HubPackageDownloader(settings, client.byteFetcher());
         this.client = client;
         this.state = new SkillState(skillsDir);
+        this.sources = sources;
     }
 
     /** The outcome of one row. */
@@ -85,12 +108,14 @@ public final class PrebuiltSkillInstaller {
      */
     public List<Result> sync(List<Map<String, Object>> rows) {
         try {
-            Files.createDirectories(skillsDir);
+            // Before JDK 20 createDirectories refuses a link to a directory (JDK-8294193).
+            if (!Files.isDirectory(skillsDir)) {
+                Files.createDirectories(skillsDir);
+            }
         } catch (IOException error) {
             return List.of(new Result("", "", false, "skills directory cannot be created: " + error.getMessage()));
         }
-        List<Result> results = new ArrayList<>();
-        Set<String> referenced = new java.util.LinkedHashSet<>();
+        List<Item> items = new ArrayList<>();
         for (Map<String, Object> row : rows == null ? List.<Map<String, Object>>of() : rows) {
             if (row == null || Boolean.FALSE.equals(row.get("enabled"))) {
                 continue;
@@ -99,44 +124,81 @@ public final class PrebuiltSkillInstaller {
             if (item.id().isEmpty()) {
                 continue;
             }
-            referenced.add(item.id());
-            if (!item.sourceId().isEmpty() && !item.versionId().isEmpty()) {
-                results.add(new Result(item.id(), "", false,
-                        "provider_unsupported: provider install is not available in the Java runtime"));
-                continue;
-            }
-            if (!item.packageUrl().startsWith("http://") && !item.packageUrl().startsWith("https://")) {
+            items.add(item);
+        }
+        Set<String> referenced = items.stream().map(Item::id).collect(Collectors.toSet());
+        List<Result> results = new ArrayList<>();
+        for (Item item : items) {
+            if (!item.namesSource() && !item.packageUrl().startsWith("http://")
+                    && !item.packageUrl().startsWith("https://")) {
                 results.add(new Result(item.id(), "", false,
                         "invalid_template: package_url must be an http(s) URL"));
                 continue;
             }
-            try {
-                results.add(install(item));
-            } catch (RuntimeException | IOException error) {
-                LOG.warn("[skill_prebuilt] sync failed id={} source={}: {}", item.id(), item.packageUrl(),
-                        error.getMessage());
-                results.add(new Result(item.id(), "", false,
-                        error.getMessage() == null ? "sync_failed" : error.getMessage()));
-            }
+            results.add(ensure(item, referenced));
         }
         removeStale(referenced);
         return results;
     }
 
-    private Result install(Item item) throws IOException {
-        Optional<Map<String, Object>> known = state.findBySkillId(item.id());
+    /** Keeps, installs or renews the skill of one row. A row that failed a moment ago is not tried again. */
+    private Result ensure(Item item, Set<String> referenced) {
+        Optional<Map<String, Object>> known = recorded(item);
         if (known.isPresent() && reusable(known.get(), item)) {
             return new Result(item.id(), text(known.get().get("name")), true, null);
         }
+        if (item.namesSource() && sources == null) {
+            return new Result(item.id(), "", false, "provider_unsupported: no access to skill sources");
+        }
+        Optional<Result> failed = FAILURES.recall(skillsDir, item);
+        if (failed.isPresent()) {
+            return failed.get();
+        }
+        Result result;
+        try {
+            result = item.namesSource() ? installFromSource(item, referenced) : install(item, referenced);
+        } catch (RuntimeException | IOException error) {
+            result = new Result(item.id(), "", false, error.getMessage() == null ? "sync_failed" : error.getMessage());
+        }
+        if (!result.isOk()) {
+            LOG.warn("[SkillPrebuilt] sync failed id={} source_id={}: {}", item.id(), item.sourceId(), result.error());
+            FAILURES.remember(skillsDir, item, result);
+        }
+        return result;
+    }
+
+    private Result installFromSource(Item item, Set<String> referenced) throws IOException {
+        Path staging = Files.createTempDirectory(skillsDir, STAGING_PREFIX);
+        try {
+            PrebuiltSkillDownload.Download download = sources.fetch(item.sourceId(), item.id(), item.versionId(),
+                    staging);
+            Path skillDir = SkillPackages.unpack(download.archive(),
+                    Files.createDirectory(staging.resolve("content")));
+            SkillManifest manifest = SkillPackages.readManifest(skillDir);
+            Map<String, Object> meta = manifest.frontMatter();
+            Map<String, Object> details = new LinkedHashMap<>();
+            details.put("version", firstText(meta.get("version"), download.version(), item.versionId()));
+            String author = firstText(download.author(), item.author(), authorOf(meta));
+            details.put("author", author.isEmpty() ? sources.authorOf(item.sourceId(), item.id()) : author);
+            details.put("fingerprint", download.fingerprint());
+            details.put("verification", download.verification());
+            return place(item, skillDir, manifest.name(), details, referenced);
+        } finally {
+            deleteTree(staging);
+        }
+    }
+
+    private Result install(Item item, Set<String> referenced) throws IOException {
         downloader.assertHostAllowed(item.packageUrl());
         byte[] archive = client.byteFetcher().get(item.packageUrl());
         if (!item.sha256().isEmpty() && !sha256(archive).equals(item.sha256().toLowerCase(Locale.ROOT))) {
             return new Result(item.id(), "", false, "download_failed: artifact sha256 does not match");
         }
-        Path staging = Files.createTempDirectory(skillsDir, ".prebuilt-");
+        Path staging = Files.createTempDirectory(skillsDir, STAGING_PREFIX);
         try {
-            downloader.extract(archive, staging);
-            Path skillDir = locateSkillDir(staging);
+            Path content = Files.createDirectory(staging.resolve("content"));
+            downloader.extract(archive, content);
+            Path skillDir = locateSkillDir(content);
             if (skillDir == null) {
                 return new Result(item.id(), "", false, "invalid_package: missing SKILL.md");
             }
@@ -146,50 +208,111 @@ public final class PrebuiltSkillInstaller {
             if (!safeName(skillName)) {
                 return new Result(item.id(), "", false, "invalid_package: unsafe skill name " + skillName);
             }
-            Path destination = skillsDir.resolve(skillName);
-            Optional<Map<String, Object>> byName = state.findByName(skillName);
-            if (Files.exists(destination) && (byName.isEmpty()
-                    || !"prebuilt".equals(text(byName.get().get("source_type"))))) {
-                return new Result(item.id(), skillName, false, "skill_name_conflict: " + skillName);
+            Map<String, Object> details = new LinkedHashMap<>();
+            details.put("version", firstText(meta.get("version"), item.versionId()));
+            details.put("author", firstText(item.author(), authorOf(meta)));
+            if (!item.sha256().isEmpty()) {
+                details.put("verification", Map.of("checksum_sha256", item.sha256().toLowerCase(Locale.ROOT)));
             }
-            if (Files.exists(destination)) {
-                deleteTree(destination);
-            }
-            copyTree(skillDir, destination);
-            String previousName = known.map(record -> text(record.get("name"))).orElse("");
-            if (!previousName.isEmpty() && !previousName.equals(skillName)) {
-                deleteTree(skillsDir.resolve(previousName));
-                state.remove(previousName);
-            }
-            installRecord(item, skillName, text(meta.get("version")));
-            return new Result(item.id(), skillName, true, null);
+            return place(item, skillDir, skillName, details, referenced);
         } finally {
             deleteTree(staging);
         }
     }
 
+    /** The record of the row's own installation; a skill the user installed under the same id is not one. */
+    private Optional<Map<String, Object>> recorded(Item item) {
+        return state.records().stream().filter(record -> PREBUILT.equals(text(record.get("source_type")))
+                && item.id().equals(text(record.get("skill_id")))).findFirst();
+    }
+
     /**
-     * A recorded skill stays when its origin, checksum and version still match the row.
-     *
-     * @param record the installed record of the skill
-     * @param item the skill as the template lists it
-     * @return whether the installed skill may stay in place
+     * Puts an unpacked skill in the place of the installed one and records it. The staging directory lies on the same
+     * file system, so the skill appears in one step, and the previous version returns when the record cannot be
+     * written.
      */
+    private Result place(Item item, Path skillDir, String skillName, Map<String, Object> details,
+            Set<String> referenced) throws IOException {
+        Path destination = state.directoryOf(Map.of("name", skillName))
+                .orElseThrow(() -> new IOException("invalid_package: unsafe skill name " + skillName));
+        ReentrantLock lock = SkillDirectoryLocks.of(skillsDir);
+        lock.lock();
+        try {
+            Optional<Map<String, Object>> occupant = state.records().stream()
+                    .filter(record -> skillName.equals(text(record.get("name")))
+                            || state.directoryOf(record).filter(destination::equals).isPresent()).findFirst();
+            if (occupant.isPresent() ? !isReplaceable(occupant.get(), item, referenced)
+                    : Files.exists(destination, LinkOption.NOFOLLOW_LINKS)) {
+                return new Result(item.id(), skillName, false, "skill_name_conflict: " + skillName);
+            }
+            Optional<Map<String, Object>> known = recorded(item);
+            swap(skillDir, destination,
+                    record(item, skillName, known.or(() -> occupant).orElse(Map.of()), details));
+            known.ifPresent(previous -> removeRenamed(previous, skillName, destination));
+            return new Result(item.id(), skillName, true, null);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Only a prebuilt skill gives way: an older version of the row's own, or one no row names any more. */
+    private static boolean isReplaceable(Map<String, Object> record, Item item, Set<String> referenced) {
+        String skillId = text(record.get("skill_id"));
+        return PREBUILT.equals(text(record.get("source_type")))
+                && (skillId.equals(item.id()) || !referenced.contains(skillId));
+    }
+
+    private void swap(Path skillDir, Path destination, Map<String, Object> record) throws IOException {
+        Path backup = Files.createTempDirectory(skillsDir, STAGING_PREFIX);
+        Path previous = backup.resolve("previous");
+        try {
+            if (Files.exists(destination, LinkOption.NOFOLLOW_LINKS)) {
+                Files.move(destination, previous);
+            }
+            boolean isPlaced = false;
+            try {
+                Files.move(skillDir, destination);
+                isPlaced = true;
+                state.put(record);
+            } catch (IOException | RuntimeException error) {
+                // Without the own move, what lies there now belongs to somebody else.
+                if (isPlaced) {
+                    deleteTree(destination);
+                }
+                if (Files.exists(previous, LinkOption.NOFOLLOW_LINKS)
+                        && !Files.exists(destination, LinkOption.NOFOLLOW_LINKS)) {
+                    Files.move(previous, destination);
+                }
+                throw error;
+            }
+        } finally {
+            deleteTree(backup);
+        }
+    }
+
+    /** When the new version declares another name, the directory and the record of the old name are left over. */
+    private void removeRenamed(Map<String, Object> previous, String skillName, Path destination) {
+        state.directoryOf(previous).filter(directory -> !directory.equals(destination))
+                .ifPresent(PrebuiltSkillInstaller::deleteTree);
+        String previousName = text(previous.get("name"));
+        if (!previousName.equals(skillName)) {
+            state.remove(previousName);
+        }
+    }
+
+    /** A recorded skill stays when its origin, checksum and version still match the row. */
     private boolean reusable(Map<String, Object> record, Item item) {
-        if (!"prebuilt".equals(text(record.get("source_type")))) {
+        if (state.directoryOf(record).filter(path -> Files.isRegularFile(path.resolve("SKILL.md"))).isEmpty()) {
             return false;
         }
-        String name = text(record.get("name"));
-        if (name.isEmpty() || !Files.isRegularFile(skillsDir.resolve(name).resolve("SKILL.md"))) {
-            return false;
-        }
-        if (!item.packageUrl().equals(text(record.get("origin")))) {
+        if (!item.origin().equals(text(record.get("origin")))) {
             return false;
         }
         if (!item.versionId().isEmpty() && !item.versionId().equals(text(record.get("version_id")))) {
             return false;
         }
-        if (!item.sha256().isEmpty()) {
+        // The checksum of a row belongs to its address; a source checks its packages itself.
+        if (!item.namesSource() && !item.sha256().isEmpty()) {
             Object verification = record.get("verification");
             String recorded = verification instanceof Map<?, ?> values
                     ? text(values.get("checksum_sha256")).toLowerCase(Locale.ROOT) : "";
@@ -200,29 +323,50 @@ public final class PrebuiltSkillInstaller {
         return true;
     }
 
-    private void installRecord(Item item, String skillName, String metaVersion) {
-        Map<String, Object> record = new LinkedHashMap<>();
-        record.put("name", skillName);
-        record.put("entity_dir", skillName);
-        record.put("source_type", "prebuilt");
-        record.put("origin", item.packageUrl());
-        record.put("source", "");
-        record.put("version", !metaVersion.isEmpty() ? metaVersion : item.versionId());
-        record.put("skill_id", item.id());
-        if (!item.sourceId().isEmpty()) {
-            record.put("source_id", item.sourceId());
-        }
-        if (!item.versionId().isEmpty()) {
-            record.put("version_id", item.versionId());
-        }
-        record.put("enabled", true);
+    /** Builds the record Python's {@code record_skill_installation} writes; identity and first date stay. */
+    private static Map<String, Object> record(Item item, String skillName, Map<String, Object> previous,
+            Map<String, Object> details) {
         String now = Instant.now().toString();
-        record.put("installed_at", now);
+        Map<String, Object> record = new LinkedHashMap<>(previous);
+        record.put("installation_id", firstText(previous.get("installation_id"), UUID.randomUUID().toString()));
+        record.put("name", skillName);
+        record.put("declared_name", skillName);
+        record.put("entity_dir", skillName);
+        record.put("source_type", PREBUILT);
+        record.put("source", item.sourceId().isEmpty() ? "enterprise-prebuilt" : item.sourceId());
+        record.put("origin", item.origin());
+        record.put("installed_at", firstText(previous.get("installed_at"), now));
         record.put("updated_at", now);
-        if (!item.sha256().isEmpty()) {
-            record.put("verification", Map.of("checksum_sha256", item.sha256().toLowerCase(Locale.ROOT)));
+        record.putIfAbsent("enabled", true);
+        record.put("skill_id", item.id());
+        putOrRemove(record, "source_id", item.sourceId());
+        putOrRemove(record, "version_id", item.versionId());
+        // Left over from another version or another way of installation, these would describe the wrong package.
+        record.keySet().removeAll(List.of("fingerprint", "verification"));
+        details.forEach((key, value) -> {
+            if (value != null && !"".equals(value)) {
+                record.put(key, value);
+            }
+        });
+        record.putIfAbsent("version", "");
+        return record;
+    }
+
+    private static void putOrRemove(Map<String, Object> record, String key, String value) {
+        if (value.isEmpty()) {
+            record.remove(key);
+        } else {
+            record.put(key, value);
         }
-        state.put(record);
+    }
+
+    private static String authorOf(Map<String, Object> meta) {
+        return firstText(meta.get("author"), meta.get("publisher_name"), meta.get("owner_display_name"));
+    }
+
+    private static String firstText(Object... values) {
+        return Stream.of(values).map(PrebuiltSkillInstaller::text).filter(text -> !text.isEmpty()).findFirst()
+                .orElse("");
     }
 
     /**
@@ -231,20 +375,29 @@ public final class PrebuiltSkillInstaller {
      * @param referenced the ids of the skills the template still references
      */
     private void removeStale(Set<String> referenced) {
-        for (Map<String, Object> record : state.records()) {
-            if (!"prebuilt".equals(text(record.get("source_type")))) {
-                continue;
+        ReentrantLock lock;
+        try {
+            lock = SkillDirectoryLocks.of(skillsDir);
+        } catch (IOException error) {
+            LOG.warn("[skill_prebuilt] stale skills are not removed, the skills directory is gone", error);
+            return;
+        }
+        lock.lock();
+        try {
+            for (Map<String, Object> record : state.records()) {
+                String skillId = text(record.get("skill_id"));
+                if (!PREBUILT.equals(text(record.get("source_type"))) || skillId.isEmpty()
+                        || referenced.contains(skillId)) {
+                    continue;
+                }
+                Optional<Path> directory = state.directoryOf(record);
+                directory.ifPresent(PrebuiltSkillInstaller::deleteTree);
+                state.remove(text(record.get("name")));
+                LOG.info("[skill_prebuilt] removed skill no longer referenced: id={} is_directory_valid={}", skillId,
+                        directory.isPresent());
             }
-            String skillId = text(record.get("skill_id"));
-            if (skillId.isEmpty() || referenced.contains(skillId)) {
-                continue;
-            }
-            String name = text(record.get("name"));
-            if (!name.isEmpty()) {
-                deleteTree(skillsDir.resolve(name));
-                state.remove(name);
-                LOG.info("[skill_prebuilt] removed skill no longer referenced: id={} name={}", skillId, name);
-            }
+        } finally {
+            lock.unlock();
         }
     }
 
@@ -302,26 +455,8 @@ public final class PrebuiltSkillInstaller {
         }
     }
 
-    private static void copyTree(Path source, Path destination) throws IOException {
-        Files.createDirectories(destination);
-        try (Stream<Path> walk = Files.walk(source)) {
-            for (Path path : (Iterable<Path>) walk::iterator) {
-                if (Files.isSymbolicLink(path)) {
-                    continue;
-                }
-                Path target = destination.resolve(source.relativize(path).toString());
-                if (Files.isDirectory(path)) {
-                    Files.createDirectories(target);
-                } else {
-                    Files.createDirectories(target.getParent());
-                    Files.copy(path, target, StandardCopyOption.REPLACE_EXISTING);
-                }
-            }
-        }
-    }
-
     private static void deleteTree(Path path) {
-        if (path == null || !Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
             return;
         }
         try (Stream<Path> walk = Files.walk(path)) {
@@ -337,7 +472,16 @@ public final class PrebuiltSkillInstaller {
         }
     }
 
-    private record Item(String id, String packageUrl, String sourceId, String versionId, String sha256) {
+    private record Item(String id, String packageUrl, String sourceId, String versionId, String sha256,
+            String author) {
+
+        boolean namesSource() {
+            return !sourceId.isEmpty() && !versionId.isEmpty();
+        }
+
+        String origin() {
+            return namesSource() ? sourceId + ":" + id : packageUrl;
+        }
     }
 
     private static Item item(Map<String, Object> row) {
@@ -353,7 +497,7 @@ public final class PrebuiltSkillInstaller {
         }
         String id = text(row.get("skill_id"));
         String packageUrl = text(row.get("package_url"));
-        return new Item(id, packageUrl, sourceId, versionId, sha);
+        return new Item(id, packageUrl, sourceId, versionId, sha, text(data.get("author")));
     }
 
     private static String text(Object value) {

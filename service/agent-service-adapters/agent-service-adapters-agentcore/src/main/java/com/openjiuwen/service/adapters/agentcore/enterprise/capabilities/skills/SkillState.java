@@ -19,6 +19,7 @@ import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -58,6 +59,23 @@ public final class SkillState {
     }
 
     /**
+     * Returns the directory a record names. The ledger lies in the workspace of the tenant, so its values are not
+     * trusted: only a direct child of the skills directory counts, and never the ledger itself.
+     *
+     * @param record a record of the ledger
+     * @return the directory, which may not exist; empty when the record names none
+     */
+    Optional<Path> directoryOf(Map<String, Object> record) {
+        String entity = text(record.get("entity_dir"));
+        String name = entity.isEmpty() ? text(record.get("name")) : entity;
+        boolean isPlain = !name.isEmpty() && !name.equals(".") && !name.equals("..") && !name.contains("/")
+                && !name.contains("\\") && !name.contains(":") && name.indexOf('\0') < 0
+                && !name.toLowerCase(Locale.ROOT).contains(file.getFileName().toString());
+        return isPlain ? Optional.of(skillsDir.resolve(name)).filter(path -> skillsDir.equals(path.getParent()))
+                : Optional.empty();
+    }
+
+    /**
      * Reads the installed skill records.
      *
      * @return the installed skill records
@@ -85,16 +103,6 @@ public final class SkillState {
      */
     public Optional<Map<String, Object>> findByName(String name) {
         return records().stream().filter(record -> name.equals(text(record.get("name")))).findFirst();
-    }
-
-    /**
-     * Finds the record of one skill id.
-     *
-     * @param skillId the id of the skill
-     * @return the record of one skill id, empty when there is none
-     */
-    public Optional<Map<String, Object>> findBySkillId(String skillId) {
-        return records().stream().filter(record -> skillId.equals(text(record.get("skill_id")))).findFirst();
     }
 
     /**
@@ -141,7 +149,10 @@ public final class SkillState {
 
     private void mutate(java.util.function.Consumer<Map<String, Object>> change) {
         try {
-            Files.createDirectories(skillsDir);
+            // Before JDK 20 createDirectories refuses a link to a directory (JDK-8294193).
+            if (!Files.isDirectory(skillsDir)) {
+                Files.createDirectories(skillsDir);
+            }
             Path lockFile = skillsDir.resolve("." + file.getFileName() + ".lock");
             try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE,
                     StandardOpenOption.WRITE)) {

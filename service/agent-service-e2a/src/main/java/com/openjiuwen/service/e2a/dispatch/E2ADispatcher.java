@@ -17,11 +17,11 @@ import org.slf4j.LoggerFactory;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 
 /**
  * Routes each request to its handler and owns the in-flight bookkeeping.
@@ -30,8 +30,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * {@link #dispatch}, so the routing, the fallback for unknown methods and the session rules are the same for
  * WebSocket and HTTP (design D6, invariant I8).
  *
- * <p>Unary RPCs run on the calling thread, except the {@linkplain #SLOW_METHODS slow ones}, which run on their own
- * executor and may answer after {@link #dispatch} has returned. A chat request is registered first, then handed to
+ * <p>Unary RPCs run on the calling thread, except those of {@link CallPools}, which may answer after {@link #dispatch}
+ * has returned. A chat request is registered first, then handed to
  * the handler with a channel that keeps frame order; the handler ends the exchange by closing the channel.
  *
  * @since 2026-12-18
@@ -39,16 +39,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class E2ADispatcher {
     private static final Logger log = LoggerFactory.getLogger(E2ADispatcher.class);
 
-    /**
-     * RPCs that start a process, wait for a remote server or unpack a package. The WebSocket ingress has only a few
-     * dispatch threads; run there, a handful of these calls would block chat and even {@code mcp.cancel_connect}.
-     */
-    private static final Set<String> SLOW_METHODS = Set.of("mcp.connect", "skills.import_upload",
-            "skills.import_local");
-
     private final E2ARequestHandler handler;
     private final Executor senderExecutor;
-    private final Executor slowExecutor;
+    private final Function<CallPools.Kind, Executor> pools;
     private final InFlightRegistry registry = new InFlightRegistry();
     private final AtomicBoolean isTerminated = new AtomicBoolean();
 
@@ -59,7 +52,7 @@ public final class E2ADispatcher {
      * @param senderExecutor executor used to write streamed frames, null to write on the calling thread
      */
     public E2ADispatcher(E2ARequestHandler handler, Executor senderExecutor) {
-        this(handler, senderExecutor, null);
+        this(kind -> null, handler, senderExecutor);
     }
 
     /**
@@ -67,17 +60,35 @@ public final class E2ADispatcher {
      *
      * @param handler the handler of the RPCs
      * @param senderExecutor executor used to write streamed frames, null to write on the calling thread
-     * @param slowExecutor executor that runs slow calls, null to run them on the calling thread
+     * @param slowExecutor executor that runs all calls of {@link CallPools}, null to run them on the calling thread
      */
     public E2ADispatcher(E2ARequestHandler handler, Executor senderExecutor, Executor slowExecutor) {
-        this.handler = handler;
-        this.senderExecutor = senderExecutor;
-        this.slowExecutor = slowExecutor;
+        this(kind -> slowExecutor, handler, senderExecutor);
     }
 
     /**
-     * Route one request. The channel is closed behind the last frame of the answer; for a slow call that can happen
-     * after this method has returned.
+     * Create a dispatcher that runs each kind of slow call on the executor of that kind.
+     *
+     * @param handler the handler of the RPCs
+     * @param senderExecutor executor used to write streamed frames, null to write on the calling thread
+     * @param pools executor of each kind, null for a kind that runs on the calling thread
+     * @return the dispatcher
+     */
+    static E2ADispatcher withPools(E2ARequestHandler handler, Executor senderExecutor,
+            Function<CallPools.Kind, Executor> pools) {
+        return new E2ADispatcher(pools, handler, senderExecutor);
+    }
+
+    private E2ADispatcher(Function<CallPools.Kind, Executor> pools, E2ARequestHandler handler,
+            Executor senderExecutor) {
+        this.handler = handler;
+        this.senderExecutor = senderExecutor;
+        this.pools = pools;
+    }
+
+    /**
+     * Route one request. The channel is closed behind the last frame of the answer; for a call of {@link CallPools}
+     * that can happen after this method has returned.
      *
      * @param request the request context
      * @param channel the channel to answer on
@@ -85,14 +96,15 @@ public final class E2ADispatcher {
      */
     public void dispatch(E2ARequestContext request, ResponseChannel channel, String connectionId) {
         String method = request.method() == null ? "" : request.method();
-        if (slowExecutor == null || !SLOW_METHODS.contains(method) || isTerminated.get()) {
+        Executor executor = CallPools.Kind.of(method).map(pools).orElse(null);
+        if (executor == null || isTerminated.get()) {
             route(method, request, channel, connectionId);
             return;
         }
         try {
-            slowExecutor.execute(() -> route(method, request, channel, connectionId));
+            executor.execute(() -> route(method, request, channel, connectionId));
         } catch (RejectedExecutionException rejected) {
-            log.warn("slow call pool saturated, method={} request_id={}", method, request.requestId());
+            log.warn("pool of the call saturated, method={} request_id={}", method, request.requestId());
             fail(channel, request, E2AConstants.CODE_SERVER_BUSY, "too many requests in flight");
         }
     }
@@ -167,8 +179,18 @@ public final class E2ADispatcher {
                         "skills.import_upload", "skills.import_local", "skills.uninstall", "skills.uninstall_batch",
                         "skills.versions.list", "plugin_packages.list" ->
                         unary(channel, request, handler.skills(request));
+                case "skills.online_search.search", "skills.online_search.install", "skills.clawhub.get_token",
+                        "skills.clawhub.set_token", "skills.clawhub.search", "skills.clawhub.download",
+                        "skills.skillnet.search", "skills.skillnet.install", "skills.skillnet.install_status",
+                        "skills.teamskillshub.info", "skills.teamskillshub.search", "skills.teamskillshub.install",
+                        "skills.swarmskillshub.recommend", "skills.swarmskillshub.detail", "skills.source.providers",
+                        "skills.source.search", "skills.source.install", "skills.updates.check", "skills.update",
+                        "skills.create_from_knowledge", "skills.rebuild", "skills.rebuild_status" ->
+                        unary(channel, request, handler.skills(request));
                 case "mcp.list", "mcp.show", "mcp.register_custom", "mcp.connect", "mcp.cancel_connect",
-                        "mcp.disconnect", "mcp.delete_custom", "mcp.uninstall", "mcp.save_credentials" ->
+                        "mcp.disconnect", "mcp.delete_custom", "mcp.uninstall", "mcp.save_credentials",
+                        "mcp.install", "mcp.import_local", "mcp.sources.providers", "mcp.wait_auth",
+                        "mcp.oauth.start", "command.mcp" ->
                         unary(channel, request, handler.mcp(request));
                 default -> fail(channel, request, E2AConstants.CODE_METHOD_NOT_FOUND,
                         "Method is not implemented: " + method);

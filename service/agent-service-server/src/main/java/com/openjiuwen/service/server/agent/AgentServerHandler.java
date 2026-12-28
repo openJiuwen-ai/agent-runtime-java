@@ -80,13 +80,15 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * assembly of the agent. A request without the key runs on the agent's default request time.
      */
     public static final String MODEL_TIMEOUT_SECONDS_KEY = "model_timeout_seconds";
+    /** Metadata key of a run whose workspace is deleted afterwards, so that its agent must not serve another turn. */
+    static final String SINGLE_USE_KEY = "agent_single_use";
 
     /**
      * Metadata key that carries the tenant of a request to the assembly of its agent. The personal edition
      * writes no key.
      */
     public static final String TENANT_KEY_KEY = "tenant_key";
-    private static final String CODE_MODEL_NOT_CONFIGURED = "MODEL_NOT_CONFIGURED";
+    static final String CODE_MODEL_NOT_CONFIGURED = "MODEL_NOT_CONFIGURED";
     private static final String CODE_INVALID_HISTORY_CURSOR = "INVALID_HISTORY_CURSOR";
     private static final String CODE_HISTORY_SNAPSHOT_CHANGED = "HISTORY_SNAPSHOT_CHANGED";
     private static final String MODE_AGENT = "agent";
@@ -590,12 +592,16 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * @return the session the request may use, or empty when the ownership rule does not pass
      */
     private Optional<SessionMetadata> authorizedSession(E2ARequestContext request) {
+        return authorizedSession(request, storesOf(request).sessions());
+    }
+
+    private static Optional<SessionMetadata> authorizedSession(E2ARequestContext request, SessionStore sessions) {
         String sessionId = request.sessionId();
         if (sessionId == null || sessionId.isBlank()) {
             return Optional.empty();
         }
         try {
-            Optional<SessionMetadata> metadata = storesOf(request).sessions().get(sessionId);
+            Optional<SessionMetadata> metadata = sessions.get(sessionId);
             return metadata.filter(value -> ownedBy(value, requester(request)));
         } catch (IllegalArgumentException malformed) {
             return Optional.empty();
@@ -759,8 +765,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         // The dispatcher has already cancelled the stream and owns the pending-approval rollback. What is
         // left for this handler is to make the execution itself stop: interrupt the thread that runs the
         // model loop and terminate the foreground commands the agent started for this session.
-        boolean isCancelled = routing.interrupt(sessionId);
-        commandRuntimes.cancelActive(sessionId);
+        boolean isCancelled = stopAgent(sessionId);
         pausedTurns.remove(sessionId);
         String intent = interruptIntent(request.params().get("intent"));
         // The gateway decides whether an interrupt succeeded from the event type alone, and reads accepted
@@ -775,6 +780,18 @@ public final class AgentServerHandler implements E2ARequestHandler {
         payload.put("cancelled", isCancelled);
         payload.put("session_id", sessionId);
         return HandlerResult.ok(payload);
+    }
+
+    /**
+     * Makes the running agent of a session stop, without waiting for its end.
+     *
+     * @param sessionId the session
+     * @return whether an agent was being built or running
+     */
+    boolean stopAgent(String sessionId) {
+        boolean isRunning = routing.interrupt(sessionId);
+        commandRuntimes.cancelActive(sessionId);
+        return isRunning;
     }
 
     /**
@@ -1211,7 +1228,44 @@ public final class AgentServerHandler implements E2ARequestHandler {
 
     @Override
     public void chat(E2ARequestContext request, ResponseChannel channel) {
-        Optional<SessionMetadata> session = authorizedSession(request);
+        chat(request, channel, storesOf(request), true);
+    }
+
+    /**
+     * Runs one turn on a session outside the sessions of the user. No approval can be given to it: a tool call that
+     * needs one fails the turn. Nothing of the session is left in this process afterwards; its files belong to the
+     * caller.
+     *
+     * @param request a chat request on a session of the given storage
+     * @param sessions storage of that session
+     * @param agentRoot takes the place of the agent root of the user; the agent of a tenant is confined to the
+     *                  {@code workspace} below it
+     * @param channel receives the frames
+     */
+    void chatApart(E2ARequestContext request, SessionStore sessions, Path agentRoot, ResponseChannel channel) {
+        try {
+            chat(request, channel, new RequestStores(sessions, null, agentRoot), false);
+        } finally {
+            releaseSessionResources(request.sessionId());
+            RuntimePromptContextRegistry.remove(request.sessionId());
+        }
+    }
+
+    /**
+     * Returns the model a request asks for: the one it names, else that of the session it was sent from.
+     *
+     * @param request any request
+     * @return the model name, empty for the default model
+     */
+    String requestedModel(E2ARequestContext request) {
+        return text(request.params().get("model_name"),
+                authorizedSession(request).map(SessionMetadata::model).orElse(""));
+    }
+
+    private void chat(E2ARequestContext request, ResponseChannel channel, RequestStores stores,
+            boolean canAskForApproval) {
+        SessionStore store = stores.sessions();
+        Optional<SessionMetadata> session = authorizedSession(request, store);
         if (session.isEmpty()) {
             sendErrorAndClose(channel, request, E2AConstants.CODE_SESSION_NOT_FOUND,
                     "Session not found: " + request.sessionId());
@@ -1246,11 +1300,11 @@ public final class AgentServerHandler implements E2ARequestHandler {
             sendErrorAndClose(channel, request, E2AConstants.CODE_AGENT_EXECUTION_ERROR, error.getMessage());
             return;
         }
-        RequestStores stores = storesOf(request);
-        SessionStore store = stores.sessions();
         ChatExecution execution = new ChatExecution(sessionId, request.requestId(), channel(request), store,
                 orchestrator, mapper, channel, isResume, request.tenantIdentity() != null,
-                ended -> pausedTurns.put(sessionId, new PausedTurn(ended.pendingInteraction(), mcpNames)));
+                canAskForApproval
+                        ? ended -> pausedTurns.put(sessionId, new PausedTurn(ended.pendingInteraction(), mcpNames))
+                        : null);
         Runnable saveEquipment = equipmentUpdate(store, metadata, chosen);
         ServeRequest serve;
         boolean isProcessing = false;
@@ -1264,6 +1318,9 @@ public final class AgentServerHandler implements E2ARequestHandler {
             serve = E2AServeBridge.toServeRequest(request);
             serve.setStream(true);
             applySessionWorkspace(serve, metadata, selection.requestTimeout(), request);
+            if (!canAskForApproval) {
+                serve.getMetadata().put(SINGLE_USE_KEY, true);
+            }
             serve.setMessages(isResume ? List.of() : conversationMessages(previous, chosen.modelText(userText)));
             mapper.setEstimatedTokens(new HarnessTokenEstimator().estimate(serve));
             if (isResume) {

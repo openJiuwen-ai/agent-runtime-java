@@ -196,6 +196,41 @@ public final class E2AConstants {
             "mcp.uninstall",
             "mcp.save_credentials");
 
+    /**
+     * The RPCs added in phase three: the connector store and its logins, the skill markets, the configured skill
+     * sources and the creation of skills by a silent agent run. {@code command.mcp} carries the OAuth callback of the
+     * gateway and nothing else.
+     */
+    public static final Set<String> PHASE_THREE_METHODS = Set.of(
+            "skills.online_search.search",
+            "skills.online_search.install",
+            "skills.clawhub.get_token",
+            "skills.clawhub.set_token",
+            "skills.clawhub.search",
+            "skills.clawhub.download",
+            "skills.skillnet.search",
+            "skills.skillnet.install",
+            "skills.skillnet.install_status",
+            "skills.teamskillshub.info",
+            "skills.teamskillshub.search",
+            "skills.teamskillshub.install",
+            "skills.swarmskillshub.recommend",
+            "skills.swarmskillshub.detail",
+            "skills.source.providers",
+            "skills.source.search",
+            "skills.source.install",
+            "skills.updates.check",
+            "skills.update",
+            "skills.create_from_knowledge",
+            "skills.rebuild",
+            "skills.rebuild_status",
+            "mcp.install",
+            "mcp.import_local",
+            "mcp.sources.providers",
+            "mcp.wait_auth",
+            "mcp.oauth.start",
+            "command.mcp");
+
     private E2AConstants() {
     }
 }

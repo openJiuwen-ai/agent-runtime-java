@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.mcp;
@@ -156,6 +156,43 @@ class McpConnectionsTest {
         running.close();
         awaitEnd(processes().get(0));
         assertThat(call(registered().get(0).getServerId(), "echo")).contains("echo:hello");
+    }
+
+    @Test
+    void acquireAvailable_brokenServer_isLeftOutAndTriedAgainLater() throws Exception {
+        AtomicLong now = new AtomicLong();
+        try (McpConnections owner = new McpConnections(now::get);
+                McpLease lease = owner.acquireAvailable("t", List.of(new McpServerSpec("gone",
+                        McpServerSpec.STREAMABLE_HTTP, "", List.of(), Map.of(), "http://127.0.0.1:1/mcp", Map.of(),
+                        null), remote.spec("web")))) {
+            assertThat(lease.missing()).containsExactly("gone");
+            assertThat(owner.tools("t", "web")).hasSize(1);
+            assertThat(lease.isCurrent()).isTrue();
+
+            now.addAndGet(Duration.ofSeconds(1).toNanos());
+
+            assertThat(lease.isCurrent()).isFalse();
+        }
+    }
+
+    @Test
+    void isCurrent_serverEndsOrIsReplaced_turnsFalse() throws Exception {
+        McpLease child = connections.acquireAvailable("", List.of(stdio(null)));
+        McpLease web = connections.acquireAvailable("", List.of(remote.spec("web")));
+        assertThat(child.isCurrent()).isTrue();
+        assertThat(McpLease.of(web, child).isCurrent()).isTrue();
+
+        ProcessHandle process = processes().get(0);
+        process.destroyForcibly();
+        process.onExit().get(10, TimeUnit.SECONDS);
+        connections.disconnect("", "web");
+
+        assertThat(child.isCurrent()).isFalse();
+        assertThat(web.isCurrent()).isFalse();
+        assertThat(McpLease.of(McpLease.none(), web).isCurrent()).isFalse();
+        child.close();
+        web.close();
+        assertThat(web.isCurrent()).isFalse();
     }
 
     @Test

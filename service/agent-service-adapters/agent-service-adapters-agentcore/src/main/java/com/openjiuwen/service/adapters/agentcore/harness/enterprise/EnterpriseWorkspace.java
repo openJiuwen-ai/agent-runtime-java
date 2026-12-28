@@ -13,6 +13,7 @@ import com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.workspa
 import com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.workspace.WorkspaceUsage;
 import com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.workspace.WorkspaceUsage.Identity;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -328,15 +329,19 @@ public final class EnterpriseWorkspace implements AutoCloseable {
      * Synchronises the prebuilt skills of an instance into the tenant's workspace (port of the Python
      * prebuilt skill sync): each row downloads its {@code package_url}, installs it under {@code skills/}
      * and records it in {@code skills_state.json}. A row that fails is logged and does not fail the request;
-     * the provider path is not available in the Java runtime and is logged as such.
+     * a prebuilt skill no row names any more is removed.
      *
      * @param tenantKey the tenant of the request, {@code null} for the personal profile
      * @param rows the {@code skill_prebuilt_template} rows
+     * @param sources downloads the rows that name a skill source
      * @return the result of each row
      */
     public List<com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.skills.PrebuiltSkillInstaller
-            .Result> syncPrebuiltSkills(String tenantKey, List<Map<String, Object>> rows) {
-        if (rows == null || rows.isEmpty()) {
+            .Result> syncPrebuiltSkills(String tenantKey, List<Map<String, Object>> rows,
+            PrebuiltSkillDownload sources) {
+        Path agentWorkspace = profileRoot(tenantKey).resolve("agent").resolve("workspace");
+        // Without rows there may still be skills of rows that were deleted.
+        if (rows == null || rows.isEmpty() && !Files.exists(agentWorkspace.resolve("skills/skills_state.json"))) {
             return List.of();
         }
         try {
@@ -345,8 +350,7 @@ public final class EnterpriseWorkspace implements AutoCloseable {
             var client = new com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.experts.hub
                     .HubClient(settings);
             var installer = new com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.skills
-                    .PrebuiltSkillInstaller(profileRoot(tenantKey).resolve("agent").resolve("workspace"), settings,
-                    client);
+                    .PrebuiltSkillInstaller(agentWorkspace, settings, client, sources);
             return installer.sync(rows);
         } catch (RuntimeException error) {
             return List.of(new com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.skills

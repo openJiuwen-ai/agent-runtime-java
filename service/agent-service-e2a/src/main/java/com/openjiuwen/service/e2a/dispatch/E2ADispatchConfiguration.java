@@ -29,25 +29,19 @@ public class E2ADispatchConfiguration {
     /** Threads that write streamed frames. */
     public static final int SENDER_POOL_SIZE = 4;
 
-    /** Threads that run slow calls. More than the dispatch pool has, because one call can take minutes. */
-    static final int SLOW_CALL_POOL_SIZE = 8;
-
-    /** Slow calls that may wait for a thread; a longer queue would only outlast the caller's patience. */
-    static final int SLOW_CALL_QUEUE_CAPACITY = 32;
-
     /**
      * Create the dispatcher.
      *
      * @param requestHandler the handler of the eight RPCs
      * @param e2aSenderExecutor pool that writes streamed frames
-     * @param e2aSlowCallExecutor pool that runs slow calls
+     * @param e2aCallPools pools that run slow calls
      * @return the dispatcher
      */
     @Bean(destroyMethod = "shutdown")
     public E2ADispatcher e2aDispatcher(E2ARequestHandler requestHandler,
             @Qualifier("e2aSenderExecutor") ExecutorService e2aSenderExecutor,
-            @Qualifier("e2aSlowCallExecutor") ExecutorService e2aSlowCallExecutor) {
-        return new E2ADispatcher(requestHandler, e2aSenderExecutor, e2aSlowCallExecutor);
+            CallPools e2aCallPools) {
+        return E2ADispatcher.withPools(requestHandler, e2aSenderExecutor, e2aCallPools::pool);
     }
 
     /**
@@ -61,12 +55,12 @@ public class E2ADispatchConfiguration {
     }
 
     /**
-     * Create the pool that runs slow calls, so they never occupy the threads that serve chat and cancellation.
+     * Create the pools that run slow calls, so they never occupy the threads that serve chat and cancellation.
      *
-     * @return the pool
+     * @return the pools
      */
-    @Bean(name = "e2aSlowCallExecutor", destroyMethod = "shutdown")
-    public ExecutorService e2aSlowCallExecutor() {
-        return E2AExecutors.fixedPool("e2a-slow-", SLOW_CALL_POOL_SIZE, SLOW_CALL_QUEUE_CAPACITY);
+    @Bean(destroyMethod = "close")
+    public CallPools e2aCallPools() {
+        return new CallPools();
     }
 }

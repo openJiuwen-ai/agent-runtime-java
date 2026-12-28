@@ -17,6 +17,7 @@ import jakarta.annotation.PreDestroy;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
@@ -51,12 +52,16 @@ public class E2AWireHandler extends TextWebSocketHandler {
     /** Buffer limit of the per-connection decorator, in bytes. */
     static final int SEND_BUFFER_BYTES = 5 * 1024 * 1024;
 
+    /** Carries the OAuth callback; only the gateway sends it. */
+    private static final String GATEWAY_METHOD = "command.mcp";
+
     /** Grace period for pool shutdown, in seconds. */
     private static final long SHUTDOWN_AWAIT_SECONDS = 2;
     private static final Logger log = LoggerFactory.getLogger(E2AWireHandler.class);
 
     private final E2ADispatcher dispatcher;
     private final ExecutorService dispatchExecutor;
+    private final GatewayInternalToken gatewayToken;
     private final ConcurrentMap<String, WebSocketSession> sessions = new ConcurrentHashMap<>();
 
     /**
@@ -66,8 +71,21 @@ public class E2AWireHandler extends TextWebSocketHandler {
      * @param dispatchExecutor pool that runs the dispatch body, null to run on the I/O thread
      */
     public E2AWireHandler(E2ADispatcher dispatcher, ExecutorService dispatchExecutor) {
+        this(dispatcher, dispatchExecutor, new GatewayInternalToken(System::getenv));
+    }
+
+    /**
+     * Create the handler.
+     *
+     * @param dispatcher the dispatcher
+     * @param dispatchExecutor pool that runs the dispatch body, null to run on the I/O thread
+     * @param gatewayToken recognises the connections of the gateway
+     */
+    public E2AWireHandler(E2ADispatcher dispatcher, ExecutorService dispatchExecutor,
+            GatewayInternalToken gatewayToken) {
         this.dispatcher = dispatcher;
         this.dispatchExecutor = dispatchExecutor;
+        this.gatewayToken = gatewayToken;
     }
 
     @Override
@@ -91,6 +109,14 @@ public class E2AWireHandler extends TextWebSocketHandler {
             return;
         }
         E2ARequestContext context = E2ARequestContext.fromEnvelope(withRequestId(envelope));
+        if (GATEWAY_METHOD.equals(context.method()) && !isGateway(session)) {
+            log.warn("gateway method refused, the connection has no valid internal token, method={} request_id={}",
+                    context.method(), context.requestId());
+            send(effective, WireCodec.encode(E2AResponse.error(context.requestId(), "PERMISSION",
+                    "gateway internal actions require a connection-level token (set " + GatewayInternalToken.VARIABLE
+                            + " on both Gateway and AgentServer)", context.channel())));
+            return;
+        }
         Runnable body = () -> dispatcher.dispatch(context, new WebSocketChannel(effective), session.getId());
         if (dispatchExecutor == null) {
             body.run();
@@ -103,6 +129,12 @@ public class E2AWireHandler extends TextWebSocketHandler {
             send(effective, WireCodec.encode(E2AResponse.error(context.requestId(), E2AConstants.CODE_SERVER_BUSY,
                     "too many requests in flight", context.channel())));
         }
+    }
+
+    /** The headers belong to the connection, unlike the channel of a request, which any client can write. */
+    private boolean isGateway(WebSocketSession session) {
+        HttpHeaders handshake = session.getHandshakeHeaders();
+        return gatewayToken.accepts(handshake == null ? null : handshake.get(GatewayInternalToken.HEADER));
     }
 
     @Override

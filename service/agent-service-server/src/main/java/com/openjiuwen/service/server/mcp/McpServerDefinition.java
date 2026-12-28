@@ -169,8 +169,9 @@ final class McpServerDefinition {
         }
         Duration timeout = server.get("timeout_s") instanceof Number seconds && seconds.longValue() > 0
                 ? Duration.ofSeconds(seconds.longValue()) : null;
-        return new Resolution(new McpServerSpec(name, transport, command, args, env, url, headers, timeout),
-                List.of());
+        String directory = isStdio ? text(server.get("cwd")) : "";
+        return new Resolution(new McpServerSpec(name, transport, command, args, env, url, headers, timeout,
+                directory), List.of());
     }
 
     /**

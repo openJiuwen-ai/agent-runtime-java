@@ -94,6 +94,8 @@ class DependencyRuleTest {
         return type.startsWith("java.")
                 // Part of the JDK; the MCP credential store encrypts with it.
                 || type.startsWith("javax.crypto.")
+                // Part of the JDK; an uploaded Word document is read with it.
+                || type.startsWith("javax.xml.stream.")
                 || type.startsWith("com.openjiuwen.service.server.")
                 || type.startsWith("com.openjiuwen.service.spec.")
                 || type.startsWith("com.openjiuwen.service.e2a.")

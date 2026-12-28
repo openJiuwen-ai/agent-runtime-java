@@ -116,6 +116,23 @@ class HttpFramesTest {
             assertThat(channel.response().body().get("result")).isEqualTo(Map.of("event_type", "chat.final"));
         }
 
+        /** A chat ends with its status; the answer is the event before it. */
+        @Test
+        void send_chatEndsWithItsStatus_returnsTheAnswer() {
+            // Given
+            UnaryChannel channel = new UnaryChannel();
+            Map<String, Object> answer = Map.of("event_type", "chat.final", "content", "text");
+            channel.send(E2AResponse.chunk("r1", answer, "web", 0));
+
+            // When
+            channel.send(E2AResponse.complete("r1", Map.of("event_type", "chat.processing_status",
+                    "is_processing", false), "web", true, 1));
+
+            // Then
+            assertThat(channel.response().isFinalFrame()).isTrue();
+            assertThat(channel.response().body().get("result")).isEqualTo(answer);
+        }
+
         @Test
         void send_noTerminalFlag_returnsLastFrame() {
             // Given
