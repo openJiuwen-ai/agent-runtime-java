@@ -33,7 +33,6 @@ import java.util.stream.Stream;
  */
 record McpListQuery(Set<String> sources, String category, String query, Boolean isInstalled, String sortBy,
         boolean isAscending, int page, int pageSize) {
-
     private static final Map<String, String> CATEGORIES = Map.of(
             "software-development", "Software Development",
             "multimodal-media", "Multimodal & Media",
@@ -108,29 +107,33 @@ record McpListQuery(Set<String> sources, String category, String query, Boolean 
      */
     Map<String, Object> answer(Collection<Map<String, Object>> cards) {
         String[] terms = query.toLowerCase(Locale.ROOT).split("\\s+");
-        List<Map<String, Object>> found = new ArrayList<>(cards.stream()
+        List<Map<String, Object>> found = cards.stream()
                 .filter(card -> sources.isEmpty() || sources.contains(text(card, "source")))
                 .filter(card -> isInstalled == null || isInstalled == Boolean.TRUE.equals(card.get("installed")))
-                .filter(card -> matches(card, terms)).toList());
-        List<Map<String, Object>> categories = categories(found);
-        found.removeIf(card -> !hasCategory(card));
-        sort(found);
-        int from = page == 0 ? 0 : (int) Math.min((page - 1L) * pageSize, found.size());
-        int to = page == 0 ? found.size() : Math.min(from + pageSize, found.size());
+                .filter(card -> matches(card, terms)).toList();
+        List<Map<String, Object>> shown = new ArrayList<>(found.stream().filter(this::hasCategory).toList());
+        sort(shown);
+        int from = page == 0 ? 0 : (int) Math.min((page - 1L) * pageSize, shown.size());
+        int to = page == 0 ? shown.size() : Math.min(from + pageSize, shown.size());
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("type", "list");
-        result.put("items", List.copyOf(found.subList(from, to)));
-        result.put("total", found.size());
+        result.put("items", List.copyOf(shown.subList(from, to)));
+        result.put("total", shown.size());
         result.put("page", Math.max(1, page));
         result.put("page_size", pageSize);
-        result.put("has_more", to < found.size());
+        result.put("has_more", to < shown.size());
         result.put("degraded", false);
         result.put("truncated", false);
-        result.put("categories", categories);
+        result.put("categories", categories(found));
         return result;
     }
 
-    /** Counts the cards of every category before the category is applied, so that the user can change to another. */
+    /**
+     * Counts the cards of every category before the category is applied, so that the user can change to another.
+     *
+     * @param cards cards that match the other conditions of the query
+     * @return {@code category} and {@code count} of every category, the largest first
+     */
     private static List<Map<String, Object>> categories(List<Map<String, Object>> cards) {
         Map<String, Integer> counts = new LinkedHashMap<>();
         cards.forEach(card -> counts.merge(text(card, "category"), 1, Integer::sum));

@@ -66,6 +66,13 @@ public final class E2ADispatcher {
         this(kind -> slowExecutor, handler, senderExecutor);
     }
 
+    private E2ADispatcher(Function<CallPools.Kind, Executor> pools, E2ARequestHandler handler,
+            Executor senderExecutor) {
+        this.handler = handler;
+        this.senderExecutor = senderExecutor;
+        this.pools = pools;
+    }
+
     /**
      * Create a dispatcher that runs each kind of slow call on the executor of that kind.
      *
@@ -77,13 +84,6 @@ public final class E2ADispatcher {
     static E2ADispatcher withPools(E2ARequestHandler handler, Executor senderExecutor,
             Function<CallPools.Kind, Executor> pools) {
         return new E2ADispatcher(pools, handler, senderExecutor);
-    }
-
-    private E2ADispatcher(Function<CallPools.Kind, Executor> pools, E2ARequestHandler handler,
-            Executor senderExecutor) {
-        this.handler = handler;
-        this.senderExecutor = senderExecutor;
-        this.pools = pools;
     }
 
     /**

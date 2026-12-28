@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.regex.Pattern;
+
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -26,7 +27,6 @@ import javax.crypto.spec.SecretKeySpec;
  * @since 2026-12-28
  */
 final class HubSignature {
-
     /** Variable that holds the key. */
     static final String SECRET_VARIABLE = "SKILL_DOWNLOAD_HMAC_SECRET";
 

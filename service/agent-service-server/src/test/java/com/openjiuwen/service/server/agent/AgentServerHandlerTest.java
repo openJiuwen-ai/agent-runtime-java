@@ -788,7 +788,8 @@ class AgentServerHandlerTest {
         handler.chat(request("chat.send", "session_id", sessionId, "query", "hello"), channel);
 
         List<Object> types = channel.frames.stream().map(AgentServerHandlerTest::eventType).toList();
-        assertThat(types.subList(types.size() - 2, types.size())).containsExactly("chat.final", "chat.processing_status");
+        assertThat(types.subList(types.size() - 2, types.size()))
+                .containsExactly("chat.final", "chat.processing_status");
         assertThat(types).contains("context.usage");
 
         E2AResponse statusFrame = channel.frames.get(channel.frames.size() - 1);

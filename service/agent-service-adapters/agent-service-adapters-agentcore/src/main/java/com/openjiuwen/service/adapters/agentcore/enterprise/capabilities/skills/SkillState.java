@@ -68,11 +68,18 @@ public final class SkillState {
     Optional<Path> directoryOf(Map<String, Object> record) {
         String entity = text(record.get("entity_dir"));
         String name = entity.isEmpty() ? text(record.get("name")) : entity;
-        boolean isPlain = !name.isEmpty() && !name.equals(".") && !name.equals("..") && !name.contains("/")
-                && !name.contains("\\") && !name.contains(":") && name.indexOf('\0') < 0
+        boolean isPlain = !name.isEmpty() && !isRelativeStep(name) && !hasPathCharacter(name)
                 && !name.toLowerCase(Locale.ROOT).contains(file.getFileName().toString());
         return isPlain ? Optional.of(skillsDir.resolve(name)).filter(path -> skillsDir.equals(path.getParent()))
                 : Optional.empty();
+    }
+
+    private static boolean isRelativeStep(String name) {
+        return ".".equals(name) || "..".equals(name);
+    }
+
+    private static boolean hasPathCharacter(String name) {
+        return name.contains("/") || name.contains("\\") || name.contains(":") || name.indexOf('\0') >= 0;
     }
 
     /**

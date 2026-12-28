@@ -37,7 +37,6 @@ import java.util.function.Function;
  * @since 2026-12-28
  */
 public final class HubSkillMethods implements SkillMethods {
-
     private static final Logger log = LoggerFactory.getLogger(HubSkillMethods.class);
     private static final String INFO = "skills.teamskillshub.info";
     private static final String SEARCH = "skills.teamskillshub.search";
@@ -103,6 +102,9 @@ public final class HubSkillMethods implements SkillMethods {
     /**
      * The WebUI never names another market, but the protocol allows it. A tenant could make the server call addresses
      * of its own choice that way, so there the parameter is left out.
+     *
+     * @param request the request
+     * @return its parameters, without the address of a market when a tenant sent it
      */
     private static Map<String, Object> paramsOf(E2ARequestContext request) {
         if (request.tenantIdentity() == null || !request.params().containsKey(MARKET_URL)) {
@@ -157,7 +159,7 @@ public final class HubSkillMethods implements SkillMethods {
         try {
             HubApi market = hub.at(HubValues.text(params, MARKET_URL));
             if ("prefer_cache".equals(params.get("cache_mode")) && !query.containsKey(PUBLISHER_ID)) {
-                return cache.read(HubCatalogCache.key(market.baseUrl(), "search", query), false,
+                return cache.read(HubCatalogCache.key(List.of(market.baseUrl(), "search", query)), false,
                         Boolean.TRUE.equals(params.get("refresh")), () -> search(market, text, query))
                         .answer(found(text, List.of()));
             }

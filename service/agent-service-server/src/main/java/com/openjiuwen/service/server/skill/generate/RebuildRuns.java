@@ -26,10 +26,9 @@ import java.util.function.Supplier;
  * @since 2026-12-28
  */
 final class RebuildRuns implements AutoCloseable {
-
     private static final Logger log = LoggerFactory.getLogger(RebuildRuns.class);
-    private static final long HEARTBEAT_SECONDS = 20;
-    private static final long CLOSE_SECONDS = 5;
+    private static final long HEARTBEAT_SECONDS = 20L;
+    private static final long CLOSE_SECONDS = 5L;
 
     private final RebuildJobs jobs;
     private final Clock clock;
@@ -50,8 +49,8 @@ final class RebuildRuns implements AutoCloseable {
      * @param store the skills of the user
      * @param agent runs the agent on the copy
      * @return the job that runs, which can be an earlier one
-     * @throws SkillPackageException when too many rebuilds are waiting
      * @throws IOException when the job file cannot be written
+     * @throws SkillPackageException when too many rebuilds are waiting
      */
     RebuildJob start(RebuildJob created, RebuildWorkspace workspace, SkillStore store,
             Supplier<SilentAgentRun.Outcome> agent) throws IOException {
@@ -126,7 +125,9 @@ final class RebuildRuns implements AutoCloseable {
         log.info("Rebuild finished, skill={} rebuild_id={}", job.name(), job.id());
     }
 
-    /** Ends the rebuilds as interrupted. Their skills stay as they were, also when an agent does not stop at once. */
+    /**
+     * Ends the rebuilds as interrupted. Their skills stay as they were, also when an agent does not stop at once.
+     */
     @Override
     public void close() {
         jobs.interruptAll();

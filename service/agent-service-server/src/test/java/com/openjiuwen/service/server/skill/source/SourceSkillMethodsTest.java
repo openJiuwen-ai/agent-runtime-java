@@ -13,6 +13,7 @@ import com.openjiuwen.service.adapters.agentcore.harness.hub.ArtifactDownloads;
 import com.openjiuwen.service.e2a.bridge.E2ARequestContext;
 import com.openjiuwen.service.server.skill.SkillStore;
 
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,6 +33,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
+
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -427,7 +429,8 @@ class SourceSkillMethodsTest {
                 .containsEntry("latest_version", "2.0.0").containsEntry("remote_status", status)
                 .containsEntry("has_update", hasUpdate).containsEntry("accessible", "true".equals(accessible))
                 .doesNotContainKeys("downloadable", "error_code", "fingerprint_matched");
-        assertThat(OffsetDateTime.parse((String) item.get("checked_at")).getOffset()).isEqualTo(ZoneOffset.UTC);
+        assertThat(item.get("checked_at")).asInstanceOf(InstanceOfAssertFactories.STRING).satisfies(
+                checkedAt -> assertThat(OffsetDateTime.parse(checkedAt).getOffset()).isEqualTo(ZoneOffset.UTC));
         assertThat(record()).isEqualTo(before);
     }
 
@@ -543,12 +546,12 @@ class SourceSkillMethodsTest {
     }
 
     private String content() {
-        return ((String) store.get(SKILL, "").get("content")).strip();
+        return String.valueOf(store.get(SKILL, "").get("content")).strip();
     }
 
     private static void assertFailure(Map<String, Object> answer, String code, String text) {
         assertThat(answer).containsEntry("success", false).containsEntry("error_code", code);
-        assertThat((String) answer.get("error_message")).contains(text);
+        assertThat(answer.get("error_message")).asInstanceOf(InstanceOfAssertFactories.STRING).contains(text);
     }
 
     @SuppressWarnings("unchecked")

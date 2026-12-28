@@ -127,14 +127,14 @@ class ConversationAssemblyTest {
     void chat_skillHint_belongsToItsMessageOnly() {
         String session = createSession(null);
 
-        chat(null, session, "query", "first question", "skills", List.of("personal-skill"), "metadata",
-                Map.of("scene", "create_skill"));
+        chat(null, session, Map.of("query", "first question", "skills", List.of("personal-skill"), "metadata",
+                Map.of("scene", "create_skill")));
         assertThat(lastUserText()).isEqualTo("<request_context><skills_to_use><skill>personal-skill</skill>"
                 + "</skills_to_use><metadata name=\"scene\">create_skill</metadata></request_context>"
                 + "\n\nfirst question");
 
         MODEL_REQUESTS.clear();
-        chat(null, session, "query", "second question");
+        chat(null, session, Map.of("query", "second question"));
 
         // agent-core keeps the conversation of a session in memory, so the first message may still carry its block.
         assertThat(lastUserText()).isEqualTo("second question");
@@ -143,31 +143,31 @@ class ConversationAssemblyTest {
 
     @Test
     void chat_skillsOfATenant_areInvisibleToOthers() {
-        chat(null, createSession(null), "query", "hello");
+        chat(null, createSession(null), Map.of("query", "hello"));
         assertThat(messages()).contains("personal-skill", "installed-skill").doesNotContain("tenant-skill");
 
         MODEL_REQUESTS.clear();
-        chat(TENANT, createSession(TENANT), "query", "hello");
+        chat(TENANT, createSession(TENANT), Map.of("query", "hello"));
         assertThat(messages()).contains("tenant-skill", "installed-skill").doesNotContain("personal-skill");
     }
 
     @Test
     void chat_skillSwitchedOff_isHiddenFromTheNextMessageOn() {
         String session = createSession(null);
-        chat(null, session, "query", "hello");
+        chat(null, session, Map.of("query", "hello"));
         assertThat(systemPrompt()).contains("personal-skill", "installed-skill");
 
         handler.skills(request(null, "skills.toggle", "name", "personal-skill", "enabled", false));
         try {
             MODEL_REQUESTS.clear();
-            chat(null, session, "query", "hello");
+            chat(null, session, Map.of("query", "hello"));
             assertThat(systemPrompt()).contains("installed-skill").doesNotContain("personal-skill");
         } finally {
             handler.skills(request(null, "skills.toggle", "name", "personal-skill", "enabled", true));
         }
 
         MODEL_REQUESTS.clear();
-        chat(null, session, "query", "hello");
+        chat(null, session, Map.of("query", "hello"));
         assertThat(systemPrompt()).contains("personal-skill");
     }
 
@@ -178,7 +178,7 @@ class ConversationAssemblyTest {
             String selecting = createSession(null);
             nextToolCall = "mcp_echo-one_echo";
 
-            chat(null, selecting, "query", "call it", "mcp", List.of("echo-one"));
+            chat(null, selecting, Map.of("query", "call it", "mcp", List.of("echo-one")));
 
             // The second model call carries the result of the MCP tool.
             assertThat(tools(0)).contains("mcp_echo-one_echo");
@@ -186,10 +186,10 @@ class ConversationAssemblyTest {
             assertThat(MODEL_REQUESTS.get(1).path("messages").toString()).contains("echo:hi");
 
             MODEL_REQUESTS.clear();
-            chat(null, createSession(null), "query", "hello");
-            chat(TENANT, createSession(TENANT), "query", "hello", "mcp", List.of("echo-one"));
-            chat(null, selecting, "query", "again");
-            chat(null, selecting, "query", "without", "mcp", List.of());
+            chat(null, createSession(null), Map.of("query", "hello"));
+            chat(TENANT, createSession(TENANT), Map.of("query", "hello", "mcp", List.of("echo-one")));
+            chat(null, selecting, Map.of("query", "again"));
+            chat(null, selecting, Map.of("query", "without", "mcp", List.of()));
 
             assertThat(tools(0)).doesNotContain("mcp_echo-one_echo");
             assertThat(tools(1)).doesNotContain("mcp_echo-one_echo");
@@ -207,14 +207,14 @@ class ConversationAssemblyTest {
         // The server is gone and so is its open connection, as after a restart of this process.
         context.getBean(McpConnections.class).disconnect("", "echo-two");
 
-        List<String> frames = send(null, session, "query", "hello", "mcp", List.of("echo-two"));
+        List<String> frames = send(null, session, Map.of("query", "hello", "mcp", List.of("echo-two")));
 
         assertThat(frames).anyMatch(frame -> frame.contains("chat.error")
                 && frame.contains("Requested MCP capability unavailable: echo-two"));
         assertThat(MODEL_REQUESTS).isEmpty();
         assertThat(handler.getSession(request(null, "session.get_metadata", "session_id", session)).getResult())
                 .containsEntry("is_processing", false).doesNotContainKey("session_equipment");
-        chat(null, session, "query", "hello");
+        chat(null, session, Map.of("query", "hello"));
         assertThat(MODEL_REQUESTS).hasSize(1);
     }
 
@@ -224,11 +224,12 @@ class ConversationAssemblyTest {
             connect(null, "echo-three", server);
             String session = createSession(null);
             nextToolCall = "bash";
-            List<String> paused = send(null, session, "query", "list files", "mcp", List.of("echo-three"));
+            List<String> paused = send(null, session, Map.of("query", "list files", "mcp", List.of("echo-three")));
             assertThat(paused).anyMatch(frame -> frame.contains("chat.ask_user_question"));
 
             MODEL_REQUESTS.clear();
-            chat(null, session, "answers", List.of(Map.of("selected_options", List.of("reject"))), "mcp", List.of());
+            chat(null, session, Map.of("answers", List.of(Map.of("selected_options", List.of("reject"))), "mcp",
+                    List.of()));
 
             assertThat(tools(0)).contains("mcp_echo-three_echo");
         }
@@ -263,8 +264,8 @@ class ConversationAssemblyTest {
         assertThat(handler.mcp(request(tenant, "mcp.connect", "name", name)).isSuccess()).isTrue();
     }
 
-    void chat(E2ARequestContext.TenantIdentity tenant, String session, Object... keyValues) {
-        assertThat(send(tenant, session, keyValues)).noneMatch(body -> body.contains("chat.error"));
+    void chat(E2ARequestContext.TenantIdentity tenant, String session, Map<String, ?> params) {
+        assertThat(send(tenant, session, params)).noneMatch(body -> body.contains("chat.error"));
     }
 
     /**
@@ -272,14 +273,14 @@ class ConversationAssemblyTest {
      *
      * @param tenant the tenant the request is made for
      * @param session the id of the session the turn runs in
-     * @param keyValues additional request parameters, as alternating names and values
+     * @param params the request parameters besides the session id
      * @return the bodies of the frames the turn emitted
      */
-    List<String> send(E2ARequestContext.TenantIdentity tenant, String session, Object... keyValues) {
-        List<Object> all = new ArrayList<>(List.of("session_id", session));
-        all.addAll(List.of(keyValues));
+    List<String> send(E2ARequestContext.TenantIdentity tenant, String session, Map<String, ?> params) {
+        Map<String, Object> all = new LinkedHashMap<>(params);
+        all.put("session_id", session);
         List<String> frames = new ArrayList<>();
-        handler.chat(request(tenant, "chat.send", all.toArray()), new ResponseChannel() {
+        handler.chat(request(tenant, "chat.send", all), new ResponseChannel() {
             @Override
             public void send(E2AResponse response) {
                 frames.add(response.body().toString());
@@ -299,6 +300,11 @@ class ConversationAssemblyTest {
         for (int i = 0; i + 1 < keyValues.length; i += 2) {
             params.put(String.valueOf(keyValues[i]), keyValues[i + 1]);
         }
+        return request(tenant, method, params);
+    }
+
+    private static E2ARequestContext request(E2ARequestContext.TenantIdentity tenant, String method,
+            Map<String, Object> params) {
         return new E2ARequestContext(method, params, params.get("session_id") instanceof String id ? id : null,
                 "req-" + System.nanoTime(), E2ARequestContext.ANONYMOUS_USER, "web", true,
                 tenant == null ? Map.of() : Map.of("routing", Map.of("bot_id", tenant.botId())), tenant);

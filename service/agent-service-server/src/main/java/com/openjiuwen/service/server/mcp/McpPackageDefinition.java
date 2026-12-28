@@ -24,7 +24,6 @@ import java.util.function.Function;
  * @since 2026-12-28
  */
 final class McpPackageDefinition {
-
     /** Variable that stands for the token of a login; the record holds the reference only. */
     static final String LOGIN_TOKEN = "OAUTH_ACCESS_TOKEN";
 
@@ -147,7 +146,13 @@ final class McpPackageDefinition {
         return McpServerDefinition.resolve(item.id(), entry, values);
     }
 
-    /** A program inside the package is given relative to it, but would be looked up relative to this process. */
+    /**
+     * A program inside the package is given relative to it, but would be looked up relative to this process.
+     *
+     * @param root real path of the package directory
+     * @param command declared command
+     * @return absolute path of a program inside the package, else the command as it is
+     */
     private static String ownProgram(Path root, String command) {
         try {
             Path relative = Path.of(command);

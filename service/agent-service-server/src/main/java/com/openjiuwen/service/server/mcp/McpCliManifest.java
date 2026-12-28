@@ -28,7 +28,6 @@ import java.util.Map;
 record McpCliManifest(String runtime, String installCommand, String versionCommand, String version, List<Step> steps,
         String logoutCommand, String statusCommand, String statusPattern, Map<String, Object> statusFields,
         boolean isBrowserOpenedByProgram) {
-
     private static final String DOMAIN = "authUrlDomain";
     private static final String WAIT = "authWaitForExit";
 
@@ -98,7 +97,13 @@ record McpCliManifest(String runtime, String installCommand, String versionComma
                 command(step.get("skipIf"), platform), text(step.get(DOMAIN)), Boolean.TRUE.equals(step.get(WAIT)));
     }
 
-    /** Picks a command: a text is for every platform, a map without this platform offers that of another one. */
+    /**
+     * Picks a command: a text is for every platform, a map without this platform offers that of another one.
+     *
+     * @param value a command text or a map from platform to command, null when the package has none
+     * @param platform key of the platform, see {@link #platform}
+     * @return the command, empty when there is none
+     */
     private static String command(Object value, String platform) {
         if (value instanceof String all) {
             return all;

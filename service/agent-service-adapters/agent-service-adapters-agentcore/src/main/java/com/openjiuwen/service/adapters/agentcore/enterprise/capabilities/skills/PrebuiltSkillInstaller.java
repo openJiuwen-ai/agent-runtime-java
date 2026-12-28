@@ -11,6 +11,7 @@ import com.openjiuwen.service.adapters.agentcore.harness.enterprise.PrebuiltSkil
 import com.openjiuwen.service.adapters.agentcore.harness.skill.SkillDirectoryLocks;
 import com.openjiuwen.service.adapters.agentcore.harness.skill.SkillManifest;
 import com.openjiuwen.service.adapters.agentcore.harness.skill.SkillPackages;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -60,7 +61,7 @@ public final class PrebuiltSkillInstaller {
     private static final Logger LOG = LoggerFactory.getLogger(PrebuiltSkillInstaller.class);
     private static final String PREBUILT = "prebuilt";
     private static final String STAGING_PREFIX = ".prebuilt-";
-    private static final PrebuiltFailures<Item> FAILURES = new PrebuiltFailures<>(Clock.systemUTC());
+    private static final PrebuiltFailures FAILURES = new PrebuiltFailures(Clock.systemUTC());
 
     private final Path skillsDir;
     private final HubPackageDownloader downloader;
@@ -141,7 +142,13 @@ public final class PrebuiltSkillInstaller {
         return results;
     }
 
-    /** Keeps, installs or renews the skill of one row. A row that failed a moment ago is not tried again. */
+    /**
+     * Keeps, installs or renews the skill of one row. A row that failed a moment ago is not tried again.
+     *
+     * @param item the row to synchronise
+     * @param referenced the ids of the skills the template still references
+     * @return the outcome of the row; a failure is a result, not an exception
+     */
     private Result ensure(Item item, Set<String> referenced) {
         Optional<Map<String, Object>> known = recorded(item);
         if (known.isPresent() && reusable(known.get(), item)) {
@@ -177,7 +184,7 @@ public final class PrebuiltSkillInstaller {
             SkillManifest manifest = SkillPackages.readManifest(skillDir);
             Map<String, Object> meta = manifest.frontMatter();
             Map<String, Object> details = new LinkedHashMap<>();
-            details.put("version", firstText(meta.get("version"), download.version(), item.versionId()));
+            details.put("version", firstText(text(meta.get("version")), download.version(), item.versionId()));
             String author = firstText(download.author(), item.author(), authorOf(meta));
             details.put("author", author.isEmpty() ? sources.authorOf(item.sourceId(), item.id()) : author);
             details.put("fingerprint", download.fingerprint());
@@ -209,7 +216,7 @@ public final class PrebuiltSkillInstaller {
                 return new Result(item.id(), "", false, "invalid_package: unsafe skill name " + skillName);
             }
             Map<String, Object> details = new LinkedHashMap<>();
-            details.put("version", firstText(meta.get("version"), item.versionId()));
+            details.put("version", firstText(text(meta.get("version")), item.versionId()));
             details.put("author", firstText(item.author(), authorOf(meta)));
             if (!item.sha256().isEmpty()) {
                 details.put("verification", Map.of("checksum_sha256", item.sha256().toLowerCase(Locale.ROOT)));
@@ -220,7 +227,12 @@ public final class PrebuiltSkillInstaller {
         }
     }
 
-    /** The record of the row's own installation; a skill the user installed under the same id is not one. */
+    /**
+     * The record of the row's own installation; a skill the user installed under the same id is not one.
+     *
+     * @param item the row whose installation is looked up
+     * @return the ledger record of the prebuilt skill with the id of the row, empty when there is none
+     */
     private Optional<Map<String, Object>> recorded(Item item) {
         return state.records().stream().filter(record -> PREBUILT.equals(text(record.get("source_type")))
                 && item.id().equals(text(record.get("skill_id")))).findFirst();
@@ -230,6 +242,14 @@ public final class PrebuiltSkillInstaller {
      * Puts an unpacked skill in the place of the installed one and records it. The staging directory lies on the same
      * file system, so the skill appears in one step, and the previous version returns when the record cannot be
      * written.
+     *
+     * @param item the row the skill belongs to
+     * @param skillDir the unpacked skill inside the staging directory
+     * @param skillName the name of the skill, also of its directory
+     * @param details the values that describe the package, for the ledger record
+     * @param referenced the ids of the skills the template still references
+     * @return the outcome; a failure when a skill that must stay has the same name
+     * @throws IOException when the name is unsafe, or the skill cannot be moved or recorded
      */
     private Result place(Item item, Path skillDir, String skillName, Map<String, Object> details,
             Set<String> referenced) throws IOException {
@@ -255,7 +275,14 @@ public final class PrebuiltSkillInstaller {
         }
     }
 
-    /** Only a prebuilt skill gives way: an older version of the row's own, or one no row names any more. */
+    /**
+     * Only a prebuilt skill gives way: an older version of the row's own, or one no row names any more.
+     *
+     * @param record the ledger record of the skill that occupies the place
+     * @param item the row that needs the place
+     * @param referenced the ids of the skills the template still references
+     * @return whether the skill of the record may be replaced by that of the row
+     */
     private static boolean isReplaceable(Map<String, Object> record, Item item, Set<String> referenced) {
         String skillId = text(record.get("skill_id"));
         return PREBUILT.equals(text(record.get("source_type")))
@@ -290,7 +317,13 @@ public final class PrebuiltSkillInstaller {
         }
     }
 
-    /** When the new version declares another name, the directory and the record of the old name are left over. */
+    /**
+     * When the new version declares another name, the directory and the record of the old name are left over.
+     *
+     * @param previous the ledger record of the installation before this one
+     * @param skillName the name the new version declares
+     * @param destination the directory of the new version, which is never deleted here
+     */
     private void removeRenamed(Map<String, Object> previous, String skillName, Path destination) {
         state.directoryOf(previous).filter(directory -> !directory.equals(destination))
                 .ifPresent(PrebuiltSkillInstaller::deleteTree);
@@ -300,7 +333,13 @@ public final class PrebuiltSkillInstaller {
         }
     }
 
-    /** A recorded skill stays when its origin, checksum and version still match the row. */
+    /**
+     * A recorded skill stays when its origin, checksum and version still match the row.
+     *
+     * @param record the ledger record of the installed skill
+     * @param item the row that asks for the skill
+     * @return whether the installed skill serves the row without another download
+     */
     private boolean reusable(Map<String, Object> record, Item item) {
         if (state.directoryOf(record).filter(path -> Files.isRegularFile(path.resolve("SKILL.md"))).isEmpty()) {
             return false;
@@ -323,19 +362,28 @@ public final class PrebuiltSkillInstaller {
         return true;
     }
 
-    /** Builds the record Python's {@code record_skill_installation} writes; identity and first date stay. */
+    /**
+     * Builds the record Python's {@code record_skill_installation} writes; identity and first date stay.
+     *
+     * @param item the row the skill was installed for
+     * @param skillName the name of the skill, also of its directory
+     * @param previous the ledger record to continue, empty for a first installation
+     * @param details the values that describe the package, such as version and author; empty ones are left out
+     * @return the ledger record to store
+     */
     private static Map<String, Object> record(Item item, String skillName, Map<String, Object> previous,
             Map<String, Object> details) {
         String now = Instant.now().toString();
         Map<String, Object> record = new LinkedHashMap<>(previous);
-        record.put("installation_id", firstText(previous.get("installation_id"), UUID.randomUUID().toString()));
+        record.put("installation_id",
+                firstText(text(previous.get("installation_id")), UUID.randomUUID().toString()));
         record.put("name", skillName);
         record.put("declared_name", skillName);
         record.put("entity_dir", skillName);
         record.put("source_type", PREBUILT);
         record.put("source", item.sourceId().isEmpty() ? "enterprise-prebuilt" : item.sourceId());
         record.put("origin", item.origin());
-        record.put("installed_at", firstText(previous.get("installed_at"), now));
+        record.put("installed_at", firstText(text(previous.get("installed_at")), now));
         record.put("updated_at", now);
         record.putIfAbsent("enabled", true);
         record.put("skill_id", item.id());
@@ -361,10 +409,11 @@ public final class PrebuiltSkillInstaller {
     }
 
     private static String authorOf(Map<String, Object> meta) {
-        return firstText(meta.get("author"), meta.get("publisher_name"), meta.get("owner_display_name"));
+        return firstText(text(meta.get("author")), text(meta.get("publisher_name")),
+                text(meta.get("owner_display_name")));
     }
 
-    private static String firstText(Object... values) {
+    private static String firstText(String... values) {
         return Stream.of(values).map(PrebuiltSkillInstaller::text).filter(text -> !text.isEmpty()).findFirst()
                 .orElse("");
     }
@@ -474,7 +523,6 @@ public final class PrebuiltSkillInstaller {
 
     private record Item(String id, String packageUrl, String sourceId, String versionId, String sha256,
             String author) {
-
         boolean namesSource() {
             return !sourceId.isEmpty() && !versionId.isEmpty();
         }

@@ -38,7 +38,11 @@ public final class McpUnavailableException extends RuntimeException {
         this.isPreset = isPreset;
     }
 
-    /** @return whether an administrator configured the servers */
+    /**
+     * Tells who configured the servers: an administrator or the user.
+     *
+     * @return whether an administrator configured the servers
+     */
     public boolean isPreset() {
         return isPreset;
     }

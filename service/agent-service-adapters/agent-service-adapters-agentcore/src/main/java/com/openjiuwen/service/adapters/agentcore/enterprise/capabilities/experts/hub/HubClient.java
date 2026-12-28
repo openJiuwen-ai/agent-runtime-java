@@ -6,8 +6,10 @@ package com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.expert
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
 import com.openjiuwen.service.adapters.agentcore.harness.hub.ArtifactDownloads;
 import com.openjiuwen.service.adapters.agentcore.harness.hub.HubFailure;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -26,6 +28,7 @@ import java.time.Duration;
 import java.util.Comparator;
 import java.util.Map;
 import java.util.stream.Stream;
+
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
@@ -210,7 +213,13 @@ public final class HubClient {
         }
     }
 
-    /** Reads an answer; the hub wraps it in {@code data}, a hub without that envelope answers the object itself. */
+    /**
+     * Reads an answer; the hub wraps it in {@code data}, a hub without that envelope answers the object itself.
+     *
+     * @param body the JSON text of the answer
+     * @return the object inside {@code data}, or the whole answer when {@code data} holds no object
+     * @throws IOException when the text is not a JSON object
+     */
     @SuppressWarnings("unchecked")
     private static Map<String, Object> data(String body) throws IOException {
         Map<String, Object> answer = JSON.readValue(body, new TypeReference<Map<String, Object>>() { });
@@ -275,7 +284,13 @@ public final class HubClient {
         }
     }
 
-    /** Reads a package under the rules of a download: allowed hosts, size and one deadline for the whole body. */
+    /**
+     * Reads a package under the rules of a download: allowed hosts, size and one deadline for the whole body.
+     *
+     * @param settings the Hub settings with the allowed hosts, the timeout and the certificate check
+     * @param url the address of the package
+     * @return the bytes of the package
+     */
     private static byte[] download(HubSettings settings, String url) {
         Duration timeout = settings.timeout().compareTo(HubSettings.DEFAULT_TIMEOUT) < 0 ? HubSettings.DEFAULT_TIMEOUT
                 : settings.timeout();

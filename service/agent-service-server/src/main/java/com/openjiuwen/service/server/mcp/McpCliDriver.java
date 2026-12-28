@@ -21,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
@@ -36,7 +37,6 @@ import java.util.regex.PatternSyntaxException;
  * @since 2026-12-28
  */
 final class McpCliDriver {
-
     private static final Logger log = LoggerFactory.getLogger(McpCliDriver.class);
     private static final ObjectMapper MAPPER = new ObjectMapper()
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
@@ -114,11 +114,11 @@ final class McpCliDriver {
     Install install(BooleanSupplier isWanted) {
         boolean isChecked = !manifest.versionCommand().isEmpty();
         Result check = isChecked ? run(manifest.versionCommand()) : null;
-        String version = versionIn(check);
-        if (version != null && isPinned(version)) {
-            return installed(version);
+        Optional<String> version = versionIn(check);
+        if (version.filter(this::isPinned).isPresent()) {
+            return installed(version.get());
         }
-        String error = check == null || version != null || manifest.version().isEmpty() ? ""
+        String error = check == null || version.isPresent() || manifest.version().isEmpty() ? ""
                 : "could not parse version from: " + shown(check);
         Result setup = null;
         if (!manifest.installCommand().isEmpty()) {
@@ -131,15 +131,15 @@ final class McpCliDriver {
             if (isChecked && isWanted.getAsBoolean()) {
                 check = run(manifest.versionCommand());
                 version = versionIn(check);
-                if (version == null && !manifest.version().isEmpty()) {
+                if (version.isEmpty() && !manifest.version().isEmpty()) {
                     error += (error.isEmpty() ? "" : "; ") + "could not parse version after init: " + shown(check);
                 }
             }
         }
         boolean isSetUp = setup == null || setup.isSuccess();
-        boolean isUsable = version != null ? isPinned(version)
+        boolean isUsable = version.isPresent() ? isPinned(version.get())
                 : isSetUp && (!isChecked || manifest.version().isEmpty()) && (check == null || !check.isMissing());
-        return isUsable ? installed(version) : failure(setup, check, version, error);
+        return isUsable ? installed(version.orElse(null)) : failure(setup, check, version.orElse(""), error);
     }
 
     private Install installed(String version) {
@@ -150,7 +150,15 @@ final class McpCliDriver {
         return new Install(true, "", "", details);
     }
 
-    /** Names the cause of a failed installation, with the codes and texts of {@code _classify_install_failure}. */
+    /**
+     * Names the cause of a failed installation, with the codes and texts of {@code _classify_install_failure}.
+     *
+     * @param setup outcome of the install command, null when the package has none
+     * @param check outcome of the last version command, null when the package has none
+     * @param version version found in the output, empty when there was none
+     * @param error what went wrong so far, may be empty
+     * @return the failed installation with its code, text and details
+     */
     private Install failure(Result setup, Result check, String version, String error) {
         boolean isSetupFailed = setup != null && !setup.isSuccess();
         boolean isProgramMissing = check != null && check.isMissing();
@@ -170,7 +178,7 @@ final class McpCliDriver {
         } else if (isProgramMissing) {
             text = "CLI binary not found on PATH; " + error;
         } else {
-            text = "CLI version check failed: got " + (version == null ? "None" : "'" + version + "'")
+            text = "CLI version check failed: got " + (version.isEmpty() ? "None" : "'" + version + "'")
                     + ", expected '" + manifest.version() + "'; " + error;
         }
         Map<String, Object> details = new LinkedHashMap<>();
@@ -179,12 +187,17 @@ final class McpCliDriver {
         return new Install(false, code, "mcp '" + item.id() + "' " + text, details);
     }
 
-    private static String versionIn(Result result) {
+    private static Optional<String> versionIn(Result result) {
         Matcher found = VERSION.matcher(result == null || result.isMissing() ? "" : result.output());
-        return found.find() ? found.group() : null;
+        return found.find() ? Optional.of(found.group()) : Optional.empty();
     }
 
-    /** Compares as Python's {@code packaging} does for plain versions: 1.0 is 1.0.0. */
+    /**
+     * Compares as Python's {@code packaging} does for plain versions: 1.0 is 1.0.0.
+     *
+     * @param version version the program printed
+     * @return true when it is the pinned version or the package pins none
+     */
     private boolean isPinned(String version) {
         return manifest.version().isEmpty() || TRAILING_ZEROS.matcher(version).replaceFirst("")
                 .equals(TRAILING_ZEROS.matcher(manifest.version()).replaceFirst(""));
@@ -318,7 +331,12 @@ final class McpCliDriver {
         }
     }
 
-    /** Reads the state; messages of the program around the object are ignored. */
+    /**
+     * Reads the state; messages of the program around the object are ignored.
+     *
+     * @param text output of the status command
+     * @return the parsed state, an empty object when the output has no JSON
+     */
     private static JsonNode json(String text) {
         int start = text.indexOf('{');
         int end = text.lastIndexOf('}');
@@ -332,13 +350,20 @@ final class McpCliDriver {
         return MAPPER.createObjectNode();
     }
 
-    /** Packages write {@code "true"} where programs answer {@code true}. */
+    /**
+     * Packages write {@code "true"} where programs answer {@code true}.
+     *
+     * @param value expected value of the package or value the program answered
+     * @return the value as text in lower case without outer white space
+     */
     private static String normal(Object value) {
         String text = value instanceof JsonNode node && node.isValueNode() ? node.asText() : String.valueOf(value);
         return text.strip().toLowerCase(Locale.ROOT);
     }
 
-    /** Logs the program out; a failure is only logged. */
+    /**
+     * Logs the program out; a failure is only logged.
+     */
     void unauth() {
         if (manifest.logoutCommand().isEmpty()) {
             return;
@@ -373,7 +398,13 @@ final class McpCliDriver {
         return run(command, null);
     }
 
-    /** Runs a command. One with a condition is an installation, which {@link #cancel} can end. */
+    /**
+     * Runs a command. One with a condition is an installation, which {@link #cancel} can end.
+     *
+     * @param command command line as the package declares it
+     * @param isWanted tells whether the user still wants the installation, null for any other command
+     * @return the outcome, also when the command did not start, was cancelled or ran too long
+     */
     private Result run(String command, BooleanSupplier isWanted) {
         McpCliProcess program;
         if (isWanted != null && !isWanted.getAsBoolean()) {
@@ -407,7 +438,12 @@ final class McpCliDriver {
         }
     }
 
-    /** Tells whether the file of a program or its interpreter does not exist: error 2 on every system. */
+    /**
+     * Tells whether the file of a program or its interpreter does not exist: error 2 on every system.
+     *
+     * @param e failure of the start
+     * @return true when the file was not found
+     */
     private static boolean isMissing(Exception e) {
         return e instanceof NoSuchFileException || String.valueOf(e.getMessage()).contains("error=2,");
     }
@@ -417,7 +453,12 @@ final class McpCliDriver {
                 : String.valueOf(e.getMessage());
     }
 
-    /** Returns the end of an output, where programs report their failure, without the credentials of the package. */
+    /**
+     * Returns the end of an output, where programs report their failure, without the credentials of the package.
+     *
+     * @param result outcome whose output is shown to the user
+     * @return at most the last {@value #MAX_SHOWN} characters, with every credential masked
+     */
     private String shown(Result result) {
         String text = result.output();
         for (String secret : credentials.values()) {

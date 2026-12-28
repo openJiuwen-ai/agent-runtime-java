@@ -18,7 +18,6 @@ import java.util.TreeSet;
  * @since 2026-12-28
  */
 final class McpAnswers {
-
     /** Text of the failure when a request names no server. */
     static final String NAME_REQUIRED = "mcp name is required";
 

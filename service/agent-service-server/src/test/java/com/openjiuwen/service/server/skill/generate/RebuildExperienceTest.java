@@ -22,7 +22,6 @@ import java.util.stream.IntStream;
  * @since 2026-12-28
  */
 class RebuildExperienceTest {
-
     @TempDir
     Path skill;
 

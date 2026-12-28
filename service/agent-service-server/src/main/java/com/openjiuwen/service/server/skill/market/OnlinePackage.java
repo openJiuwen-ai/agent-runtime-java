@@ -27,7 +27,6 @@ import java.util.Map;
  * @since 2026-12-28
  */
 record OnlinePackage(Path directory, String name) {
-
     /** Code of an installation that would replace a skill without permission. */
     static final String CODE_INSTALLED = "SKILL_ALREADY_EXISTS";
 
@@ -63,33 +62,40 @@ record OnlinePackage(Path directory, String name) {
      * Installs the package and records its origin as the Python kernel does.
      *
      * @param store the skills of the user
-     * @param market name of the market
-     * @param origin origin recorded for the skill
-     * @param displayName name the market shows, null to record none
+     * @param origin where the package comes from
      * @param target directory name to install to, null to use the declared name
      * @param isOverwrite whether an installed skill may be replaced
      * @return directory name of the installed skill
      * @throws SkillPackageException when the skill may not be installed
      */
-    String install(SkillStore store, String market, String origin, String displayName, String target,
-            boolean isOverwrite) {
+    String install(SkillStore store, Origin origin, String target, boolean isOverwrite) {
         Map<String, Object> local = new LinkedHashMap<>();
         Map<String, Object> installation = new LinkedHashMap<>();
-        if (displayName != null) {
-            local.put("display_name", displayName);
-            installation.put("display_name", displayName);
+        if (origin.displayName() != null) {
+            local.put("display_name", origin.displayName());
+            installation.put("display_name", origin.displayName());
         }
         String now = TIME.format(OffsetDateTime.now(ZoneOffset.UTC));
-        local.put("origin", origin);
-        local.put("source", market);
+        local.put("origin", origin.address());
+        local.put("source", origin.market());
         local.put("installed_at", now);
-        installation.put("marketplace", market);
+        installation.put("marketplace", origin.market());
         installation.put("commit", "");
-        installation.put("source", market);
+        installation.put("source", origin.market());
         installation.put("installed_at", now);
         // Python drops the version of a market skill from this record and adds the flag.
         installation.put("enabled", true);
         return store.install(new SkillInstall(directory, archive -> true, local, installation, target, isOverwrite,
                 CODE_INSTALLED)).get("name").toString();
+    }
+
+    /**
+     * Where a package comes from, as it is recorded for the installed skill.
+     *
+     * @param market name of the market
+     * @param address address of the skill, or the market and the name it has there
+     * @param displayName name the market shows, null to record none
+     */
+    record Origin(String market, String address, String displayName) {
     }
 }

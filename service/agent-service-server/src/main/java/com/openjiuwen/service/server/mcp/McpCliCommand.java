@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
@@ -22,7 +23,6 @@ import java.util.regex.Pattern;
  * @since 2026-12-28
  */
 final class McpCliCommand {
-
     private static final Set<String> SHELLS = Set.of("bash", "cmd", "/bin/sh", "sh");
     private static final Pattern VARIABLE_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
 
@@ -183,11 +183,9 @@ final class McpCliCommand {
             // pip installs programs here when it may not write to the system.
             result.merge("PATH", home + "/.local/bin", (path, added) -> path + ":" + added);
         }
-        Path data = dataDirectory(mcpDirectory.toAbsolutePath().normalize());
-        if (data != null) {
-            // Packages with own scripts find them through this variable.
-            result.put("JIUWENSWARM_DATA_DIR", data.toString());
-        }
+        // Packages with own scripts find them through this variable.
+        dataDirectory(mcpDirectory.toAbsolutePath().normalize())
+                .ifPresent(data -> result.put("JIUWENSWARM_DATA_DIR", data.toString()));
         credentials.forEach((name, value) -> {
             if (value != null && value.indexOf('\0') < 0 && VARIABLE_NAME.matcher(name).matches()) {
                 result.put(name, value);
@@ -201,15 +199,20 @@ final class McpCliCommand {
                 || (INHERITED_PREFIXES.stream().anyMatch(name::startsWith) && !SECRET_NAME.matcher(name).find());
     }
 
-    /** Returns the directory whose {@code agent/workspace/mcp} is the MCP directory, null for another layout. */
-    private static Path dataDirectory(Path mcpDirectory) {
+    /**
+     * Finds the directory whose {@code agent/workspace/mcp} is the MCP directory.
+     *
+     * @param mcpDirectory absolute, normalised MCP directory of the user
+     * @return the data directory, empty for another layout
+     */
+    private static Optional<Path> dataDirectory(Path mcpDirectory) {
         Path parent = mcpDirectory;
         for (String name : List.of("mcp", "workspace", "agent")) {
             if (parent == null || !parent.endsWith(name)) {
-                return null;
+                return Optional.empty();
             }
             parent = parent.getParent();
         }
-        return parent;
+        return Optional.ofNullable(parent);
     }
 }

@@ -23,7 +23,6 @@ import java.util.zip.ZipOutputStream;
  * @since 2026-12-28
  */
 class KnowledgeDocumentTest {
-
     private static final String START = "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/"
             + "main\"><w:body>";
 

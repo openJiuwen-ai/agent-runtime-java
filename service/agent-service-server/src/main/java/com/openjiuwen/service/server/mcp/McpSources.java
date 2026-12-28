@@ -32,7 +32,6 @@ import java.util.regex.Pattern;
  * @since 2026-12-28
  */
 final class McpSources {
-
     /** The one kind of source there is. */
     static final String PROVIDER_TYPE = "openjiuwen-hub";
 
@@ -51,8 +50,8 @@ final class McpSources {
     private static final String PACKAGE_HOST = "openjiuwen-market.obs.*.myhuaweicloud.com";
     private static final int DEFAULT_PRIORITY = 100;
     private static final long MAX_PACKAGE_BYTES = 64L * 1024 * 1024;
-    private static final long DEFAULT_TIMEOUT_SECONDS = 60;
-    private static final long MAX_TIMEOUT_SECONDS = 600;
+    private static final long DEFAULT_TIMEOUT_SECONDS = 60L;
+    private static final long MAX_TIMEOUT_SECONDS = 600L;
     private static final Pattern ID = Pattern.compile("[a-z0-9][a-z0-9-]{0,63}");
     private static final Pattern VARIABLE = Pattern.compile("env://([A-Z][A-Z0-9_]{0,127})");
 
@@ -74,7 +73,7 @@ final class McpSources {
                 add(entry, defaultEndpoint, environment);
             }
         }
-        if (all.stream().noneMatch(source -> source.id().equals(McpInstallLedger.DEFAULT_SOURCE))) {
+        if (all.stream().noneMatch(source -> McpInstallLedger.DEFAULT_SOURCE.equals(source.id()))) {
             all.add(new Source(McpInstallLedger.DEFAULT_SOURCE, DISPLAY_NAME, true, DEFAULT_PRIORITY, CAPABILITIES,
                     defaultEndpoint, policy(Map.of(), defaultEndpoint, false, true)));
         }

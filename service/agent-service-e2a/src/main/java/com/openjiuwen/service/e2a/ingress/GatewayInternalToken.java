@@ -19,7 +19,6 @@ import java.util.function.Function;
  * @since 2026-12-28
  */
 public final class GatewayInternalToken {
-
     /** Variable that holds the secret. */
     public static final String VARIABLE = "JIUWENSWARM_GATEWAY_INTERNAL_TOKEN";
 

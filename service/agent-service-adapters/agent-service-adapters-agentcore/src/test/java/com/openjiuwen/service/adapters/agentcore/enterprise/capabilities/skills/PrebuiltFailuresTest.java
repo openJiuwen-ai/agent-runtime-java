@@ -24,7 +24,7 @@ class PrebuiltFailuresTest {
     private static final PrebuiltSkillInstaller.Result FAILED = new PrebuiltSkillInstaller.Result("id", "", false, "x");
 
     private Instant now = Instant.EPOCH;
-    private final PrebuiltFailures<String> failures = new PrebuiltFailures<>(new Clock() {
+    private final PrebuiltFailures failures = new PrebuiltFailures(new Clock() {
         @Override
         public ZoneId getZone() {
             return ZoneOffset.UTC;

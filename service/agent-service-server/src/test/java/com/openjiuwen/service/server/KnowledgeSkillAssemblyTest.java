@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.openjiuwen.service.e2a.bridge.E2ARequestContext;
 import com.openjiuwen.service.e2a.bridge.HandlerResult;
+import com.openjiuwen.service.e2a.ingress.E2AExecutors;
 import com.openjiuwen.service.server.agent.AgentServerHandler;
 import com.openjiuwen.service.server.agent.SilentAgentRun;
 import com.openjiuwen.service.server.bootstrap.AgentServerApplication;
@@ -46,7 +47,8 @@ import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.FutureTask;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
@@ -62,6 +64,9 @@ import java.util.stream.Stream;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 @Timeout(120)
 class KnowledgeSkillAssemblyTest {
+    @TempDir
+    static Path data;
+
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final E2ARequestContext.TenantIdentity TENANT = new E2ARequestContext.TenantIdentity("group", "bot",
             "user");
@@ -72,9 +77,6 @@ class KnowledgeSkillAssemblyTest {
 
     /** Tool calls the model makes, as name and arguments; then it answers with text. */
     private static final Queue<Map.Entry<String, Map<String, Object>>> SCRIPT = new ConcurrentLinkedQueue<>();
-
-    @TempDir
-    static Path data;
 
     private static HttpServer model;
 
@@ -108,15 +110,15 @@ class KnowledgeSkillAssemblyTest {
                     exchange.sendResponseHeaders(401, -1);
                     return;
                 }
-                boolean stream = request.path("stream").asBoolean();
-                String answer = JSON.writeValueAsString(answer(request, stream));
-                byte[] body = (stream ? "data: " + answer + "\n\ndata: [DONE]\n\n" : answer)
+                boolean isStream = request.path("stream").asBoolean();
+                String answer = JSON.writeValueAsString(answer(request, isStream));
+                byte[] body = (isStream ? "data: " + answer + "\n\ndata: [DONE]\n\n" : answer)
                         .getBytes(StandardCharsets.UTF_8);
-                exchange.getResponseHeaders().set("Content-Type", stream ? "text/event-stream" : "application/json");
+                exchange.getResponseHeaders().set("Content-Type", isStream ? "text/event-stream" : "application/json");
                 exchange.sendResponseHeaders(200, body.length);
                 exchange.getResponseBody().write(body);
             } catch (InterruptedException stopped) {
-                Thread.currentThread().interrupt();
+                throw new IllegalStateException("The model server was interrupted", stopped);
             }
         });
         model.start();
@@ -131,19 +133,24 @@ class KnowledgeSkillAssemblyTest {
         registry.add("openjiuwen.agent-server.paths.data-directory", data::toString);
     }
 
-    private static Map<String, Object> answer(JsonNode request, boolean stream) throws IOException {
+    private static Map<String, Object> answer(JsonNode request, boolean isStream) throws IOException {
         Map.Entry<String, Map<String, Object>> call = SCRIPT.poll();
         Map<String, Object> message = call == null ? Map.of("role", "assistant", "content", "done")
                 : Map.of("role", "assistant", "content", "", "tool_calls", List.of(Map.of("index", 0, "id",
                         "call-" + MODEL_REQUESTS.size(), "type", "function", "function", Map.of("name", call.getKey(),
                                 "arguments", JSON.writeValueAsString(call.getValue())
                                         .replace(WORKSPACE, workspaceIn(request))))));
-        return Map.of("id", "1", "object", stream ? "chat.completion.chunk" : "chat.completion", "created", 1, "model",
-                "model-a", "choices", List.of(Map.of("index", 0, stream ? "delta" : "message", message,
+        return Map.of("id", "1", "object", isStream ? "chat.completion.chunk" : "chat.completion", "created", 1,
+                "model", "model-a", "choices", List.of(Map.of("index", 0, isStream ? "delta" : "message", message,
                         "finish_reason", call == null ? "stop" : "tool_calls")));
     }
 
-    /** Reads the workspace from the system prompt, as a model that insists on absolute paths would. */
+    /**
+     * Reads the workspace from the system prompt, as a model that insists on absolute paths would.
+     *
+     * @param request the request the model received
+     * @return the absolute path of the workspace the prompt names
+     */
     private static String workspaceIn(JsonNode request) {
         String prompt = request.path("messages").get(0).path("content").asText();
         int start = prompt.indexOf('`', prompt.indexOf("\u5f53\u524d\u9879\u76ee\u76ee\u5f55")) + 1;
@@ -176,8 +183,8 @@ class KnowledgeSkillAssemblyTest {
                 "---\nname: cache-skill\ndescription: Explains caches\n---\n\n# Evict\n")));
         SCRIPT.add(Map.entry("list_files", Map.of("path", "1/output")));
 
-        HandlerResult result = handler.skills(request(tenant, "skills.create_from_knowledge", "file_path",
-                document.toString(), "skill_name", "cache-skill"));
+        HandlerResult result = handler.skills(request(tenant, "skills.create_from_knowledge",
+                Map.of("file_path", document.toString(), "skill_name", "cache-skill")));
 
         assertThat(result.getMessage()).isNull();
         assertThat(result.getResult()).containsEntry("success", true);
@@ -191,7 +198,7 @@ class KnowledgeSkillAssemblyTest {
         assertThat(names(handler.skills(request(tenant, "skills.list")))).contains("cache-skill");
         assertThat(names(handler.skills(request(isTenant ? null : TENANT, "skills.list"))))
                 .doesNotContain("cache-skill");
-        assertThat(handler.skills(request(tenant, "skills.uninstall", "name", "cache-skill")).getResult())
+        assertThat(handler.skills(request(tenant, "skills.uninstall", Map.of("name", "cache-skill"))).getResult())
                 .containsEntry("success", true);
         assertThat(handler.listSessions(request(tenant, "session.list")).getResult()).containsEntry("total", 0);
         assertThat(document).doesNotExist();
@@ -204,8 +211,8 @@ class KnowledgeSkillAssemblyTest {
         SCRIPT.add(Map.entry(tool, "bash".equals(tool) ? Map.of("command", "touch x")
                 : Map.of("path", data.resolve("config/config.yaml").toString())));
 
-        HandlerResult result = handler.skills(request(null, "skills.create_from_knowledge", "file_path",
-                upload("a.md", "text").toString()));
+        HandlerResult result = handler.skills(request(null, "skills.create_from_knowledge",
+                Map.of("file_path", upload("a.md", "text").toString())));
 
         assertThat(result.getCode()).isEqualTo("SKILL_INVALID_PACKAGE");
         assertThat(result.getMessage()).contains("approval", tool);
@@ -222,12 +229,15 @@ class KnowledgeSkillAssemblyTest {
         String local = "1/" + link.getFileName() + "/notes.md";
         SCRIPT.add(Map.entry("read_file", Map.of("path", local)));
         SCRIPT.add(Map.entry("edit_file", Map.of("path", local, "old_string", "Original", "new_string", "Changed")));
-        FutureTask<SilentAgentRun.Outcome> run = new FutureTask<>(() -> agent.run(request(isTenant ? TENANT : null,
-                "skills.rebuild"), new SilentAgentRun.Task("Rewrite " + link, List.of(), List.of(link))));
+        ExecutorService background = E2AExecutors.fixedPool("rebuild-", 1, 1);
+        try {
+            Future<SilentAgentRun.Outcome> run = background.submit(() -> agent.run(request(isTenant ? TENANT : null,
+                    "skills.rebuild"), new SilentAgentRun.Task("Rewrite " + link, List.of(), List.of(link))));
 
-        new Thread(run, "rebuild").start();
-
-        assertThat(run.get(60, TimeUnit.SECONDS).error()).isEmpty();
+            assertThat(run.get(60, TimeUnit.SECONDS).error()).isEmpty();
+        } finally {
+            background.shutdownNow();
+        }
         assertThat(toolResult(1)).contains("Original text");
         assertThat(directory.resolve("notes.md")).hasContent("Changed text");
         Files.delete(directory.resolve("notes.md"));
@@ -249,15 +259,20 @@ class KnowledgeSkillAssemblyTest {
         CountDownLatch reached = new CountDownLatch(1);
         asked = reached;
         Path document = upload("b.md", "text");
-        FutureTask<HandlerResult> run = new FutureTask<>(() -> handler.skills(request(null,
-                "skills.create_from_knowledge", "file_path", document.toString())));
-        new Thread(run, "knowledge-run").start();
-        assertThat(reached.await(60, TimeUnit.SECONDS)).isTrue();
+        ExecutorService background = E2AExecutors.fixedPool("knowledge-run-", 1, 1);
+        try {
+            Future<HandlerResult> run = background.submit(() -> handler.skills(request(null,
+                    "skills.create_from_knowledge", Map.of("file_path", document.toString()))));
+            assertThat(reached.await(60, TimeUnit.SECONDS)).isTrue();
 
-        // The event alone runs the shutdown of the SDK, too; a closed context would fail the test listeners of Spring.
-        context.publishEvent(new ContextClosedEvent(context));
+            // The event alone runs the shutdown of the SDK, too; a closed context would fail the test listeners of
+            // Spring.
+            context.publishEvent(new ContextClosedEvent(context));
 
-        assertThat(run.get(60, TimeUnit.SECONDS).getMessage()).contains("shutting down");
+            assertThat(run.get(60, TimeUnit.SECONDS).getMessage()).contains("shutting down");
+        } finally {
+            background.shutdownNow();
+        }
         assertNoTemporaryDirectories();
     }
 
@@ -272,7 +287,12 @@ class KnowledgeSkillAssemblyTest {
         }
     }
 
-    /** @return the result of the tool call before a model request */
+    /**
+     * Finds the newest tool result the model was shown.
+     *
+     * @param request number of the model request, from 0
+     * @return the result of the tool call before a model request
+     */
     private static String toolResult(int request) {
         ArrayDeque<String> results = new ArrayDeque<>();
         MODEL_REQUESTS.get(request).path("messages").forEach(message -> {
@@ -288,13 +308,13 @@ class KnowledgeSkillAssemblyTest {
                 .<Object>map(skill -> ((Map<?, ?>) skill).get("name")).toList();
     }
 
+    private static E2ARequestContext request(E2ARequestContext.TenantIdentity tenant, String method) {
+        return request(tenant, method, Map.of());
+    }
+
     private static E2ARequestContext request(E2ARequestContext.TenantIdentity tenant, String method,
-            Object... keyValues) {
-        Map<String, Object> params = new LinkedHashMap<>();
-        for (int i = 0; i + 1 < keyValues.length; i += 2) {
-            params.put(String.valueOf(keyValues[i]), keyValues[i + 1]);
-        }
-        return new E2ARequestContext(method, params, null, "req-" + System.nanoTime(),
+            Map<String, ?> params) {
+        return new E2ARequestContext(method, new LinkedHashMap<>(params), null, "req-" + System.nanoTime(),
                 E2ARequestContext.ANONYMOUS_USER, "web", false,
                 tenant == null ? Map.of() : Map.of("routing", Map.of("bot_id", tenant.botId())), tenant);
     }

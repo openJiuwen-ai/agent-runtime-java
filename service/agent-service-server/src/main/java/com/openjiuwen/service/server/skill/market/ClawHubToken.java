@@ -32,7 +32,6 @@ import java.util.List;
  * @since 2026-12-28
  */
 final class ClawHubToken {
-
     /** The ledger of the skills, which holds the token. */
     static final String LEDGER = "skills_state.json";
 

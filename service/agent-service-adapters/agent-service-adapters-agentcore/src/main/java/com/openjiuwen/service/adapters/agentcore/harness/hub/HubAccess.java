@@ -29,7 +29,6 @@ import java.util.stream.Collectors;
  * @since 2026-12-28
  */
 public final class HubAccess {
-
     private static final long MAX_ANSWER_BYTES = 16L * 1024 * 1024;
     private static final Duration MIN_DOWNLOAD_TIMEOUT = Duration.ofSeconds(30);
     private static final Set<String> TRUE_VALUES = Set.of("1", "true", "yes", "on", "enabled");

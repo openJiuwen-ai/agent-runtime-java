@@ -31,7 +31,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  * @since 2026-12-28
  */
 final class McpCliProcess {
-
     private static final Logger log = LoggerFactory.getLogger(McpCliProcess.class);
 
     /** Kept characters of each output; the rest is read and dropped, so that the program does not block. */
@@ -48,12 +47,17 @@ final class McpCliProcess {
             new SynchronousQueue<>(), task -> {
         Thread thread = new Thread(task, "mcp-cli-" + THREAD_IDS.incrementAndGet());
         thread.setDaemon(true);
+        thread.setUncaughtExceptionHandler((failed, error) -> log.error(
+                "Thread of a connector program failed, thread={}", failed.getName(), error));
         return thread;
     }, new ThreadPoolExecutor.AbortPolicy());
     private static volatile boolean isStopping;
 
     static {
-        Runtime.getRuntime().addShutdownHook(new Thread(McpCliProcess::endAll, "mcp-cli-shutdown"));
+        Thread shutdown = THREADS.getThreadFactory().newThread(McpCliProcess::endAll);
+        shutdown.setName("mcp-cli-shutdown");
+        shutdown.setDaemon(false);
+        Runtime.getRuntime().addShutdownHook(shutdown);
     }
 
     private final Process process;
@@ -132,7 +136,11 @@ final class McpCliProcess {
         return process.waitFor(time.toMillis(), TimeUnit.MILLISECONDS);
     }
 
-    /** Waits a short time for the rest of the output. */
+    /**
+     * Waits a short time for the rest of the output.
+     *
+     * @throws InterruptedException when the thread is interrupted while it waits
+     */
     void waitForOutput() throws InterruptedException {
         readers.await(DRAIN.toMillis(), TimeUnit.MILLISECONDS);
     }
@@ -161,7 +169,9 @@ final class McpCliProcess {
         }
     }
 
-    /** Ends the program and the programs it started; one that does not react is killed. */
+    /**
+     * Ends the program and the programs it started; one that does not react is killed.
+     */
     void end() {
         end(GRACE);
     }
@@ -190,17 +200,29 @@ final class McpCliProcess {
         RUNNING.forEach(running -> running.end(Duration.ZERO));
     }
 
-    /** @return whether the program runs */
+    /**
+     * Tells whether the program is still running.
+     *
+     * @return whether the program runs
+     */
     boolean isRunning() {
         return process.isAlive();
     }
 
-    /** @return the exit code; only valid after the end */
+    /**
+     * Returns the exit code of the program.
+     *
+     * @return the exit code; only valid after the end
+     */
     int exitCode() {
         return process.exitValue();
     }
 
-    /** @return normal output and, below it, error output so far; white space at the end is kept */
+    /**
+     * Returns what the program has written.
+     *
+     * @return normal output and, below it, error output so far; white space at the end is kept
+     */
     String text() {
         String below = copy(errors);
         return below.isEmpty() ? copy(output) : copy(output) + "\n" + below;

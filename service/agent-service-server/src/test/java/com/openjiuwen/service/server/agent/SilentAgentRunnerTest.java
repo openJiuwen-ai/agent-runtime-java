@@ -11,6 +11,7 @@ import com.openjiuwen.service.adapters.agentcore.harness.prompts.RuntimePromptCo
 import com.openjiuwen.service.app.lifecycle.ActiveStreamRegistry;
 import com.openjiuwen.service.app.orchestrator.DefaultServeOrchestrator;
 import com.openjiuwen.service.e2a.bridge.E2ARequestContext;
+import com.openjiuwen.service.e2a.ingress.E2AExecutors;
 import com.openjiuwen.service.server.agent.SilentAgentRun.Outcome;
 import com.openjiuwen.service.server.agent.SilentAgentRun.Task;
 import com.openjiuwen.service.server.session.FileSessionStore;
@@ -35,7 +36,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.FutureTask;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -45,13 +47,6 @@ import java.util.concurrent.TimeUnit;
  */
 @Timeout(60)
 class SilentAgentRunnerTest {
-
-    /** What the fake agent does in its workspace. */
-    @FunctionalInterface
-    private interface Work {
-        void run(Path workspace, QueryStreamObserver observer) throws IOException, InterruptedException;
-    }
-
     @TempDir
     Path home;
 
@@ -98,7 +93,7 @@ class SilentAgentRunnerTest {
     }
 
     @Test
-    void run_agentFinishes_sharedDirectoryHoldsItsChangesAndNothingElseRemains() throws IOException {
+    void run_agentFinishes_keepsOnlyItsChangesInTheSharedDirectory() throws IOException {
         Path untouched = Files.createDirectories(home.resolve("shared/my skill-2"));
         List<Path> workspaces = new ArrayList<>();
         work = (workspace, observer) -> {
@@ -190,7 +185,7 @@ class SilentAgentRunnerTest {
                 .get("session_id"));
 
         runner().run(request(session), task());
-        runner().run(request(session, "model_name", "model-a"), task());
+        runner().run(request(session, Map.of("model_name", "model-a")), task());
         runner().run(request(null), task());
 
         assertThat(models).containsExactly("model-b", "model-a", "model-a");
@@ -258,13 +253,17 @@ class SilentAgentRunnerTest {
             new CountDownLatch(1).await();
         };
         SilentAgentRunner runner = runner();
-        FutureTask<Outcome> run = new FutureTask<>(() -> runner.run(request(null), task()));
-        new Thread(run, "silent-run").start();
-        assertThat(started.await(20, TimeUnit.SECONDS)).isTrue();
+        ExecutorService background = E2AExecutors.fixedPool("silent-run-", 1, 1);
+        try {
+            Future<Outcome> run = background.submit(() -> runner.run(request(null), task()));
+            assertThat(started.await(20, TimeUnit.SECONDS)).isTrue();
 
-        runner.onApplicationEvent(null);
+            runner.onApplicationEvent(null);
 
-        assertThat(run.get(20, TimeUnit.SECONDS).error()).contains("shutting down");
+            assertThat(run.get(20, TimeUnit.SECONDS).error()).contains("shutting down");
+        } finally {
+            background.shutdownNow();
+        }
         assertThat(runner.run(request(null), task()).error()).contains("shutting down");
         assertThat(served).hasSize(1);
     }
@@ -285,13 +284,27 @@ class SilentAgentRunnerTest {
         return new Task("Do it", List.of(), List.of(shared));
     }
 
-    private static E2ARequestContext request(String session, Object... keyValues) {
-        Map<String, Object> params = new LinkedHashMap<>();
-        for (int i = 0; i + 1 < keyValues.length; i += 2) {
-            params.put(String.valueOf(keyValues[i]), keyValues[i + 1]);
-        }
-        return new E2ARequestContext("skills.create_from_knowledge", params, session, "r1",
+    private static E2ARequestContext request(String session) {
+        return request(session, Map.of());
+    }
+
+    private static E2ARequestContext request(String session, Map<String, ?> params) {
+        return new E2ARequestContext("skills.create_from_knowledge", new LinkedHashMap<>(params), session, "r1",
                 E2ARequestContext.ANONYMOUS_USER, "web", false, null);
+    }
+
+    /** What the fake agent does in its workspace. */
+    @FunctionalInterface
+    private interface Work {
+        /**
+         * Does the work of one turn.
+         *
+         * @param workspace the workspace of the run
+         * @param observer receives what the agent emits, and its end
+         * @throws IOException when a file cannot be read or written
+         * @throws InterruptedException when the run is stopped while the agent waits
+         */
+        void run(Path workspace, QueryStreamObserver observer) throws IOException, InterruptedException;
     }
 
     /** Runs {@link #work} in the workspace of the request. */

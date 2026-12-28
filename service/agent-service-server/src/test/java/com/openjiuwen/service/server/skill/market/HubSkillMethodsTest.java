@@ -24,7 +24,6 @@ import java.util.Map;
  * @since 2026-12-28
  */
 class HubSkillMethodsTest {
-
     private static final String RECOMMEND = "skills.swarmskillshub.recommend";
     private static final String DETAIL = "skills.swarmskillshub.detail";
     private static final String SEARCH = "skills.teamskillshub.search";

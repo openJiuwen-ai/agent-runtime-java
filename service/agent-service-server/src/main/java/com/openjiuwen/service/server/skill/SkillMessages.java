@@ -20,12 +20,6 @@ import java.util.Map;
  * @since 2026-12-28
  */
 public final class SkillMessages {
-
-    private static final String PREFIX = "skills.errors.";
-    private static final long MAX_PACKED_BYTES = 50L * 1024 * 1024;
-    private static final long MAX_FILE_BYTES = 32L * 1024 * 1024;
-    private static final long MAX_TOTAL_BYTES = 100L * 1024 * 1024;
-
     /** Refusal to delete a skill that comes with the product. */
     static final String BUILTIN_NOT_REMOVABLE = "内置技能不允许删除";
 
@@ -37,6 +31,11 @@ public final class SkillMessages {
 
     /** A valid download token of a file that is no skill package. */
     static final String TOKEN_OF_NO_PACKAGE = "令牌文件不是可识别的 .skill 或 Skill zip 包";
+
+    private static final String PREFIX = "skills.errors.";
+    private static final long MAX_PACKED_BYTES = 50L * 1024 * 1024;
+    private static final long MAX_FILE_BYTES = 32L * 1024 * 1024;
+    private static final long MAX_TOTAL_BYTES = 100L * 1024 * 1024;
 
     private SkillMessages() {
     }

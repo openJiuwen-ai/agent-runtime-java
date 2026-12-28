@@ -45,7 +45,6 @@ import java.util.function.Function;
  * @since 2026-12-28
  */
 public final class McpPackageConnections {
-
     private static final Logger log = LoggerFactory.getLogger(McpPackageConnections.class);
 
     private static final String CODE_AUTH_REJECTED = "MCP_AUTH_REJECTED";
@@ -318,16 +317,15 @@ public final class McpPackageConnections {
             return McpAnswers.credentialsRequired(run.name(), item.integrationType(), missing,
                     McpPackageDefinition.dialogTexts(item, missing));
         }
-        Optional<List<String>> skills = run.store(McpPackageDefinition.emptyEntry(item), McpStateStore.CONNECTED,
-                true);
-        if (skills.isEmpty()) {
+        McpPackageRun.Stored stored = run.store(McpPackageDefinition.emptyEntry(item), McpStateStore.CONNECTED, true);
+        if (stored.isWithdrawn()) {
             return run.cancelled();
         }
         Map<String, Object> connected = new LinkedHashMap<>();
         connected.put("name", run.name());
         connected.put("integration_type", item.integrationType());
         connected.put("auth_required", false);
-        connected.put("installed_skills", skills.get());
+        connected.put("installed_skills", stored.skills());
         connected.put("mcp_entry", null);
         return McpAnswers.applied(McpStateStore.CONNECTED, run.name(), connected, "");
     }
@@ -349,8 +347,8 @@ public final class McpPackageConnections {
                     "Invalid connector configuration; check the address", run.name());
         }
         Map<String, Object> entry = McpPackageDefinition.entry(item);
-        Optional<List<String>> skills = run.store(entry, McpStateStore.CONNECTING, false);
-        if (skills.isEmpty()) {
+        McpPackageRun.Stored stored = run.store(entry, McpStateStore.CONNECTING, false);
+        if (stored.isWithdrawn()) {
             return run.cancelled();
         }
         try {
@@ -372,7 +370,7 @@ public final class McpPackageConnections {
             return run.cancelled();
         }
         log.info("Connector package connected, package={}", run.name());
-        entry.put("installed_skills", skills.get());
+        entry.put("installed_skills", stored.skills());
         return McpAnswers.applied(McpStateStore.CONNECTED, run.name(),
                 McpPackageDefinition.masked(run.name(), entry), "");
     }
@@ -382,7 +380,12 @@ public final class McpPackageConnections {
                 ? McpAnswers.connectFailed(run.name(), failure) : run.cancelled();
     }
 
-    /** Opens the connection. A refused token of a login is renewed once; a refused new one ends the login. */
+    /**
+     * Opens the connection. A refused token of a login is renewed once; a refused new one ends the login.
+     *
+     * @param run the connect the connection is opened for
+     * @param spec the server with its credentials
+     */
     private void open(McpPackageRun run, McpServerSpec spec) {
         McpServerSpec renewed;
         try {
@@ -411,6 +414,9 @@ public final class McpPackageConnections {
      * <p>Without a new token the login is kept, because the reason may be that the provider cannot be reached now. The
      * refused token is marked, so the next connect asks for a login if it still cannot be renewed.
      *
+     * @param paths directories of the user
+     * @param item the package
+     * @param refused the server with the token that was refused
      * @return the server with the new token, empty when there is none
      */
     private Optional<McpServerSpec> renew(ExtensionPaths paths, McpPackage item, McpServerSpec refused) {
@@ -418,7 +424,13 @@ public final class McpPackageConnections {
         return server(paths, item).filter(spec -> !spec.equals(refused));
     }
 
-    /** Asks a server a turn could not connect for the reason, because the failure of a turn does not tell it. */
+    /**
+     * Asks a server a turn could not connect for the reason, because the failure of a turn does not tell it.
+     *
+     * @param scope owner of the server
+     * @param spec the server the turn could not connect
+     * @return the server to try again, with a new token if the old one was refused; empty when it cannot be used
+     */
     private Optional<McpServerSpec> renewRefused(String scope, McpServerSpec spec) {
         ExtensionPaths paths = loginUsers.get(scope);
         McpPackage item = paths == null ? null : new McpPackages(paths.mcpDirectory()).find(spec.name())
@@ -468,7 +480,14 @@ public final class McpPackageConnections {
         return McpAnswers.cancelled(item.id());
     }
 
-    /** A connect that runs with the old tokens is withdrawn: the next one must not join it and share its refusal. */
+    /**
+     * A connect that runs with the old tokens is withdrawn: the next one must not join it and share its refusal.
+     *
+     * @param paths directories of the user
+     * @param item the package
+     * @param params parameters of the request with the tokens
+     * @return the answer of {@code mcp.save_credentials}
+     */
     private HandlerResult saveCredentials(ExtensionPaths paths, McpPackage item, Map<String, Object> params) {
         Map<String, String> tokens = McpAnswers.requireTokens(params);
         if (!tokens.isEmpty()) {
@@ -495,7 +514,14 @@ public final class McpPackageConnections {
         return McpAnswers.applied("disconnected", item.id(), answer, error);
     }
 
-    /** Ends a package and copies its record, if there is one, to the given map. */
+    /**
+     * Ends a package and copies its record, if there is one, to the given map.
+     *
+     * @param paths directories of the user
+     * @param item the package
+     * @param removed receives the fields of the deleted record
+     * @return text of a partial failure, empty when all of it ended
+     */
     private String end(ExtensionPaths paths, McpPackage item, Map<String, Object> removed) {
         Path directory = paths.mcpDirectory();
         String name = item.id();
@@ -510,17 +536,22 @@ public final class McpPackageConnections {
             if (servers.remove(name) instanceof Map<?, ?> record) {
                 record.forEach((key, value) -> removed.put(String.valueOf(key), value));
             }
-            boolean areSkillsGone = McpPackageSkills.remove(directory, name);
+            boolean hasRemovedSkills = McpPackageSkills.remove(directory, name);
             if (!McpPackageRun.deleteCredentials(directory, name) || !isLoginGone) {
                 return "The stored credentials could not be deleted";
             }
-            return areSkillsGone ? "" : "The skills of the connector could not be deleted";
+            return hasRemovedSkills ? "" : "The skills of the connector could not be deleted";
         });
         connections.disconnect(paths.scope(), name);
         return error;
     }
 
-    /** Finds the packages with a record in the state connected that this kernel may use, by id. */
+    /**
+     * Finds the packages with a record in the state connected that this kernel may use, by id.
+     *
+     * @param paths directories of the user
+     * @return the packages by id, empty when the records cannot be read
+     */
     private Map<String, McpPackage> connected(ExtensionPaths paths) {
         Map<String, McpPackage> result = new LinkedHashMap<>();
         McpPackages packages = new McpPackages(paths.mcpDirectory());
@@ -537,7 +568,13 @@ public final class McpPackageConnections {
         return result;
     }
 
-    /** A turn must not fail because of a login that cannot be renewed. */
+    /**
+     * A turn must not fail because of a login that cannot be renewed.
+     *
+     * @param paths directories of the user
+     * @param item the package
+     * @return the server, empty when a value or the login is missing or cannot be used
+     */
     private Optional<McpServerSpec> server(ExtensionPaths paths, McpPackage item) {
         try {
             return resolve(paths, item).map(McpServerDefinition.Resolution::spec);
@@ -552,6 +589,8 @@ public final class McpPackageConnections {
      * Applies the credentials to the server of a package. A value the credentials file asks for counts only when the
      * user entered it, as in the Python kernel; the environment serves packages that ask for nothing.
      *
+     * @param paths directories of the user
+     * @param item the package
      * @return the server or the missing values, empty when the user has to log in
      */
     private Optional<McpServerDefinition.Resolution> resolve(ExtensionPaths paths, McpPackage item) {
@@ -570,7 +609,12 @@ public final class McpPackageConnections {
         return Optional.of(McpPackageDefinition.resolve(item, values));
     }
 
-    /** The login page may still be open: what it sends later must not log in any more. */
+    /**
+     * The login page may still be open: what it sends later must not log in any more.
+     *
+     * @param paths directories of the user
+     * @param item the package
+     */
     private void withdrawLogin(ExtensionPaths paths, McpPackage item) {
         try {
             oauth.withdraw(paths, item);
@@ -580,7 +624,13 @@ public final class McpPackageConnections {
         }
     }
 
-    /** Ends a login. Not under the lock of the directory: the provider is told, too, which can take a while. */
+    /**
+     * Ends a login. Not under the lock of the directory: the provider is told, too, which can take a while.
+     *
+     * @param paths directories of the user
+     * @param item the package
+     * @return false when the tokens could not be deleted
+     */
     private boolean forgetLogin(ExtensionPaths paths, McpPackage item) {
         try {
             oauth.forget(paths, item);
@@ -618,7 +668,12 @@ public final class McpPackageConnections {
                 || McpPackage.TYPE_REMOTE.equals(item.integrationType());
     }
 
-    /** Only the exact scope of the personal edition gets its rights. */
+    /**
+     * Only the exact scope of the personal edition gets its rights.
+     *
+     * @param paths directories of the user
+     * @return true for a tenant of the enterprise edition
+     */
     private static boolean isTenant(ExtensionPaths paths) {
         return !"".equals(paths.scope());
     }

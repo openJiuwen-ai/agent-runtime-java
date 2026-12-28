@@ -408,7 +408,11 @@ class FileSessionStoreTest {
         assertThat(store.get(sessionId).orElseThrow().runtimeStateRevision()).isZero();
     }
 
-    /** The gateway moves {@code <data>/agent} under the running server and leaves a link, when it first starts. */
+    /**
+     * The gateway moves {@code <data>/agent} under the running server and leaves a link, when it first starts.
+     *
+     * @throws IOException when the directory cannot be moved or linked
+     */
     @Test
     void keepsWorkingWhenAParentDirectoryIsMovedAndLinked() throws IOException {
         Path agent = root.resolve("agent");

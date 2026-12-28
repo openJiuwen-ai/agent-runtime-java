@@ -16,7 +16,6 @@ import java.util.Map;
  */
 @FunctionalInterface
 public interface SourceConfigs {
-
     /** No configured source, as in the personal edition. */
     SourceConfigs NONE = request -> List.of();
 

@@ -116,7 +116,9 @@ class HttpFramesTest {
             assertThat(channel.response().body().get("result")).isEqualTo(Map.of("event_type", "chat.final"));
         }
 
-        /** A chat ends with its status; the answer is the event before it. */
+        /**
+         * A chat ends with its status; the answer is the event before it.
+         */
         @Test
         void send_chatEndsWithItsStatus_returnsTheAnswer() {
             // Given

@@ -13,7 +13,6 @@ package com.openjiuwen.service.server.mcp;
  * @since 2026-12-28
  */
 final class McpOAuthException extends Exception {
-
     private static final long serialVersionUID = 1L;
 
     private final boolean isUnreachable;

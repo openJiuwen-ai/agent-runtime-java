@@ -35,7 +35,6 @@ import java.util.function.LongFunction;
  * @since 2026-12-25
  */
 public final class PooledTurnFactory implements RoutingAgentHandler.EquippedFactory {
-
     /** Forgetting the marks only costs one more rebuild for each of the slots. */
     private static final int MAX_MARKS = 10_000;
 

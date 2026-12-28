@@ -48,7 +48,6 @@ import java.util.stream.Collectors;
  * @since 2026-12-28
  */
 final class McpOAuthHttp {
-
     /** Time for one request including its whole answer. */
     static final Duration TIMEOUT = Duration.ofSeconds(20);
 
@@ -102,7 +101,6 @@ final class McpOAuthHttp {
      * @param body content, empty for a {@link #probe}
      */
     record Answer(int status, String challenge, byte[] body) {
-
         /**
          * Reads the content.
          *
@@ -297,7 +295,6 @@ final class McpOAuthHttp {
 
     /** Collects an answer up to a limit; empty when it is larger. With the limit 0 the content is not even read. */
     private static final class LimitedBody implements HttpResponse.BodySubscriber<Optional<byte[]>> {
-
         private final int maxBytes;
         private final ByteArrayOutputStream content = new ByteArrayOutputStream();
         private final CompletableFuture<Optional<byte[]>> result = new CompletableFuture<>();

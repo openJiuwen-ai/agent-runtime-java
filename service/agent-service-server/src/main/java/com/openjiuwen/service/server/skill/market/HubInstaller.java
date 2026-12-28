@@ -35,7 +35,6 @@ import java.util.zip.ZipException;
  * @since 2026-12-28
  */
 final class HubInstaller {
-
     private static final Logger log = LoggerFactory.getLogger(HubInstaller.class);
     private static final String SOURCE = "teamskillshub";
     private static final String KEY_FAILED = "skills.teamskillshub.errors.installFailed";
@@ -111,7 +110,14 @@ final class HubInstaller {
         }
     }
 
-    /** Compares the versions only: the installed skill may have another name than the asset has now. */
+    /**
+     * Compares the versions only: the installed skill may have another name than the asset has now.
+     *
+     * @param skill directory of the installed skill
+     * @param assetId the asset it was installed from
+     * @param marketVersion version the hub offers, empty when the hub does not name it
+     * @return success when both versions are equal, else the refusal to replace the skill
+     */
     private static HandlerResult keep(Path skill, String assetId, String marketVersion) {
         String version = versionOf(skill);
         if (version.equals(marketVersion)) {
@@ -181,7 +187,14 @@ final class HubInstaller {
                 origin.assetId(), installed.get("workspace_path").toString())));
     }
 
-    /** Asked after the refusal, so the answer is right also when another request installed the skill meanwhile. */
+    /**
+     * Asked after the refusal, so the answer is right also when another request installed the skill meanwhile.
+     *
+     * @param store the skills of the user
+     * @param name name the refused package declares
+     * @param wanted asset and version of the refused package
+     * @return success when the same version of the same asset is installed, else the name conflict
+     */
     private static HandlerResult conflict(SkillStore store, String name, HubVersionArchive wanted) {
         Path skill;
         try {
@@ -200,7 +213,12 @@ final class HubInstaller {
                         + "，市场版本 v" + wanted.version() + "），请先卸载后重新安装以升级");
     }
 
-    /** Python reports a damaged archive and an unsafe path as technical failures, a broken limit as a decision. */
+    /**
+     * Python reports a damaged archive and an unsafe path as technical failures, a broken limit as a decision.
+     *
+     * @param error reason why the package was not unpacked
+     * @return the answer for the user; any other reason, such as a broken limit, is thrown again
+     */
     private static HandlerResult unusable(SkillPackageException error) {
         String key = Objects.requireNonNullElse(error.detailKey(), "");
         if (key.endsWith(".uploadMissingSkillMd")) {
@@ -230,7 +248,13 @@ final class HubInstaller {
         return HubVersionArchive.read(skill).map(HubVersionArchive::version).orElse("");
     }
 
-    /** The answer for a skill that is installed already has no display name, as in Python. */
+    /**
+     * The answer for a skill that is installed already has no display name, as in Python.
+     *
+     * @param skill directory of the installed skill
+     * @param assetId the asset it was installed from
+     * @return a successful answer that describes the installed skill
+     */
     private static HandlerResult present(Path skill, String assetId) {
         return HandlerResult.ok(Map.of("success", true, "skill", describe(skill.getFileName().toString(), null,
                 assetId, skill.toAbsolutePath().toString())));

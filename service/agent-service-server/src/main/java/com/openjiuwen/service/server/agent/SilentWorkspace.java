@@ -31,7 +31,6 @@ import java.util.stream.Stream;
  * @since 2026-12-28
  */
 final class SilentWorkspace {
-
     private final Path root;
 
     /** The copy of each shared directory. */
@@ -137,13 +136,21 @@ final class SilentWorkspace {
             Path counterpart = target.resolve(source.relativize(entry).toString());
             if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) {
                 Files.createDirectories(counterpart);
-            } else if (!Files.exists(counterpart) || Files.mismatch(entry, counterpart) != -1) {
+                continue;
+            }
+            if (!Files.exists(counterpart) || Files.mismatch(entry, counterpart) != -1) {
                 Files.copy(entry, counterpart, StandardCopyOption.REPLACE_EXISTING);
             }
         }
     }
 
-    /** Lists the entries below a directory, every directory before its content. */
+    /**
+     * Lists the entries below a directory, every directory before its content.
+     *
+     * @param directory the directory that is walked
+     * @return the paths of all files and directories below it, without the directory itself
+     * @throws IOException when the directory cannot be read
+     */
     private static List<Path> entriesOf(Path directory) throws IOException {
         try (Stream<Path> entries = Files.walk(directory)) {
             return entries.filter(entry -> !entry.equals(directory)).toList();

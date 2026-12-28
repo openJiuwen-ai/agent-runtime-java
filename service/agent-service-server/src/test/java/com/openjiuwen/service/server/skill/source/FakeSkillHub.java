@@ -99,7 +99,7 @@ final class FakeSkillHub implements AutoCloseable {
         String path = exchange.getRequestURI().getPath();
         String query = exchange.getRequestURI().getQuery();
         requests.add(path + (query == null ? "" : "?" + query));
-        if (path.equals("/hub/api/v1/plugins")) {
+        if ("/hub/api/v1/plugins".equals(path)) {
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("items", items != null ? items : List.of(catalogueEntry()));
             data.put("total", total);

@@ -25,7 +25,6 @@ import java.util.function.Supplier;
  * @since 2026-12-28
  */
 final class SkillNetJobs implements AutoCloseable {
-
     private static final Logger log = LoggerFactory.getLogger(SkillNetJobs.class);
     private static final int THREADS = 2;
     private static final int MAX_WAITING = 32;

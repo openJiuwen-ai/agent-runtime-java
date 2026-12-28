@@ -44,7 +44,6 @@ import java.util.zip.ZipOutputStream;
  * @since 2026-12-28
  */
 public final class KnowledgeSkillMethods implements SkillMethods {
-
     private static final Logger log = LoggerFactory.getLogger(KnowledgeSkillMethods.class);
     private static final Set<String> METHODS = Set.of("skills.create_from_knowledge");
     private static final String BUILTIN_SKILL = "workswarm-builtin";
@@ -140,6 +139,12 @@ public final class KnowledgeSkillMethods implements SkillMethods {
     /**
      * Puts the generated files through the checks of an imported package: exactly one skill, no links, the size limits,
      * and a front matter agent-core can read.
+     *
+     * @param output directory the agent wrote into
+     * @param directory work directory of this request, receives the archive and the unpacked skill
+     * @param texts texts in the language of the user
+     * @return directory of the unpacked skill
+     * @throws IOException when the files cannot be read, packed or unpacked
      */
     private static Path validated(Path output, Path directory, KnowledgePrompt texts) throws IOException {
         Path archive = directory.resolve("skill.zip");
@@ -191,7 +196,12 @@ public final class KnowledgeSkillMethods implements SkillMethods {
         return HandlerResult.ok(result);
     }
 
-    /** The WebUI expects a successful RPC with this content and shows the name. */
+    /**
+     * The WebUI expects a successful RPC with this content and shows the name.
+     *
+     * @param name name of the skill that is installed already
+     * @return the answer with {@code success} false and the business code
+     */
     private static HandlerResult exists(String name) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("success", false);
@@ -204,6 +214,9 @@ public final class KnowledgeSkillMethods implements SkillMethods {
     /**
      * Checks a link and returns the last segment of its path. The agent would only report a wrong link after a model
      * call.
+     *
+     * @param link address the user gave
+     * @return the last segment, still percent-encoded; empty for an address without a path
      */
     private static String lastSegment(String link) {
         try {
@@ -219,7 +232,12 @@ public final class KnowledgeSkillMethods implements SkillMethods {
         throw new SkillPackageException(INVALID, "链接无效，仅支持公网 http(s) 地址", null, null);
     }
 
-    /** The file name without its last extension; a leading dot is part of the name. */
+    /**
+     * The file name without its last extension; a leading dot is part of the name.
+     *
+     * @param fileName name of the document or last segment of a link
+     * @return the name without extension and surrounding blank space
+     */
     private static String stem(String fileName) {
         int dot = fileName.lastIndexOf('.');
         return (dot > 0 ? fileName.substring(0, dot) : fileName).strip();

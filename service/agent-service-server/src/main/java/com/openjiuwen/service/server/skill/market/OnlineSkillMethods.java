@@ -27,6 +27,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
@@ -45,7 +46,6 @@ import java.util.function.Function;
  * @since 2026-12-28
  */
 public final class OnlineSkillMethods implements SkillMethods, AutoCloseable {
-
     private static final Set<String> METHODS = Set.of("skills.online_search.search",
             "skills.online_search.install",
             "skills.clawhub.get_token",
@@ -108,6 +108,9 @@ public final class OnlineSkillMethods implements SkillMethods, AutoCloseable {
                 new LinkedBlockingQueue<>(MAX_WAITING_SEARCHES), runnable -> {
                     Thread thread = new Thread(runnable, "skill-market-search");
                     thread.setDaemon(true);
+                    // The text is left out: it may quote an address or a credential.
+                    thread.setUncaughtExceptionHandler((failed, error) -> log.error(
+                            "A search in a skill market broke off, error={}", error.getClass().getName()));
                     return thread;
                 }, new ThreadPoolExecutor.AbortPolicy());
         searches.allowCoreThreadTimeOut(true);
@@ -164,12 +167,12 @@ public final class OnlineSkillMethods implements SkillMethods, AutoCloseable {
         if (query.isEmpty()) {
             return refusedSearch("缺少参数: query");
         }
-        Long requested = params.containsKey(LIMIT) ? OnlineParams.integer(params.get(LIMIT)).orElse(null)
-                : Long.valueOf(DEFAULT_LIMIT);
-        if (requested == null) {
+        OptionalLong requested = params.containsKey(LIMIT) ? OnlineParams.integer(params.get(LIMIT))
+                : OptionalLong.of(DEFAULT_LIMIT);
+        if (requested.isEmpty()) {
             return refusedSearch("参数 limit 必须是整数");
         }
-        int limit = (int) Math.min(Math.max(requested, 1), MAX_LIMIT);
+        int limit = (int) Math.min(Math.max(requested.getAsLong(), 1), MAX_LIMIT);
 
         Map<String, Future<Map<String, Object>>> calls = new LinkedHashMap<>();
         List<Map<String, Object>> sources = new ArrayList<>();
@@ -237,7 +240,15 @@ public final class OnlineSkillMethods implements SkillMethods, AutoCloseable {
         return result;
     }
 
-    /** Waits for one market. Its failure becomes an answer, so that the other markets still count. */
+    /**
+     * Waits for one market. Its failure becomes an answer, so that the other markets still count.
+     *
+     * @param call the running search in this market
+     * @param deadline end of the waiting time on the clock of {@link System#nanoTime()}
+     * @param all the searches in all markets, which are cancelled when this thread is interrupted
+     * @return the answer of the market or a refusal that tells why there is none
+     * @throws IOException when this thread is interrupted while it waits
+     */
     private static Map<String, Object> await(Future<Map<String, Object>> call, long deadline,
             Map<String, Future<Map<String, Object>>> all) throws IOException {
         try {
@@ -285,7 +296,15 @@ public final class OnlineSkillMethods implements SkillMethods, AutoCloseable {
         return result;
     }
 
-    /** Hands an installation to the market the card came from. */
+    /**
+     * Hands an installation to the market the card came from.
+     *
+     * @param request the request; its {@code source} names the market
+     * @param store skills of the user
+     * @param directory directory of the managed skills
+     * @return the answer of the market, or a refusal when the market is unknown
+     * @throws IOException when the market cannot read or write a file of the installation
+     */
     private HandlerResult install(E2ARequestContext request, SkillStore store, Path directory) throws IOException {
         Map<String, Object> params = request.params();
         String given = OnlineParams.text(params, SOURCE);

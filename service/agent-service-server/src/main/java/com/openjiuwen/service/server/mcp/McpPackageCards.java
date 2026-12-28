@@ -31,7 +31,6 @@ import java.util.stream.Stream;
  * @since 2026-12-28
  */
 final class McpPackageCards {
-
     /** Source of a server an administrator preset. */
     static final String ENTERPRISE = "enterprise";
 
@@ -252,7 +251,13 @@ final class McpPackageCards {
         return Map.of(ZH, text, EN, text);
     }
 
-    /** Reads a text in two languages. One that is missing is replaced by the other, then by the fallback. */
+    /**
+     * Reads a text in two languages. One that is missing is replaced by the other, then by the fallback.
+     *
+     * @param value object with a text per language, anything else counts as no text
+     * @param fallback text for a missing language, empty for none
+     * @return the texts by language, empty ones when nothing is given
+     */
     private static Map<String, String> localized(Object value, String fallback) {
         String zh = "";
         String en = "";
@@ -280,7 +285,12 @@ final class McpPackageCards {
         return result;
     }
 
-    /** Lists the skills of a package: a declared directory is one skill, or it holds one per directory. */
+    /**
+     * Lists the skills of a package: a declared directory is one skill, or it holds one per directory.
+     *
+     * @param item the package
+     * @return name and description of each skill, sorted by name within a declared directory
+     */
     private static List<Map<String, Object>> skills(McpPackage item) {
         List<Map<String, Object>> result = new ArrayList<>();
         for (Path directory : item.skillDirectories()) {
@@ -311,7 +321,12 @@ final class McpPackageCards {
                 matcher.find() ? matcher.group(1).replaceAll("^[\"']+|[\"']+$", "") : "");
     }
 
-    /** Returns the icon as a data address, null when there is none the browser could show. */
+    /**
+     * Returns the icon as a data address, null when there is none the browser could show.
+     *
+     * @param item the package
+     * @return the PNG as a {@code data:} address, or null
+     */
     private static String icon(McpPackage item) {
         String result = null;
         if (item.icon() != null) {

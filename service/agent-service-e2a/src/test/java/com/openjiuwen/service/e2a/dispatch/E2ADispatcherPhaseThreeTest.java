@@ -12,6 +12,7 @@ import com.openjiuwen.service.e2a.bridge.HandlerResult;
 import com.openjiuwen.service.e2a.bridge.ResponseChannel;
 import com.openjiuwen.service.e2a.wire.E2AConstants;
 import com.openjiuwen.service.e2a.wire.E2AResponse;
+
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -34,7 +35,6 @@ import java.util.concurrent.TimeUnit;
  * @since 2026-12-28
  */
 class E2ADispatcherPhaseThreeTest {
-
     private final FamilyHandler handler = new FamilyHandler();
     private final Map<CallPools.Kind, Deque<Runnable>> queued = new EnumMap<>(CallPools.Kind.class);
     private final RecordingChannel channel = new RecordingChannel();
@@ -42,17 +42,17 @@ class E2ADispatcherPhaseThreeTest {
     /** Channel that records frames and whether it was closed. */
     private static final class RecordingChannel implements ResponseChannel {
         private final List<E2AResponse> frames = new CopyOnWriteArrayList<>();
-        private volatile boolean closed;
+        private volatile boolean isClosed;
 
         @Override
         public void send(E2AResponse response) {
-            assertThat(closed).as("frame after close").isFalse();
+            assertThat(isClosed).as("frame after close").isFalse();
             frames.add(response);
         }
 
         @Override
         public void close() {
-            closed = true;
+            isClosed = true;
         }
 
         private Object code() {
@@ -79,7 +79,7 @@ class E2ADispatcherPhaseThreeTest {
                     ? "skills" : "mcp");
             assertThat(answered.frames).as(method).singleElement()
                     .extracting(E2AResponse::responseKind).isEqualTo(E2AConstants.KIND_COMPLETE);
-            assertThat(answered.closed).as(method).isTrue();
+            assertThat(answered.isClosed).as(method).isTrue();
         }
         assertThat(handler.calls).hasSize(28);
     }
@@ -169,7 +169,12 @@ class E2ADispatcherPhaseThreeTest {
         return queued.computeIfAbsent(kind, ignored -> new ArrayDeque<>())::add;
     }
 
-    /** Runs what waits for a pool and returns the methods the handler saw. */
+    /**
+     * Runs what waits for a pool and returns the methods the handler saw.
+     *
+     * @param kind the pool whose queued calls run
+     * @return the methods of those calls, in the order they were queued
+     */
     private List<String> methodsOf(CallPools.Kind kind) {
         handler.calls.clear();
         queued.get(kind).forEach(Runnable::run);
@@ -180,7 +185,7 @@ class E2ADispatcherPhaseThreeTest {
         try {
             latch.await();
         } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
+            throw new IllegalStateException("The blocked call was interrupted", interrupted);
         }
     }
 }

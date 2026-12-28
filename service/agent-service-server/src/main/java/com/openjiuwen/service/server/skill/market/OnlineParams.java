@@ -10,7 +10,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
+import java.util.OptionalDouble;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -20,7 +21,6 @@ import java.util.stream.Collectors;
  * @since 2026-12-28
  */
 final class OnlineParams {
-
     private static final Set<String> TRUE_TEXTS = Set.of("1", "true", "yes", "on");
 
     private OnlineParams() {
@@ -43,7 +43,12 @@ final class OnlineParams {
         return "";
     }
 
-    /** Python's truth value of a JSON value that is not a container. */
+    /**
+     * Python's truth value of a JSON value that is not a container.
+     *
+     * @param value the value, null when it is missing
+     * @return false for null, an empty text, false and zero
+     */
     static boolean isGiven(Object value) {
         return value != null && !"".equals(value) && !Boolean.FALSE.equals(value)
                 && !(value instanceof Number number && number.doubleValue() == 0);
@@ -65,14 +70,14 @@ final class OnlineParams {
      * @param value the value
      * @return the number, empty when the value is none
      */
-    static Optional<Long> integer(Object value) {
+    static OptionalLong integer(Object value) {
         try {
             if (value instanceof Number number) {
-                return Optional.of(number.longValue());
+                return OptionalLong.of(number.longValue());
             }
-            return value instanceof String text ? Optional.of(Long.valueOf(text.strip())) : Optional.empty();
+            return value instanceof String text ? OptionalLong.of(Long.parseLong(text.strip())) : OptionalLong.empty();
         } catch (NumberFormatException ignored) {
-            return Optional.empty();
+            return OptionalLong.empty();
         }
     }
 
@@ -82,15 +87,15 @@ final class OnlineParams {
      * @param value the value
      * @return the number, empty when the value is none
      */
-    static Optional<Double> decimal(Object value) {
+    static OptionalDouble decimal(Object value) {
         try {
             if (value instanceof Number number) {
-                return Optional.of(number.doubleValue());
+                return OptionalDouble.of(number.doubleValue());
             }
-            return value instanceof String text ? Optional.of(new BigDecimal(text.strip()).doubleValue())
-                    : Optional.empty();
+            return value instanceof String text ? OptionalDouble.of(new BigDecimal(text.strip()).doubleValue())
+                    : OptionalDouble.empty();
         } catch (NumberFormatException ignored) {
-            return Optional.empty();
+            return OptionalDouble.empty();
         }
     }
 

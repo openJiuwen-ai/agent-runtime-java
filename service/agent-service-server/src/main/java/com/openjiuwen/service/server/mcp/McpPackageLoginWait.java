@@ -21,7 +21,6 @@ import java.util.function.Supplier;
  * @since 2026-12-28
  */
 record McpPackageLoginWait(Duration interval, LongSupplier nanoTime) {
-
     /** Ten minutes as in the WebUI, and a little more: the gateway answers the request itself after ten minutes. */
     static final Duration LIMIT = Duration.ofSeconds(605);
 

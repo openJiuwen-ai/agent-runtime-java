@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -30,9 +31,11 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.BrokenBarrierException;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -44,7 +47,6 @@ import java.util.zip.ZipOutputStream;
  */
 @Timeout(30)
 class McpMarketTest {
-
     @TempDir
     private Path root;
 
@@ -59,7 +61,8 @@ class McpMarketTest {
     void setUp() {
         paths = ExtensionPaths.personal(root);
         directory = paths.mcpDirectory();
-        hub.add("a1", "amap", "category_name", "Lifestyle & Health").add("h1", "harmonyos-mcp").add("g1", "github");
+        hub.add("a1", "amap", Map.of("category_name", "Lifestyle & Health")).add("h1", "harmonyos-mcp")
+                .add("g1", "github");
     }
 
     @Test
@@ -79,7 +82,8 @@ class McpMarketTest {
                             List.of(Map.of("name", "plan", "description", "Plans a trip"),
                                     Map.of("name", "walk", "description", "")))
                     .containsEntry("examples", List.of("示例")).containsEntry("tools", List.of())
-                    .hasEntrySatisfying("icon", icon -> assertThat((String) icon).startsWith("data:image/png;base64,"));
+                    .hasEntrySatisfying("icon", icon -> assertThat(icon).asInstanceOf(InstanceOfAssertFactories.STRING)
+                            .startsWith("data:image/png;base64,"));
         }
         assertThat(Files.readString(directory.resolve("hub_state.json"))).contains("\"asset_id\" : \"a1\"",
                 "\"kind\" : \"mcp\"", "\"package_id\" : \"amap\"", PackageFiles.CHECKSUM);
@@ -178,12 +182,12 @@ class McpMarketTest {
             PackageFiles.stdio(target);
             try {
                 bothDownloaded.await(20, TimeUnit.SECONDS);
-            } catch (Exception e) {
+            } catch (InterruptedException | BrokenBarrierException | TimeoutException e) {
                 throw new IOException(e);
             }
         };
-        FutureTask<HandlerResult> other = new FutureTask<>(() -> call("mcp.install", Map.of("id", "a1")));
-        new Thread(other, "second-install").start();
+        FutureTask<HandlerResult> other = McpPackageFixture.startThread("second-install",
+                () -> call("mcp.install", Map.of("id", "a1")));
 
         assertThat(call("mcp.install", Map.of("id", "a1")).isSuccess()).isTrue();
         assertThat(other.get(20, TimeUnit.SECONDS).isSuccess()).isTrue();
@@ -312,7 +316,7 @@ class McpMarketTest {
         assertThat(listed(Map.of("category_id", "lifestyle-health"))).containsExactly("amap");
         assertThat(listed(Map.of("category", "other", "source", "hub,built_in", "page", 2, "page_size", 1)))
                 .containsExactly("github");
-        hub.add("o1", "office", "category_name", "Office Productivity");
+        hub.add("o1", "office", Map.of("category_name", "Office Productivity"));
         assertThat(listed(Map.of("category_id", "office-productivity"))).containsExactly("office");
         assertThat(listed(Map.of("category", "Office Productivity"))).containsExactly("office");
         assertThat(failure("mcp.list", Map.of("source", List.of("x")))).contains("unsupported source: x");
@@ -373,7 +377,8 @@ class McpMarketTest {
         Path archive = root.resolve("flat.zip");
         try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(archive))) {
             zip.putNextEntry(new ZipEntry("manifest.json"));
-            zip.write("{\"package_type\":\"mcp\",\"integration\":{\"type\":\"skill-only\"}}".getBytes());
+            zip.write("{\"package_type\":\"mcp\",\"integration\":{\"type\":\"skill-only\"}}"
+                    .getBytes(StandardCharsets.UTF_8));
         }
         assertThat(ok("mcp.import_local", Map.of("path", archive.toString()))).containsEntry("id", "flat");
         assertThat(names(directory.resolve("mcp_local"))).containsExactly("flat", "own");

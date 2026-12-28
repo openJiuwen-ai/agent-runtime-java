@@ -39,16 +39,14 @@ import java.util.Map;
  * @since 2026-12-28
  */
 class KnowledgeSkillMethodsTest {
+    @TempDir
+    Path home;
 
     /** Files the fake agent writes, relative to the output directory. */
     private final Map<String, String> written = new LinkedHashMap<>();
     private final List<SilentAgentRun.Task> tasks = new ArrayList<>();
     private String agentError = "";
     private Runnable duringRun = () -> { };
-
-    @TempDir
-    Path home;
-
     private Path temporary;
     private SkillStore store;
     private SkillRequestHandler handler;
@@ -79,7 +77,7 @@ class KnowledgeSkillMethodsTest {
     }
 
     @Test
-    void create_fromADocument_installsTheSkillAndRemovesUploadAndWorkFiles() throws IOException {
+    void create_fromADocument_installsSkillAndRemovesUploadAndWorkFiles() throws IOException {
         Path document = upload("jiuwenswarm_skill_upload_x1", "cache.md", "# LRU");
         written.put("lru/SKILL.md", "---\nname: lru\ndescription: >\n  About\n  caches\n---\n\n# Steps\n\nDo it.\n");
         written.put("lru/references/a.md", "more");
@@ -116,7 +114,7 @@ class KnowledgeSkillMethodsTest {
     }
 
     @Test
-    void create_fromALinkWithSpaces_namesTheStrippedLinkInTheLanguageOfTheUser() {
+    void create_fromALinkWithSpaces_namesStrippedLinkInLanguageOfUser() {
         store = store.inLanguage("en");
         written.put("SKILL.md", skill("readme-skill"));
 

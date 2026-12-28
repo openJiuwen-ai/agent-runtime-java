@@ -11,7 +11,6 @@ package com.openjiuwen.service.adapters.agentcore.harness.hub;
  * @since 2026-12-28
  */
 public final class HubFailure extends RuntimeException {
-
     /** The remote side did not answer, or not in time. */
     public static final String UNAVAILABLE = "unavailable";
 

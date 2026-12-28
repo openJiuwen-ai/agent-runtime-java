@@ -42,8 +42,8 @@ import java.util.regex.Pattern;
  * @since 2026-12-28
  */
 final class HubHttp implements HubApi {
-
     private static final long MAX_PACKAGE_BYTES = 50L * 1024 * 1024;
+
     /** 500 recommendations were 3 MB on 2026-12-28, because each carries its full description. */
     private static final int MAX_ANSWER_BYTES = 32 * 1024 * 1024;
     private static final double DEFAULT_TIMEOUT_SECONDS = 60;

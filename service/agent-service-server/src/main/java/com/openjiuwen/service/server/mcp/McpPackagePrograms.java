@@ -13,7 +13,6 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.function.Function;
 
 /**
@@ -25,7 +24,6 @@ import java.util.function.Function;
  * @since 2026-12-28
  */
 final class McpPackagePrograms {
-
     private static final Logger log = LoggerFactory.getLogger(McpPackagePrograms.class);
 
     private static final String CODE_CREDENTIALS_INVALID = "MCP_CREDENTIALS_INVALID";
@@ -127,7 +125,14 @@ final class McpPackagePrograms {
         return drivers.open(run.item(), run.directory(), run.credentials());
     }
 
-    /** Installs the program and continues the connect, or answers why the program cannot be used. */
+    /**
+     * Installs the program and continues the connect, or answers why the program cannot be used.
+     *
+     * @param run the connect
+     * @param driver driver of the program
+     * @param next continues the connect with the installed program
+     * @return the answer of the continuation, or a failed or a cancelled connect
+     */
     private static HandlerResult withProgram(McpPackageRun run, McpCliDriver driver,
             Function<McpCliDriver.Install, HandlerResult> next) {
         McpCliDriver.Install install = driver.install(run::isCurrent);
@@ -147,7 +152,15 @@ final class McpPackagePrograms {
         return next.apply(install);
     }
 
-    /** Runs the login steps from the given one on, up to the first that needs the user. */
+    /**
+     * Runs the login steps from the given one on, up to the first that needs the user.
+     *
+     * @param run the connect
+     * @param driver driver of the program
+     * @param first index of the step to start with, from 0
+     * @param install outcome of the installation, reported in the answer
+     * @return the answer: connected, a request for the next login step, or cancelled
+     */
     private HandlerResult logIn(McpPackageRun run, McpCliDriver driver, int first, McpCliDriver.Install install) {
         int steps = driver.authSteps();
         for (int index = first; index < steps; index++) {
@@ -180,7 +193,13 @@ final class McpPackagePrograms {
         return finish(run, install);
     }
 
-    /** The driver marks a program that is gone in its text only. */
+    /**
+     * The driver marks a program that is gone in its text only.
+     *
+     * @param run the connect
+     * @param message text of the driver
+     * @return the failure to throw, with a code of its own when the program is gone
+     */
     private static McpRequestException stepFailed(McpPackageRun run, String message) {
         return message.contains("(CLI binary missing)")
                 ? new McpRequestException(McpAnswers.CONNECT_FAILED, "MCP_CLI_INCOMPLETE", message, run.name())
@@ -188,9 +207,9 @@ final class McpPackagePrograms {
     }
 
     private static HandlerResult finish(McpPackageRun run, McpCliDriver.Install install) {
-        Optional<List<String>> skills = run.store(McpPackageDefinition.emptyEntry(run.item()), McpStateStore.CONNECTED,
+        McpPackageRun.Stored stored = run.store(McpPackageDefinition.emptyEntry(run.item()), McpStateStore.CONNECTED,
                 !run.item().skillDirectories().isEmpty());
-        if (skills.isEmpty()) {
+        if (stored.isWithdrawn()) {
             return run.cancelled();
         }
         log.info("Connector package connected, package={}", run.name());
@@ -198,7 +217,7 @@ final class McpPackagePrograms {
         item.put("name", run.name());
         item.put("integration_type", McpPackage.TYPE_CLI);
         item.put("auth_required", false);
-        item.put("installed_skills", skills.get());
+        item.put("installed_skills", stored.skills());
         item.put("install", install.details());
         item.put("mcp_entry", null);
         return McpAnswers.applied(McpStateStore.CONNECTED, run.name(), item, "");
@@ -206,7 +225,6 @@ final class McpPackagePrograms {
 
     /** Access to the command line programs, replaced in tests. */
     interface Drivers {
-
         /** The programs of this machine. */
         Drivers LOCAL = new Drivers() {
             @Override

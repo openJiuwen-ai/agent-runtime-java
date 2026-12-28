@@ -131,7 +131,12 @@ public class E2AWireHandler extends TextWebSocketHandler {
         }
     }
 
-    /** The headers belong to the connection, unlike the channel of a request, which any client can write. */
+    /**
+     * The headers belong to the connection, unlike the channel of a request, which any client can write.
+     *
+     * @param session the connection as it was opened, with its handshake headers
+     * @return whether the token in its headers allows the methods of the gateway
+     */
     private boolean isGateway(WebSocketSession session) {
         HttpHeaders handshake = session.getHandshakeHeaders();
         return gatewayToken.accepts(handshake == null ? null : handshake.get(GatewayInternalToken.HEADER));

@@ -6,6 +6,7 @@ package com.openjiuwen.service.server.mcp;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+
 import com.openjiuwen.service.e2a.bridge.E2ARequestContext;
 import com.openjiuwen.service.e2a.bridge.HandlerResult;
 import com.openjiuwen.service.server.extension.ExtensionPathResolver;
@@ -60,7 +61,6 @@ import java.util.regex.Pattern;
  * @since 2026-12-28
  */
 public final class McpOAuth {
-
     private static final Logger log = LoggerFactory.getLogger(McpOAuth.class);
 
     private static final String AUTH_FAILED = "MCP_AUTH_FAILED";
@@ -71,10 +71,10 @@ public final class McpOAuth {
      * An access token is renewed this long before its end, or at half of its lifetime if that is later: a turn keeps
      * the token it started with.
      */
-    private static final long RENEWAL_MARGIN_MILLIS = 600_000;
+    private static final long RENEWAL_MARGIN_MILLIS = 600_000L;
 
     /** After a failed renewal the server is left alone for this time; every message and every poll would ask it. */
-    private static final long RENEWAL_PAUSE_MILLIS = 60_000;
+    private static final long RENEWAL_PAUSE_MILLIS = 60_000L;
 
     /** A turn waits for a renewal, and a callback for the revocation of tokens it cannot use. */
     private static final Duration SHORT_TIMEOUT = Duration.ofSeconds(10);
@@ -292,7 +292,16 @@ public final class McpOAuth {
         new McpOAuthStore(user.mcpDirectory()).withdraw(item.id(), clock.millis());
     }
 
-    /** Finds the server, registers there and notes the login; returns the address of the login page. */
+    /**
+     * Finds the server, registers there and notes the login; returns the address of the login page.
+     *
+     * @param user directories of the user
+     * @param name package id the login is noted for
+     * @param client declaration of the package
+     * @param redirectUri address the login page returns to
+     * @return address of the login page with the query of the authorization request
+     * @throws McpOAuthException when the server cannot be found or used, or refuses the registration
+     */
     private String begin(ExtensionPaths user, String name, McpOAuthClient client, String redirectUri)
             throws McpOAuthException {
         McpOAuthDiscovery discovery = new McpOAuthDiscovery(http.apply(user.scope()));
@@ -405,7 +414,12 @@ public final class McpOAuth {
         return grant.expiresAt() == null || grant.expiresAt() > clock.millis();
     }
 
-    /** Tells whether a token should be renewed. Without a known end only {@link #rejected} tells that it is over. */
+    /**
+     * Tells whether a token should be renewed. Without a known end only {@link #rejected} tells that it is over.
+     *
+     * @param grant tokens to check
+     * @return true when the access token has a known end that is near or over
+     */
     private boolean isDue(Grant grant) {
         long margin = grant.lifetime() == null ? RENEWAL_MARGIN_MILLIS
                 : Math.min(RENEWAL_MARGIN_MILLIS, grant.lifetime() / 2);
@@ -434,7 +448,14 @@ public final class McpOAuth {
         }
     }
 
-    /** Takes the tokens of an answer (RFC 6749, section 5.1). An answer without a refresh token leaves the old one. */
+    /**
+     * Takes the tokens of an answer (RFC 6749, section 5.1). An answer without a refresh token leaves the old one.
+     *
+     * @param grant present login, whose client and addresses are kept
+     * @param answer body of the token endpoint
+     * @return the login with the new tokens and their end
+     * @throws McpOAuthException when the access token is missing or the token type or the expiry is not usable
+     */
     private Grant withTokens(Grant grant, ObjectNode answer) throws McpOAuthException {
         String accessToken = answer.path("access_token").textValue();
         if (accessToken == null || accessToken.isBlank()) {
@@ -460,20 +481,33 @@ public final class McpOAuth {
         return seconds;
     }
 
-    /** The login page returns to the machine of the user; the WebUI knows on which port the gateway listens there. */
+    /**
+     * The login page returns to the machine of the user; the WebUI knows on which port the gateway listens there.
+     *
+     * @param callback base address the WebUI gave
+     * @return the port of the address
+     * @throws McpOAuthException when it is no plain HTTP address of 127.0.0.1 with a port and nothing behind it
+     */
     private static int loopbackPort(String callback) throws McpOAuthException {
         try {
             URI uri = new URI(callback);
-            if ("http".equalsIgnoreCase(uri.getScheme()) && "127.0.0.1".equals(uri.getHost())
-                    && uri.getPort() > 0 && uri.getPort() <= MAX_PORT && uri.getRawUserInfo() == null
-                    && ("".equals(uri.getRawPath()) || "/".equals(uri.getRawPath()))
-                    && uri.getRawQuery() == null && uri.getRawFragment() == null) {
+            if (isLoopback(uri) && isBaseOnly(uri)) {
                 return uri.getPort();
             }
         } catch (URISyntaxException e) {
             log.debug("OAuth callback address is malformed");
         }
         throw new McpOAuthException("OAuth callback must be a loopback base URL");
+    }
+
+    private static boolean isLoopback(URI uri) {
+        return "http".equalsIgnoreCase(uri.getScheme()) && "127.0.0.1".equals(uri.getHost())
+                && uri.getPort() > 0 && uri.getPort() <= MAX_PORT;
+    }
+
+    private static boolean isBaseOnly(URI uri) {
+        return uri.getRawUserInfo() == null && ("".equals(uri.getRawPath()) || "/".equals(uri.getRawPath()))
+                && uri.getRawQuery() == null && uri.getRawFragment() == null;
     }
 
     private ExtensionPaths directories(String tenantKey) {
@@ -492,7 +526,12 @@ public final class McpOAuth {
         return !origin.isEmpty() && origin.equals(origin(url));
     }
 
-    /** Returns scheme, host and port, empty for a text that is no address. The query may contain {@code ${VAR}}. */
+    /**
+     * Returns scheme, host and port, empty for a text that is no address. The query may contain {@code ${VAR}}.
+     *
+     * @param url address of a server
+     * @return the origin in lower case with an explicit port, or an empty text
+     */
     private static String origin(String url) {
         try {
             URI uri = new URI(url.split("[?#]", 2)[0]);
@@ -507,7 +546,12 @@ public final class McpOAuth {
         }
     }
 
-    /** RFC 7636, section 4.2. */
+    /**
+     * RFC 7636, section 4.2.
+     *
+     * @param verifier secret of PKCE
+     * @return the code challenge for the method {@code S256}
+     */
     private static String challenge(String verifier) {
         try {
             return base64(MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)));
@@ -526,7 +570,12 @@ public final class McpOAuth {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(value);
     }
 
-    /** The gateway shows the text on the page the login returns to. */
+    /**
+     * The gateway shows the text on the page the login returns to.
+     *
+     * @param message reason, fit for the user
+     * @return the failure to throw
+     */
     private static McpRequestException callbackFailure(String message) {
         return new McpRequestException("auth_failed", McpRequestException.INTERNAL, message, null);
     }

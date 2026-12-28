@@ -19,7 +19,6 @@ import java.util.function.Supplier;
  * @since 2026-12-28
  */
 interface McpHub {
-
     /**
      * Returns the base address.
      *

@@ -17,6 +17,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -25,7 +27,9 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.FutureTask;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -37,7 +41,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 @DisabledOnOs(OS.WINDOWS)
 class McpCliDriverTest {
-
+    private static final Logger log = LoggerFactory.getLogger(McpCliDriverTest.class);
     private static final Duration LONG = Duration.ofSeconds(30);
     private static final Limits LIMITS = new Limits(LONG, LONG, LONG, LONG);
     private static final String LOGIN = "echo $$ > login.pid; sleep 60 & echo $! > child.pid; ";
@@ -47,6 +51,12 @@ class McpCliDriverTest {
     private Path bin;
     private Path mcp;
     private final Map<String, Object> file = new LinkedHashMap<>();
+    private final ThreadPoolExecutor installer = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(1), task -> {
+        Thread thread = new Thread(task, "test-install");
+        thread.setUncaughtExceptionHandler((failed, error) -> log.error("Thread {} failed", failed.getName(), error));
+        return thread;
+    });
 
     @BeforeEach
     void createDirectories() throws IOException {
@@ -61,6 +71,7 @@ class McpCliDriverTest {
     void endLogins() {
         McpCliDriver.cancel(mcp, "demo");
         McpCliDriver.cancel(directory.resolve("other"), "demo");
+        installer.shutdown();
     }
 
     @Test
@@ -175,8 +186,7 @@ class McpCliDriverTest {
         program("tool", "echo 1.0.0");
         program("setup", LOGIN + "wait; touch installed");
         AtomicBoolean isWanted = new AtomicBoolean(true);
-        FutureTask<Install> install = new FutureTask<>(() -> driver().install(isWanted::get));
-        new Thread(install, "test-install").start();
+        Future<Install> install = installer.submit(() -> driver().install(isWanted::get));
         Path child = directory.resolve("child.pid");
         await().until(() -> Files.exists(child) && !Files.readString(child).isBlank());
 
@@ -407,7 +417,13 @@ class McpCliDriverTest {
                 new LinkedHashMap<>(file), McpPackage.CREDENTIALS_TOKEN, credentials, null, List.of(), Map.of());
     }
 
-    /** Writes a script that runs in the test directory. */
+    /**
+     * Writes a script that runs in the test directory.
+     *
+     * @param name name of the program
+     * @param body shell commands of the script
+     * @throws IOException when the script cannot be written
+     */
     private void program(String name, String body) throws IOException {
         Path script = bin.resolve(name);
         Files.writeString(script, "#!/bin/sh\ncd '" + directory + "'\n" + body + "\n");
@@ -420,9 +436,32 @@ class McpCliDriverTest {
 
     private void assertEnded(String pidFile) throws Exception {
         long pid = Long.parseLong(Files.readString(directory.resolve(pidFile)).strip());
-        ProcessHandle handle = ProcessHandle.of(pid).orElse(null);
-        if (handle != null) {
-            handle.onExit().get(10, TimeUnit.SECONDS);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (isRunning(pid) && System.nanoTime() < deadline) {
+            TimeUnit.MILLISECONDS.sleep(20);
+        }
+        assertThat(isRunning(pid)).as("process %d of %s runs", pid, pidFile).isFalse();
+    }
+
+    /**
+     * Tells whether a process runs. In a container whose first process does not collect ended processes, a killed
+     * grandchild stays in the process table as a zombie, and Java reports it as alive.
+     *
+     * @param pid the process
+     * @return false when it has ended, also when nobody has collected it yet
+     */
+    private static boolean isRunning(long pid) {
+        if (ProcessHandle.of(pid).filter(ProcessHandle::isAlive).isEmpty()) {
+            return false;
+        }
+        Path state = Path.of("/proc", Long.toString(pid), "stat");
+        try {
+            // The state follows the name of the program, which is in brackets and can contain any character.
+            String line = Files.readString(state);
+            return line.charAt(line.lastIndexOf(')') + 2) != 'Z';
+        } catch (IOException e) {
+            // Not Linux, or the process has just been collected.
+            return ProcessHandle.of(pid).filter(ProcessHandle::isAlive).isPresent();
         }
     }
 }

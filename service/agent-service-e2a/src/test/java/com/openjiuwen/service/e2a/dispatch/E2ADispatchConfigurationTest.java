@@ -13,7 +13,7 @@ import com.openjiuwen.service.e2a.bridge.ResponseChannel;
 import com.openjiuwen.service.e2a.http.E2AExtensionHttpController;
 import com.openjiuwen.service.e2a.http.E2AHttpConfiguration;
 import com.openjiuwen.service.e2a.wire.E2AResponse;
-import org.junit.jupiter.api.Test;
+
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.boot.autoconfigure.AutoConfigurations;

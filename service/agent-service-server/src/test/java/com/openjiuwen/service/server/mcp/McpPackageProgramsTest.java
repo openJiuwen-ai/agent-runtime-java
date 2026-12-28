@@ -35,7 +35,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 @Timeout(30)
 class McpPackageProgramsTest {
-
     private static final Map<String, Object> NAME = Map.of("name", "lark");
     private static final Map<String, Object> VERSIONS = Map.of("version", "1.0.0", "min_version", "1.0.0",
             "version_ok", true);

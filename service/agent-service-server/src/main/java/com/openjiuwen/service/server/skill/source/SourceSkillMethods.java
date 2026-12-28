@@ -36,7 +36,6 @@ import java.util.function.Function;
  * @since 2026-12-28
  */
 public final class SourceSkillMethods implements SkillMethods {
-
     private static final Logger log = LoggerFactory.getLogger(SourceSkillMethods.class);
     private static final Set<String> METHODS = Set.of("skills.source.providers",
             "skills.source.search",
@@ -268,7 +267,14 @@ public final class SourceSkillMethods implements SkillMethods {
         return result;
     }
 
-    /** One hub that fails must not hide the answers of the others, so its skills are reported as unknown. */
+    /**
+     * One hub that fails must not hide the answers of the others, so its skills are reported as unknown.
+     *
+     * @param sourceId the source the skills were installed from
+     * @param records the installation records of these skills
+     * @param sources the configured sources
+     * @return the update status of each skill, in the order of the records
+     */
     private List<Map<String, Object>> updatesOf(String sourceId, List<Map<String, Object>> records,
             SkillSources sources) {
         String checkedAt = SkillInstallations.now();

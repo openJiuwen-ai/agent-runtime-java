@@ -32,7 +32,6 @@ import java.util.Optional;
  * @since 2026-12-28
  */
 final class McpInstallLedger {
-
     /** Source of the packages of the public hub, also of older entries that name none. */
     static final String DEFAULT_SOURCE = "openjiuwen-hub";
 

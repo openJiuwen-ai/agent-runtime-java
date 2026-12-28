@@ -14,12 +14,17 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.UnknownHostException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -32,7 +37,6 @@ import java.util.concurrent.TimeUnit;
  * @since 2026-12-28
  */
 class McpOAuthHttpTest {
-
     private final McpOAuthHttp personal = new McpOAuthHttp(McpOAuthHttp.newClient(), McpOAuthHttp.TIMEOUT, false);
     private final McpOAuthHttp tenant = new McpOAuthHttp(McpOAuthHttp.newClient(), McpOAuthHttp.TIMEOUT, true);
     private final CountDownLatch end = new CountDownLatch(1);
@@ -55,17 +59,67 @@ class McpOAuthHttpTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1",
-            "0.0.0.0", "0.1.2.3", "198.18.0.1", "192.0.0.1", "224.0.0.1", "255.255.255.255", "::1", "::", "fe80::1",
-            "fc00::1", "fd12::1", "::ffff:10.0.0.1", "64:ff9b::a00:1", "2002:a00:1::1", "2001:0:1::1", "ff02::1"})
-    void isPublic_specialAddress_isFalse(String address) throws Exception {
-        assertThat(McpOAuthHttp.isPublic(InetAddress.getByName(address))).isFalse();
+    @MethodSource("specialAddresses")
+    void isPublic_specialAddress_isFalse(InetAddress address) {
+        assertThat(McpOAuthHttp.isPublic(address)).isFalse();
+    }
+
+    private static List<InetAddress> specialAddresses() throws UnknownHostException {
+        return List.of(
+                ipv4(127, 0, 0, 1), // loopback
+                ipv4(10, 1, 2, 3), // private network with an 8 bit prefix
+                ipv4(172, 16, 0, 1), // start of the private network with a 12 bit prefix
+                ipv4(192, 168, 1, 1), // private network with a 16 bit prefix
+                ipv4(169, 254, 169, 254), // link-local, metadata service of cloud providers
+                ipv4(100, 64, 0, 1), // shared by the customers of a carrier (NAT)
+                ipv4(0, 0, 0, 0), // unspecified
+                ipv4(0, 1, 2, 3), // "this network"
+                ipv4(198, 18, 0, 1), // benchmark tests of networks
+                ipv4(192, 0, 0, 1), // protocol assignments of the IETF
+                ipv4(224, 0, 0, 1), // multicast
+                ipv4(255, 255, 255, 255), // broadcast
+                ipv6(0, 0, 0, 0, 0, 0, 0, 1), // loopback
+                ipv6(0, 0, 0, 0, 0, 0, 0, 0), // unspecified
+                ipv6(0xfe80, 0, 0, 0, 0, 0, 0, 1), // link-local
+                ipv6(0xfc00, 0, 0, 0, 0, 0, 0, 1), // unique local, first half of the range
+                ipv6(0xfd12, 0, 0, 0, 0, 0, 0, 1), // unique local, second half of the range
+                ipv6(0, 0, 0, 0, 0, 0xffff, 0x0a00, 1), // private IPv4 address mapped to IPv6
+                ipv6(0x64, 0xff9b, 0, 0, 0, 0, 0x0a00, 1), // private IPv4 address behind NAT64
+                ipv6(0x2002, 0x0a00, 1, 0, 0, 0, 0, 1), // 6to4 tunnel to a private IPv4 address
+                ipv6(0x2001, 0, 1, 0, 0, 0, 0, 1), // Teredo tunnel
+                ipv6(0xff02, 0, 0, 0, 0, 0, 0, 1)); // multicast
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"8.8.8.8", "100.128.0.1", "172.32.0.1", "192.0.1.1", "2606:4700::1111", "2001:4860::1"})
-    void isPublic_addressOfTheInternet_isTrue(String address) throws Exception {
-        assertThat(McpOAuthHttp.isPublic(InetAddress.getByName(address))).isTrue();
+    @MethodSource("addressesOfTheInternet")
+    void isPublic_addressOfTheInternet_isTrue(InetAddress address) {
+        assertThat(McpOAuthHttp.isPublic(address)).isTrue();
+    }
+
+    private static List<InetAddress> addressesOfTheInternet() throws UnknownHostException {
+        return List.of(
+                ipv4(8, 8, 8, 8), // public name server
+                ipv4(100, 128, 0, 1), // directly after the addresses shared by the customers of a carrier
+                ipv4(172, 32, 0, 1), // directly after the private network with a 12 bit prefix
+                ipv4(192, 0, 1, 1), // directly after the protocol assignments of the IETF
+                ipv6(0x2606, 0x4700, 0, 0, 0, 0, 0, 0x1111), // global unicast
+                ipv6(0x2001, 0x4860, 0, 0, 0, 0, 0, 1)); // global unicast with the first group of Teredo
+    }
+
+    private static InetAddress ipv4(int... octets) throws UnknownHostException {
+        byte[] bytes = new byte[4];
+        for (int i = 0; i < bytes.length; i++) {
+            bytes[i] = (byte) octets[i];
+        }
+        return InetAddress.getByAddress(bytes);
+    }
+
+    private static InetAddress ipv6(int... groups) throws UnknownHostException {
+        ByteBuffer bytes = ByteBuffer.allocate(16);
+        for (int group : groups) {
+            bytes.putShort((short) group);
+        }
+        return InetAddress.getByAddress(bytes.array());
     }
 
     @ParameterizedTest
@@ -119,9 +173,9 @@ class McpOAuthHttpTest {
 
     @Test
     void json_noObject_failsWithoutQuotingTheContent() {
-        assertThatThrownBy(() -> new McpOAuthHttp.Answer(200, "", "{secret".getBytes()).json())
+        assertThatThrownBy(() -> new McpOAuthHttp.Answer(200, "", "{secret".getBytes(StandardCharsets.UTF_8)).json())
                 .hasMessage("OAuth server returned invalid JSON (200)").hasNoCause();
-        assertThatThrownBy(() -> new McpOAuthHttp.Answer(200, "", "[]".getBytes()).json())
+        assertThatThrownBy(() -> new McpOAuthHttp.Answer(200, "", "[]".getBytes(StandardCharsets.UTF_8)).json())
                 .hasMessage("OAuth server response must be a JSON object");
         assertThatThrownBy(() -> new McpOAuthHttp.Answer(200, "", new byte[0]).json())
                 .isInstanceOf(McpOAuthException.class);
@@ -135,9 +189,10 @@ class McpOAuthHttpTest {
             try {
                 end.await();
             } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+                throw new IllegalStateException("The server was stopped before the end of the test", e);
+            } finally {
+                exchange.close();
             }
-            exchange.close();
         });
     }
 

@@ -40,7 +40,6 @@ import java.util.zip.ZipFile;
  * @since 2026-12-28
  */
 final class PackageUnpacker {
-
     private static final Pattern DRIVE = Pattern.compile("^[A-Za-z]:.*", Pattern.DOTALL);
     // Windows drops trailing dots and spaces, so ".. " could become "..".
     private static final Pattern DOTS_AND_SPACES = Pattern.compile("[. ]{2,}");
@@ -56,12 +55,17 @@ final class PackageUnpacker {
     private PackageUnpacker() {
     }
 
-    /** Implements {@link ArtifactDownloads#unpack(Path, Path)}. */
+    /**
+     * Implements {@link ArtifactDownloads#unpack(Path, Path)}.
+     *
+     * @param archive the ZIP file of the package
+     * @param directory an existing directory that receives the files
+     */
     static void unpack(Path archive, Path directory) {
         try (ZipFile zip = open(archive)) {
             Map<ZipEntry, Path> targets = targets(zip, directory.toRealPath());
             refuseLinks(archive);
-            long total = 0;
+            long total = 0L;
             for (Map.Entry<ZipEntry, Path> target : targets.entrySet()) {
                 if (target.getKey().isDirectory()) {
                     Files.createDirectories(target.getValue());
@@ -79,7 +83,13 @@ final class PackageUnpacker {
         }
     }
 
-    /** Opens the archive, also when its names are not UTF-8; ISO 8859-1 accepts them garbled, as Python does. */
+    /**
+     * Opens the archive, also when its names are not UTF-8; ISO 8859-1 accepts them garbled, as Python does.
+     *
+     * @param archive the ZIP file of the package
+     * @return the opened archive, which the caller closes
+     * @throws IOException when the file cannot be read or is no ZIP file
+     */
     private static ZipFile open(Path archive) throws IOException {
         try {
             return new ZipFile(archive.toFile(), StandardCharsets.UTF_8);
@@ -94,7 +104,7 @@ final class PackageUnpacker {
         }
         Map<ZipEntry, Path> targets = new LinkedHashMap<>();
         Set<String> names = new HashSet<>();
-        long total = 0;
+        long total = 0L;
         for (ZipEntry entry : Collections.list(zip.entries())) {
             List<String> segments = segments(entry.getName().replace('\\', '/'));
             if (segments.isEmpty()) {
@@ -147,6 +157,9 @@ final class PackageUnpacker {
     /**
      * Refuses links. {@link ZipFile} does not tell the file type, so the table of contents is read here. An archive
      * crafted to show another table here gains nothing: only plain files and directories are ever written.
+     *
+     * @param archive the ZIP file of the package
+     * @throws IOException when the file cannot be read or its table of contents is damaged
      */
     private static void refuseLinks(Path archive) throws IOException {
         try (SeekableByteChannel channel = Files.newByteChannel(archive)) {
@@ -190,7 +203,7 @@ final class PackageUnpacker {
 
     private static long copy(ZipFile zip, ZipEntry entry, Path target, long totalBefore) throws IOException {
         CRC32 checksum = new CRC32();
-        long size = 0;
+        long size = 0L;
         try (InputStream source = zip.getInputStream(entry);
                 OutputStream sink = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW,
                         StandardOpenOption.WRITE)) {

@@ -34,7 +34,6 @@ import java.util.Map;
  * @since 2026-12-28
  */
 class HubInstallerTest {
-
     private static final String INSTALL = "skills.teamskillshub.install";
 
     @TempDir
@@ -46,11 +45,13 @@ class HubInstallerTest {
         hub = new FakeHub(home);
     }
 
-    private HandlerResult install(Object... extra) {
+    private HandlerResult install() {
+        return install(Map.of());
+    }
+
+    private HandlerResult install(Map<String, ?> extra) {
         Map<String, Object> params = new LinkedHashMap<>(Map.of("asset_id", FakeHub.ASSET, "force", false));
-        for (int index = 0; index < extra.length; index += 2) {
-            params.put(extra[index].toString(), extra[index + 1]);
-        }
+        params.putAll(extra);
         return hub.call(INSTALL, params);
     }
 
@@ -87,7 +88,7 @@ class HubInstallerTest {
                 "team/README.md", "outside");
 
         // When
-        Map<?, ?> skill = skillOf(install("display_name", "Shown"));
+        Map<?, ?> skill = skillOf(install(Map.of("display_name", "Shown")));
 
         // Then
         assertThat(skill.get("name")).isEqualTo("team");
@@ -140,16 +141,16 @@ class HubInstallerTest {
     @Test
     void install_sameVersionAgain_answersWithoutDisplayName() {
         hub.offer("1.0.0", "SKILL.md", FakeHub.document("team"));
-        install("display_name", "Shown");
+        install(Map.of("display_name", "Shown"));
         hub.requests.clear();
 
-        assertThat(skillOf(install("display_name", "Shown")).keySet()).map(Object::toString)
+        assertThat(skillOf(install(Map.of("display_name", "Shown"))).keySet()).map(Object::toString)
                 .containsExactlyInAnyOrder("name", "source", "asset_id", "path");
         assertThat(hub.requests).hasSize(1);
 
         // An explicit version needs no request at all.
         hub.requests.clear();
-        skillOf(install("version", "1.0.0"));
+        skillOf(install(Map.of("version", "1.0.0")));
         assertThat(hub.requests).isEmpty();
         assertThat(hub.store.list()).hasSize(1);
     }
@@ -160,7 +161,7 @@ class HubInstallerTest {
         install();
         hub.offer("2.0.0", "SKILL.md", FakeHub.document("renamed"));
 
-        assertRefused(install("force", true), "SKILL_NAME_CONFLICT",
+        assertRefused(install(Map.of("force", true)), "SKILL_NAME_CONFLICT",
                 "本地已安装 Skill: team（本地版本 v1.0.0，市场版本 v2.0.0），请先卸载后重新安装以升级");
         assertThat(hub.store.names()).containsExactly("team");
     }
@@ -244,11 +245,11 @@ class HubInstallerTest {
 
     @Test
     void install_planOfSkillPack_failsWhileTheFunctionIsOff() {
-        assertThat(install("plan_id", "p1", "confirmed", true).getResult()).containsEntry("success", false)
+        assertThat(install(Map.of("plan_id", "p1", "confirmed", true)).getResult()).containsEntry("success", false)
                 .containsEntry("detail", "SkillPack 安装需要用户确认且功能已启用").doesNotContainKey("code");
 
         hub.offer("1.0.0", "SKILL.md", FakeHub.document("team"));
-        assertThat(install("expected_skill_type", "skillpack").getResult())
+        assertThat(install(Map.of("expected_skill_type", "skillpack")).getResult())
                 .containsEntry("code", "SKILLPACK_VALIDATION_FAILED");
         assertNothingInstalled();
     }
@@ -257,7 +258,7 @@ class HubInstallerTest {
     void install_incompleteRequestOrArtifact_isRefused() {
         assertThat(hub.call(INSTALL, Map.of("asset_id", " ")).getResult())
                 .containsEntry("detail", "缺少参数: asset_id");
-        assertRefused(install("output", home.resolve("elsewhere").toString()), "SKILL_OPERATION_UNSUPPORTED",
+        assertRefused(install(Map.of("output", home.resolve("elsewhere").toString())), "SKILL_OPERATION_UNSUPPORTED",
                 "不支持自定义安装目录: output");
 
         hub.offer("", "SKILL.md", FakeHub.document("team"));

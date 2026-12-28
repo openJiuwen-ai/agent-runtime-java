@@ -15,7 +15,6 @@ import java.util.Map;
  * @since 2026-12-28
  */
 interface OnlineTransport {
-
     /**
      * Reads one JSON document, see {@link ArtifactDownloads#json}.
      *

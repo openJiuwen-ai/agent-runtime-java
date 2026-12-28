@@ -45,9 +45,11 @@ final class McpStateStore {
     /** Selectable in a conversation. */
     static final String CONNECTED = "connected";
 
+    /** Directory of the packages that come with the product. */
+    static final String BUILTIN_PACKAGES = "mcp_builtins";
+
     private static final String FILE = "state.json";
     private static final String SERVERS = "mcp";
-    static final String BUILTIN_PACKAGES = "mcp_builtins";
     private static final List<String> PACKAGE_ROOTS = List.of(BUILTIN_PACKAGES, McpPackages.HUB_DIRECTORY,
             McpPackages.LOCAL_DIRECTORY);
 
@@ -202,10 +204,9 @@ final class McpStateStore {
         return hasPackage(BUILTIN_PACKAGES, name);
     }
 
+    @SuppressWarnings("unchecked") // Jackson creates every JSON object as Map<String, Object>.
     private static Map<String, Object> asRecord(Object raw) {
-        @SuppressWarnings("unchecked") // Jackson creates every JSON object as Map<String, Object>.
-        Map<String, Object> server = (Map<String, Object>) raw;
-        return server;
+        return (Map<String, Object>) raw;
     }
 
     private boolean hasPackage(String root, String name) {

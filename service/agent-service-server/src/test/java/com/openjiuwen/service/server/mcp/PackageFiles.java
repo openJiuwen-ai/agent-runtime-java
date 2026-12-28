@@ -23,7 +23,6 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * @since 2026-12-28
  */
 final class PackageFiles {
-
     static final String CHECKSUM = "a".repeat(64);
     static final byte[] ICON = {(byte) 0x89, 'P', 'N', 'G', 1, 2, 3};
 
@@ -32,7 +31,13 @@ final class PackageFiles {
     private PackageFiles() {
     }
 
-    /** Writes a package with one stdio server, an icon and two skills. */
+    /**
+     * Writes a package with one stdio server, an icon and two skills.
+     *
+     * @param directory root of the package, created when missing
+     * @return the given root of the package
+     * @throws IOException if a file of the package cannot be written
+     */
     static Path stdio(Path directory) throws IOException {
         Files.createDirectories(directory.resolve("skills/plan"));
         Files.createDirectories(directory.resolve("skills/walk"));
@@ -49,7 +54,14 @@ final class PackageFiles {
                 List.of(Map.of("dir", "skills"))));
     }
 
-    /** Writes a manifest with some fields. */
+    /**
+     * Writes a manifest with some fields.
+     *
+     * @param directory root of the package, created when missing
+     * @param fields fields of the manifest besides the package type, which they can replace
+     * @return the given root of the package
+     * @throws IOException if the directory or the manifest cannot be written
+     */
     static Path manifest(Path directory, Map<String, Object> fields) throws IOException {
         Files.createDirectories(directory);
         Map<String, Object> manifest = new LinkedHashMap<>(Map.of("package_type", "mcp"));
@@ -68,16 +80,24 @@ final class PackageFiles {
 
         /** Content of the next package. */
         interface Content {
+            /**
+             * Writes the files the hub delivers for a download.
+             *
+             * @param directory empty directory that receives the files
+             * @throws IOException if a file cannot be written, or to simulate a failed download
+             */
             void write(Path directory) throws IOException;
         }
 
-        FakeHub add(String id, String name, Object... more) {
+        FakeHub add(String id, String name) {
+            return add(id, name, Map.of());
+        }
+
+        FakeHub add(String id, String name, Map<String, ?> more) {
             Map<String, Object> asset = new LinkedHashMap<>(Map.of("asset_id", id, "name", name, "plugin_type",
                     "agent-mcp", "public_latest_version", "1.0.0", "display_name", name, "short_desc", "about " + name,
                     "icon_uri", "/icons/" + name + ".png", "install_count", 5));
-            for (int i = 0; i < more.length; i += 2) {
-                asset.put(String.valueOf(more[i]), more[i + 1]);
-            }
+            asset.putAll(more);
             assets.add(asset);
             return this;
         }
@@ -111,7 +131,8 @@ final class PackageFiles {
                     .filter(asset -> query.get("asset_id") == null
                             || asset.get("asset_id").equals(query.get("asset_id")))
                     .filter(asset -> asset.toString().contains(keyword)).toList());
-            int from = Math.min(((Integer) query.get("page") - 1) * 100, found.size());
+            int page = Integer.parseInt(String.valueOf(query.get("page")));
+            int from = Math.min((page - 1) * 100, found.size());
             return Map.of("items", found.subList(from, Math.min(from + 100, found.size())), "total", found.size());
         }
 

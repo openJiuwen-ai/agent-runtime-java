@@ -12,7 +12,6 @@ import java.util.Collection;
  * @since 2026-12-28
  */
 interface ReusableAgent {
-
     /**
      * Tells whether the agent can serve a turn, or has to be built again because one of its MCP servers was lost or is
      * worth another attempt. May ask the servers and therefore take a moment.

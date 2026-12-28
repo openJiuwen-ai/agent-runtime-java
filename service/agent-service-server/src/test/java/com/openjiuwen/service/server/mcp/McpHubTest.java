@@ -44,7 +44,6 @@ import java.util.zip.ZipOutputStream;
  */
 @Timeout(30)
 class McpHubTest {
-
     @TempDir
     private Path root;
 
@@ -69,7 +68,7 @@ class McpHubTest {
         address = "http://127.0.0.1:" + server.getAddress().getPort();
         server.createContext("/", exchange -> {
             String path = exchange.getRequestURI().getPath();
-            byte[] body = path.equals("/p.zip") ? archive : answer(path);
+            byte[] body = "/p.zip".equals(path) ? archive : answer(path);
             exchange.sendResponseHeaders(200, body.length);
             exchange.getResponseBody().write(body);
             exchange.close();

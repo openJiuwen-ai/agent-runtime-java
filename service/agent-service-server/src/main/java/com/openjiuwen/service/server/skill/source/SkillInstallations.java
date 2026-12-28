@@ -21,7 +21,6 @@ import java.util.UUID;
  * @since 2026-12-28
  */
 final class SkillInstallations {
-
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSSSSxxx");
     private static final String NAME = "name";
     private static final String ENTITY_DIR = "entity_dir";
@@ -108,7 +107,13 @@ final class SkillInstallations {
         return record;
     }
 
-    /** The market title becomes the displayed name unless another market gave the skill a name of its own. */
+    /**
+     * The market title becomes the displayed name unless another market gave the skill a name of its own.
+     *
+     * @param record the new installation record, which receives the displayed name
+     * @param previous the record of the installation that is replaced, empty for a new one
+     * @param name the name of the skill
+     */
     private static void putDisplayName(Map<String, Object> record, Map<String, Object> previous, String name) {
         String previousTitle = HubValues.text(previous.get(MARKET_NAME));
         String title = record.containsKey(MARKET_NAME) ? HubValues.text(record.get(MARKET_NAME)) : previousTitle;

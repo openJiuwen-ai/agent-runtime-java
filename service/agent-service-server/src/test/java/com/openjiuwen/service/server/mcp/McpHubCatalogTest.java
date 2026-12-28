@@ -27,7 +27,6 @@ import java.util.Map;
  * @since 2026-12-28
  */
 class McpHubCatalogTest {
-
     private final PackageFiles.FakeHub hub = new PackageFiles.FakeHub();
     private final Deque<Runnable> loads = new ArrayDeque<>();
     private final Clock clock = mock(Clock.class);
@@ -41,7 +40,7 @@ class McpHubCatalogTest {
     @Test
     void search_severalPages_readsAllAndDropsOtherTypesAndRepeats() {
         for (int i = 0; i < 230; i++) {
-            hub.add("id" + i, "n" + i, "plugin_type", i == 7 ? "agent-plugin" : "agent-mcp");
+            hub.add("id" + i, "n" + i, Map.of("plugin_type", i == 7 ? "agent-plugin" : "agent-mcp"));
         }
 
         McpHubCatalog.Listing listing = catalog.search("");
@@ -66,7 +65,8 @@ class McpHubCatalogTest {
 
     @Test
     void find_packageName_resolvesTheAsset() {
-        hub.add("a1", "amap", "update_time", 1_700_000_000, "tags", List.of("t"), "category_id", "lifestyle-health");
+        hub.add("a1", "amap", Map.of("update_time", 1_700_000_000, "tags", List.of("t"), "category_id",
+                "lifestyle-health"));
 
         McpHubAsset asset = catalog.find("amap");
 

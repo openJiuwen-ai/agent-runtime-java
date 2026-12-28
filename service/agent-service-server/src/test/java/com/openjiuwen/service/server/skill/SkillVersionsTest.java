@@ -25,7 +25,6 @@ import java.nio.file.Path;
  * @since 2026-12-28
  */
 class SkillVersionsTest {
-
     /** Computed with {@code compute_content_checksum} of the Python kernel over the files of the first test. */
     private static final String PYTHON_CHECKSUM = "c3a5d4732a387a06f8532fa88f5a0d9159f46eee39599bc7805e301ebb63a99a";
 
@@ -56,9 +55,9 @@ class SkillVersionsTest {
         fill(home.resolve(".archive/versions/content/id-1"));
         Path index = SkillFixture.file(home.resolve(".archive/versions/index.json"), """
                 {"current_version": "v2", "installed_asset_id": "a", "future": {"key": 1}, "versions": [
-                 {"version": "v1", "storage_id": "id-1", "source": "skillhub", "created_at": "c1", "updated_at": "u1"},
-                 {"version": "v2", "storage_id": "id-2", "source": "skillhub", "created_at": "c2", "updated_at": "u2"}],
-                 "updated_at": "old"}""");
+                {"version": "v1", "storage_id": "id-1", "source": "skillhub", "created_at": "c1", "updated_at": "u1"},
+                {"version": "v2", "storage_id": "id-2", "source": "skillhub", "created_at": "c2", "updated_at": "u2"}],
+                "updated_at": "old"}""");
 
         SkillVersions.of(home).touch("v1", "now");
 

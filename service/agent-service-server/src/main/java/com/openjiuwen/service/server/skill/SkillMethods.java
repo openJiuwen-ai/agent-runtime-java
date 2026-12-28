@@ -17,7 +17,6 @@ import java.util.Set;
  * @since 2026-12-28
  */
 public interface SkillMethods {
-
     /**
      * Names the RPCs of the group.
      *
@@ -31,9 +30,9 @@ public interface SkillMethods {
      * @param request a request whose method is one of {@link #methods()}
      * @param store the skills of the user, in the language of the user
      * @return the answer
+     * @throws IOException when a file cannot be read
      * @throws SkillPackageException for a failure with a business code, answered like one of an import
      * @throws SkillStoreException when the skills cannot be read or written
-     * @throws IOException when a file cannot be read
      */
     HandlerResult answer(E2ARequestContext request, SkillStore store) throws IOException;
 }

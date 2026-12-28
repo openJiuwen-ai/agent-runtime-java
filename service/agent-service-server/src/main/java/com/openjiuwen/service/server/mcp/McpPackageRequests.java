@@ -17,6 +17,7 @@ import org.slf4j.LoggerFactory;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Supplier;
 
 /**
@@ -25,7 +26,6 @@ import java.util.function.Supplier;
  * @since 2026-12-28
  */
 final class McpPackageRequests {
-
     private static final Logger log = LoggerFactory.getLogger(McpPackageRequests.class);
 
     private final McpMarket market;
@@ -54,30 +54,31 @@ final class McpPackageRequests {
      * @param request the request
      * @param paths directories of the user
      * @param custom cards of the custom servers by name, read only when they are needed
-     * @return the answer, null when the request is about a custom server
+     * @return the answer, empty when the request is about a custom server
      */
-    HandlerResult answer(E2ARequestContext request, ExtensionPaths paths,
+    Optional<HandlerResult> answer(E2ARequestContext request, ExtensionPaths paths,
             Supplier<Map<String, Map<String, Object>>> custom) {
         Map<String, Object> params = request.params();
         String method = String.valueOf(request.method());
         return switch (method) {
-            case "command.mcp" -> completeLogin(request, params);
+            case "command.mcp" -> Optional.of(completeLogin(request, params));
             case "mcp.list", "mcp.import_local", "mcp.sources.providers" ->
-                    market.answer(request, paths, custom.get());
-            case "mcp.install" -> McpMarket.withConnect(market.answer(request, paths, custom.get()),
-                    name -> connectInstalled(paths, name));
+                    Optional.of(market.answer(request, paths, custom.get()));
+            case "mcp.install" -> Optional.of(McpMarket.withConnect(market.answer(request, paths, custom.get()),
+                    name -> connectInstalled(paths, name)));
             case "mcp.show" -> {
                 Object id = McpServerDefinition.text(params.get("id")).isEmpty() ? params.get("name")
                         : params.get("id");
                 String name = McpServerDefinition.text(id);
                 Map<String, Map<String, Object>> cards = custom.get();
                 // A server of the user must not hide the one an administrator delivered under the same name.
-                yield cards.containsKey(name) && !market.isPreset(request, name) ? null
-                        : McpMarket.withTools(market.answer(request, paths, cards), found -> toolsOf(paths, found));
+                yield cards.containsKey(name) && !market.isPreset(request, name) ? Optional.empty()
+                        : Optional.of(McpMarket.withTools(market.answer(request, paths, cards),
+                                found -> toolsOf(paths, found)));
             }
             case "mcp.connect", "mcp.wait_auth", "mcp.cancel_connect", "mcp.disconnect", "mcp.save_credentials",
                     "mcp.oauth.start" -> answerPackage(request, paths, method);
-            default -> null;
+            default -> Optional.empty();
         };
     }
 
@@ -114,7 +115,13 @@ final class McpPackageRequests {
         return error;
     }
 
-    /** The gateway forwards the callback of a login page on a method that carries much else in the Python kernel. */
+    /**
+     * The gateway forwards the callback of a login page on a method that carries much else in the Python kernel.
+     *
+     * @param request the request, whose channel must be the gateway
+     * @param params parameters of the request with the query of the callback
+     * @return the answer, {@code METHOD_NOT_FOUND} for any other use of the method
+     */
     private HandlerResult completeLogin(E2ARequestContext request, Map<String, Object> params) {
         if (!"gateway".equals(request.channel()) || !"oauth_callback".equals(params.get("action"))) {
             return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND, "Method is not implemented: command.mcp");
@@ -126,22 +133,22 @@ final class McpPackageRequests {
         return HandlerResult.ok(Map.of("completed", oauth.complete(query)));
     }
 
-    private HandlerResult answerPackage(E2ARequestContext request, ExtensionPaths paths, String method) {
+    private Optional<HandlerResult> answerPackage(E2ARequestContext request, ExtensionPaths paths, String method) {
         String name = McpNames.require(request.params().get("name"), McpAnswers.NAME_REQUIRED);
         boolean isWait = "mcp.wait_auth".equals(method);
         if (isWait) {
             // A wrong parameter is reported before an unknown package, as in the Python kernel.
             McpPackageConnections.stepIndex(request.params());
         }
-        McpPackage item = new McpPackages(paths.mcpDirectory()).find(name).orElse(null);
+        Optional<McpPackage> item = new McpPackages(paths.mcpDirectory()).find(name);
         if ("mcp.oauth.start".equals(method)) {
-            return oauth.start(paths, item, request.params());
+            return Optional.of(oauth.start(paths, item.orElse(null), request.params()));
         }
-        if (item == null && isWait) {
+        if (item.isEmpty() && isWait) {
             throw new McpRequestException(McpAnswers.CONNECT_FAILED, McpRequestException.NOT_FOUND,
                     "mcp '" + name + "' not found", name);
         }
-        return item == null ? null : packaged.answer(request, paths, item);
+        return item.map(found -> packaged.answer(request, paths, found));
     }
 
     private HandlerResult connectInstalled(ExtensionPaths paths, String name) {

@@ -23,7 +23,6 @@ import java.util.function.Function;
  * @since 2026-12-28
  */
 final class McpShelf {
-
     /** The WebUI shows these two first, as the Python kernel does. */
     private static final List<String> PINNED = List.of("huaweiyun-mcp", "harmonyos-mcp");
 
@@ -88,14 +87,12 @@ final class McpShelf {
     Optional<McpPackage> find(String idOrAsset, String sourceId) {
         Optional<McpPackage> found = packages.find(idOrAsset);
         if (found.isEmpty()) {
-            found = asset(idOrAsset, sourceId).flatMap(entry -> packages.find(entry.packageId()))
+            return asset(idOrAsset, sourceId).flatMap(entry -> packages.find(entry.packageId()))
                     .filter(item -> McpPackage.ORIGIN_HUB.equals(item.origin()));
-        } else if (!sourceId.isEmpty() && McpPackage.ORIGIN_HUB.equals(found.get().origin())
-                && !entry(found.get()).map(McpInstallLedger.Entry::sourceId).orElse(sourceId).equals(sourceId)) {
-            // The same name in another source is another connector.
-            found = Optional.empty();
         }
-        return found;
+        // The same name in another source is another connector.
+        return found.filter(item -> sourceId.isEmpty() || !McpPackage.ORIGIN_HUB.equals(item.origin())
+                || entry(item).map(McpInstallLedger.Entry::sourceId).orElse(sourceId).equals(sourceId));
     }
 
     /**
@@ -166,6 +163,9 @@ final class McpShelf {
      * Tells whether a turn could use a connected package. It cannot when the Python kernel connected it, which keeps
      * its tokens to itself: the user then needs the Connect button, as for a custom server. Nothing is asked over the
      * network, so an expired login counts as long as it can be renewed.
+     *
+     * @param item the connected package
+     * @return true when nothing the package needs is missing
      */
     private boolean isUsable(McpPackage item) {
         boolean isTenant = !paths.scope().isEmpty();

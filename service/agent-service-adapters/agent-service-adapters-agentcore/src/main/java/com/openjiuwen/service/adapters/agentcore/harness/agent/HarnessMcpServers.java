@@ -6,12 +6,15 @@ package com.openjiuwen.service.adapters.agentcore.harness.agent;
 
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpServerSpec;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -54,6 +57,7 @@ public final class HarnessMcpServers {
     private static final String STREAMABLE_HTTP = "streamable_http";
     private static final Set<String> REMOTE_TRANSPORTS = Set.of("sse", "http", "streamable-http",
             "streamable_http");
+    private static final BigDecimal TIMEOUT_LIMIT_SECONDS = BigDecimal.valueOf(Integer.MAX_VALUE);
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{(\\w+)}");
     private static final Pattern UNSAFE_ID_PART = Pattern.compile("[^A-Za-z0-9_]+");
     private static final ObjectMapper CANONICAL = new ObjectMapper()
@@ -108,7 +112,7 @@ public final class HarnessMcpServers {
     public List<McpServerSpec> specs(List<Map<String, Object>> entries) {
         List<McpServerSpec> specs = new ArrayList<>();
         for (Map<String, Object> entry : entries == null ? List.<Map<String, Object>>of() : entries) {
-            build("", entry).ifPresent(config -> specs.add(spec(config, timeout(entry.get("timeout_s")))));
+            build("", entry).ifPresent(config -> specs.add(spec(config, timeout(entry.get("timeout_s")).orElse(null))));
         }
         return List.copyOf(specs);
     }
@@ -132,15 +136,25 @@ public final class HarnessMcpServers {
                 "", Map.of(), timeout, text(params.get("cwd")));
     }
 
-    /** A value that is no positive number means the default, as in the Python kernel. */
-    private static Duration timeout(Object value) {
+    /**
+     * A value that is no positive number means the default, as in the Python kernel.
+     *
+     * @param value the {@code timeout_s} of an entry, a number of seconds or its text
+     * @return the timeout, rounded up to milliseconds; empty for the default
+     */
+    private static Optional<Duration> timeout(Object value) {
+        BigDecimal seconds;
         try {
-            double seconds = Double.parseDouble(text(value));
-            return seconds > 0 && seconds < Integer.MAX_VALUE ? Duration.ofMillis((long) Math.ceil(seconds * 1000))
-                    : null;
+            // Parsed as a double first, which bounds the exponent; NaN and infinity are refused by valueOf.
+            seconds = BigDecimal.valueOf(Double.parseDouble(text(value)));
         } catch (NumberFormatException error) {
-            return null;
+            return Optional.empty();
         }
+        if (seconds.signum() <= 0 || seconds.compareTo(TIMEOUT_LIMIT_SECONDS) >= 0) {
+            return Optional.empty();
+        }
+        return Optional.of(Duration.ofMillis(
+                seconds.movePointRight(3).setScale(0, RoundingMode.CEILING).longValueExact()));
     }
 
     /**

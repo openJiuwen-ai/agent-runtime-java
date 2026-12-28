@@ -30,7 +30,6 @@ import java.util.Map;
 record McpPackage(Path root, String id, String origin, String version, String name, String description,
         String integrationType, Map<String, Object> integration, String credentialsType,
         Map<String, Object> credentials, Path icon, List<Path> skillDirectories, Map<String, Object> manifest) {
-
     static final String TYPE_STDIO = "stdio-mcp";
     static final String TYPE_REMOTE = "remote-mcp";
     static final String TYPE_CLI = "cli";

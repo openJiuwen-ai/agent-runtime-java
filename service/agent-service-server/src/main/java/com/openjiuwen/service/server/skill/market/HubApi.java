@@ -15,7 +15,6 @@ import java.util.Map;
  * @since 2026-12-28
  */
 interface HubApi {
-
     /**
      * Returns the interface of another hub.
      *
@@ -24,7 +23,11 @@ interface HubApi {
      */
     HubApi at(String baseUrl);
 
-    /** @return the base address without a slash at the end */
+    /**
+     * Tells which hub the calls go to.
+     *
+     * @return the base address without a slash at the end
+     */
     String baseUrl();
 
     /**

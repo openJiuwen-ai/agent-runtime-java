@@ -16,7 +16,6 @@ import java.util.Optional;
  * @since 2026-12-28
  */
 final class UpdateStatus {
-
     /** Code of a check the hub did not answer. */
     static final String CODE_FAILED = "update_check_failed";
 

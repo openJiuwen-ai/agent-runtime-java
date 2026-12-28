@@ -22,7 +22,6 @@ import java.util.function.Supplier;
  * @since 2026-12-28
  */
 final class McpToolLists {
-
     private static final Logger log = LoggerFactory.getLogger(McpToolLists.class);
 
     private final McpConnections connections;

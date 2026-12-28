@@ -19,17 +19,18 @@ import java.util.Set;
  * @since 2026-12-28
  */
 final class HubValues {
-
-    /** Largest number of characters of a failure text. */
-    private static final int MAX_DETAIL = 500;
-    private static final String SKILL_PACK = "skillpack";
-    /** Marks a skill pack that is published as a plain skill. */
-    private static final String SKILL_PACK_TAG = "openjiuwen-skillpack-v1";
     /** Types of assets that are single skills. */
     static final Set<String> SINGLE_TYPES = Set.of("skill", "skillpack");
 
     /** Types of assets that are skills for a team of agents. */
     static final Set<String> TEAM_TYPES = Set.of("swarmskill", "swarm-skill", "teamskills", "team-skill");
+
+    /** Largest number of characters of a failure text. */
+    private static final int MAX_DETAIL = 500;
+    private static final String SKILL_PACK = "skillpack";
+
+    /** Marks a skill pack that is published as a plain skill. */
+    private static final String SKILL_PACK_TAG = "openjiuwen-skillpack-v1";
 
     private HubValues() {
     }

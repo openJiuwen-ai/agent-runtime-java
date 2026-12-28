@@ -158,7 +158,14 @@ final class UnaryChannel implements ResponseChannel {
                 && E2AResponse.EVENT_HISTORY_MESSAGE.equals(event.get(E2AResponse.BODY_EVENT_TYPE));
     }
 
-    /** True when a frame carries an event of the given type in the given part of its body. */
+    /**
+     * True when a frame carries an event of the given type in the given part of its body.
+     *
+     * @param frame the frame that is checked
+     * @param part the key of the body that may hold the event
+     * @param type the event type that is looked for
+     * @return whether that part of the body is an event of the type
+     */
     private static boolean isEvent(E2AResponse frame, String part, String type) {
         return frame.body().get(part) instanceof Map<?, ?> event && type.equals(event.get(E2AResponse.BODY_EVENT_TYPE));
     }

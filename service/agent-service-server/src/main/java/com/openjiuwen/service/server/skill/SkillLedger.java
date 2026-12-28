@@ -241,12 +241,20 @@ final class SkillLedger {
         });
     }
 
-    /** @return copies of the installation records */
+    /**
+     * Returns the records of the skills that a market, a source or an administrator installed.
+     *
+     * @return copies of the installation records
+     */
     List<Map<String, Object>> installations() {
         return copyOf(INSTALLED);
     }
 
-    /** @return copies of the import records */
+    /**
+     * Returns the records of the skills that the user imported or installed from a market.
+     *
+     * @return copies of the import records
+     */
     List<Map<String, Object>> localRecords() {
         return copyOf(LOCAL_SKILLS);
     }

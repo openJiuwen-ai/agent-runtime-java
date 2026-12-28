@@ -36,7 +36,6 @@ import java.util.concurrent.TimeoutException;
  * @since 2026-12-28
  */
 public final class ArtifactDownloads {
-
     private static final Logger LOG = LoggerFactory.getLogger(ArtifactDownloads.class);
     private static final int MAX_REDIRECTS = 5;
     private static final Set<Integer> REDIRECTS = Set.of(301, 302, 303, 307, 308);
@@ -222,7 +221,6 @@ public final class ArtifactDownloads {
      */
     public record Policy(List<String> allowedHosts, long maxBytes, Duration timeout, boolean isInsecureHttpAllowed,
             boolean isTlsVerified) {
-
         public Policy {
             allowedHosts = List.copyOf(allowedHosts);
         }

@@ -13,8 +13,10 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+
 import com.openjiuwen.service.server.extension.ExtensionPathResolver;
 import com.openjiuwen.service.server.extension.ExtensionPaths;
+
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
@@ -62,7 +64,6 @@ import java.util.stream.Stream;
  * @since 2026-12-28
  */
 class McpOAuthTest {
-
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String CALLBACK = "http://127.0.0.1:5173";
     private static final String TENANT = "0123456789abcdef0123456789abcdef";
@@ -92,11 +93,12 @@ class McpOAuthTest {
         oauth = newOAuth();
 
         reply("/mcp", 401, "{}").challenge = "Bearer error=\"a, b\", resource_metadata=\"" + origin + "/resource\"";
-        reply("/resource", 200, json("resource", origin + "/mcp", "authorization_servers", List.of(origin + "/as/")));
+        reply("/resource", 200, json(Map.of("resource", origin + "/mcp", "authorization_servers",
+                List.of(origin + "/as/"))));
         reply("/.well-known/oauth-authorization-server/as", 200, serverMetadata());
-        reply("/register", 201, json("client_id", "client-1"));
-        reply("/token", 200, json("access_token", "access-1", "refresh_token", "refresh-1", "expires_in", 3600,
-                "token_type", "Bearer"));
+        reply("/register", 201, json(Map.of("client_id", "client-1")));
+        reply("/token", 200, json(Map.of("access_token", "access-1", "refresh_token", "refresh-1", "expires_in", 3600,
+                "token_type", "Bearer")));
         reply("/revoke", 200, "{}");
     }
 
@@ -127,7 +129,7 @@ class McpOAuthTest {
     }
 
     @Test
-    void complete_validCallback_exchangesCodeWithVerifierAndStoresTokensEncrypted() throws Exception {
+    void complete_validCallback_exchangesCodeAndStoresTokensEncrypted() throws Exception {
         String page = String.valueOf(start(personal, "demo").get("auth_url"));
         Map<String, String> sent = parameters(page.substring(page.indexOf('?') + 1));
 
@@ -180,7 +182,7 @@ class McpOAuthTest {
     @Test
     void complete_refusedCode_storesNothing() throws Exception {
         String state = state(start(personal, "demo"));
-        reply("/token", 400, json("error", "invalid_grant", "error_description", "secret-detail"));
+        reply("/token", 400, json(Map.of("error", "invalid_grant", "error_description", "secret-detail")));
 
         assertThat(failureOf(Map.of("state", state, "code", "c"))).isEqualTo("OAuth token exchange failed (400)");
         assertThat(oauth.accessToken(personal, item(personal, "demo"))).isEmpty();
@@ -280,7 +282,7 @@ class McpOAuthTest {
     void accessToken_expired_isRenewedOnceForAllCallers() throws Exception {
         logIn();
         clock.advance(Duration.ofSeconds(3571));
-        reply("/token", 200, json("access_token", "access-2", "expires_in", "3600"));
+        reply("/token", 200, json(Map.of("access_token", "access-2", "expires_in", "3600")));
         McpPackage demo = item(personal, "demo");
         int callers = 8;
         CountDownLatch ready = new CountDownLatch(callers);
@@ -314,7 +316,7 @@ class McpOAuthTest {
     void accessToken_refusedRefreshToken_meansLoggedOut() throws Exception {
         logIn();
         clock.advance(Duration.ofHours(2));
-        reply("/token", 400, json("error", "invalid_grant"));
+        reply("/token", 400, json(Map.of("error", "invalid_grant")));
         McpPackage demo = item(personal, "demo");
 
         assertThat(oauth.accessToken(personal, demo)).isEmpty();
@@ -334,17 +336,18 @@ class McpOAuthTest {
         assertThat(bodies("/token")).as("a failure is not repeated by every message").hasSize(2);
 
         clock.advance(Duration.ofSeconds(1));
-        reply("/token", 200, json("access_token", "access-2"));
+        reply("/token", 200, json(Map.of("access_token", "access-2")));
         assertThat(oauth.accessToken(personal, demo)).contains("access-2");
     }
 
     @ParameterizedTest
     @CsvSource({"3600, 2999, 3000", "60, 29, 30"})
     void accessToken_endsSoon_isRenewedWhileStillValid(int lifetime, int early, int due) throws Exception {
-        reply("/token", 200, json("access_token", "access-1", "refresh_token", "refresh-1", "expires_in", lifetime));
+        reply("/token", 200, json(Map.of("access_token", "access-1", "refresh_token", "refresh-1", "expires_in",
+                lifetime)));
         logIn();
         McpPackage demo = item(personal, "demo");
-        reply("/token", 200, json("access_token", "access-2", "expires_in", lifetime));
+        reply("/token", 200, json(Map.of("access_token", "access-2", "expires_in", lifetime)));
 
         clock.advance(Duration.ofSeconds(early));
         assertThat(oauth.accessToken(personal, demo)).contains("access-1");
@@ -358,7 +361,7 @@ class McpOAuthTest {
             throws Exception {
         logIn();
         clock.advance(Duration.ofSeconds(3590));
-        reply("/token", status, json("error", error));
+        reply("/token", status, json(Map.of("error", error)));
         McpPackage demo = item(personal, "demo");
 
         assertThat(oauth.accessToken(personal, demo)).contains("access-1");
@@ -369,11 +372,11 @@ class McpOAuthTest {
     }
 
     @Test
-    void accessToken_recordWithoutLifetime_isRenewedTenMinutesBeforeItsEnd() throws Exception {
+    void accessToken_recordWithoutLifetime_isRenewedTenMinutesBeforeEnd() throws Exception {
         long end = clock.millis() + Duration.ofHours(1).toMillis();
-        new McpCredentialStore(personal.mcpDirectory()).save("oauth:demo", Map.of("json", json("clientId", "c",
+        new McpCredentialStore(personal.mcpDirectory()).save("oauth:demo", Map.of("json", json(Map.of("clientId", "c",
                 "resource", origin + "/mcp", "tokenEndpoint", origin + "/token", "revocationEndpoint", "",
-                "accessToken", "old", "refreshToken", "refresh-1", "expiresAt", end)));
+                "accessToken", "old", "refreshToken", "refresh-1", "expiresAt", end))));
         McpPackage demo = item(personal, "demo");
 
         clock.advance(Duration.ofMinutes(49));
@@ -384,7 +387,7 @@ class McpOAuthTest {
 
     @Test
     void rejected_tokenWithoutEnd_isRenewedAtTheNextUse() throws Exception {
-        reply("/token", 200, json("access_token", "access-1", "refresh_token", "refresh-1"));
+        reply("/token", 200, json(Map.of("access_token", "access-1", "refresh_token", "refresh-1")));
         logIn();
         McpPackage demo = item(personal, "demo");
         clock.advance(Duration.ofDays(30));
@@ -393,7 +396,7 @@ class McpOAuthTest {
         oauth.rejected(personal, demo);
         assertThat(oauth.accessToken(personal, demo)).as("a refused token is not offered again").isEmpty();
 
-        reply("/token", 200, json("access_token", "access-2"));
+        reply("/token", 200, json(Map.of("access_token", "access-2")));
         oauth.rejected(personal, demo);
 
         assertThat(oauth.accessToken(personal, demo)).as("no pause after the refusal").contains("access-2");
@@ -405,7 +408,7 @@ class McpOAuthTest {
         logIn();
         clock.advance(Duration.ofHours(2));
         McpPackage demo = item(personal, "demo");
-        reply("/token", 200, json("access_token", "access-2", "refresh_token", "refresh-2")).before =
+        reply("/token", 200, json(Map.of("access_token", "access-2", "refresh_token", "refresh-2"))).before =
                 () -> oauth.rejected(personal, demo);
 
         assertThat(oauth.accessToken(personal, demo)).contains("access-2");
@@ -420,20 +423,20 @@ class McpOAuthTest {
         McpPackage demo = item(personal, "demo");
         reply("/token", 503, "");
         assertThat(oauth.accessToken(personal, demo)).isEmpty();
-        reply("/token", 200, json("access_token", "access-2", "refresh_token", "refresh-2", "expires_in", 20));
+        reply("/token", 200, json(Map.of("access_token", "access-2", "refresh_token", "refresh-2", "expires_in", 20)));
         logIn();
-        reply("/token", 200, json("access_token", "access-3"));
+        reply("/token", 200, json(Map.of("access_token", "access-3")));
         clock.advance(Duration.ofSeconds(15));
 
         assertThat(oauth.accessToken(personal, demo)).contains("access-3");
     }
 
     @Test
-    void accessToken_forgottenDuringRenewal_staysForgottenAndNewTokenIsRevoked() throws Exception {
+    void accessToken_forgottenDuringRenewal_staysGoneAndNewTokenIsRevoked() throws Exception {
         logIn();
         clock.advance(Duration.ofHours(2));
         McpPackage demo = item(personal, "demo");
-        reply("/token", 200, json("access_token", "access-2")).before = () -> oauth.forget(personal, demo);
+        reply("/token", 200, json(Map.of("access_token", "access-2"))).before = () -> oauth.forget(personal, demo);
 
         assertThat(oauth.accessToken(personal, demo)).isEmpty();
         assertThat(oauth.accessToken(personal, demo)).isEmpty();
@@ -449,7 +452,7 @@ class McpOAuthTest {
     }
 
     @Test
-    void forget_loggedIn_revokesBothTokensAndDeletesThemEvenWhenTheServerFails() throws Exception {
+    void forget_serverFails_stillRevokesBothTokensAndDeletesThem() throws Exception {
         logIn();
         reply("/revoke", 500, "");
         McpPackage demo = item(personal, "demo");
@@ -490,12 +493,13 @@ class McpOAuthTest {
         McpOAuthHttp access = mock(McpOAuthHttp.class);
         when(access.secure(anyString())).thenAnswer(call -> URI.create(call.getArgument(0)));
         when(access.get(canva + "/.well-known/oauth-protected-resource"))
-                .thenReturn(ok(json("authorization_servers", List.of(canva))));
+                .thenReturn(ok(json(Map.of("authorization_servers", List.of(canva)))));
         when(access.get(canva + "/.well-known/oauth-authorization-server"))
-                .thenReturn(ok(json("authorization_endpoint", canva + "/authorize", "token_endpoint", canva + "/token",
-                        "registration_endpoint", canva + "/register", "response_types_supported", List.of("code"),
-                        "token_endpoint_auth_methods_supported", List.of("none"))));
-        when(access.postJson(eq(canva + "/register"), any())).thenReturn(ok(json("client_id", "client-1")));
+                .thenReturn(ok(json(Map.of("authorization_endpoint", canva + "/authorize",
+                        "token_endpoint", canva + "/token", "registration_endpoint", canva + "/register",
+                        "response_types_supported", List.of("code"),
+                        "token_endpoint_auth_methods_supported", List.of("none")))));
+        when(access.postJson(eq(canva + "/register"), any())).thenReturn(ok(json(Map.of("client_id", "client-1"))));
 
         Map<String, Object> result = new McpOAuth(new ExtensionPathResolver(data), clock, scope -> access)
                 .start(personal, install(personal, "canva", canva + "/mcp", "{}", null),
@@ -538,14 +542,15 @@ class McpOAuthTest {
 
     @Test
     void start_serverMetadataNotAcceptable_isRefused() throws Exception {
-        reply("/resource", 200, json("resource", origin + "/other"));
+        reply("/resource", 200, json(Map.of("resource", origin + "/other")));
         assertThat(demoFailure()).isEqualTo("OAuth resource metadata does not match the configured MCP URL");
         reply("/resource", 404, "");
         assertThat(demoFailure()).isEqualTo("Advertised OAuth resource metadata is unavailable");
-        reply("/resource", 200, json("resource", origin + "/mcp", "authorization_servers",
-                List.of(origin + "/as", "https://b")));
+        reply("/resource", 200, json(Map.of("resource", origin + "/mcp", "authorization_servers",
+                List.of(origin + "/as", "https://b"))));
         assertThat(demoFailure()).isEqualTo("Only one MCP authorization server is supported");
-        reply("/resource", 200, json("resource", origin + "/mcp", "authorization_servers", List.of(origin + "/as")));
+        reply("/resource", 200, json(Map.of("resource", origin + "/mcp", "authorization_servers",
+                List.of(origin + "/as"))));
         reply("/register", 403, "");
         assertThat(demoFailure()).isEqualTo("OAuth client registration failed (403)");
         reply("/register", 200, "{}");
@@ -659,18 +664,14 @@ class McpOAuthTest {
     }
 
     private String serverMetadata() throws IOException {
-        return json("issuer", origin + "/as", "authorization_endpoint", origin + "/authorize?tenant=1",
+        return json(Map.of("issuer", origin + "/as", "authorization_endpoint", origin + "/authorize?tenant=1",
                 "token_endpoint", origin + "/token", "registration_endpoint", origin + "/register",
                 "revocation_endpoint", origin + "/revoke", "response_types_supported", List.of("code"),
-                "token_endpoint_auth_methods_supported", List.of("none"));
+                "token_endpoint_auth_methods_supported", List.of("none")));
     }
 
-    private static String json(Object... entries) throws IOException {
-        Map<String, Object> result = new LinkedHashMap<>();
-        for (int i = 0; i < entries.length; i += 2) {
-            result.put(String.valueOf(entries[i]), entries[i + 1]);
-        }
-        return MAPPER.writeValueAsString(result);
+    private static String json(Map<String, ?> fields) throws IOException {
+        return MAPPER.writeValueAsString(fields);
     }
 
     private static String state(Map<String, Object> started) {

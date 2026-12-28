@@ -41,7 +41,6 @@ import java.util.zip.ZipOutputStream;
  * @since 2026-12-28
  */
 final class SkillNetRepository {
-
     private static final Pattern ADDRESS = Pattern.compile(
             "(?i:https?://(?:www\\.)?github\\.com)/([^/?#]+)/([^/?#]+)/(?:tree|blob)/([^/?#]+)"
                     + "(?:/([^?#]*))?(?:[?#].*)?");
@@ -51,6 +50,7 @@ final class SkillNetRepository {
     private static final long MAX_FILE_BYTES = 32L * 1024 * 1024;
     private static final long MAX_TOTAL_BYTES = 100L * 1024 * 1024;
     private static final int MAX_FILES = 1000;
+
     /**
      * GitHub returns at most this many entries of a directory and does not say that it left some out, see
      * <a href="https://docs.github.com/en/rest/repos/contents">Repository contents</a> (product documentation).
@@ -58,6 +58,7 @@ final class SkillNetRepository {
     private static final int MAX_LISTING = 1000;
     private static final int MAX_DIRECTORIES = 200;
     private static final int MAX_DEPTH = 20;
+
     /** The WebUI stops asking for the state after this time. */
     private static final Duration MAX_DURATION = Duration.ofMinutes(15);
 
@@ -112,7 +113,7 @@ final class SkillNetRepository {
             throw empty();
         }
         Path archive = workDirectory.resolve("repository.zip");
-        long total = 0;
+        long total = 0L;
         try (OutputStream output = Files.newOutputStream(archive); ZipOutputStream zip = new ZipOutputStream(output)) {
             for (String path : files) {
                 Path file = read(place, path, workDirectory, deadline);
@@ -129,7 +130,13 @@ final class SkillNetRepository {
         return archive;
     }
 
-    /** Lists all files below the place; their paths start at the root of the repository. */
+    /**
+     * Lists all files below the place; their paths start at the root of the repository.
+     *
+     * @param place directory or file to list
+     * @param deadline latest time for a request on the clock of {@link System#nanoTime()}
+     * @return the paths of the files, empty when there are none
+     */
     private List<String> list(Place place, long deadline) {
         List<String> files = new ArrayList<>();
         Deque<String> directories = new ArrayDeque<>(List.of(place.path()));
@@ -229,7 +236,8 @@ final class SkillNetRepository {
     }
 
     private long positive(String name, long fallback) {
-        return OnlineParams.integer(variable(name)).filter(value -> value > 0).orElse(fallback);
+        long value = OnlineParams.integer(variable(name)).orElse(fallback);
+        return value > 0 ? value : fallback;
     }
 
     private String variable(String name) {
@@ -237,7 +245,14 @@ final class SkillNetRepository {
         return value == null ? "" : value.strip();
     }
 
-    /** Repeats a request that got no answer. */
+    /**
+     * Repeats a request that got no answer.
+     *
+     * @param <T> type of the answer
+     * @param request sends the request and returns its answer
+     * @param deadline latest time for a further attempt on the clock of {@link System#nanoTime()}
+     * @return the answer of the first attempt that got one
+     */
     private <T> T retry(Supplier<T> request, long deadline) {
         long attempts = positive("SKILLNET_MAX_RETRIES", 3);
         long delay = retryDelay.toMillis();
@@ -315,8 +330,12 @@ final class SkillNetRepository {
      * @param path path from the root of the repository, empty for the root
      */
     private record Place(String owner, String repository, String reference, String path) {
-
-        /** The answer of GitHub decides which files are read, so it must stay inside the place. */
+        /**
+         * The answer of GitHub decides which files are read, so it must stay inside the place.
+         *
+         * @param other path from the root of the repository
+         * @return true for the place itself and everything below it
+         */
         boolean holds(String other) {
             return other.equals(path) || path.isEmpty() || other.startsWith(path + "/");
         }

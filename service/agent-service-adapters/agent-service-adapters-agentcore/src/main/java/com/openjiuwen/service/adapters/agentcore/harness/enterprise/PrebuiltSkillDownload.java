@@ -15,7 +15,6 @@ import java.util.Map;
  */
 @FunctionalInterface
 public interface PrebuiltSkillDownload {
-
     /** Access to no source at all; every download fails. */
     PrebuiltSkillDownload NONE = (sourceId, skillId, versionId, directory) -> {
         throw new IllegalStateException("skill source not found: " + sourceId);

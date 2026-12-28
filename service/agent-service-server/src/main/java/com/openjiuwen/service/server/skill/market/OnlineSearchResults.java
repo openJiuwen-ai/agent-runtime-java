@@ -26,7 +26,6 @@ import java.util.regex.Pattern;
  * @since 2026-12-28
  */
 final class OnlineSearchResults {
-
     /** Name of SwarmSkills Hub in requests, answers and records. */
     static final String TEAM_HUB = "teamskillshub";
 
@@ -46,6 +45,7 @@ final class OnlineSearchResults {
     private static final String SOURCE_RANK = "source_rank";
     private static final String FUSION_SCORE = "fusion_score";
     private static final String MATCHED_SOURCES = "matched_sources";
+    private static final String OWNER_HANDLE = "owner_handle";
 
     private OnlineSearchResults() {
     }
@@ -65,12 +65,7 @@ final class OnlineSearchResults {
             for (Object element : found.getOrDefault(source, List.of())) {
                 rank++;
                 if (element instanceof Map<?, ?> raw && isKnownType(source, raw)) {
-                    Map<String, Object> card = card(source, raw, rank);
-                    String identifier = text(card, IDENTIFIER).isEmpty() ? text(card, NAME) : text(card, IDENTIFIER);
-                    if (!identifier.isEmpty()) {
-                        byIdentity.merge(identity(source, identifier), card, (known, other) -> join(known, other,
-                                isBetterResult(other, known)));
-                    }
+                    addCard(byIdentity, source, card(source, raw, rank));
                 }
             }
         }
@@ -91,7 +86,20 @@ final class OnlineSearchResults {
         return new ArrayList<>(cards.subList(0, Math.min(limit, cards.size())));
     }
 
-    /** Two cards that look the same to the user become one, whatever market they come from. */
+    private static void addCard(Map<String, Map<String, Object>> byIdentity, String source, Map<String, Object> card) {
+        String identifier = text(card, IDENTIFIER).isEmpty() ? text(card, NAME) : text(card, IDENTIFIER);
+        if (!identifier.isEmpty()) {
+            byIdentity.merge(identity(source, identifier), card, (known, other) -> join(known, other,
+                    isBetterResult(other, known)));
+        }
+    }
+
+    /**
+     * Two cards that look the same to the user become one, whatever market they come from.
+     *
+     * @param cards the cards of all markets, each result once
+     * @return the merged cards, followed by those without a title or a description, which are never merged
+     */
     private static List<Map<String, Object>> foldEqualCards(Iterable<Map<String, Object>> cards) {
         Map<List<String>, Map<String, Object>> byLook = new LinkedHashMap<>();
         List<Map<String, Object>> others = new ArrayList<>();
@@ -122,15 +130,13 @@ final class OnlineSearchResults {
     }
 
     private static Map<String, Object> card(String source, Map<?, ?> raw, int rank) {
-        boolean isHub = TEAM_HUB.equals(source);
-        boolean isClawHub = ClawHubMarket.SOURCE.equals(source);
         String identifier;
         String name;
-        if (isHub) {
+        if (TEAM_HUB.equals(source)) {
             identifier = OnlineParams.text(raw, "asset_id", IDENTIFIER);
             name = OnlineParams.text(raw, NAME);
             name = name.isEmpty() ? identifier : name;
-        } else if (isClawHub) {
+        } else if (ClawHubMarket.SOURCE.equals(source)) {
             identifier = OnlineParams.text(raw, "slug");
             name = OnlineParams.text(raw, "slug", NAME);
         } else {
@@ -138,15 +144,35 @@ final class OnlineSearchResults {
             name = OnlineParams.text(raw, "skill_name", NAME);
         }
         String displayName = OnlineParams.text(raw, DISPLAY_NAME);
-        String owner = OnlineParams.text(raw, "owner_handle");
-        Map<String, Object> match = new LinkedHashMap<>();
-        match.put(SOURCE, source);
-        match.put(IDENTIFIER, identifier);
-        match.put(SOURCE_RANK, rank);
         Map<String, Object> card = new LinkedHashMap<>();
         card.put(SOURCE, source);
         card.put(NAME, name);
         card.put(DISPLAY_NAME, displayName.isEmpty() ? name : displayName);
+        putDescription(card, source, raw, identifier);
+        card.put(SOURCE_RANK, rank);
+        card.put(FUSION_SCORE, 1.0 / (RANK_OFFSET + rank));
+        Map<String, Object> match = new LinkedHashMap<>();
+        match.put(SOURCE, source);
+        match.put(IDENTIFIER, identifier);
+        match.put(SOURCE_RANK, rank);
+        card.put(MATCHED_SOURCES, List.of(match));
+        if (ClawHubMarket.SOURCE.equals(source)) {
+            // The download needs the owner when several publish the same slug.
+            String owner = OnlineParams.text(raw, OWNER_HANDLE);
+            card.put(OWNER_HANDLE, owner);
+            if (!owner.isEmpty()) {
+                match.put(OWNER_HANDLE, owner);
+            }
+        }
+        if (TEAM_HUB.equals(source) && "skillpack".equals(raw.get("skill_type"))) {
+            card.put("skill_type", "skillpack");
+        }
+        return card;
+    }
+
+    private static void putDescription(Map<String, Object> card, String source, Map<?, ?> raw, String identifier) {
+        boolean isHub = TEAM_HUB.equals(source);
+        boolean isClawHub = ClawHubMarket.SOURCE.equals(source);
         card.put(DESCRIPTION, isHub ? OnlineParams.text(raw, "summary", DESCRIPTION)
                 : isClawHub ? OnlineParams.text(raw, "summary")
                 : OnlineParams.text(raw, "skill_description", DESCRIPTION));
@@ -154,27 +180,13 @@ final class OnlineSearchResults {
         card.put("version", isHub ? OnlineParams.text(raw, "version", "latest_version")
                 : isClawHub ? OnlineParams.text(raw, "version") : "");
         card.put("author", isHub ? OnlineParams.text(raw, "author", "publisher_name")
-                : isClawHub ? owner : OnlineParams.text(raw, "author"));
+                : OnlineParams.text(raw, isClawHub ? OWNER_HANDLE : "author"));
         card.put("is_team_skill", isHub && isTeamSkill(raw));
         card.put(NATIVE_SCORE, isHub ? firstOf(raw, NATIVE_SCORE, "install_count")
                 : isClawHub ? raw.get("score") : firstOf(raw, "score", "stars"));
         card.put("category", isHub ? OnlineParams.text(raw, "category", "category_name")
                 : isClawHub ? "" : OnlineParams.text(raw, "category"));
         card.put("updated_at", updatedAt(source, raw));
-        card.put(SOURCE_RANK, rank);
-        card.put(FUSION_SCORE, 1.0 / (RANK_OFFSET + rank));
-        card.put(MATCHED_SOURCES, List.of(match));
-        if (isClawHub) {
-            // The download needs the owner when several publish the same slug.
-            card.put("owner_handle", owner);
-            if (!owner.isEmpty()) {
-                match.put("owner_handle", owner);
-            }
-        }
-        if (isHub && "skillpack".equals(raw.get("skill_type"))) {
-            card.put("skill_type", "skillpack");
-        }
-        return card;
     }
 
     private static boolean isTeamSkill(Map<?, ?> raw) {
@@ -196,7 +208,13 @@ final class OnlineSearchResults {
         return raw.get(key) == null ? raw.get(other) : raw.get(key);
     }
 
-    /** Results are the same only within one market: the same name elsewhere may be another skill. */
+    /**
+     * Results are the same only within one market: the same name elsewhere may be another skill.
+     *
+     * @param source market that found the result
+     * @param identifier address, slug or asset id of the result
+     * @return a key that is equal for two results of the market that mean the same skill
+     */
     private static String identity(String source, String identifier) {
         Matcher url = URL.matcher(identifier);
         if (!url.matches()) {
@@ -247,7 +265,12 @@ final class OnlineSearchResults {
         return String.valueOf(card.get(key));
     }
 
-    /** Compares without case, also for letters whose lower case differs from that of their upper case. */
+    /**
+     * Compares without case, also for letters whose lower case differs from that of their upper case.
+     *
+     * @param text the text
+     * @return the text in the form to compare
+     */
     private static String folded(String text) {
         return text.toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT);
     }

@@ -24,7 +24,6 @@ import java.util.function.Predicate;
  */
 public record SkillInstall(Path content, Predicate<Path> isGenuine, Map<String, Object> localRecord,
         Map<String, Object> installation, String replaces, boolean isOverwrite, String conflictCode) {
-
     public SkillInstall {
         Objects.requireNonNull(content, "content");
         Objects.requireNonNull(isGenuine, "isGenuine");

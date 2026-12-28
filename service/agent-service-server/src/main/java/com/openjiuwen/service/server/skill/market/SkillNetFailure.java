@@ -12,7 +12,6 @@ import java.util.Map;
  * @since 2026-12-28
  */
 final class SkillNetFailure extends RuntimeException {
-
     private static final long serialVersionUID = 1L;
     private static final String KEY_PREFIX = "skills.skillNet.errors.";
 

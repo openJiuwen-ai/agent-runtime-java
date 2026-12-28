@@ -29,7 +29,6 @@ import java.util.function.Function;
  * @since 2026-12-28
  */
 final class McpConnectAttempts {
-
     private static final Logger log = LoggerFactory.getLogger(McpConnectAttempts.class);
 
     private final ConcurrentMap<Target, Attempt> running = new ConcurrentHashMap<>();
@@ -119,7 +118,6 @@ final class McpConnectAttempts {
 
     /** One run of a connect; the future carries its answer to callers that joined it. */
     static final class Attempt {
-
         private final CompletableFuture<HandlerResult> answer = new CompletableFuture<>();
         private final CountDownLatch withdrawn = new CountDownLatch(1);
         private final boolean isLogin;

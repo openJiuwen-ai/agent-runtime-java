@@ -61,6 +61,7 @@ public final class FileSessionStore implements SessionStore {
     private static final String CONTEXT_USAGE_FILE = "context-usage.json";
     private static final Set<String> SUPPORTED_MODES = Set.of("agent");
     private static final Set<String> SUPPORTED_WORK_MODES = Set.of("work", "code");
+
     /** Locks in use, by lock file. An entry goes with its last user; one per session ever opened would pile up. */
     private static final ConcurrentMap<Path, JvmLock> JVM_LOCKS = new ConcurrentHashMap<>();
     private static final TypeReference<LinkedHashMap<String, Object>> MAP_TYPE = new TypeReference<>() {
@@ -106,7 +107,11 @@ public final class FileSessionStore implements SessionStore {
         }
     }
 
-    /** @return the lock files below this root whose lock a thread of this process holds or waits for */
+    /**
+     * Lists the session locks in use, so that a test can tell whether one is left behind.
+     *
+     * @return the lock files below this root whose lock a thread of this process holds or waits for
+     */
     List<Path> locksInUse() {
         return JVM_LOCKS.keySet().stream().filter(path -> path.startsWith(locksRoot)).toList();
     }
@@ -618,7 +623,7 @@ public final class FileSessionStore implements SessionStore {
             }
         } finally {
             processLock.unlock();
-            JVM_LOCKS.computeIfPresent(lockPath, (ignored, used) -> used.leave());
+            JVM_LOCKS.computeIfPresent(lockPath, (ignored, used) -> used.leave().orElse(null));
         }
     }
 
@@ -633,10 +638,14 @@ public final class FileSessionStore implements SessionStore {
             return this;
         }
 
-        /** @return this lock, null after its last user */
-        JvmLock leave() {
+        /**
+         * Takes back one {@link #join()}.
+         *
+         * @return this lock, empty after its last user
+         */
+        Optional<JvmLock> leave() {
             users--;
-            return users == 0 ? null : this;
+            return users == 0 ? Optional.empty() : Optional.of(this);
         }
     }
 

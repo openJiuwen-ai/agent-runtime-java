@@ -22,10 +22,19 @@ import java.util.concurrent.ExecutorService;
  * @since 2026-12-28
  */
 public final class CallPools implements AutoCloseable {
+    private final Map<Kind, ExecutorService> pools = new EnumMap<>(Kind.class);
+
+    /**
+     * Create the pools.
+     */
+    public CallPools() {
+        for (Kind kind : Kind.values()) {
+            pools.put(kind, E2AExecutors.fixedPool(kind.threadPrefix, kind.threads, kind.queueCapacity));
+        }
+    }
 
     /** What a call waits for, with the size of its pool, the calls that may queue for a thread, and its methods. */
     enum Kind {
-
         /** A hub, a package on disk, or the end of a connection. */
         SLOW("e2a-slow-", 8, 32, "mcp.show", "mcp.list", "mcp.import_local", "mcp.oauth.start", "command.mcp",
                 "mcp.disconnect", "mcp.uninstall", "mcp.delete_custom", "skills.import_upload", "skills.import_local",
@@ -56,7 +65,12 @@ public final class CallPools implements AutoCloseable {
             this.methods = Set.of(methods);
         }
 
-        /** Kind of a method, empty when it runs on the calling thread. */
+        /**
+         * Kind of a method, empty when it runs on the calling thread.
+         *
+         * @param method the name of an RPC
+         * @return the kind whose pool runs the method, empty for a method of no pool
+         */
         static Optional<Kind> of(String method) {
             for (Kind kind : values()) {
                 if (kind.methods.contains(method)) {
@@ -67,22 +81,13 @@ public final class CallPools implements AutoCloseable {
         }
     }
 
-    private final Map<Kind, ExecutorService> pools = new EnumMap<>(Kind.class);
-
-    /**
-     * Create the pools.
-     */
-    public CallPools() {
-        for (Kind kind : Kind.values()) {
-            pools.put(kind, E2AExecutors.fixedPool(kind.threadPrefix, kind.threads, kind.queueCapacity));
-        }
-    }
-
     ExecutorService pool(Kind kind) {
         return pools.get(kind);
     }
 
-    /** Refuse further calls; those that run are left to end. */
+    /**
+     * Refuse further calls; those that run are left to end.
+     */
     @Override
     public void close() {
         pools.values().forEach(ExecutorService::shutdown);

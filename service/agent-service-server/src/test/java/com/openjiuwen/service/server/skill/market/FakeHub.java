@@ -29,7 +29,6 @@ import java.util.zip.ZipOutputStream;
  * @since 2026-12-28
  */
 final class FakeHub implements HubApi {
-
     static final String ASSET = "asset-1";
 
     /** Requests in the order they came: path and query, or {@code recommend} and body. */
@@ -59,7 +58,12 @@ final class FakeHub implements HubApi {
         return methods.answer(new E2ARequestContext(method, params, null, "r", "u", "web", false, null, tenant), store);
     }
 
-    /** Offers a skill package as the artifact of {@link #ASSET}. */
+    /**
+     * Offers a skill package as the artifact of {@link #ASSET}.
+     *
+     * @param version version the hub names for the package
+     * @param entries path and content of each file in turn
+     */
     void offer(String version, String... entries) {
         Map<String, Object> artifact = new LinkedHashMap<>();
         artifact.put("asset_id", ASSET);

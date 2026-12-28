@@ -49,8 +49,8 @@ final class SourceInstaller {
      *
      * @param request what to install
      * @return the record of the installation
-     * @throws SourceFailure when the version cannot be installed
      * @throws IOException when no temporary directory can be created
+     * @throws SourceFailure when the version cannot be installed
      */
     Map<String, Object> install(InstallRequest request) throws IOException {
         Path directory = Files.createTempDirectory("skill-source-");
@@ -119,7 +119,13 @@ final class SourceInstaller {
         return List.of(texts).stream().filter(text -> !text.isEmpty()).findFirst().orElse("");
     }
 
-    /** The content has been validated before, so a refusal is about what is installed already. */
+    /**
+     * The content has been validated before, so a refusal is about what is installed already.
+     *
+     * @param error the refusal of the skill store
+     * @param name the name of the skill
+     * @return the failure with the code and text of a source installation
+     */
     private static SourceFailure refused(SkillPackageException error, String name) {
         return switch (error.code()) {
             case "SKILL_IS_BUILTIN", "SKILL_BUILTIN_READ_ONLY" -> new SourceFailure("skill_is_builtin",

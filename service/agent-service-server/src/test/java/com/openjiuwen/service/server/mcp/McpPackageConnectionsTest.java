@@ -54,7 +54,6 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 @Timeout(30)
 class McpPackageConnectionsTest {
-
     private static final String SECRET = "tok-1a2b3c4d";
     private static final Map<String, Object> AMAP = Map.of("name", "amap");
     private static final Map<String, Object> KEY = Map.of("name", "amap", "tokens", Map.of("KEY", SECRET));
@@ -90,7 +89,7 @@ class McpPackageConnectionsTest {
     @Test
     void connect_savedToken_connectsStoresRecordAndOffersServerAndSkills() throws IOException {
         // Given
-        Path root = fixture.tokenPackage(fixture.paths);
+        fixture.tokenPackage(fixture.paths);
         assertThat(fixture.ok("mcp.save_credentials", KEY)).containsEntry("type", "credentials_saved")
                 .containsEntry("saved_keys", List.of("KEY")).doesNotContainValue(SECRET);
         assertThat(fixture.packaged.servers(fixture.paths, List.of("amap"))).isEmpty();
@@ -107,7 +106,8 @@ class McpPackageConnectionsTest {
         McpServerSpec spec = fixture.server("amap");
         assertThat(spec.command()).isEqualTo("npx");
         assertThat(spec.env()).isEqualTo(Map.of("KEY", SECRET));
-        assertThat(spec.cwd()).isEqualTo(root.toString());
+        assertThat(spec.cwd()).isEqualTo(
+                fixture.paths.mcpDirectory().resolve("mcp_hub/amap").toRealPath().toString());
         verify(fixture.connections).connect("", spec);
 
         JsonNode record = fixture.record("amap");
@@ -262,7 +262,7 @@ class McpPackageConnectionsTest {
     }
 
     @Test
-    void connect_remotePackageWithoutCredentials_usesTheEnvironmentOnlyForThePersonalEdition() throws IOException {
+    void connect_remoteWithoutCredentials_usesEnvironmentOnlyForPersonal() throws IOException {
         String server = "{\"type\":\"streamableHttp\",\"url\":\"https://h/mcp\",\"headers\":{\"X\":\"${V}\"}}";
         fixture.remotePackage(fixture.paths, "web", "", server);
         fixture.remotePackage(fixture.tenant, "web", "", server);
@@ -462,10 +462,9 @@ class McpPackageConnectionsTest {
         entered.await();
 
         // When: the second one waits for the answer of the first.
-        FutureTask<HandlerResult> second = new FutureTask<>(() -> fixture.call("mcp.install", Map.of("id", "a1")));
-        Thread caller = new Thread(second, "test-second-install");
-        caller.start();
-        await().until(() -> caller.getState() == Thread.State.WAITING);
+        AtomicReference<Thread> caller = new AtomicReference<>();
+        FutureTask<HandlerResult> second = startSecondInstall(caller);
+        await().until(() -> caller.get() != null && caller.get().getState() == Thread.State.WAITING);
         release.countDown();
 
         // Then: only the first one closed the connection of an older version, before its own connect.
@@ -475,6 +474,13 @@ class McpPackageConnectionsTest {
         }
         verify(fixture.connections).disconnect("", "amap");
         verify(fixture.connections).connect(any(), any());
+    }
+
+    private FutureTask<HandlerResult> startSecondInstall(AtomicReference<Thread> caller) {
+        return McpPackageFixture.startThread("test-second-install", () -> {
+            caller.set(Thread.currentThread());
+            return fixture.call("mcp.install", Map.of("id", "a1"));
+        });
     }
 
     @Test
@@ -584,7 +590,11 @@ class McpPackageConnectionsTest {
         assertThat(fixture.call("mcp.oauth.start", Map.of("name", "none")).getCode()).isEqualTo("MCP_AUTH_FAILED");
     }
 
-    /** The login gives {@code old} until that is refused, then the given token. */
+    /**
+     * The login gives {@code old} until that is refused, then the given token.
+     *
+     * @param next token after the refusal, or empty when the login cannot renew it
+     */
     private void renewTo(Optional<String> next) {
         AtomicReference<Optional<String>> current = new AtomicReference<>(Optional.of("old"));
         when(fixture.oauth.accessToken(any(), any())).thenAnswer(call -> current.get());
@@ -607,15 +617,16 @@ class McpPackageConnectionsTest {
     @Test
     void catalog_selectedPackage_isNotLoggedAsUnknown() throws IOException {
         fixture.tokenPackage(fixture.paths);
-        Logger logger = (Logger) LoggerFactory.getLogger(McpServerCatalog.class);
         ListAppender<ILoggingEvent> logs = new ListAppender<>();
         logs.start();
-        logger.addAppender(logs);
-        try {
-            new McpServerCatalog(fixture.paths, name -> null).resolve(List.of("amap", "nobody"));
-        } finally {
-            logger.detachAppender(logs);
-        }
+        assertThat(LoggerFactory.getLogger(McpServerCatalog.class)).isInstanceOfSatisfying(Logger.class, logger -> {
+            logger.addAppender(logs);
+            try {
+                new McpServerCatalog(fixture.paths, name -> null).resolve(List.of("amap", "nobody"));
+            } finally {
+                logger.detachAppender(logs);
+            }
+        });
 
         assertThat(logs.list).singleElement()
                 .satisfies(event -> assertThat(event.getFormattedMessage()).contains("nobody"));

@@ -24,7 +24,6 @@ import java.util.OptionalDouble;
  * @since 2026-12-28
  */
 final class HubDetails {
-
     private static final Logger log = LoggerFactory.getLogger(HubDetails.class);
     private static final String KEY_FAILED = "skills.swarmskillshub.errors.detailFailed";
     private static final String KEY_NOT_FOUND = "skills.swarmskillshub.errors.detailNotFound";
@@ -107,7 +106,13 @@ final class HubDetails {
         return result;
     }
 
-    /** Names every field that may leave the server; the hub adds internal ones. */
+    /**
+     * Names every field that may leave the server; the hub adds internal ones.
+     *
+     * @param asset entry of the asset list, which has the ratings and the counters of the users
+     * @param details description of the chosen version
+     * @return the fields the page of the skill shows
+     */
     private static Map<String, Object> merge(Map<String, Object> asset, Map<String, Object> details) {
         Map<String, Object> data = new LinkedHashMap<>();
         copyRequired(details, data, ASSET_ID, VERSION);
@@ -146,7 +151,13 @@ final class HubDetails {
         }
     }
 
-    /** The page is useful without this text, so a failure leaves it empty. */
+    /**
+     * The page is useful without this text, so a failure leaves it empty.
+     *
+     * @param assetId the asset
+     * @param version version whose package is read
+     * @return the description, empty when the package has none or cannot be read
+     */
     private String descriptionFromPackage(String assetId, String version) {
         try {
             Map<String, Object> artifact = hub.get("/api/v1/artifacts/" + HubValues.segment(assetId),

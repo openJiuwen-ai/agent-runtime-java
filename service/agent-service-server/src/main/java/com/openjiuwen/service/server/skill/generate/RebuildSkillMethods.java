@@ -35,7 +35,6 @@ import java.util.concurrent.ExecutorService;
  * @since 2026-12-28
  */
 public final class RebuildSkillMethods implements SkillMethods, AutoCloseable {
-
     private static final Logger log = LoggerFactory.getLogger(RebuildSkillMethods.class);
     private static final String REBUILD = "skills.rebuild";
     private static final String STATUS = "skills.rebuild_status";
@@ -100,7 +99,7 @@ public final class RebuildSkillMethods implements SkillMethods, AutoCloseable {
 
     private HandlerResult rebuild(E2ARequestContext request, SkillStore store) {
         String name = text(request, NAME);
-        String version = versionOf(request);
+        requireVersion(request);
         if (name.isEmpty()) {
             throw invalid("缺少参数: name");
         }
@@ -117,26 +116,33 @@ public final class RebuildSkillMethods implements SkillMethods, AutoCloseable {
         }
         requireChangeable(skill, name);
         try {
-            return HandlerResult.ok(start(request, store, skill, version).accepted());
+            return HandlerResult.ok(start(request, store, skill, versionOf(request)).accepted());
         } catch (IOException error) {
             log.warn("A skill cannot be prepared for its rebuild, skill={}", name, error);
             throw RebuildJob.failure("rebuild 失败: 技能文件无法读取或写入");
         }
     }
 
-    private static String versionOf(E2ARequestContext request) {
+    private static void requireVersion(E2ARequestContext request) {
         if (!request.params().containsKey(VERSION)) {
             throw invalid("缺少参数: version（本地无版本 Skill 请显式传 null）");
         }
-        Object value = request.params().get(VERSION);
-        String version = value == null ? "" : value.toString().strip();
-        if (value != null && version.isEmpty()) {
+        if (request.params().get(VERSION) != null && versionOf(request).isEmpty()) {
             throw invalid("version 为空时请传 null");
         }
-        return version;
     }
 
-    /** {@link SkillStore#install} would refuse these as well, but only after the agent has worked for minutes. */
+    private static String versionOf(E2ARequestContext request) {
+        Object value = request.params().get(VERSION);
+        return value == null ? "" : value.toString().strip();
+    }
+
+    /**
+     * {@link SkillStore#install} would refuse these as well, but only after the agent has worked for minutes.
+     *
+     * @param skill description of the skill as {@link SkillStore#get} returns it
+     * @param name name of the skill for the message
+     */
     private static void requireChangeable(Map<String, Object> skill, String name) {
         if ("builtin".equals(skill.get("source_type"))) {
             throw new SkillPackageException("SKILL_BUILTIN_READ_ONLY", "内置 Skill 不可 rebuild: " + name, null, null);
@@ -198,7 +204,9 @@ public final class RebuildSkillMethods implements SkillMethods, AutoCloseable {
         return request.params().get(key) instanceof String value ? value.strip() : "";
     }
 
-    /** Ends the running rebuilds. Their skills stay as they were. */
+    /**
+     * Ends the running rebuilds. Their skills stay as they were.
+     */
     @Override
     public void close() {
         runs.close();

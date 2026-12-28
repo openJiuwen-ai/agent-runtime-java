@@ -21,7 +21,6 @@ import java.util.Map;
  */
 record InstallRequest(String sourceId, String skillId, String versionId, boolean isForced, String displayName,
         String version, String author, boolean isUpdate) {
-
     /**
      * Adds the texts of the card, which both RPCs may carry.
      *

@@ -7,6 +7,7 @@ package com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.skills
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+
 import com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.experts.hub.HubClient;
 import com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.experts.hub.HubSettings;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.PrebuiltSkillDownload;

@@ -29,7 +29,6 @@ import java.util.Map;
  */
 record RebuildJob(String id, String name, Path directory, String status, String code, String detail,
         String heartbeat) {
-
     /** Status of a job some process works on. */
     static final String RUNNING = "running";
 
@@ -110,7 +109,11 @@ record RebuildJob(String id, String name, Path directory, String status, String 
         return new RebuildJob(id, name, directory, FAILED, failureCode, failureDetail, heartbeat);
     }
 
-    /** @return the answer of {@code skills.rebuild} */
+    /**
+     * Describes the job to the client that asked for the rebuild, also when the job was running before.
+     *
+     * @return the answer of {@code skills.rebuild}
+     */
     Map<String, Object> accepted() {
         Map<String, Object> answer = new LinkedHashMap<>();
         answer.put(SUCCESS, true);
@@ -121,7 +124,11 @@ record RebuildJob(String id, String name, Path directory, String status, String 
         return answer;
     }
 
-    /** @return the answer of {@code skills.rebuild_status} */
+    /**
+     * Describes the present state of the job, with the reason when it failed.
+     *
+     * @return the answer of {@code skills.rebuild_status}
+     */
     Map<String, Object> describe() {
         boolean isDone = DONE.equals(status);
         boolean isFailed = !isDone && !isRunning();

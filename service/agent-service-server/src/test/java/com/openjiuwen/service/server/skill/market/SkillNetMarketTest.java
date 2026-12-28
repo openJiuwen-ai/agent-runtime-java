@@ -30,7 +30,6 @@ import java.util.concurrent.CountDownLatch;
  * @since 2026-12-28
  */
 class SkillNetMarketTest {
-
     private static final String ADDRESS = "https://github.com/o/r/tree/main/.claude/demo";
     private static final String API = "https://api.github.com/repos/o/r/contents/.claude/demo";
     private static final String RAW = "https://raw.githubusercontent.com/o/r/main/.claude/demo/";
@@ -229,8 +228,8 @@ class SkillNetMarketTest {
         markets.on(API + "?ref=main", () -> {
             try {
                 gate.await();
-            } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt();
+            } catch (InterruptedException error) {
+                throw new IllegalStateException("The market was interrupted while it waited", error);
             }
             return List.of();
         });

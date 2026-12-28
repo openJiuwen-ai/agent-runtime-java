@@ -131,7 +131,7 @@ final class SkillHub {
         } catch (HubFailure failure) {
             throw downloadFailed(failure);
         }
-        if (artifact.contentLength() != null && artifact.contentLength() != sizeOf(file)) {
+        if (artifact.contentLength().isPresent() && artifact.contentLength().getAsLong() != sizeOf(file)) {
             throw new SourceFailure(CODE_DOWNLOAD_FAILED, "artifact content length does not match");
         }
         return new Download(artifact, file, HubSignature.verify(artifact, environment).orElse(null));
@@ -145,7 +145,11 @@ final class SkillHub {
         }
     }
 
-    /** The downloader checks the host as well, but the user has to be told which host to allow. */
+    /**
+     * The downloader checks the host as well, but the user has to be told which host to allow.
+     *
+     * @param url the download address the hub gave
+     */
     private void requireAllowed(String url) {
         String scheme = url.substring(0, Math.max(url.indexOf(':'), 0)).toLowerCase(Locale.ROOT);
         String host = SkillSource.hostOf(url);

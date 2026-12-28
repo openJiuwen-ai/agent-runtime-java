@@ -17,7 +17,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
-import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -28,7 +27,6 @@ import java.util.Map;
  * @since 2026-12-28
  */
 class InstalledSourceSkillTest {
-
     @TempDir
     Path home;
 
@@ -41,9 +39,8 @@ class InstalledSourceSkillTest {
             EnterpriseEdition edition = EnterpriseEdition.resolve("enterprise", name -> null);
             SourceSkillMethods methods = new SourceSkillMethods(request -> rows, new ArtifactDownloads(), name -> null,
                     edition);
-            GatewayAccess gateway = (GatewayAccess) Proxy.newProxyInstance(getClass().getClassLoader(),
-                    new Class<?>[] {GatewayAccess.class}, (proxy, method, arguments) -> null);
-            try (EnterpriseWorkspace workspace = new EnterpriseWorkspace(home, edition, gateway, name -> null)) {
+            try (EnterpriseWorkspace workspace = new EnterpriseWorkspace(home, edition, GatewayAccess.NONE,
+                    name -> null)) {
                 SkillStore store = new SkillStore(workspace.profileRoot("t1").resolve("agent/workspace/skills"),
                         home.resolve("builtin"), null);
                 Map<String, Object> row = Map.of("skill_id", FakeSkillHub.SKILL, "source_id", "hub-a", "version_id",

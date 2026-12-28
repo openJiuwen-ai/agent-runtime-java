@@ -31,7 +31,6 @@ import java.util.zip.ZipFile;
  * @since 2026-12-28
  */
 final class HubPackage {
-
     /** Most characters of a description taken from a package. */
     static final int MAX_DESCRIPTION = 200 * 1024;
 
@@ -117,12 +116,23 @@ final class HubPackage {
                 : text.substring(0, text.offsetByCodePoints(0, MAX_DESCRIPTION));
     }
 
-    /** Names that are not UTF-8 come out garbled, but the names looked for are ASCII. */
+    /**
+     * Names that are not UTF-8 come out garbled, but the names looked for are ASCII.
+     *
+     * @param archive the package
+     * @return the open archive, which the caller closes
+     * @throws IOException when the file cannot be read or is no zip archive
+     */
     private static ZipFile open(Path archive) throws IOException {
         return new ZipFile(archive.toFile(), StandardCharsets.ISO_8859_1);
     }
 
-    /** The files of an archive, the shallowest first. An archive with too many entries is refused when unpacked. */
+    /**
+     * The files of an archive, the shallowest first. An archive with too many entries is refused when unpacked.
+     *
+     * @param zip the open package
+     * @return the entries that are no directories, empty when there are too many entries
+     */
     private static List<ZipEntry> files(ZipFile zip) {
         if (zip.size() > MAX_ENTRIES) {
             return List.of();

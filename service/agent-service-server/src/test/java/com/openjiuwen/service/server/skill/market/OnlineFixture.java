@@ -30,15 +30,19 @@ import java.util.zip.ZipOutputStream;
  * @since 2026-12-28
  */
 final class OnlineFixture implements OnlineTransport {
+    final List<Call> calls = new CopyOnWriteArrayList<>();
+    private final Map<String, Supplier<?>> answers = new ConcurrentHashMap<>();
 
     /** One request a market received. */
     record Call(String url, Map<String, String> headers, ArtifactDownloads.Policy policy) {
     }
 
-    final List<Call> calls = new CopyOnWriteArrayList<>();
-    private final Map<String, Supplier<?>> answers = new ConcurrentHashMap<>();
-
-    /** Answers an address; the supplier may throw. */
+    /**
+     * Answers an address; the supplier may throw.
+     *
+     * @param url the complete address with its query
+     * @param answer returns the document or the bytes of the file for each request
+     */
     void on(String url, Supplier<?> answer) {
         answers.put(url, answer);
     }

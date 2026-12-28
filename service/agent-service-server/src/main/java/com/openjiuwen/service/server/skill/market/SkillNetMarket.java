@@ -22,6 +22,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalDouble;
+import java.util.OptionalLong;
 import java.util.function.Function;
 
 /**
@@ -30,7 +32,6 @@ import java.util.function.Function;
  * @since 2026-12-28
  */
 final class SkillNetMarket implements AutoCloseable {
-
     /** Name of the market in requests, answers and records. */
     static final String SOURCE = "skillnet";
 
@@ -72,15 +73,15 @@ final class SkillNetMarket implements AutoCloseable {
         for (Map.Entry<String, Integer> number : List.of(Map.entry("limit", 20), Map.entry("page", 1),
                 Map.entry("min_stars", 0))) {
             Object value = params.get(number.getKey());
-            Long parsed = value == null ? Long.valueOf(number.getValue()) : OnlineParams.integer(value).orElse(null);
-            if (parsed == null) {
+            OptionalLong parsed = value == null ? OptionalLong.of(number.getValue()) : OnlineParams.integer(value);
+            if (parsed.isEmpty()) {
                 return OnlineParams.refusal("参数 " + number.getKey() + " 必须是整数", null);
             }
-            numbers.put(number.getKey(), parsed);
+            numbers.put(number.getKey(), parsed.getAsLong());
         }
         Object threshold = params.get("threshold");
-        Double similarity = threshold == null ? Double.valueOf(0.8) : OnlineParams.decimal(threshold).orElse(null);
-        if (similarity == null) {
+        OptionalDouble similarity = threshold == null ? OptionalDouble.of(0.8) : OnlineParams.decimal(threshold);
+        if (similarity.isEmpty()) {
             return OnlineParams.refusal("参数 threshold 必须是数字", null);
         }
         boolean isByMeaning = "vector".equals(params.get("mode"));
@@ -94,7 +95,7 @@ final class SkillNetMarket implements AutoCloseable {
         parameters.put("page", isByMeaning ? null : numbers.get("page"));
         parameters.put("min_stars", isByMeaning ? null : numbers.get("min_stars"));
         parameters.put("sort_by", isByMeaning ? null : order.isEmpty() ? "stars" : order);
-        parameters.put("threshold", isByMeaning ? similarity : null);
+        parameters.put("threshold", isByMeaning ? Double.valueOf(similarity.getAsDouble()) : null);
         return request(query, parameters);
     }
 
@@ -197,7 +198,8 @@ final class SkillNetMarket implements AutoCloseable {
             Path work = Files.createTempDirectory("jiuwenswarm_skillnet_");
             try {
                 OnlinePackage content = OnlinePackage.open(source.download(url, work), work);
-                String name = content.install(store, SOURCE, url, null, null, isForced);
+                String name = content.install(store, new OnlinePackage.Origin(SOURCE, url, null), null,
+                        isForced);
                 log.info("SkillNet skill installed, skill={}", name);
                 Map<String, Object> skill = new LinkedHashMap<>();
                 skill.put("name", name);

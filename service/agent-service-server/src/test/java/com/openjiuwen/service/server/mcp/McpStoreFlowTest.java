@@ -33,7 +33,6 @@ import java.util.Map;
  */
 @Timeout(30)
 class McpStoreFlowTest {
-
     private static final Map<String, Object> NAME = Map.of("name", "amap");
     private static final Map<String, Object> ASSET = Map.of("id", "a1");
     private static final Map<String, Object> PRESET = Map.of("name", "crm", "transport", "http", "url",

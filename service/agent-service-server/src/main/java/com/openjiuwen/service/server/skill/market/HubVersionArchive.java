@@ -40,12 +40,12 @@ import java.util.UUID;
  * @since 2026-12-28
  */
 record HubVersionArchive(String assetId, String version) {
-
     private static final Logger log = LoggerFactory.getLogger(HubVersionArchive.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String DIRECTORY = ".archive";
     private static final String INDEX = "versions/index.json";
     private static final int SCHEMA_VERSION = 2;
+
     /** The form Python writes; the versions of a skill are sorted by this text. */
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSSSSSxxx",
             Locale.ROOT);
@@ -150,7 +150,11 @@ record HubVersionArchive(String assetId, String version) {
         Files.write(file, MAPPER.writerWithDefaultPrettyPrinter().writeValueAsBytes(content));
     }
 
-    /** @return the current time as Python writes it */
+    /**
+     * Reads the clock for the time stamps of the archive and of the skill records.
+     *
+     * @return the current time as Python writes it
+     */
     static String now() {
         return OffsetDateTime.now(ZoneOffset.UTC).format(TIME);
     }

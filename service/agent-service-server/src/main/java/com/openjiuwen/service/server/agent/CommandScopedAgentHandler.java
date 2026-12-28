@@ -89,7 +89,12 @@ public final class CommandScopedAgentHandler implements AgentHandler, ReusableAg
         return delegate.supportsSessionOperations();
     }
 
-    /** A missing server the turn asks for is tried at once: the user expects it, and the turn fails without it. */
+    /**
+     * A missing server the turn asks for is tried at once: the user expects it, and the turn fails without it.
+     *
+     * @param mcpNames names of the MCP servers the turn asks for
+     * @return whether none of them is missing in this agent and its connections are current
+     */
     @Override
     public boolean isReusable(Collection<String> mcpNames) {
         return Collections.disjoint(lease.missing(), mcpNames) && lease.isCurrent();

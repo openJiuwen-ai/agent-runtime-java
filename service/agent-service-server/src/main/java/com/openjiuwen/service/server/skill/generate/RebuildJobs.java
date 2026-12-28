@@ -43,7 +43,6 @@ import java.util.Set;
  * @since 2026-12-28
  */
 final class RebuildJobs {
-
     /** Text of a job whose process is gone. */
     static final String INTERRUPTED = "重建任务已中断，请重试。";
 
@@ -148,7 +147,9 @@ final class RebuildJobs {
         }
     }
 
-    /** Ends all jobs of this process as interrupted. */
+    /**
+     * Ends all jobs of this process as interrupted.
+     */
     synchronized void interruptAll() {
         List.copyOf(live).forEach(id -> finish(known.get(id).failed(RebuildJob.CODE_FAILED, INTERRUPTED)));
     }
@@ -218,7 +219,12 @@ final class RebuildJobs {
         }
     }
 
-    /** Creates no directory: while an import replaces the skill, a new one would take the place of the imported. */
+    /**
+     * Creates no directory: while an import replaces the skill, a new one would take the place of the imported.
+     *
+     * @param job the job in the state to store
+     * @throws IOException when the skill has no archive directory any more or the file cannot be written
+     */
     private static void write(RebuildJob job) throws IOException {
         Path archive = job.directory().resolve(ARCHIVE);
         Path temporary = Files.createTempFile(archive, "." + FILE_NAME + ".", ".tmp");

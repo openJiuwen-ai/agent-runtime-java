@@ -40,7 +40,6 @@ import java.util.concurrent.CountDownLatch;
  * @since 2026-12-28
  */
 class OnlineSkillMethodsTest {
-
     private static final String TOKEN_MISSING = "skills.clawhub.errors.tokenNotConfigured";
     private static final String SEARCH = "https://clawhub.ai/api/v1/search?q=report&limit=20";
 
@@ -378,6 +377,13 @@ class OnlineSkillMethodsTest {
     /** What the hub answers. */
     @FunctionalInterface
     private interface HubAnswer {
+        /**
+         * Answers one request.
+         *
+         * @param request the request the hub receives
+         * @return the answer of the hub
+         * @throws SkillPackageException when the hub refuses a package
+         */
         HandlerResult to(E2ARequestContext request) throws SkillPackageException;
     }
 }

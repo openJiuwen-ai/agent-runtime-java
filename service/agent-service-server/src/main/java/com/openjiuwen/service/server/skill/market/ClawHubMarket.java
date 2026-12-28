@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 
 /**
  * The market ClawHub (<a href="https://clawhub.ai">clawhub.ai</a>): search and installation with the token of the user.
@@ -31,7 +32,6 @@ import java.util.Map;
  * @since 2026-12-28
  */
 final class ClawHubMarket {
-
     /** Name of the market in requests, answers and records. */
     static final String SOURCE = "clawhub";
 
@@ -76,11 +76,11 @@ final class ClawHubMarket {
         Map<String, Object> parameters = new LinkedHashMap<>();
         parameters.put("q", query);
         if (params.get("limit") != null) {
-            Long limit = OnlineParams.integer(params.get("limit")).orElse(null);
-            if (limit == null) {
+            OptionalLong limit = OnlineParams.integer(params.get("limit"));
+            if (limit.isEmpty()) {
                 return OnlineParams.refusal("参数 limit 必须是整数", null);
             }
-            parameters.put("limit", limit);
+            parameters.put("limit", limit.getAsLong());
         }
         if (!isSendable(token)) {
             return unsendable("searchFailed");
@@ -167,8 +167,9 @@ final class ClawHubMarket {
             String owner = OnlineParams.text(params, "owner_handle");
             String shownName = OnlineParams.text(params, "display_name");
             String displayName = shownName.isEmpty() ? content.name() : shownName;
-            String name = content.install(store, SOURCE, SOURCE + ":" + (owner.isEmpty() ? "" : owner + "/") + slug,
-                    displayName, slug, isForced);
+            String address = SOURCE + ":" + (owner.isEmpty() ? "" : owner + "/") + slug;
+            String name = content.install(store, new OnlinePackage.Origin(SOURCE, address, displayName), slug,
+                    isForced);
             log.info("ClawHub skill installed, skill={}", name);
             Map<String, Object> skill = new LinkedHashMap<>();
             skill.put("name", name);
@@ -199,7 +200,12 @@ final class ClawHubMarket {
         return parameters;
     }
 
-    /** The ledger and its lock lie next to the skills, so a skill of that name would take their place. */
+    /**
+     * The ledger and its lock lie next to the skills, so a skill of that name would take their place.
+     *
+     * @param slug name of the skill in the market
+     * @return true when a skill directory may have this name
+     */
     private static boolean isDirectoryName(String slug) {
         try {
             SkillPackages.validateName(slug);
@@ -214,7 +220,12 @@ final class ClawHubMarket {
         return Map.of("Authorization", "Bearer " + token);
     }
 
-    /** A header holds visible ASCII only. The HTTP client would quote the token in its complaint. */
+    /**
+     * A header holds visible ASCII only. The HTTP client would quote the token in its complaint.
+     *
+     * @param token token of the user
+     * @return true when every character can stand in a request header
+     */
     private static boolean isSendable(String token) {
         return token.chars().allMatch(character -> character > ' ' && character < 0x7F);
     }
@@ -253,6 +264,10 @@ final class ClawHubMarket {
     /**
      * The WebUI offers to replace the skill when it sees the key. That cannot help when the permission was given and
      * another skill declares the same name.
+     *
+     * @param name directory name of the installed skill
+     * @param isForced whether the user has already allowed to replace the skill
+     * @return the refusal, with a translation key only when the permission is still missing
      */
     private static Map<String, Object> alreadyInstalled(String name, boolean isForced) {
         return OnlineParams.refusal("技能 " + name + " 已安装", isForced ? null : KEY_PREFIX + "skillAlreadyInstalled");

@@ -21,7 +21,6 @@ import java.util.Map;
  * @since 2026-12-28
  */
 class SkillStoreReplaceTest {
-
     @TempDir
     Path home;
 

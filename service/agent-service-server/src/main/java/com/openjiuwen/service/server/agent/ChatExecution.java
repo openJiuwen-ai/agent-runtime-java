@@ -43,13 +43,13 @@ import java.util.function.Consumer;
  * @since 2026-12-18
  */
 final class ChatExecution {
-    private static final Logger log = LoggerFactory.getLogger(ChatExecution.class);
-
     /** Code of the Python kernel for a connector of the administrator that the user selected and that is broken. */
     static final String CODE_PRESET_UNAVAILABLE = "enterprise_preset_mcp_unavailable";
 
     /** Code of the error of a turn that needed an approval and could not ask for it. */
     static final String CODE_APPROVAL_IMPOSSIBLE = "APPROVAL_IMPOSSIBLE";
+
+    private static final Logger log = LoggerFactory.getLogger(ChatExecution.class);
     private static final String TERMINAL_COMPLETE = "complete";
     private static final String TERMINAL_CANCELLED = "cancelled";
     private static final String TERMINAL_ERROR = "error";

@@ -23,6 +23,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.function.Function;
@@ -105,9 +106,10 @@ public final class McpRequestHandler {
         try {
             Map<String, Object> params = request.params();
             if (packages != null) {
-                HandlerResult answer = packages.answer(request, paths.resolve(request), () -> user(request).cards());
-                if (answer != null) {
-                    return answer;
+                Optional<HandlerResult> answer = packages.answer(request, paths.resolve(request),
+                        () -> user(request).cards());
+                if (answer.isPresent()) {
+                    return answer.get();
                 }
             }
             return switch (String.valueOf(request.method())) {
@@ -402,7 +404,7 @@ public final class McpRequestHandler {
      * Deletes several servers. One that fails does not stop the others, so the request itself succeeds.
      *
      * @param user the user that owns the servers
-     * @param params the parameters of the uninstall call
+     * @param request the request, whose parameters name the servers
      * @return the answer of the call
      */
     private HandlerResult uninstall(User user, E2ARequestContext request) {
@@ -433,31 +435,8 @@ public final class McpRequestHandler {
             result.put("package_name", name);
             McpPackage item = packages == null ? null
                     : McpMarket.find(user.directories(), name, source).orElse(null);
-            String error;
-            if (item == null) {
-                if (packages != null && !user.state().customServers().containsKey(name)
-                        && packages.isPreset(request, name)) {
-                    result.put("source", "enterprise");
-                    throw new McpRequestException("bad_request", CODE_BUILTIN,
-                            "enterprise connector cannot be removed", name);
-                }
-                if (!source.isEmpty()) {
-                    // Something of that name from elsewhere is not meant.
-                    throw notFound("delete_failed", name);
-                }
-                requireNotPackaged(user, name);
-                delete(user, name);
-                result.put("source", "local");
-                error = tearDown(user, name);
-            } else {
-                result.put("package_name", item.id());
-                result.put("source", item.origin());
-                if (McpPackage.ORIGIN_BUILTIN.equals(item.origin())) {
-                    throw new McpRequestException("bad_request", CODE_BUILTIN,
-                            "builtin connector cannot be removed", item.id());
-                }
-                error = packages.uninstall(user.directories(), item);
-            }
+            String error = item == null ? uninstallCustom(user, request, name, result)
+                    : uninstallPackage(user, item, result);
             result.put("ok", true);
             if (!error.isEmpty()) {
                 result.put("applied", false);
@@ -477,6 +456,31 @@ public final class McpRequestHandler {
             result.put("error", e.getMessage());
         }
         return result;
+    }
+
+    private String uninstallCustom(User user, E2ARequestContext request, String name, Map<String, Object> result) {
+        if (packages != null && !user.state().customServers().containsKey(name) && packages.isPreset(request, name)) {
+            result.put("source", "enterprise");
+            throw new McpRequestException("bad_request", CODE_BUILTIN, "enterprise connector cannot be removed", name);
+        }
+        if (!McpServerDefinition.text(request.params().get("source_id")).isEmpty()) {
+            // Something of that name from elsewhere is not meant.
+            throw notFound("delete_failed", name);
+        }
+        requireNotPackaged(user, name);
+        delete(user, name);
+        result.put("source", "local");
+        return tearDown(user, name);
+    }
+
+    private String uninstallPackage(User user, McpPackage item, Map<String, Object> result) {
+        result.put("package_name", item.id());
+        result.put("source", item.origin());
+        if (McpPackage.ORIGIN_BUILTIN.equals(item.origin())) {
+            throw new McpRequestException("bad_request", CODE_BUILTIN, "builtin connector cannot be removed",
+                    item.id());
+        }
+        return packages.uninstall(user.directories(), item);
     }
 
     /**
@@ -555,7 +559,12 @@ public final class McpRequestHandler {
         return new McpRequestException(type, McpRequestException.NOT_FOUND, unknown(name), name);
     }
 
-    /** The Python kernel puts this text in quotation marks when a connect fails, and nowhere else. */
+    /**
+     * The Python kernel puts this text in quotation marks when a connect fails, and nowhere else.
+     *
+     * @param name the name of the server
+     * @return the text without quotation marks
+     */
     private static String unknown(String name) {
         return "mcp '" + name + "' not found";
     }
@@ -571,7 +580,11 @@ public final class McpRequestHandler {
             return directories.mcpDirectory();
         }
 
-        /** @return the cards of the servers the user registered, by name */
+        /**
+         * Builds the cards of the servers the user registered itself.
+         *
+         * @return the cards of the servers the user registered, by name
+         */
         Map<String, Map<String, Object>> cards() {
             Map<String, Map<String, Object>> cards = new LinkedHashMap<>();
             state.customServers().forEach((name, server) -> cards.put(name, card(name, server)));

@@ -17,7 +17,6 @@ import java.util.List;
  */
 @FunctionalInterface
 public interface SilentAgentRun {
-
     /**
      * Runs the agent and waits for its end.
      *
@@ -35,7 +34,6 @@ public interface SilentAgentRun {
      * @param directories directories outside the workspace the agent may read and write
      */
     record Task(String prompt, List<String> skills, List<Path> directories) {
-
         public Task {
             skills = List.copyOf(skills);
             directories = List.copyOf(directories);
@@ -48,7 +46,6 @@ public interface SilentAgentRun {
      * @param error text of the first error, empty when the agent finished
      */
     record Outcome(String error) {
-
         /**
          * Tells whether the agent finished.
          *

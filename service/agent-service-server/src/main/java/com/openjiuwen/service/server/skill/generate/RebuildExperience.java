@@ -30,7 +30,6 @@ import java.util.List;
  * @since 2026-12-28
  */
 public final class RebuildExperience {
-
     /** File inside a skill directory. */
     static final String FILE_NAME = "evolutions.json";
 
@@ -113,12 +112,20 @@ public final class RebuildExperience {
         return new RebuildExperience(content, items);
     }
 
-    /** @return the file as it was read */
+    /**
+     * Returns a copy of the file for the draft of the agent and for the rollback pair.
+     *
+     * @return the file as it was read
+     */
     byte[] content() {
         return content.clone();
     }
 
-    /** @return true when a record is good enough to be worked into the skill */
+    /**
+     * Tells whether a record passed the filter for low scores and skipped changes.
+     *
+     * @return true when a record is good enough to be worked into the skill
+     */
     boolean isUsable() {
         return !items.isEmpty();
     }
@@ -157,7 +164,6 @@ public final class RebuildExperience {
 
     private record Item(String id, String summary, String target, String section, double score, String timestamp,
             String content) {
-
         static Item of(JsonNode entry) {
             JsonNode change = entry.path("change");
             return new Item(entry.path("id").asText(""), entry.path("summary").asText(""),

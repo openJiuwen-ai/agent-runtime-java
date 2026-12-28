@@ -32,7 +32,6 @@ import java.util.stream.Stream;
  * @since 2026-12-28
  */
 final class KnowledgeUploads {
-
     private static final Logger log = LoggerFactory.getLogger(KnowledgeUploads.class);
 
     /** Directories of the endpoint for skill packages, which the WebUI uses for documents as well. */

@@ -25,7 +25,6 @@ import java.util.Map;
  * @since 2026-12-28
  */
 class McpCliCommandTest {
-
     @TempDir
     private Path directory;
 
@@ -90,7 +89,7 @@ class McpCliCommandTest {
     }
 
     @Test
-    void environment_otherDirectoryLayoutOrWindows_hasNoDataDirectoryAndAnyCase() {
+    void environment_otherLayoutOrWindows_hasNoDataDirectoryAndAnyCase() {
         Map<String, String> result = McpCliCommand.environment(Map.of("Path", "C:\\x", "SystemRoot", "C:\\Windows"),
                 Path.of("/tenant/mcp"), Map.of(), true);
 

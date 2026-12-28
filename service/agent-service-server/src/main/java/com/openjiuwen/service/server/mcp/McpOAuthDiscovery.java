@@ -32,7 +32,6 @@ import java.util.regex.Pattern;
  * @since 2026-12-28
  */
 final class McpOAuthDiscovery {
-
     private static final String RESOURCE_PATH = "/.well-known/oauth-protected-resource";
     private static final String SERVER_PATH = "/.well-known/oauth-authorization-server";
 
@@ -113,7 +112,15 @@ final class McpOAuthDiscovery {
         return id;
     }
 
-    /** RFC 9728: the challenge names the document (section 5.1), else it has a well-known place (section 3). */
+    /**
+     * RFC 9728: the challenge names the document (section 5.1), else it has a well-known place (section 3).
+     *
+     * @param client declaration of the package
+     * @param resource address of the MCP server
+     * @param origin scheme, host and port of that address
+     * @return the metadata of the protected resource
+     * @throws McpOAuthException when no document is found or it describes another resource
+     */
     private ObjectNode resourceMetadata(McpOAuthClient client, URI resource, String origin) throws McpOAuthException {
         if (!client.isDeclared()) {
             McpOAuthHttp.Answer answer = http.get(origin + RESOURCE_PATH);
@@ -145,7 +152,13 @@ final class McpOAuthDiscovery {
                 : "OAuth resource discovery failed");
     }
 
-    /** RFC 8414, section 3: the path of the issuer goes behind the well-known part. */
+    /**
+     * RFC 8414, section 3: the path of the issuer goes behind the well-known part.
+     *
+     * @param issuer identifier of the authorization server, without a slash at the end
+     * @return the server with its endpoints
+     * @throws McpOAuthException when the metadata is missing, belongs to another issuer or lacks what this login needs
+     */
     private Server serverMetadata(String issuer) throws McpOAuthException {
         URI uri = http.secure(issuer);
         McpOAuthHttp.Answer answer = http.get(uri.getScheme() + "://" + uri.getRawAuthority() + SERVER_PATH
@@ -196,7 +209,12 @@ final class McpOAuthDiscovery {
         }
     }
 
-    /** Finds the parameter {@code resource_metadata} of a Bearer challenge. */
+    /**
+     * Finds the parameter {@code resource_metadata} of a Bearer challenge.
+     *
+     * @param challenge value of the header {@code WWW-Authenticate}
+     * @return address of the metadata document, empty when the challenge names none
+     */
     private static Optional<String> advertised(String challenge) {
         boolean isBearer = false;
         Matcher matcher = CHALLENGE.matcher(challenge);
@@ -213,7 +231,11 @@ final class McpOAuthDiscovery {
         return Optional.empty();
     }
 
-    /** The first message of the Model Context Protocol, as the Python kernel sends it. */
+    /**
+     * The first message of the Model Context Protocol, as the Python kernel sends it.
+     *
+     * @return the request {@code initialize} as a JSON object
+     */
     private static Map<String, Object> initialize() {
         return Map.of("jsonrpc", "2.0", "id", 1, "method", "initialize", "params",
                 Map.of("protocolVersion", "2025-06-18", "capabilities", Map.of(), "clientInfo",

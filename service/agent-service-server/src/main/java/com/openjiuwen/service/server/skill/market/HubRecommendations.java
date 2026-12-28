@@ -24,7 +24,6 @@ import java.util.function.Supplier;
  * @since 2026-12-28
  */
 final class HubRecommendations {
-
     private static final Logger log = LoggerFactory.getLogger(HubRecommendations.class);
     private static final String FAILED = "skills.swarmskillshub.errors.recommendFailed";
     private static final int MAX_CARDS = 500;
@@ -79,8 +78,8 @@ final class HubRecommendations {
             if (!"prefer_cache".equals(params.get("cache_mode")) || isOwn && session.isEmpty()) {
                 return loader.get();
             }
-            String key = HubCatalogCache.key(market.baseUrl(), "recommend", size, body.get(CATEGORY),
-                    body.getOrDefault(PLUGIN_TYPE, ""), credentials, isOwn ? List.of(session, own) : "");
+            String key = HubCatalogCache.key(List.of(market.baseUrl(), "recommend", size, body.get(CATEGORY),
+                    body.getOrDefault(PLUGIN_TYPE, ""), credentials, isOwn ? List.of(session, own) : ""));
             HubCatalogCache.Known known = cache.read(key, isOwn || !credentials.isEmpty(),
                     Boolean.TRUE.equals(params.get("refresh")), loader);
             Map<String, Object> answer = known.answer(nothing());
@@ -103,7 +102,11 @@ final class HubRecommendations {
         return result;
     }
 
-    /** The hub signs the address of an icon for about a quarter of an hour, so an old one would not load. */
+    /**
+     * The hub signs the address of an icon for about a quarter of an hour, so an old one would not load.
+     *
+     * @param answer answer with a list from the cache; its cards are replaced by copies
+     */
     private static void removeIcons(Map<String, Object> answer) {
         List<Map<String, Object>> cards = new ArrayList<>();
         for (Object card : (List<?>) answer.get("skills")) {
@@ -136,7 +139,12 @@ final class HubRecommendations {
                 .filter(type -> !type.isEmpty()).distinct().toList());
     }
 
-    /** The hub knows {@code teamskills} as another name of {@code swarmskill}. */
+    /**
+     * The hub knows {@code teamskills} as another name of {@code swarmskill}.
+     *
+     * @param type type of a skill in a request or in an answer of the hub
+     * @return the type in lower case under the name the hub prefers
+     */
     private static String pluginType(String type) {
         String normalized = type.strip().toLowerCase(Locale.ROOT);
         return "teamskills".equals(normalized) ? "swarmskill" : normalized;
@@ -155,10 +163,10 @@ final class HubRecommendations {
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("success", true);
-        result.put(REQUEST, orElse(HubValues.text(data, REQUEST), body.get(REQUEST)));
+        result.put(REQUEST, orElse(HubValues.text(data, REQUEST), HubValues.text(body, REQUEST)));
         result.put(USER, HubValues.text(data, USER));
         result.put("source", HubValues.text(data, "source"));
-        result.put(CATEGORY, orElse(HubValues.text(data, CATEGORY), body.get(CATEGORY)));
+        result.put(CATEGORY, orElse(HubValues.text(data, CATEGORY), HubValues.text(body, CATEGORY)));
         result.put(PLUGIN_TYPE, body.getOrDefault(PLUGIN_TYPE, ""));
         result.put("count", cards.size());
         result.put("skills", cards);
@@ -166,7 +174,7 @@ final class HubRecommendations {
         return result;
     }
 
-    private static Object orElse(String text, Object otherwise) {
+    private static String orElse(String text, String otherwise) {
         return text.isEmpty() ? otherwise : text;
     }
 
@@ -178,7 +186,6 @@ final class HubRecommendations {
         String name = HubValues.firstText(item, "name", "asset_id");
         String summary = HubValues.text(item, "short_desc");
         String version = HubValues.text(item, "latest_version");
-        String publisher = HubValues.text(item, "publisher_name");
         Map<String, Object> card = new LinkedHashMap<>();
         card.put("asset_id", assetId);
         card.put("name", name);
@@ -192,6 +199,7 @@ final class HubRecommendations {
         card.put("skill_type", HubValues.skillType(item));
         card.put("tags", tags(item.get("tags")));
         card.put("score", HubValues.decimal(item.get("score")).orElse(0));
+        String publisher = HubValues.text(item, "publisher_name");
         card.put("publisher_name", publisher);
         card.put("author", publisher);
         for (String counter : List.of("install_count", "like_count", "view_count")) {

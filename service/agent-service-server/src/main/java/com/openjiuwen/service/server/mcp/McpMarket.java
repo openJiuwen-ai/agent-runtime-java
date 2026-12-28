@@ -41,20 +41,24 @@ import java.util.function.Function;
  * @since 2026-12-28
  */
 public final class McpMarket {
-
     private static final Logger log = LoggerFactory.getLogger(McpMarket.class);
     private static final String INSTALL = "mcp.install";
     private static final String SHOW = "mcp.show";
     private static final String ID_REQUIRED = "mcp id or name is required";
     private static final String CONNECT_FAILED = "connect_failed";
     private static final long MAX_PACKAGE_BYTES = 50L * 1024 * 1024;
-    private static final long IDLE_SECONDS = 30;
+    private static final long IDLE_SECONDS = 30L;
 
     /** Filters that ask for the store; others are refused in the enterprise edition. */
     private static final Set<String> STORE_FILTERS = Set.of("", "hub", "plaza", "builtin", "builtin+hub");
 
     /** Values of {@code source} by which the WebUI asks for the user's own connector and not for a preset one. */
     private static final Set<String> OWN_SOURCES = Set.of("hub", "local", "customize", "custom");
+
+    /** Fields of an installed package that replace those of the same connector in the list of a source. */
+    private static final List<String> INSTALLED_FIELDS = List.of("package_name", "name", "connection_state",
+            "integration_type", "has_bundled_skills", "category", "display_name", "display_name_i18n", "description",
+            "description_i18n", "icon", "installed", "installedVersion");
 
     private final McpHub hub;
     private final Function<McpSources.Source, McpHub> sourceHubs;
@@ -107,12 +111,20 @@ public final class McpMarket {
         this.catalog = new McpHubCatalog(hub, loader, clock);
     }
 
-    /** One load at a time is enough. The thread ends when it is idle and never keeps the process alive. */
+    /**
+     * One load at a time is enough. The thread ends when it is idle and never keeps the process alive.
+     *
+     * @return executor with one daemon thread that loads the list of the hub
+     */
     private static Executor loader() {
         ThreadPoolExecutor executor = new ThreadPoolExecutor(1, 1, IDLE_SECONDS, TimeUnit.SECONDS,
                 new ArrayBlockingQueue<>(1), task -> {
                     Thread thread = new Thread(task, "mcp-hub-catalog");
                     thread.setDaemon(true);
+                    // The text is left out: it can contain an address with a credential.
+                    thread.setUncaughtExceptionHandler((failed, error) -> log.error(
+                            "Load of the hub list broke off, thread={} error={}", failed.getName(),
+                            error.getClass().getName()));
                     return thread;
                 }, new ThreadPoolExecutor.AbortPolicy());
         executor.allowCoreThreadTimeOut(true);
@@ -261,7 +273,14 @@ public final class McpMarket {
         return HandlerResult.ok(isTenant(paths) ? sourceList(request, query, shelf) : hubList(params, query, shelf));
     }
 
-    /** The store of the personal edition: packages first, then what the hub has besides. */
+    /**
+     * The store of the personal edition: packages first, then what the hub has besides.
+     *
+     * @param params parameters of the request, for the use and the refresh of the cache
+     * @param query search text, filters and page the user asked for
+     * @param shelf installed packages of the user
+     * @return the page of cards, whether the hub was unavailable or its list cut, and the state of a cached list
+     */
     private Map<String, Object> hubList(Map<String, Object> params, McpListQuery query, McpShelf shelf) {
         Map<String, Map<String, Object>> cards = new LinkedHashMap<>();
         Set<String> installed = new HashSet<>();
@@ -290,11 +309,14 @@ public final class McpMarket {
         }
         for (McpHubAsset asset : assets) {
             Map<String, Object> present = cards.get(asset.name());
-            if (present == null && !installed.contains(asset.id())) {
-                cards.put(asset.name(), McpPackageCards.card(asset, ""));
-            } else if (present != null && asset.id().equals(present.get("id"))
-                    && Boolean.TRUE.equals(present.get("installed"))) {
-                McpPackageCards.putPopularity(present, asset);
+            if (present == null) {
+                if (!installed.contains(asset.id())) {
+                    cards.put(asset.name(), McpPackageCards.card(asset, ""));
+                }
+            } else {
+                if (asset.id().equals(present.get("id")) && Boolean.TRUE.equals(present.get("installed"))) {
+                    McpPackageCards.putPopularity(present, asset);
+                }
             }
         }
         List<Map<String, Object>> sorted = new ArrayList<>(cards.values());
@@ -308,7 +330,14 @@ public final class McpMarket {
         return result;
     }
 
-    /** The store of a tenant: one source, always read from there, marked with what is installed from it. */
+    /**
+     * The store of a tenant: one source, always read from there, marked with what is installed from it.
+     *
+     * @param request the request, which names the source
+     * @param query search text, filters and page the user asked for
+     * @param shelf installed packages of the user
+     * @return the page of cards and whether the list of the source was cut
+     */
     private Map<String, Object> sourceList(E2ARequestContext request, McpListQuery query, McpShelf shelf) {
         if (!STORE_FILTERS.contains(text(request, "filter").toLowerCase(Locale.ROOT))) {
             throw McpRequestException.badRequest("filter must be hub or local");
@@ -323,16 +352,7 @@ public final class McpMarket {
             Map<String, Object> card = McpPackageCards.card(asset, sourceId);
             McpPackage item = installed.get(asset.id());
             if (item != null) {
-                Map<String, Object> own = shelf.card(item);
-                for (String key : List.of("package_name", "name", "connection_state", "integration_type",
-                        "has_bundled_skills", "category", "display_name", "display_name_i18n", "description",
-                        "description_i18n", "icon", "installed", "installedVersion")) {
-                    if (own.get(key) != null && !"".equals(own.get(key))) {
-                        card.put(key, own.get(key));
-                    }
-                }
-                card.put("has_update", !asset.version().isEmpty()
-                        && !asset.version().equals(own.get("installedVersion")));
+                putInstalled(card, shelf.card(item), asset.version());
             }
             cards.add(card);
         }
@@ -341,9 +361,22 @@ public final class McpMarket {
         return result;
     }
 
+    private static void putInstalled(Map<String, Object> card, Map<String, Object> own, String offeredVersion) {
+        for (String key : INSTALLED_FIELDS) {
+            if (own.get(key) != null && !"".equals(own.get(key))) {
+                card.put(key, own.get(key));
+            }
+        }
+        card.put("has_update", !offeredVersion.isEmpty() && !offeredVersion.equals(own.get("installedVersion")));
+    }
+
     /**
      * Adds the preset servers. A turn selects by name, so a connector of the user with the name of a preset one cannot
      * be used; it stays in the list, marked and with an id of its own, so that the user can remove it.
+     *
+     * @param cards cards of the user's own connectors
+     * @param presets cards of the preset servers by name
+     * @return the user's cards, marked where the name is taken, followed by the preset ones
      */
     private static List<Map<String, Object>> withPresets(List<Map<String, Object>> cards,
             Map<String, Map<String, Object>> presets) {
@@ -434,6 +467,10 @@ public final class McpMarket {
     /**
      * Imports a package from this machine. A tenant must not: the path is one of the server, so the answer would tell
      * what is there and an import would publish it.
+     *
+     * @param request the request, whose {@code path} names the package
+     * @param paths directories of the user
+     * @return the answer with the id of the imported package
      */
     private HandlerResult importLocal(E2ARequestContext request, ExtensionPaths paths) {
         if (isTenant(paths)) {

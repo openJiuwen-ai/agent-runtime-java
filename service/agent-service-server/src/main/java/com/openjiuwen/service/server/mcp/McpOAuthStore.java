@@ -4,6 +4,7 @@
 
 package com.openjiuwen.service.server.mcp;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -35,7 +36,6 @@ import java.util.function.Supplier;
  * @since 2026-12-28
  */
 final class McpOAuthStore {
-
     /** Time a user has for a login. */
     static final Duration FLOW_LIFETIME = Duration.ofMinutes(10);
 
@@ -72,10 +72,11 @@ final class McpOAuthStore {
      * @param state value the callback has to repeat
      * @param verifier secret of PKCE
      * @param createdAt start, in milliseconds
-     * @param used whether a callback has already used it
+     * @param isUsed whether a callback has already used it, stored as {@code used}
      */
     record Pending(String packageId, McpOAuthDiscovery.Server server, String resource, String clientId,
-            String redirectUri, String state, String verifier, long createdAt, boolean used) {
+            String redirectUri, String state, String verifier, long createdAt,
+            @JsonProperty("used") boolean isUsed) {
     }
 
     /**
@@ -92,7 +93,6 @@ final class McpOAuthStore {
      */
     record Grant(String clientId, String resource, String tokenEndpoint, String revocationEndpoint,
             String accessToken, String refreshToken, Long expiresAt, Long lifetime) {
-
         /**
          * Returns the same tokens with another end.
          *
@@ -154,7 +154,7 @@ final class McpOAuthStore {
                     found = i;
                 }
             }
-            if (found < 0 || flows.get(found).used()) {
+            if (found < 0 || flows.get(found).isUsed()) {
                 return Optional.empty();
             }
             Pending flow = flows.get(found);
@@ -256,7 +256,12 @@ final class McpOAuthStore {
         });
     }
 
-    /** Returns those that have not expired, the oldest first. */
+    /**
+     * Returns those that have not expired, the oldest first.
+     *
+     * @param now current time in milliseconds
+     * @return a list the caller may change; the file stays as it is
+     */
     private List<Pending> flows(long now) {
         List<Pending> flows = new ArrayList<>(read(FLOWS, new TypeReference<List<Pending>>() {
         }).orElse(List.of()));
@@ -293,7 +298,13 @@ final class McpOAuthStore {
         }
     }
 
-    /** Takes the same time wherever the values differ. */
+    /**
+     * Takes the same time wherever the values differ.
+     *
+     * @param expected state of a stored login
+     * @param given state of the callback
+     * @return true when both are equal
+     */
     private static boolean isSame(String expected, String given) {
         return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),
                 given.getBytes(StandardCharsets.UTF_8));

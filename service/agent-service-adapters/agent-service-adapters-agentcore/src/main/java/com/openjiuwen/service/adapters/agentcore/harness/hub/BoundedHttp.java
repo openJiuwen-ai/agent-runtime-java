@@ -31,6 +31,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.TrustManager;
@@ -43,7 +44,6 @@ import javax.net.ssl.X509ExtendedTrustManager;
  * @since 2026-12-28
  */
 final class BoundedHttp {
-
     private static final Set<String> LOOPBACK_HOSTS = Set.of("localhost", "127.0.0.1", "[::1]");
     private static final int MAX_ERROR_BYTES = 16 * 1024;
     private static final int MAX_REMOTE_TEXT = 300;
@@ -77,7 +77,12 @@ final class BoundedHttp {
         return address;
     }
 
-    /** Tells whether an address names this machine. */
+    /**
+     * Tells whether an address names this machine.
+     *
+     * @param address an address with a host, as {@link #address(String)} returns it
+     * @return whether the host is {@code localhost}, {@code 127.0.0.1} or {@code [::1]}
+     */
     static boolean isLoopback(URI address) {
         return LOOPBACK_HOSTS.stream().anyMatch(host -> host.equalsIgnoreCase(address.getHost()));
     }
@@ -185,7 +190,6 @@ final class BoundedHttp {
      * @param errorBody start of the body of any other answer
      */
     record Reply(int status, HttpHeaders headers, boolean isTooLarge, byte[] errorBody) {
-
         boolean isSuccess() {
             return status >= 200 && status < 300;
         }
@@ -205,8 +209,13 @@ final class BoundedHttp {
         Receiver(HttpResponse.ResponseInfo info, OutputStream sink, long maxBytes) {
             this.info = info;
             this.isSuccess = info.statusCode() >= 200 && info.statusCode() < 300;
-            this.sink = isSuccess ? sink : errorBody;
-            this.limit = isSuccess ? maxBytes : MAX_ERROR_BYTES;
+            if (isSuccess) {
+                this.sink = sink;
+                this.limit = maxBytes;
+            } else {
+                this.sink = errorBody;
+                this.limit = MAX_ERROR_BYTES;
+            }
         }
 
         @Override

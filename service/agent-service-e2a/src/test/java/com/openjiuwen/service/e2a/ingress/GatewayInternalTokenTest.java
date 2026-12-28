@@ -29,7 +29,6 @@ import java.util.Map;
  * @since 2026-12-28
  */
 class GatewayInternalTokenTest {
-
     private final GatewayInternalToken token = new GatewayInternalToken(Map.of(GatewayInternalToken.VARIABLE,
             " secret-1 ")::get);
 
@@ -78,7 +77,7 @@ class GatewayInternalTokenTest {
         when(session.getId()).thenReturn("c1");
         when(session.isOpen()).thenReturn(true);
         when(session.getHandshakeHeaders()).thenReturn(headers);
-        doAnswer(call -> frames.add(((TextMessage) call.getArgument(0)).getPayload())).when(session)
+        doAnswer(call -> frames.add(call.getArgument(0, TextMessage.class).getPayload())).when(session)
                 .sendMessage(any());
         E2ADispatcher dispatcher = new E2ADispatcher(
                 new FamilyHandler(request -> HandlerResult.ok(Map.of("completed", true))), null);

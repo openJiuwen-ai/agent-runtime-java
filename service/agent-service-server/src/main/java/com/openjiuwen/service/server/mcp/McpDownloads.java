@@ -17,7 +17,6 @@ import java.util.regex.Pattern;
  * @since 2026-12-28
  */
 final class McpDownloads {
-
     private static final Pattern SHA256 = Pattern.compile("[0-9a-fA-F]{64}");
 
     private final McpHub hub;

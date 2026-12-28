@@ -33,7 +33,6 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * @since 2026-12-28
  */
 class HubHttpTest {
-
     private final List<String> received = new CopyOnWriteArrayList<>();
     private final Map<String, String> environment = new ConcurrentHashMap<>();
     private final HubHttp hub = new HubHttp(HubAccess.of(environment::get), new ArtifactDownloads(),

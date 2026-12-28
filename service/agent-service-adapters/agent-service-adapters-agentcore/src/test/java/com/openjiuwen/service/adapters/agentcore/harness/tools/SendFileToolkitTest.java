@@ -64,7 +64,11 @@ class SendFileToolkitTest {
         assertEquals("FORBIDDEN_PATH", error(toolkit.prepareFiles(List.of("relative.txt"), null)).get("code"));
     }
 
-    /** The gateway replaces {@code <data>/workspace} by a link to {@code <data>/profile}. */
+    /**
+     * The gateway replaces {@code <data>/workspace} by a link to {@code <data>/profile}.
+     *
+     * @throws IOException when the files of the project cannot be created
+     */
     @Test
     void acceptsAProjectThatIsReachedThroughALink() throws IOException {
         Path project = Files.createDirectories(root.resolve("profile/projects/p"));

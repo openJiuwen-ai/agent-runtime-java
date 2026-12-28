@@ -24,7 +24,6 @@ import java.util.Set;
  * @since 2026-12-28
  */
 class McpPackagesTest {
-
     @TempDir
     private Path directory;
 

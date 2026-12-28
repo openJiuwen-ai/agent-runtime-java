@@ -17,7 +17,6 @@ import java.util.Map;
  * @since 2026-12-28
  */
 class OnlineSearchResultsTest {
-
     private static Map<String, Object> hub(String id, String name, String summary) {
         return Map.of("asset_id", id, "name", name, "summary", summary, "plugin_type", "skill");
     }
@@ -35,7 +34,7 @@ class OnlineSearchResultsTest {
                         Map.entry("description", ""), Map.entry("identifier", "a"), Map.entry("version", "2"),
                         Map.entry("author", "p"), Map.entry("is_team_skill", false), Map.entry("native_score", 7),
                         Map.entry("category", "c"), Map.entry("updated_at", "t"), Map.entry("source_rank", 1),
-                        Map.entry("fusion_score", 1.0 / 61), Map.entry("skill_type", "skillpack"),
+                        Map.entry("fusion_score", 0.01639344262295082), Map.entry("skill_type", "skillpack"),
                         Map.entry("matched_sources", List.of(Map.of("source", "teamskillshub", "identifier", "a",
                                 "source_rank", 1))), Map.entry("exact_match", false),
                         Map.entry("matched_source_count", 1)));
@@ -57,7 +56,7 @@ class OnlineSearchResultsTest {
 
         assertThat(cards).singleElement().satisfies(card -> {
             assertThat(card).containsEntry("owner_handle", "kim").containsEntry("source_rank", 1)
-                    .containsEntry("matched_source_count", 1).containsEntry("fusion_score", 1.0 / 61 + 1.0 / 62);
+                    .containsEntry("matched_source_count", 1).containsEntry("fusion_score", 0.03252247488101534);
             assertThat(card.get("matched_sources")).asList().hasSize(2);
         });
     }

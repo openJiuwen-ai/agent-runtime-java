@@ -18,7 +18,6 @@ import java.util.Map;
  * @since 2026-12-28
  */
 record McpOAuthClient(String resource, String clientName, String scopes, boolean isStream, boolean isDeclared) {
-
     /** The one connector that is older than declarations. */
     private static final String CANVA = "canva";
     private static final McpOAuthClient CANVA_CLIENT = new McpOAuthClient("https://mcp.canva.cn/mcp",

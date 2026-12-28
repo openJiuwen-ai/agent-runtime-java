@@ -37,7 +37,6 @@ import java.util.regex.Pattern;
  * @since 2026-12-28
  */
 final class RebuildWorkspace implements AutoCloseable {
-
     private static final Logger log = LoggerFactory.getLogger(RebuildWorkspace.class);
     private static final String MAIN_FILE = "SKILL.md";
     private static final String ARCHIVE = ".archive";
@@ -123,7 +122,11 @@ final class RebuildWorkspace implements AutoCloseable {
         Files.write(draft.resolve(RebuildExperience.FILE_NAME), experience.content());
     }
 
-    /** @return the directory the agent works in */
+    /**
+     * Returns the copy that is handed to the agent.
+     *
+     * @return the directory the agent works in
+     */
     Path draft() {
         return draft;
     }
@@ -134,9 +137,9 @@ final class RebuildWorkspace implements AutoCloseable {
      *
      * @param store the skills of the user
      * @param now time of the change
+     * @throws IOException when a file cannot be copied; the installed skill is then unchanged
      * @throws com.openjiuwen.service.adapters.agentcore.harness.skill.SkillPackageException when the agent left no
      *     valid or no new skill, or when somebody else changed the installed one meanwhile
-     * @throws IOException when a file cannot be copied; the installed skill is then unchanged
      */
     void install(SkillStore store, Instant now) throws IOException {
         // Copying refuses links, so nothing written below can leave the directory.
@@ -160,7 +163,14 @@ final class RebuildWorkspace implements AutoCloseable {
         });
     }
 
-    /** Only the default version is also the working copy; another one is replaced in the archive alone. */
+    /**
+     * Only the default version is also the working copy; another one is replaced in the archive alone.
+     *
+     * @param rewritten directory with the checked result of the agent
+     * @param now time of the change, stored in the version index
+     * @return directory with the complete skill to install, its version archive included
+     * @throws IOException when a file cannot be read, copied or deleted
+     */
     private Path withVersion(Path rewritten, Instant now) throws IOException {
         Path result = root.resolve("result");
         if (SkillVersions.of(skill).current().filter(version::equals).isPresent()) {

@@ -34,7 +34,6 @@ import java.util.stream.Stream;
  * @since 2026-12-28
  */
 final class McpInstaller {
-
     private static final Logger log = LoggerFactory.getLogger(McpInstaller.class);
     private static final String MANIFEST = "manifest.json";
     private static final String HIDDEN = ".staging-";
@@ -75,7 +74,6 @@ final class McpInstaller {
     /** Writes the content of a package into an empty directory. */
     @FunctionalInterface
     interface Content {
-
         /**
          * Writes the content.
          *
@@ -118,7 +116,13 @@ final class McpInstaller {
         });
     }
 
-    /** Moves the prepared package to its place and records it. */
+    /**
+     * Moves the prepared package to its place and records it.
+     *
+     * @param staged the prepared package; its directory has the package id as name
+     * @param origin the package of the hub it was made from
+     * @throws IOException when the package cannot be moved
+     */
     private void commit(Path staged, Origin origin) throws IOException {
         String id = staged.getFileName().toString();
         Path target = packages.directoryOf(McpPackage.ORIGIN_HUB).resolve(id);
@@ -189,7 +193,6 @@ final class McpInstaller {
     /** Unpacks an archive. */
     @FunctionalInterface
     interface Unpacking {
-
         /**
          * Unpacks an archive.
          *
@@ -309,7 +312,13 @@ final class McpInstaller {
         }
     }
 
-    /** Runs a step with a hidden directory that is deleted afterwards. */
+    /**
+     * Runs a step with a hidden directory that is deleted afterwards.
+     *
+     * @param origin origin of the package, which decides the directory
+     * @param step the work; it receives the hidden directory
+     * @return the package id the step returns
+     */
     private String prepared(String origin, Step step) {
         Path staging = null;
         try {
@@ -330,6 +339,13 @@ final class McpInstaller {
 
     /** One step of an installation. */
     private interface Step {
+        /**
+         * Runs the step.
+         *
+         * @param staging hidden directory for its files, deleted afterwards
+         * @return the package id
+         * @throws IOException when files cannot be read, written or moved
+         */
         String run(Path staging) throws IOException;
     }
 
@@ -341,7 +357,13 @@ final class McpInstaller {
         }
     }
 
-    /** Finds the manifest nearest to the top: bundled skills can have manifests of their own further down. */
+    /**
+     * Finds the manifest nearest to the top: bundled skills can have manifests of their own further down.
+     *
+     * @param unpacked directory with the content of the archive
+     * @return the directory of that manifest
+     * @throws IOException when the directory cannot be read
+     */
     private static Path packageRoot(Path unpacked) throws IOException {
         try (Stream<Path> files = Files.walk(unpacked)) {
             List<Path> roots = files.filter(file -> file.endsWith(MANIFEST)

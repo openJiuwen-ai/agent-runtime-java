@@ -6,6 +6,7 @@ package com.openjiuwen.service.server.skill.source;
 
 import com.openjiuwen.service.adapters.agentcore.harness.hub.ArtifactDownloads;
 
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.Duration;
@@ -36,7 +37,6 @@ import java.util.regex.Pattern;
  */
 record SkillSource(String id, String displayName, boolean isEnabled, long priority, Set<String> capabilities,
         String endpoint, ArtifactDownloads.Policy downloads) {
-
     /** Capability: search the catalogue. */
     static final String SEARCH = "search";
 
@@ -158,14 +158,14 @@ record SkillSource(String id, String displayName, boolean isEnabled, long priori
         return options;
     }
 
-    private static boolean flag(Map<?, ?> entry, String key, boolean defaultValue) {
+    private static boolean flag(Map<?, ?> entry, String key, boolean isSetByDefault) {
         if (!entry.containsKey(key)) {
-            return defaultValue;
+            return isSetByDefault;
         }
-        if (!(entry.get(key) instanceof Boolean flag)) {
+        if (!(entry.get(key) instanceof Boolean isSet)) {
             throw misconfigured(key + " must be a boolean");
         }
-        return flag;
+        return isSet;
     }
 
     private static long priority(Map<?, ?> entry) {
@@ -187,7 +187,15 @@ record SkillSource(String id, String displayName, boolean isEnabled, long priori
         return (address.isEmpty() ? DEFAULT_ENDPOINT : address).replaceAll("/+$", "");
     }
 
-    /** The hosts an administrator configured replace the defaults: the hub itself and the store of the public hub. */
+    /**
+     * The hosts an administrator configured replace the defaults: the hub itself and the store of the public hub.
+     *
+     * @param value the configured {@code download_policy}; anything but an object counts as empty
+     * @param endpoint the base address of the hub, whose host is allowed by default
+     * @param isInsecureHttpAllowed whether a package may be downloaded without TLS
+     * @param isTlsVerified whether the certificate of a download host is checked
+     * @return the hosts and limits that apply to downloads from the source
+     */
     private static ArtifactDownloads.Policy downloadPolicy(Object value, String endpoint, boolean isInsecureHttpAllowed,
             boolean isTlsVerified) {
         Map<?, ?> policy = value instanceof Map<?, ?> given ? given : Map.of();
@@ -221,8 +229,8 @@ record SkillSource(String id, String displayName, boolean isEnabled, long priori
             throw misconfigured("download policy limits must be positive");
         }
         double bounded = Math.min(Math.max(seconds, MIN_TIMEOUT_SECONDS), MAX_TIMEOUT_SECONDS);
-        return new ArtifactDownloads.Policy(hosts, maxBytes, Duration.ofMillis((long) (bounded * 1000)),
-                isInsecureHttpAllowed, isTlsVerified);
+        Duration timeout = Duration.ofMillis(BigDecimal.valueOf(bounded).movePointRight(3).longValue());
+        return new ArtifactDownloads.Policy(hosts, maxBytes, timeout, isInsecureHttpAllowed, isTlsVerified);
     }
 
     private static SourceFailure misconfigured(String message) {

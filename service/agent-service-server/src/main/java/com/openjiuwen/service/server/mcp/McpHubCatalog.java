@@ -9,6 +9,7 @@ import com.openjiuwen.service.adapters.agentcore.harness.hub.HubFailure;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.math.BigDecimal;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -34,7 +35,6 @@ import java.util.concurrent.RejectedExecutionException;
  * @since 2026-12-28
  */
 final class McpHubCatalog {
-
     /** The hub signs icon addresses for about five minutes. */
     static final Duration FRESH = Duration.ofMinutes(3);
 
@@ -148,16 +148,16 @@ final class McpHubCatalog {
                 kept = null;
             }
             boolean isFresh = kept != null && age < FRESH.toMillis();
-            String state = kept == null ? "miss" : "stale";
-            if (failures > 0) {
-                state = kept == null ? "error" : "stale";
-            } else if (isFresh) {
-                state = "fresh";
+            String state;
+            if (kept == null) {
+                state = failures > 0 ? "error" : "miss";
+            } else {
+                state = isFresh && failures == 0 ? "fresh" : "stale";
             }
             Map<String, Object> cache = new LinkedHashMap<>();
             cache.put("state", state);
             cache.put("refreshing", isLoading);
-            cache.put("updated_at", kept == null ? null : keptAt / 1000.0);
+            cache.put("updated_at", kept == null ? null : BigDecimal.valueOf(keptAt, 3).doubleValue());
             cache.put("complete", kept != null && !kept.isTruncated());
             cache.put("has_more", kept == null || kept.isTruncated());
             if (failures > 0) {

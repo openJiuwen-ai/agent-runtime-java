@@ -70,18 +70,6 @@ public final class SkillRequestHandler {
     }
 
     /**
-     * Creates the handler from its parts.
-     *
-     * @param stores resolves the store of a request
-     * @param tokens issues and resolves download tokens
-     * @param uploads checks uploaded packages
-     */
-    SkillRequestHandler(Function<E2ARequestContext, SkillStore> stores, FileDownloadTokens tokens,
-            UploadedPackages uploads) {
-        this(stores, tokens, uploads, List.of());
-    }
-
-    /**
      * Creates the handler with further groups of RPCs.
      *
      * @param stores resolves the store of a request
@@ -95,6 +83,18 @@ public final class SkillRequestHandler {
         this.tokens = tokens;
         this.uploads = uploads;
         groups.forEach(group -> group.methods().forEach(method -> further.put(method, group)));
+    }
+
+    /**
+     * Creates the handler from its parts.
+     *
+     * @param stores resolves the store of a request
+     * @param tokens issues and resolves download tokens
+     * @param uploads checks uploaded packages
+     */
+    SkillRequestHandler(Function<E2ARequestContext, SkillStore> stores, FileDownloadTokens tokens,
+            UploadedPackages uploads) {
+        this(stores, tokens, uploads, List.of());
     }
 
     /**

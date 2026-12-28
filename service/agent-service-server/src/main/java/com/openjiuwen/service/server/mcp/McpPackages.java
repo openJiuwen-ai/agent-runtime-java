@@ -32,7 +32,6 @@ import java.util.stream.Stream;
  * @since 2026-12-28
  */
 final class McpPackages {
-
     /** Directory of the packages installed from the hub or a source. */
     static final String HUB_DIRECTORY = "mcp_hub";
 
@@ -179,7 +178,7 @@ final class McpPackages {
         String credentialsType = credentials(root, manifest.get("credentials"), credentials);
         return new McpPackage(root, id, origin, textOr(manifest.get("version"), ""), name,
                 textOr(manifest.get("description"), ""), type, declared, credentialsType, credentials,
-                icon(root, manifest.get("icon")), skills(root, manifest.get("skills")), manifest);
+                icon(root, manifest.get("icon")).orElse(null), skills(root, manifest.get("skills")), manifest);
     }
 
     private static Map<String, Object> server(Map<String, Object> file, String type) throws InvalidPackageException {
@@ -211,7 +210,14 @@ final class McpPackages {
                 : (Object) argument).toList());
     }
 
-    /** Returns the type and fills in the content of the file. A token login without a readable file is none. */
+    /**
+     * Returns the type and fills in the content of the file. A token login without a readable file is none.
+     *
+     * @param root real path of the package directory
+     * @param value field {@code credentials} of the manifest
+     * @param content receives the content of the credentials file
+     * @return one of the {@code CREDENTIALS_} constants of {@link McpPackage}
+     */
     private static String credentials(Path root, Object value, Map<String, Object> content) {
         if (!(value instanceof Map<?, ?> credentials)) {
             return McpPackage.CREDENTIALS_NONE;
@@ -233,16 +239,16 @@ final class McpPackages {
         return type;
     }
 
-    private static Path icon(Path root, Object value) {
+    private static Optional<Path> icon(Path root, Object value) {
         if (value == null) {
-            return null;
+            return Optional.empty();
         }
         try {
             Path icon = declared(root, value, "icon", false);
-            return icon.toString().toLowerCase(Locale.ROOT).endsWith(".png") ? icon : null;
+            return Optional.of(icon).filter(file -> file.toString().toLowerCase(Locale.ROOT).endsWith(".png"));
         } catch (InvalidPackageException e) {
             log.warn("Icon of a connector package ignored, package={} reason={}", root.getFileName(), e.getMessage());
-            return null;
+            return Optional.empty();
         }
     }
 
@@ -272,7 +278,16 @@ final class McpPackages {
         }
     }
 
-    /** Resolves a path of the manifest. Neither it nor a directory on the way may be a link or leave the package. */
+    /**
+     * Resolves a path of the manifest. Neither it nor a directory on the way may be a link or leave the package.
+     *
+     * @param root real path of the package directory
+     * @param value path as the manifest gives it
+     * @param field name of the field, for the message of a failure
+     * @param isDirectory whether a directory is expected and not a file
+     * @return the existing file or directory inside the package
+     * @throws InvalidPackageException when the path is missing, leaves the package, is a link or names nothing suitable
+     */
     private static Path declared(Path root, Object value, String field, boolean isDirectory)
             throws InvalidPackageException {
         String text = McpServerDefinition.text(value);
@@ -323,7 +338,6 @@ final class McpPackages {
 
     /** A package that does not satisfy the contract. The message is fit for the user. */
     static final class InvalidPackageException extends Exception {
-
         private static final long serialVersionUID = 1L;
 
         InvalidPackageException(String message) {

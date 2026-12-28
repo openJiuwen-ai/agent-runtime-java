@@ -178,13 +178,18 @@ public final class SkillStore {
         return result;
     }
 
-    /** A damaged archive must not hide the skill itself. */
-    private static String currentVersion(SkillDocument skill) {
+    /**
+     * A damaged archive must not hide the skill itself.
+     *
+     * @param skill the skill whose version archive is read
+     * @return the version of the working copy, or empty when the archive names none or is damaged
+     */
+    private static Optional<String> currentVersion(SkillDocument skill) {
         try {
-            return SkillVersions.of(skill.directory()).current().orElse(null);
+            return SkillVersions.of(skill.directory()).current();
         } catch (SkillPackageException error) {
             log.warn("The version archive of a skill is damaged, skill={}", skill.name());
-            return null;
+            return Optional.empty();
         }
     }
 
@@ -277,31 +282,61 @@ public final class SkillStore {
 
     private Map<String, Object> describe(SkillDocument skill, SkillLedger ledger) {
         String name = skill.name();
-        boolean isManaged = isIn(skill, skillsDirectory);
         Map<String, String> display = skill.display();
-        String declaredName = skill.text(DISPLAY_NAME).isEmpty() ? skill.agentName() : skill.text(DISPLAY_NAME);
-        String displayName = isManaged ? ledger.text(name, DISPLAY_NAME)
-                .or(() -> ledger.text(name, "market_display_name")).orElse(declaredName) : declaredName;
         Map<String, Object> result = new LinkedHashMap<>();
         result.put(NAME, name);
         // The WebUI shows these two only, whatever its language.
-        result.put(DISPLAY_NAME, display.getOrDefault("display_name_" + language, displayName));
+        result.put(DISPLAY_NAME, display.getOrDefault("display_name_" + language, displayNameOf(skill, ledger)));
         result.put(DESCRIPTION, display.getOrDefault("description_" + language, skill.description()));
-        result.put(VERSION, currentVersion(skill));
+        result.put(VERSION, currentVersion(skill).orElse(null));
         result.put("author", skill.text("author"));
         result.put("tags", skill.list("tags"));
         result.put("allowed_tools", skill.list("allowed_tools"));
         result.put("path", skill.directory().resolve(SkillDocument.FILE_NAME).toAbsolutePath().toString());
+        putSource(result, skill, ledger);
+        putInstallation(result, skill, ledger);
+        boolean isManaged = isIn(skill, skillsDirectory);
+        result.put("removable", isManaged && SkillLedger.TYPE_USER.equals(result.get("source_type")));
+        result.put("installed", true);
+        result.put("enabled", ledger.isEnabled(name));
         boolean isBuiltin = isIn(skill, builtinDirectory);
-        if (isBuiltin) {
+        result.put("is_builtin", isBuiltin);
+        result.put("is_builtin_source", isBuiltin);
+        result.put("proprietary", isBuiltin);
+        result.put("has_evolutions", isManaged && RebuildExperience.existsIn(skill.directory()));
+        result.put("skill_type", skill.type());
+        result.put("display_name_zh", display.getOrDefault("display_name_zh", name));
+        result.put("description_zh", display.getOrDefault("description_zh", skill.description()));
+        result.put("display_name_en", display.getOrDefault("display_name_en", ""));
+        result.put("description_en", display.getOrDefault("description_en", ""));
+        return result;
+    }
+
+    private String displayNameOf(SkillDocument skill, SkillLedger ledger) {
+        String declaredName = skill.text(DISPLAY_NAME).isEmpty() ? skill.agentName() : skill.text(DISPLAY_NAME);
+        if (!isIn(skill, skillsDirectory)) {
+            return declaredName;
+        }
+        return ledger.text(skill.name(), DISPLAY_NAME).or(() -> ledger.text(skill.name(), "market_display_name"))
+                .orElse(declaredName);
+    }
+
+    private void putSource(Map<String, Object> result, SkillDocument skill, SkillLedger ledger) {
+        if (isIn(skill, builtinDirectory)) {
             result.put(SOURCE, SkillLedger.TYPE_BUILTIN);
             result.put("source_type", SkillLedger.TYPE_BUILTIN);
-        } else {
-            result.put(SOURCE, isManaged ? ledger.text(name, SOURCE).orElse(LOCAL) : LOCAL);
-            result.put("source_type", isManaged ? ledger.sourceType(name) : SkillLedger.TYPE_USER);
-            result.put(ORIGIN, isManaged ? ledger.text(name, ORIGIN).orElse(LOCAL) : LOCAL);
+            return;
         }
-        if (isManaged) {
+        String name = skill.name();
+        boolean isManaged = isIn(skill, skillsDirectory);
+        result.put(SOURCE, isManaged ? ledger.text(name, SOURCE).orElse(LOCAL) : LOCAL);
+        result.put("source_type", isManaged ? ledger.sourceType(name) : SkillLedger.TYPE_USER);
+        result.put(ORIGIN, isManaged ? ledger.text(name, ORIGIN).orElse(LOCAL) : LOCAL);
+    }
+
+    private void putInstallation(Map<String, Object> result, SkillDocument skill, SkillLedger ledger) {
+        String name = skill.name();
+        if (isIn(skill, skillsDirectory)) {
             Map<String, String> installation = ledger.installation(name);
             result.putAll(installation);
             if (!installation.isEmpty()) {
@@ -316,19 +351,6 @@ public final class SkillStore {
             // Skills of an administrator or a source have no version archive.
             result.put(VERSION, ledger.text(name, VERSION).or(() -> ledger.text(name, "version_id")).orElse(null));
         }
-        result.put("removable", isManaged && SkillLedger.TYPE_USER.equals(result.get("source_type")));
-        result.put("installed", true);
-        result.put("enabled", ledger.isEnabled(name));
-        result.put("is_builtin", isBuiltin);
-        result.put("is_builtin_source", isBuiltin);
-        result.put("proprietary", isBuiltin);
-        result.put("has_evolutions", isManaged && RebuildExperience.existsIn(skill.directory()));
-        result.put("skill_type", skill.type());
-        result.put("display_name_zh", display.getOrDefault("display_name_zh", name));
-        result.put("description_zh", display.getOrDefault("description_zh", skill.description()));
-        result.put("display_name_en", display.getOrDefault("display_name_en", ""));
-        result.put("description_en", display.getOrDefault("description_en", ""));
-        return result;
     }
 
     /**
@@ -404,8 +426,8 @@ public final class SkillStore {
      * Runs several steps while no other request of this process changes these skills. {@link #install(SkillInstall)}
      * may be one of the steps.
      *
-     * @param steps the steps
      * @param <T> their result
+     * @param steps the steps
      * @return the result
      * @throws IOException when a step fails
      */
@@ -512,7 +534,13 @@ public final class SkillStore {
                 .map(SkillDocument::directory).orElse(exact);
     }
 
-    /** Finds the entry of a directory name; on a file system that ignores case it may be spelled differently. */
+    /**
+     * Finds the entry of a directory name; on a file system that ignores case it may be spelled differently.
+     *
+     * @param root the directory that holds the installed skills
+     * @param name the directory name that is looked for
+     * @return the existing entry with its own spelling, or the path of the exact name when nothing matches
+     */
     private Path entryOf(Path root, String name) {
         Path exact = root.resolve(name);
         List<String> names = readAll(root).stream().map(SkillDocument::name).toList();
@@ -555,7 +583,7 @@ public final class SkillStore {
      *
      * @param source the directory that holds the unpacked new skill
      * @param target the directory the skill is installed to
-     * @param origin the origin that is recorded in the ledger
+     * @param what the installed content with the records for the ledger
      * @param ledger the ledger that records the import
      * @param staging the staging directory that holds the backup of the old skill
      * @throws IOException when a step of the replacement fails; the earlier steps are undone before it travels on
@@ -755,8 +783,7 @@ public final class SkillStore {
      * @param <T> their result
      */
     @FunctionalInterface
-    public interface Steps<T> {
-
+    public interface Steps<T extends Object> {
         /**
          * Runs the steps.
          *

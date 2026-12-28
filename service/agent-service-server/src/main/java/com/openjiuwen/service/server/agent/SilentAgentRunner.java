@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -44,12 +45,11 @@ import java.util.function.Supplier;
  * @since 2026-12-28
  */
 public final class SilentAgentRunner implements SilentAgentRun, ApplicationListener<ContextClosedEvent>, Ordered {
-
     private static final Logger log = LoggerFactory.getLogger(SilentAgentRunner.class);
 
     /** Python has no limit of its own here; without one a model that never finishes would hold a thread for ever. */
     private static final Duration LIMIT = Duration.ofMinutes(30);
-    private static final long REPEAT_STOP_MILLIS = 1000;
+    private static final long REPEAT_STOP_MILLIS = 1000L;
     private static final String FAILED = "The agent run failed";
 
     /**
@@ -84,8 +84,11 @@ public final class SilentAgentRunner implements SilentAgentRun, ApplicationListe
         this.handler = handler;
         this.limit = limit;
         this.timer = new ScheduledThreadPoolExecutor(1, task -> {
-            Thread thread = new Thread(task, "silent-agent-limit");
+            Thread thread = Executors.defaultThreadFactory().newThread(task);
+            thread.setName("silent-agent-limit");
             thread.setDaemon(true);
+            thread.setUncaughtExceptionHandler((failed, error) ->
+                    log.error("The thread {} ended with an error", failed.getName(), error));
             return thread;
         });
         this.timer.setRemoveOnCancelPolicy(true);
@@ -144,7 +147,15 @@ public final class SilentAgentRunner implements SilentAgentRun, ApplicationListe
         }
     }
 
-    /** Builds the chat message. Only identity, model and language come from the original request. */
+    /**
+     * Builds the chat message. Only identity, model and language come from the original request.
+     *
+     * @param origin the request that asks for the run
+     * @param sessionId the session created for the run
+     * @param task the task, for the skills it names
+     * @param prompt the prompt of the task, with paths the agent can open
+     * @return a chat request on the session of the run
+     */
     private static E2ARequestContext message(E2ARequestContext origin, String sessionId, Task task, String prompt) {
         String requestId = origin.requestId() + "-silent";
         Map<String, Object> params = new LinkedHashMap<>();
@@ -187,6 +198,8 @@ public final class SilentAgentRunner implements SilentAgentRun, ApplicationListe
     /**
      * Comes before the listener of the SDK that cancels all streams: the end of a turn cancelled there cannot be told
      * from a normal one.
+     *
+     * @return the highest precedence
      */
     @Override
     public int getOrder() {
@@ -228,15 +241,15 @@ public final class SilentAgentRunner implements SilentAgentRun, ApplicationListe
             if (E2AConstants.KIND_ERROR.equals(response.responseKind())) {
                 return textOf(body.get(E2AResponse.BODY_DETAILS), sessionId);
             }
-            String result = "";
             if (body.get(E2AResponse.BODY_DELTA) instanceof Map<?, ?> event) {
                 if (E2AResponse.EVENT_CHAT_ERROR.equals(event.get(E2AResponse.BODY_EVENT_TYPE))) {
-                    result = textOf(event, sessionId);
-                } else if (Boolean.TRUE.equals(event.get("cancelled"))) {
-                    result = "The agent run was cancelled";
+                    return textOf(event, sessionId);
+                }
+                if (Boolean.TRUE.equals(event.get("cancelled"))) {
+                    return "The agent run was cancelled";
                 }
             }
-            return result;
+            return "";
         }
 
         @Override

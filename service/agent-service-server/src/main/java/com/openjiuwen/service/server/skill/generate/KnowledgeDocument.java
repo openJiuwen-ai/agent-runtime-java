@@ -35,10 +35,13 @@ import javax.xml.stream.XMLStreamReader;
  * @since 2026-12-28
  */
 final class KnowledgeDocument {
-
     private static final String PDF_START = "%PDF-";
     private static final String WORD_SUFFIX = ".docx";
     private static final String WORD_CONTENT = "word/document.xml";
+
+    /** Names of the elements that hold text and table cells in the markup of Word. */
+    private static final String TEXT = "t";
+    private static final String CELL = "tc";
 
     /** The markup of a document is many times larger than its text, and a small archive can hide a huge entry. */
     private static final int MAX_MARKUP_BYTES = 64 * 1024 * 1024;
@@ -61,8 +64,8 @@ final class KnowledgeDocument {
         try (InputStream input = Files.newInputStream(document, LinkOption.NOFOLLOW_LINKS)) {
             content = input.readAllBytes();
         }
-        if (new String(content, 0, Math.min(content.length, PDF_START.length()), StandardCharsets.ISO_8859_1)
-                .equals(PDF_START)) {
+        if (PDF_START.equals(new String(content, 0, Math.min(content.length, PDF_START.length()),
+                StandardCharsets.ISO_8859_1))) {
             return Optional.empty();
         }
         for (Charset charset : List.of(StandardCharsets.UTF_8, Charset.forName("GB18030"))) {
@@ -100,7 +103,13 @@ final class KnowledgeDocument {
         }
     }
 
-    /** One line per paragraph; headings are marked as in Markdown, the cells of a table row are joined by a bar. */
+    /**
+     * One line per paragraph; headings are marked as in Markdown, the cells of a table row are joined by a bar.
+     *
+     * @param markup content of the entry {@code word/document.xml}
+     * @return the text without surrounding blank space, ended by a line feed
+     * @throws XMLStreamException when the markup is not well-formed
+     */
     private static String wordText(byte[] markup) throws XMLStreamException {
         XMLInputFactory factory = XMLInputFactory.newDefaultFactory();
         // An uploaded file must not make the server read other files or addresses.
@@ -114,32 +123,47 @@ final class KnowledgeDocument {
             int event = reader.next();
             if (event == XMLStreamConstants.CHARACTERS && isText) {
                 text.append(reader.getText());
-            } else if (event == XMLStreamConstants.START_ELEMENT) {
-                switch (reader.getLocalName()) {
-                    case "t" -> isText = true;
-                    case "tab" -> text.append('\t');
-                    case "br" -> text.append('\n');
-                    case "tc" -> cellDepth++;
-                    case "pStyle" -> text.append(headingMark(reader));
-                    default -> { }
-                }
-            } else if (event == XMLStreamConstants.END_ELEMENT) {
-                switch (reader.getLocalName()) {
-                    case "t" -> isText = false;
-                    case "p" -> text.append(cellDepth > 0 ? " " : "\n\n");
-                    case "tc" -> {
-                        cellDepth--;
-                        text.append("| ");
-                    }
-                    case "tr" -> text.append('\n');
-                    default -> { }
-                }
+            }
+            if (event == XMLStreamConstants.START_ELEMENT) {
+                String name = reader.getLocalName();
+                isText = isText || TEXT.equals(name);
+                cellDepth += CELL.equals(name) ? 1 : 0;
+                text.append(startMark(name, reader));
+            }
+            if (event == XMLStreamConstants.END_ELEMENT) {
+                String name = reader.getLocalName();
+                isText = isText && !TEXT.equals(name);
+                text.append(endMark(name, cellDepth > 0));
+                cellDepth -= CELL.equals(name) ? 1 : 0;
             }
         }
         return text.toString().strip() + "\n";
     }
 
-    /** Word names its heading styles {@code Heading1}; localized versions of Word use the bare number as the id. */
+    private static String startMark(String element, XMLStreamReader reader) {
+        return switch (element) {
+            case "tab" -> "\t";
+            case "br" -> "\n";
+            case "pStyle" -> headingMark(reader);
+            default -> "";
+        };
+    }
+
+    private static String endMark(String element, boolean isInCell) {
+        return switch (element) {
+            case "p" -> isInCell ? " " : "\n\n";
+            case CELL -> "| ";
+            case "tr" -> "\n";
+            default -> "";
+        };
+    }
+
+    /**
+     * Word names its heading styles {@code Heading1}; localized versions of Word use the bare number as the id.
+     *
+     * @param reader the reader, placed at the start of a {@code pStyle} element
+     * @return number signs and a space for a heading of level 1 to 6, else an empty text
+     */
     private static String headingMark(XMLStreamReader reader) {
         for (int index = 0; index < reader.getAttributeCount(); index++) {
             String value = reader.getAttributeValue(index);

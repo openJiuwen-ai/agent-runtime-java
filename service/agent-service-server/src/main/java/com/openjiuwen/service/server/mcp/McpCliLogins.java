@@ -20,7 +20,6 @@ import java.util.regex.Pattern;
  * @since 2026-12-28
  */
 final class McpCliLogins {
-
     /** An address ends at white space. A control character also ends it: programs print colours and links with them. */
     private static final Pattern URL = Pattern.compile("(?iU)https?://[^\\s\\p{Cntrl}]+");
     private static final Duration POLL = Duration.ofMillis(100);

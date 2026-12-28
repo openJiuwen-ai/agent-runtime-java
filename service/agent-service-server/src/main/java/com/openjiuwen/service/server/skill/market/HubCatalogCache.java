@@ -40,12 +40,11 @@ import java.util.function.Supplier;
  * @since 2026-12-28
  */
 final class HubCatalogCache {
-
     private static final Logger log = LoggerFactory.getLogger(HubCatalogCache.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final int MAX_ENTRIES = 128;
     private static final int LOADERS = 2;
-    private static final long MAX_RETRY_SECONDS = 300;
+    private static final long MAX_RETRY_SECONDS = 300L;
 
     private final Executor loaders;
     private final LongSupplier clock;
@@ -53,7 +52,9 @@ final class HubCatalogCache {
     private final Map<String, Failures> failures = bounded();
     private final Set<String> loading = new LinkedHashSet<>();
 
-    /** Creates an empty cache with threads of its own. */
+    /**
+     * Creates an empty cache with threads of its own.
+     */
     HubCatalogCache() {
         this(newLoaders(), System::currentTimeMillis);
     }
@@ -69,13 +70,20 @@ final class HubCatalogCache {
         this.clock = clock;
     }
 
-    /** Idle threads end after a moment and are daemons, so nobody has to close the cache. */
+    /**
+     * Idle threads end after a moment and are daemons, so nobody has to close the cache.
+     *
+     * @return a pool of a few named threads that refuses a load when its queue is full
+     */
     private static Executor newLoaders() {
         AtomicInteger number = new AtomicInteger();
         ThreadPoolExecutor pool = new ThreadPoolExecutor(LOADERS, LOADERS, 30, TimeUnit.SECONDS,
                 new LinkedBlockingQueue<>(MAX_ENTRIES), task -> {
                     Thread thread = new Thread(task, "hub-catalog-" + number.incrementAndGet());
                     thread.setDaemon(true);
+                    // The text is left out: it may quote an address or a credential.
+                    thread.setUncaughtExceptionHandler((failed, error) -> log.error(
+                            "Loading a list of the hub broke off, error={}", error.getClass().getName()));
                     return thread;
                 }, new ThreadPoolExecutor.AbortPolicy());
         pool.allowCoreThreadTimeOut(true);
@@ -99,9 +107,9 @@ final class HubCatalogCache {
      * @param parts everything the content of the list depends on
      * @return the key
      */
-    static String key(Object... parts) {
+    static String key(List<?> parts) {
         try {
-            byte[] text = MAPPER.writeValueAsString(List.of(parts)).getBytes(StandardCharsets.UTF_8);
+            byte[] text = MAPPER.writeValueAsString(parts).getBytes(StandardCharsets.UTF_8);
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text));
         } catch (JsonProcessingException | NoSuchAlgorithmException error) {
             throw new IllegalStateException("A cache key cannot be built", error);
@@ -202,7 +210,6 @@ final class HubCatalogCache {
      * @param state the state in the form the WebUI reads under {@code cache}
      */
     record Known(Map<String, Object> content, boolean isNew, Map<String, Object> state) {
-
         /**
          * Builds the answer.
          *

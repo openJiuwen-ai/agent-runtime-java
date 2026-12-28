@@ -62,14 +62,14 @@ final class HubValues {
      * Reads a flag that may arrive as text.
      *
      * @param value the value
-     * @param defaultValue result for null
+     * @param isSetByDefault result for null
      * @return the flag
      */
-    static boolean flag(Object value, boolean defaultValue) {
+    static boolean flag(Object value, boolean isSetByDefault) {
         if (value == null) {
-            return defaultValue;
+            return isSetByDefault;
         }
-        return value instanceof Boolean flag ? flag : TRUE_TEXTS.contains(text(value).toLowerCase(Locale.ROOT));
+        return value instanceof Boolean isSet ? isSet : TRUE_TEXTS.contains(text(value).toLowerCase(Locale.ROOT));
     }
 
     /**
@@ -93,8 +93,8 @@ final class HubValues {
      * @return false for null, {@code false}, zero and everything empty
      */
     static boolean isTruthy(Object value) {
-        if (value instanceof Boolean flag) {
-            return flag;
+        if (value instanceof Boolean isSet) {
+            return isSet;
         }
         if (value instanceof Number number) {
             return number.doubleValue() != 0;

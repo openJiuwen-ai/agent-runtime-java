@@ -795,9 +795,9 @@ class SkillRequestHandlerTest {
         SkillFixture.skill(skill.resolve(".archive/versions/content"), "id-1", "s", "First");
         SkillFixture.file(skill.resolve(".archive/versions/index.json"), """
                 {"current_version": "v2", "versions": [
-                 {"version": "v1", "storage_id": "id-1", "created_at": "2026-11-10T00:00:00Z", "updated_at": "u1"},
-                 {"version": "v2", "storage_id": "gone", "created_at": "2026-11-14T00:00:00Z", "source": "local"},
-                 {"version": " "}, "no entry"]}""");
+                {"version": "v1", "storage_id": "id-1", "created_at": "2026-11-10T00:00:00Z", "updated_at": "u1"},
+                {"version": "v2", "storage_id": "gone", "created_at": "2026-11-14T00:00:00Z", "source": "local"},
+                {"version": " "}, "no entry"]}""");
 
         assertThat(ok("skills.versions.list", "name", "s")).isEqualTo(mapOf("success", true, "name", "s",
                 "default_version", "v2", "versions", List.of(
@@ -858,8 +858,8 @@ class SkillRequestHandlerTest {
                 .isEqualTo("download_token 无效、已过期或会话不匹配");
     }
 
-    private String message(String method, Object... params) {
-        HandlerResult result = fail(method, params);
+    private String message(String method, String parameter, String value) {
+        HandlerResult result = fail(method, parameter, value);
         assertThat(result.getDetails()).containsEntry("message", result.getMessage());
         return result.getMessage();
     }

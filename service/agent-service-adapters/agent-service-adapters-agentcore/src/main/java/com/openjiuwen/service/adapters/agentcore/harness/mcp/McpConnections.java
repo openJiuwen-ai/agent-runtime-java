@@ -184,7 +184,7 @@ public final class McpConnections implements AutoCloseable {
         specs.forEach(spec -> selected.putIfAbsent(spec.name(), spec));
         List<Connection> leased = new ArrayList<>();
         List<String> missing = new ArrayList<>();
-        long wasted = 0;
+        long wasted = 0L;
         boolean isComplete = false;
         try {
             for (McpServerSpec spec : selected.values()) {

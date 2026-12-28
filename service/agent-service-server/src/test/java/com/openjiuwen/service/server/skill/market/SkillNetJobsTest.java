@@ -27,7 +27,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  * @since 2026-12-28
  */
 class SkillNetJobsTest {
-
     private static final Path OWNER = Path.of("owner");
     private static final Map<String, Object> DONE = Map.of("status", "done");
 
@@ -83,8 +82,8 @@ class SkillNetJobsTest {
     private static Map<String, Object> waitFor(CountDownLatch gate) {
         try {
             gate.await();
-        } catch (InterruptedException ignored) {
-            Thread.currentThread().interrupt();
+        } catch (InterruptedException error) {
+            throw new IllegalStateException("The job was interrupted while it waited", error);
         }
         return DONE;
     }

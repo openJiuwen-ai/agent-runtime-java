@@ -25,7 +25,6 @@ import java.util.Map;
  */
 record SkillCandidate(String skillId, String versionId, String name, String displayName, String shortDescription,
         String version, List<String> tags, List<String> allVersions, Map<String, Object> metadata) {
-
     /** Metadata the WebUI reads from the card itself. */
     private static final List<String> LIFTED = List.of("namespace", "slug", "canonical_slug", "owner_display_name",
             "homepage", "rating_avg", "rating_count", "download_count", "updated_at", "previous_version",
@@ -56,7 +55,13 @@ record SkillCandidate(String skillId, String versionId, String name, String disp
                 texts(raw.get("versions"), "version_id", "version"), metadataOf(raw));
     }
 
-    /** Reads a list whose items are texts or objects that hold the text under one of the keys. */
+    /**
+     * Reads a list whose items are texts or objects that hold the text under one of the keys.
+     *
+     * @param value the list as the hub sent it; anything else counts as an empty list
+     * @param keys the keys that may hold the text of an object, in order of preference
+     * @return the texts that are not empty, in the order of the list
+     */
     private static List<String> texts(Object value, String... keys) {
         List<String> result = new ArrayList<>();
         if (value instanceof List<?> items) {

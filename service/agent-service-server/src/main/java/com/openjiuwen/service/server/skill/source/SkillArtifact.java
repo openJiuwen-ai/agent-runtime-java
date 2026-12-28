@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.regex.Pattern;
 
 /**
@@ -19,13 +20,12 @@ import java.util.regex.Pattern;
  * @param sha256 checksum in lower case, empty when the hub gives none
  * @param signature signature with its attributes
  * @param fingerprint fingerprint of the content, empty when unknown
- * @param contentLength size of the package, null when unknown
+ * @param contentLength size of the package, empty when unknown
  * @param metadata names, version and author as far as the hub gives them
  * @since 2026-12-28
  */
 record SkillArtifact(String skillId, String versionId, String downloadUrl, String sha256, Signature signature,
-        String fingerprint, Long contentLength, Map<String, Object> metadata) {
-
+        String fingerprint, OptionalLong contentLength, Map<String, Object> metadata) {
     private static final Pattern SHA256 = Pattern.compile("[0-9a-f]{64}");
     private static final List<String> METADATA = List.of("display_name", "short_desc", "version", "author",
             "publisher_name", "owner_display_name");
@@ -60,10 +60,15 @@ record SkillArtifact(String skillId, String versionId, String downloadUrl, Strin
                 HubValues.firstText(data, "fingerprint"), length(data.get("content_length")), metadata);
     }
 
-    /** As in Python a length that is no number counts as unknown. */
-    private static Long length(Object value) {
+    /**
+     * As in Python a length that is no number counts as unknown.
+     *
+     * @param value the content length as the hub sent it, may be null
+     * @return the size in bytes, or empty when it is unknown
+     */
+    private static OptionalLong length(Object value) {
         boolean isNumber = value instanceof Number || value instanceof String text && text.matches("\\d{1,18}");
-        return isNumber ? Long.valueOf(HubValues.integer(value)) : null;
+        return isNumber ? OptionalLong.of(HubValues.integer(value)) : OptionalLong.empty();
     }
 
     /**

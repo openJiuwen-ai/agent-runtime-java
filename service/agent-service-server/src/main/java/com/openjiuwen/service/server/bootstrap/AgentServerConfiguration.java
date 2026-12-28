@@ -93,6 +93,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 
@@ -391,20 +392,25 @@ public class AgentServerConfiguration {
     @Bean
     @ConditionalOnMissingBean(SourceConfigs.class)
     public SourceConfigs sourceConfigs(ObjectProvider<EnterpriseAgentOptions> options) {
-        return request -> {
-            EnterpriseAgentOptions configured = optionsOf(options, request);
-            return configured == null ? List.of() : configured.sourceConfig(request.tenantIdentity().botId());
-        };
+        return request -> optionsOf(options, request)
+                .map(configured -> configured.sourceConfig(request.tenantIdentity().botId())).orElse(List.of());
     }
 
-    /** As for a chat turn, a request that names an Agent reads the template past its cache. Null without a tenant. */
-    private static EnterpriseAgentOptions optionsOf(ObjectProvider<EnterpriseAgentOptions> options,
+    /**
+     * As for a chat turn, a request that names an Agent reads the template past its cache.
+     *
+     * @param options the enterprise configuration source, absent for the personal edition
+     * @param request the request that consults the configuration
+     * @return the configuration source for the request, empty without a source or without a tenant
+     */
+    private static Optional<EnterpriseAgentOptions> optionsOf(ObjectProvider<EnterpriseAgentOptions> options,
             E2ARequestContext request) {
         EnterpriseAgentOptions configured = options.getIfAvailable();
         if (configured == null || request.tenantIdentity() == null) {
-            return null;
+            return Optional.empty();
         }
-        return EnterpriseIdentityStore.namesAnAgent(request.metadata()) ? configured.forAgentIdentity() : configured;
+        return Optional.of(EnterpriseIdentityStore.namesAnAgent(request.metadata())
+                ? configured.forAgentIdentity() : configured);
     }
 
     /**
@@ -540,10 +546,31 @@ public class AgentServerConfiguration {
     @ConditionalOnMissingBean(McpMarket.class)
     public McpMarket mcpMarket(HubAccess hub, ArtifactDownloads downloads, SourceConfigs sources,
             AgentServerProperties properties, ObjectProvider<EnterpriseAgentOptions> options) {
-        return new McpMarket(hub, downloads, sources, environment(properties), request -> {
-            EnterpriseAgentOptions configured = optionsOf(options, request);
-            return configured == null ? List.of() : configured.mcpServers(request.tenantIdentity().botId());
-        });
+        return new McpMarket(hub, downloads, sources, environment(properties), request -> optionsOf(options, request)
+                .map(configured -> configured.mcpServers(request.tenantIdentity().botId())).orElse(List.of()));
+    }
+
+    /**
+     * What the handler of the MCP RPCs needs for the packages of the connector store.
+     *
+     * @param market the connector store
+     * @param packaged connects packages
+     * @param oauth login of packages that use OAuth
+     */
+    record McpPackageServices(McpMarket market, McpPackageConnections packaged, McpOAuth oauth) {
+    }
+
+    /**
+     * Collects the services for the packages of the connector store.
+     *
+     * @param market the connector store
+     * @param packaged connects packages
+     * @param oauth login of packages that use OAuth
+     * @return the three services
+     */
+    @Bean
+    McpPackageServices mcpPackageServices(McpMarket market, McpPackageConnections packaged, McpOAuth oauth) {
+        return new McpPackageServices(market, packaged, oauth);
     }
 
     /**
@@ -552,16 +579,15 @@ public class AgentServerConfiguration {
      * @param paths resolves the directories of a request
      * @param connections owner of the MCP connections
      * @param properties startup parameters, for the {@code .env} file
-     * @param market the connector store
-     * @param packaged connects packages
-     * @param oauth login of packages that use OAuth
+     * @param packages the services for the packages of the connector store
      * @return the handler
      */
     @Bean
     @ConditionalOnMissingBean(McpRequestHandler.class)
     public McpRequestHandler mcpRequestHandler(ExtensionPathResolver paths, McpConnections connections,
-            AgentServerProperties properties, McpMarket market, McpPackageConnections packaged, McpOAuth oauth) {
-        return new McpRequestHandler(paths, environment(properties), connections, market, packaged, oauth);
+            AgentServerProperties properties, McpPackageServices packages) {
+        return new McpRequestHandler(paths, environment(properties), connections, packages.market(),
+                packages.packaged(), packages.oauth());
     }
 
     /**
@@ -668,6 +694,11 @@ public class AgentServerConfiguration {
     /**
      * Connects the MCP servers of the templates an enterprise instance is bound to. They belong to the tenant of the
      * request: agents of other tenants and instances in this process neither see nor share them.
+     *
+     * @param connections owner of the MCP connections
+     * @param enterprise the enterprise configuration source
+     * @param request the request of the turn
+     * @return the servers that could be connected, none without a bot or without servers in its templates
      */
     private static McpLease templateServers(McpConnections connections, EnterpriseAgentOptions enterprise,
             ServeRequest request) {

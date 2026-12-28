@@ -8,6 +8,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectReader;
+
 import com.openjiuwen.service.e2a.bridge.E2ARequestContext;
 import com.openjiuwen.service.e2a.dispatch.E2ADispatcher;
 import com.openjiuwen.service.e2a.wire.E2AConstants;
@@ -376,7 +377,12 @@ public class E2AExtensionHttpController {
         };
     }
 
-    /** Text that is no JSON number, object or list stays as it is, so the handler can refuse it. */
+    /**
+     * Text that is no JSON number, object or list stays as it is, so the handler can refuse it.
+     *
+     * @param text the text of a query value
+     * @return the number, object or list the text spells, or the text itself
+     */
     private static Object parseJson(String text) {
         Object value = text;
         try {
@@ -390,7 +396,12 @@ public class E2AExtensionHttpController {
         return value;
     }
 
-    /** Method of a fixed skill path. The path comes from the mapping that matched, so the table always has it. */
+    /**
+     * Method of a fixed skill path. The path comes from the mapping that matched, so the table always has it.
+     *
+     * @param request the HTTP request, already matched to a mapping
+     * @return the name of the RPC the path stands for
+     */
     private static String fixedMethod(HttpServletRequest request) {
         String pattern = String.valueOf(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE));
         return FIXED_SKILL_PATHS.get(pattern.substring(E2AHttpController.PREFIX.length()));

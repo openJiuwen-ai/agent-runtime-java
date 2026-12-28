@@ -37,7 +37,6 @@ import java.util.Optional;
 record McpHubAsset(String id, String name, String displayName, String summary, String description, String version,
         String icon, List<String> tags, String category, String publisher, long updateTime,
         Map<String, Number> metrics) {
-
     /** Type of a connector in {@code plugin_type} and {@code asset_type}. */
     static final String TYPE = "agent-mcp";
 
@@ -121,16 +120,18 @@ record McpHubAsset(String id, String name, String displayName, String summary, S
     static long timestamp(Object value) {
         BigDecimal number = number(value);
         if (number.signum() > 0) {
-            BigDecimal millis = number;
+            BigDecimal millis;
             if (number.compareTo(SECONDS_BELOW) < 0) {
                 millis = BigDecimal.valueOf(number.longValue() * 1000);
             } else if (number.compareTo(NANOSECONDS_ABOVE) > 0) {
                 millis = number.movePointLeft(6);
+            } else {
+                millis = number;
             }
             return millis.longValue();
         }
         String text = value instanceof String given ? given.strip() : "";
-        long result = 0;
+        long result = 0L;
         if (text.indexOf('-') > 0) {
             try {
                 result = text.matches(".*(Z|[+-]\\d\\d:?\\d\\d)") && text.indexOf('T') > 0
@@ -160,7 +161,13 @@ record McpHubAsset(String id, String name, String displayName, String summary, S
         return result;
     }
 
-    /** The hub uses several names for the icon. */
+    /**
+     * The hub uses several names for the icon.
+     *
+     * @param data the object the hub sent
+     * @param baseUrl address of the hub, for relative icons
+     * @return absolute address of the icon, empty when there is no usable one
+     */
     private static String icon(Map<?, ?> data, String baseUrl) {
         for (String key : List.of("icon_uri", "icon_url", "icon", "avatar")) {
             String icon = data.get(key) instanceof Map<?, ?> nested ? first(text(nested, "uri"), text(nested, "url"))

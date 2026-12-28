@@ -20,6 +20,8 @@ import com.openjiuwen.service.server.skill.UploadedPackages;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -40,8 +42,14 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.concurrent.AbstractExecutorService;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
@@ -52,11 +60,13 @@ import java.util.stream.Stream;
  * @since 2026-12-28
  */
 class RebuildSkillMethodsTest {
-
-    private static final String EXPERIENCE = """
-            {"skill_id": "s", "entries": [{"id": "ev_1", "summary": "Output place", "score": 0.9,
-             "timestamp": "2026-11-15T00:00:00+00:00", "applied": false, "change": {"section": "Instructions",
-             "action": "append", "target": "body", "content": "Write all results to one directory."}}]}""";
+    private static final Logger log = LoggerFactory.getLogger(RebuildSkillMethodsTest.class);
+    private static final String EXPERIENCE = "{\"skill_id\": \"s\", \"entries\": [{\"id\": \"ev_1\", "
+            + "\"summary\": \"Output place\", \"score\": 0.9,\n"
+            + " \"timestamp\": \"2026-11-15T00:00:00+00:00\", \"applied\": false, "
+            + "\"change\": {\"section\": \"Instructions\",\n"
+            + " \"action\": \"append\", \"target\": \"body\", "
+            + "\"content\": \"Write all results to one directory.\"}}]}";
     private static final String INDEX = "<!-- evolution-index-start -->\nrendered\n<!-- evolution-index-end -->";
 
     @TempDir
@@ -79,16 +89,15 @@ class RebuildSkillMethodsTest {
     // ---- a skill without versions ----
 
     @Test
-    void rebuild_unversionedSkill_answersAtOnceAndInstallsTheRewrittenSkill() throws IOException {
+    void rebuild_unversionedSkill_answersAtOnceAndInstallsRewrittenSkill() throws IOException {
         Path skill = skill("s", INDEX + "\nOld");
         write(skill.resolve("guide.md"), "guide");
         write(skill.resolve("evolution/instructions.md"), "rendered");
-        String original = Files.readString(skill.resolve("SKILL.md"));
         SkillRequestHandler handler = handler(home);
 
         Map<String, Object> accepted = ok(handler, "skills.rebuild", "name", "s", "version", null);
 
-        String id = accepted.get("rebuild_id").toString();
+        String id = idOf(accepted);
         assertThat(accepted).isEqualTo(Map.of("success", true, "pending", true, "rebuild_id", id, "name", "s",
                 "status", "running"));
         assertThat(tasks).isEmpty();
@@ -103,7 +112,8 @@ class RebuildSkillMethodsTest {
         assertThat(tree(skill).keySet()).containsExactlyInAnyOrder("SKILL.md", "guide.md",
                 "archive/SKILL.v20261228T100000.md", "archive/evolutions.v20261228T100000.json");
         assertThat(skill.resolve("SKILL.md")).hasContent(document("s", "Rebuilt"));
-        assertThat(skill.resolve("archive/SKILL.v20261228T100000.md")).hasContent(original);
+        assertThat(skill.resolve("archive/SKILL.v20261228T100000.md"))
+                .hasContent(document("s", INDEX + "\nOld"));
         assertThat(skill.resolve("archive/evolutions.v20261228T100000.json")).hasContent(EXPERIENCE);
         assertThat(ok(handler, "skills.versions.list", "name", "s")).containsEntry("versions", List.of())
                 .containsEntry("default_version", null);
@@ -141,8 +151,27 @@ class RebuildSkillMethodsTest {
     @Test
     void rebuild_failedRun_leavesSkillAndExperience() throws IOException {
         Path skill = skill("s", "Old");
+        Map<String, Step> failures = failures();
         SkillRequestHandler handler = handler(home);
         Map<String, String> before = tree(skill);
+        for (Map.Entry<String, Step> failure : failures.entrySet()) {
+            outcome = new SilentAgentRun.Outcome("");
+            work = failure.getValue();
+            String id = idOf(ok(handler, "skills.rebuild", "name", "s", "version", null));
+            queue.runAll();
+
+            assertFailed(ok(handler, "skills.rebuild_status", "rebuild_id", id, "name", "s"), failure.getKey());
+            assertThat(tree(skill)).as(failure.getKey()).isEqualTo(before);
+        }
+        assertThat(tasks).hasSize(failures.size());
+    }
+
+    /**
+     * Collects the ways in which the fake agent spoils a rebuild.
+     *
+     * @return the work of the agent by the text the user reads afterwards
+     */
+    private Map<String, Step> failures() {
         Step rewrite = work;
         Map<String, Step> failures = new HashMap<>();
         failures.put("rebuild Agent 失败: quota", draft -> {
@@ -155,25 +184,17 @@ class RebuildSkillMethodsTest {
         });
         failures.put("Agent 未改写技能，经验已保留，请重试。", draft -> write(draft.resolve("evolutions.json"), "{}"));
         failures.put("Missing SKILL.md", draft -> Files.delete(draft.resolve("SKILL.md")));
+        return failures;
+    }
 
-        for (Map.Entry<String, Step> failure : failures.entrySet()) {
-            outcome = new SilentAgentRun.Outcome("");
-            work = failure.getValue();
-            Object id = ok(handler, "skills.rebuild", "name", "s", "version", null).get("rebuild_id");
-            queue.runAll();
-
-            Map<String, Object> status = ok(handler, "skills.rebuild_status", "rebuild_id", id, "name", "s");
-            assertThat(status).as(failure.getKey()).containsEntry("success", false).containsEntry("status", "failed")
-                    .containsEntry("pending", false);
-            if (failure.getKey().startsWith("Missing")) {
-                assertThat(status.get("code")).isNotEqualTo("SKILL_REBUILD_FAILED");
-            } else {
-                assertThat(status).containsEntry("detail", failure.getKey()).containsEntry("code",
-                        "SKILL_REBUILD_FAILED");
-            }
-            assertThat(tree(skill)).as(failure.getKey()).isEqualTo(before);
+    private static void assertFailed(Map<String, Object> status, String detail) {
+        assertThat(status).as(detail).containsEntry("success", false).containsEntry("status", "failed")
+                .containsEntry("pending", false);
+        if (detail.startsWith("Missing")) {
+            assertThat(status.get("code")).isNotEqualTo("SKILL_REBUILD_FAILED");
+        } else {
+            assertThat(status).containsEntry("detail", detail).containsEntry("code", "SKILL_REBUILD_FAILED");
         }
-        assertThat(tasks).hasSize(failures.size());
     }
 
     @Test
@@ -187,7 +208,7 @@ class RebuildSkillMethodsTest {
             link(draft.resolve("notes.txt"), secret);
         };
 
-        Object id = ok(handler, "skills.rebuild", "name", "s", "version", null).get("rebuild_id");
+        String id = idOf(ok(handler, "skills.rebuild", "name", "s", "version", null));
         queue.runAll();
 
         assertThat(ok(handler, "skills.rebuild_status", "rebuild_id", id)).containsEntry("status", "failed");
@@ -196,7 +217,7 @@ class RebuildSkillMethodsTest {
 
     @Test
     void rebuild_skillImportedMeanwhile_keepsTheImport() throws IOException {
-        Path skill = skill("s", "Old");
+        skill("s", "Old");
         SkillStore store = store(home);
         SkillRequestHandler handler = handler(home);
         work = draft -> {
@@ -205,19 +226,19 @@ class RebuildSkillMethodsTest {
             store.install(new SkillInstall(home.resolve("import"), copy -> true, null, null, null, true, "CONFLICT"));
         };
 
-        Object id = ok(handler, "skills.rebuild", "name", "s", "version", null).get("rebuild_id");
+        String id = idOf(ok(handler, "skills.rebuild", "name", "s", "version", null));
         queue.runAll();
 
         assertThat(ok(handler, "skills.rebuild_status", "rebuild_id", id)).containsEntry("status", "failed")
                 .containsEntry("detail", "技能在重建期间已被修改，本次结果未应用，请重试。");
-        assertThat(skill.resolve("SKILL.md")).hasContent(document("s", "Imported"));
+        assertThat(root(home).resolve("s/SKILL.md")).hasContent(document("s", "Imported"));
     }
 
     @Test
     void rebuild_skillDeletedMeanwhile_staysDeleted() throws IOException {
         Path skill = skill("s", "Old");
         SkillRequestHandler handler = handler(home);
-        Object id = ok(handler, "skills.rebuild", "name", "s", "version", null).get("rebuild_id");
+        String id = idOf(ok(handler, "skills.rebuild", "name", "s", "version", null));
 
         ok(handler, "skills.uninstall", "name", "s");
         queue.runAll();
@@ -254,7 +275,7 @@ class RebuildSkillMethodsTest {
         Path skill = versioned();
         SkillRequestHandler handler = handler(home);
 
-        Object id = ok(handler, "skills.rebuild", "name", "s", "version", "v2").get("rebuild_id");
+        String id = idOf(ok(handler, "skills.rebuild", "name", "s", "version", "v2"));
         queue.runAll();
 
         assertThat(ok(handler, "skills.rebuild_status", "rebuild_id", id, "name", "s")).containsEntry("status", "done");
@@ -313,7 +334,7 @@ class RebuildSkillMethodsTest {
         SkillRequestHandler first = handler(home);
         SkillRequestHandler second = handler(home);
         Map<String, Object> accepted = ok(first, "skills.rebuild", "name", "s", "version", null);
-        Object id = accepted.get("rebuild_id");
+        String id = idOf(accepted);
 
         assertThat(ok(first, "skills.rebuild", "name", "s", "version", null)).isEqualTo(accepted);
         assertThat(ok(second, "skills.rebuild", "name", "s", "version", null)).isEqualTo(accepted);
@@ -328,16 +349,16 @@ class RebuildSkillMethodsTest {
 
     @Test
     void rebuild_processWasLost_isReportedAndCanBeRepeated() throws IOException {
-        Path skill = skill("s", "Old");
+        skill("s", "Old");
         SkillRequestHandler lost = handler(home);
         SkillRequestHandler handler = handler(home);
-        Object id = ok(lost, "skills.rebuild", "name", "s", "version", null).get("rebuild_id");
+        String id = idOf(ok(lost, "skills.rebuild", "name", "s", "version", null));
         clock.advance(Duration.ofSeconds(91));
 
         assertThat(ok(handler, "skills.rebuild_status", "rebuild_id", id, "name", "s")).isEqualTo(Map.of("success",
                 false, "status", "failed", "pending", false, "rebuild_id", id, "code", "SKILL_REBUILD_FAILED",
                 "detail", "重建任务已中断，请重试。"));
-        Object next = ok(handler, "skills.rebuild", "name", "s", "version", null).get("rebuild_id");
+        String next = idOf(ok(handler, "skills.rebuild", "name", "s", "version", null));
         assertThat(next).isNotEqualTo(id);
 
         // The lost process was only slow: its job must not install anything any more.
@@ -346,7 +367,7 @@ class RebuildSkillMethodsTest {
         assertThat(ok(lost, "skills.rebuild_status", "rebuild_id", id)).containsEntry("status", "failed");
         queue.runAll();
         assertThat(ok(handler, "skills.rebuild_status", "rebuild_id", next)).containsEntry("status", "done");
-        assertThat(skill.resolve("SKILL.md")).hasContent(document("s", "Rebuilt"));
+        assertThat(root(home).resolve("s/SKILL.md")).hasContent(document("s", "Rebuilt"));
     }
 
     @Test
@@ -391,7 +412,7 @@ class RebuildSkillMethodsTest {
         Path otherHome = home.resolve("other");
         write(root(otherHome).resolve("s/SKILL.md"), document("s", "Theirs"));
         SkillRequestHandler stranger = handler(otherHome, methods);
-        Object id = ok(owner, "skills.rebuild", "name", "s", "version", null).get("rebuild_id");
+        String id = idOf(ok(owner, "skills.rebuild", "name", "s", "version", null));
 
         assertThat(ok(stranger, "skills.rebuild_status", "rebuild_id", id, "name", "s")).isEqualTo(Map.of("success",
                 false, "status", "failed", "code", "SKILL_REBUILD_FAILED", "detail", "重建任务不存在或已过期。",
@@ -489,37 +510,53 @@ class RebuildSkillMethodsTest {
 
     @Test
     void exclusively_importOfAnotherRequest_waitsForTheSteps() throws Exception {
-        Path skill = skill("s", "Old");
+        skill("s", "Old");
         SkillStore store = store(home);
         write(home.resolve("import/SKILL.md"), document("s", "Imported"));
-        CountDownLatch started = new CountDownLatch(1);
-        Thread importer = new Thread(() -> {
-            started.countDown();
+        ExecutorService importer = importer();
+        CompletableFuture<Thread> started = new CompletableFuture<>();
+        FutureTask<Void> running = new FutureTask<>(() -> {
+            started.complete(Thread.currentThread());
             store(home).install(new SkillInstall(home.resolve("import"), copy -> true, null, null, null, true, "C"));
-        }, "importer");
+        }, null);
+        Path mainFile = root(home).resolve("s/SKILL.md");
 
         String seen = store.exclusively(() -> {
-            importer.start();
-            awaitBlocked(importer, started);
-            return Files.readString(skill.resolve("SKILL.md"));
+            importer.execute(running);
+            awaitBlocked(started.orTimeout(30, TimeUnit.SECONDS).join(), running);
+            return Files.readString(mainFile);
         });
-        importer.join(TimeUnit.SECONDS.toMillis(30));
+        running.get(30, TimeUnit.SECONDS);
 
         assertThat(seen).isEqualTo(document("s", "Old"));
-        assertThat(skill.resolve("SKILL.md")).hasContent(document("s", "Imported"));
+        assertThat(mainFile).hasContent(document("s", "Imported"));
     }
 
-    /** Returns once the thread waits for the lock; fails when it ends without having waited. */
-    private static void awaitBlocked(Thread thread, CountDownLatch started) {
-        try {
-            assertThat(started.await(30, TimeUnit.SECONDS)).isTrue();
-        } catch (InterruptedException error) {
-            throw new IllegalStateException(error);
-        }
+    private ExecutorService importer() {
+        ExecutorService importer = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>(1),
+                task -> {
+                    Thread thread = new Thread(task, "importer");
+                    thread.setUncaughtExceptionHandler((failed, error) -> log.error("The import failed, thread={}",
+                            failed.getName(), error));
+                    return thread;
+                });
+        closeables.add(importer::shutdownNow);
+        return importer;
+    }
+
+    /**
+     * Returns once the thread waits for the lock; fails when the import ends without having waited.
+     *
+     * @param thread thread that runs the import
+     * @param running the import, which must not end while the lock is held
+     */
+    private static void awaitBlocked(Thread thread, Future<?> running) {
         while (thread.getState() != Thread.State.WAITING) {
-            assertThat(thread.isAlive()).as("the import did not wait").isTrue();
+            assertThat(running.isDone()).as("the import did not wait").isFalse();
             Thread.onSpinWait();
         }
+        // A thread of a pool also waits when its task has ended.
+        assertThat(running.isDone()).as("the import did not wait").isFalse();
     }
 
     // ---- shutdown ----
@@ -544,9 +581,9 @@ class RebuildSkillMethodsTest {
             return new SilentAgentRun.Outcome("");
         });
         SkillRequestHandler handler = handler(home, methods);
-        Map<String, Object> ids = new TreeMap<>();
+        Map<String, String> ids = new TreeMap<>();
         for (String name : before.keySet()) {
-            ids.put(name, ok(handler, "skills.rebuild", "name", name, "version", null).get("rebuild_id"));
+            ids.put(name, idOf(ok(handler, "skills.rebuild", "name", name, "version", null)));
         }
         assertThat(entered.await(30, TimeUnit.SECONDS)).isTrue();
 
@@ -632,7 +669,13 @@ class RebuildSkillMethodsTest {
         }
     }
 
-    /** The files of a skill with their texts, without the directory both kernels keep their own records in. */
+    /**
+     * The files of a skill with their texts, without the directory both kernels keep their own records in.
+     *
+     * @param directory directory of the skill or of a part of it
+     * @return the texts by path relative to the directory
+     * @throws IOException when a file cannot be read
+     */
     private static Map<String, String> tree(Path directory) throws IOException {
         Map<String, String> files = new TreeMap<>();
         try (Stream<Path> paths = Files.walk(directory)) {
@@ -646,13 +689,17 @@ class RebuildSkillMethodsTest {
         return files;
     }
 
-    private static Map<String, Object> ok(SkillRequestHandler handler, String method, Object... params) {
+    private static Map<String, Object> ok(SkillRequestHandler handler, String method, String... params) {
         HandlerResult result = handler.handle(request(method, params));
         assertThat(result.isSuccess()).as(method + ": " + result.getMessage()).isTrue();
         return result.getResult();
     }
 
-    private static void failure(SkillRequestHandler handler, String code, String message, Object... params) {
+    private static String idOf(Map<String, Object> answer) {
+        return answer.get("rebuild_id").toString();
+    }
+
+    private static void failure(SkillRequestHandler handler, String code, String message, String... params) {
         HandlerResult result = handler.handle(request("skills.rebuild", params));
         assertThat(result.isSuccess()).as(message).isFalse();
         assertThat(result.getMessage()).isEqualTo(message);
@@ -660,10 +707,10 @@ class RebuildSkillMethodsTest {
         assertThat(result.getDetails()).containsEntry("message", message);
     }
 
-    private static E2ARequestContext request(String method, Object... params) {
+    private static E2ARequestContext request(String method, String... params) {
         Map<String, Object> values = new HashMap<>();
         for (int index = 0; index < params.length; index += 2) {
-            values.put(params[index].toString(), params[index + 1]);
+            values.put(params[index], params[index + 1]);
         }
         return new E2ARequestContext(method, values, "session", "request", "user", "web", false, null);
     }
@@ -671,8 +718,19 @@ class RebuildSkillMethodsTest {
     /** Work of the fake agent on the copy of the skill. */
     @FunctionalInterface
     private interface Step {
+        /**
+         * Changes the copy as an agent would.
+         *
+         * @param draft directory of the copy
+         * @throws IOException when a file cannot be changed
+         */
         void apply(Path draft) throws IOException;
 
+        /**
+         * Does the same for callers that cannot throw an {@link IOException}.
+         *
+         * @param draft directory of the copy
+         */
         default void accept(Path draft) {
             try {
                 apply(draft);

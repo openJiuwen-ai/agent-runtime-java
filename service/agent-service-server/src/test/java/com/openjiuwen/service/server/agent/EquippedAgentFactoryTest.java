@@ -114,7 +114,7 @@ class EquippedAgentFactoryTest {
     }
 
     @Test
-    void build_instanceServers_areAttachedWithThoseOfTheUserAndReleasedOnce() {
+    void build_instanceServers_attachedWithThoseOfTheUserAndReleasedOnce() {
         instanceLease = new RecordingLease("template lease", List.of());
 
         AgentHandler agent = factory().build(profile(), equipment(), request("default"));
@@ -201,12 +201,13 @@ class EquippedAgentFactoryTest {
             steps.add("lease " + scope + " " + servers.stream().map(McpServerSpec::name).toList());
             throwIfSet(leaseFailure);
             return new RecordingLease("lease", List.of());
-        }, request -> instanceLease, runtimes, home.resolve("fallback"), instanceOptions, (profile, workspace, built) -> {
-            steps.add("build");
-            options = built;
-            throwIfSet(buildFailure);
-            return new RecordingAgent();
-        });
+        }, request -> instanceLease, runtimes, home.resolve("fallback"), instanceOptions,
+                (profile, workspace, built) -> {
+                    steps.add("build");
+                    options = built;
+                    throwIfSet(buildFailure);
+                    return new RecordingAgent();
+                });
     }
 
     private TurnEquipment equipment() {

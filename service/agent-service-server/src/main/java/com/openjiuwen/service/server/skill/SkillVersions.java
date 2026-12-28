@@ -45,7 +45,6 @@ import java.util.TreeMap;
  * @since 2026-12-28
  */
 public final class SkillVersions {
-
     private static final String CODE_NOT_FOUND = "SKILL_VERSION_NOT_FOUND";
     private static final String CODE_INVALID = "SKILL_VERSION_CONTENT_INVALID";
     private static final String VERSION = "version";
@@ -57,12 +56,12 @@ public final class SkillVersions {
     private static final String CACHE_DIRECTORY = "__pycache__";
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    private final JsonNode root;
+    private final ObjectNode root;
     private final Path contents;
     private final String current;
-    private final List<JsonNode> entries;
+    private final List<ObjectNode> entries;
 
-    private SkillVersions(JsonNode root, Path contents, String current, List<JsonNode> entries) {
+    private SkillVersions(ObjectNode root, Path contents, String current, List<ObjectNode> entries) {
         this.root = root;
         this.contents = contents;
         this.current = current;
@@ -79,30 +78,34 @@ public final class SkillVersions {
     public static SkillVersions of(Path skillDirectory) {
         Path versions = skillDirectory.resolve(SkillDocument.ARCHIVE).resolve("versions");
         Path index = versions.resolve(INDEX);
-        List<JsonNode> entries = new ArrayList<>();
+        List<ObjectNode> entries = new ArrayList<>();
         if (!Files.isRegularFile(index)) {
             return new SkillVersions(MAPPER.createObjectNode(), versions.resolve("content"), "", entries);
         }
-        JsonNode root;
+        JsonNode document;
         try {
-            root = MAPPER.readTree(Files.readAllBytes(index));
+            document = MAPPER.readTree(Files.readAllBytes(index));
         } catch (IOException error) {
             throw damaged("版本索引损坏或无法解析");
         }
-        if (root == null || !root.isObject() || !root.path("versions").isMissingNode()
+        if (!(document instanceof ObjectNode root) || !root.path("versions").isMissingNode()
                 && !root.path("versions").isNull() && !root.path("versions").isArray()) {
             throw damaged("版本索引根节点必须是对象");
         }
         root.path("versions").forEach(entry -> {
-            if (!text(entry, VERSION).isEmpty()) {
-                entries.add(entry);
+            if (entry instanceof ObjectNode version && !text(version, VERSION).isEmpty()) {
+                entries.add(version);
             }
         });
-        entries.sort(Comparator.comparing((JsonNode entry) -> text(entry, CREATED_AT)).reversed());
+        entries.sort(Comparator.comparing((ObjectNode entry) -> text(entry, CREATED_AT)).reversed());
         return new SkillVersions(root, versions.resolve("content"), text(root, "current_version"), entries);
     }
 
-    /** @return the version of the working copy, empty when the archive names none */
+    /**
+     * Returns the version the archive names as the current one.
+     *
+     * @return the version of the working copy, empty when the archive names none
+     */
     public Optional<String> current() {
         return current.isEmpty() ? Optional.empty() : Optional.of(current);
     }
@@ -150,7 +153,7 @@ public final class SkillVersions {
                 () -> new SkillPackageException(CODE_NOT_FOUND, "版本副本缺失: " + version, null, null));
     }
 
-    private JsonNode require(String version) {
+    private ObjectNode require(String version) {
         return entries.stream().filter(entry -> version.equals(text(entry, VERSION))).findFirst()
                 .orElseThrow(() -> new SkillPackageException(CODE_NOT_FOUND, "未找到本地版本: " + version, null, null));
     }
@@ -161,21 +164,20 @@ public final class SkillVersions {
      *
      * @param version version of the replaced content
      * @param now time of the change in the ISO 8601 form of the index
-     * @throws SkillPackageException when there is no such version or its copy is missing
      * @throws IOException when the content cannot be read or the index cannot be written
+     * @throws SkillPackageException when there is no such version or its copy is missing
      */
     public void touch(String version, String now) throws IOException {
-        ObjectNode entry = (ObjectNode) require(version);
+        ObjectNode entry = require(version);
         entry.put("checksum_sha256", checksum(directoryOf(version)));
         entry.put(UPDATED_AT, now);
-        ObjectNode index = (ObjectNode) root;
-        if (index.path(SCHEMA).asInt() == 0) {
-            index.put(SCHEMA, SCHEMA_VERSION);
+        if (root.path(SCHEMA).asInt() == 0) {
+            root.put(SCHEMA, SCHEMA_VERSION);
         }
-        index.put(UPDATED_AT, now);
+        root.put(UPDATED_AT, now);
         Path directory = contents.getParent();
         FileTrees.replaceFile(directory.resolve(INDEX), MAPPER.writerWithDefaultPrettyPrinter()
-                .writeValueAsBytes(index), directory);
+                .writeValueAsBytes(root), directory);
     }
 
     /**
@@ -228,7 +230,13 @@ public final class SkillVersions {
         });
     }
 
-    /** The index is only a file of the skill, so the directory it names must be a plain child of the archive. */
+    /**
+     * The index is only a file of the skill, so the directory it names must be a plain child of the archive.
+     *
+     * @param entry the index entry of the version
+     * @return the directory of the archived copy, or empty when it is missing, not a plain child or without a
+     *     {@code SKILL.md}
+     */
     private Optional<Path> copyOf(JsonNode entry) {
         String id = text(entry, "storage_id");
         try {

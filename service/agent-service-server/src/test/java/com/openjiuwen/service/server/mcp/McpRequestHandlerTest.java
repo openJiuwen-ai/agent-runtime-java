@@ -111,7 +111,9 @@ class McpRequestHandlerTest {
         assertThat(connector.connected).isEmpty();
     }
 
-    /** The rule of the Python kernel: the name or the content of a value decides. */
+    /**
+     * The rule of the Python kernel: the name or the content of a value decides.
+     */
     @Test
     void register_answer_masksOnlyWhatLooksLikeASecret() {
         Map<String, Object> answer = ok("mcp.register_custom", Map.of("name", "web", "transport", "http",

@@ -34,7 +34,6 @@ import java.util.concurrent.ConcurrentHashMap;
 @TestPropertySource(properties = "openjiuwen.agent-server.edition=enterprise")
 @Import(EnterpriseConversationAssemblyTest.WithoutGateway.class)
 class EnterpriseConversationAssemblyTest extends ConversationAssemblyTest {
-
     /** MCP templates by instance, in the form of {@code mcp.servers[]}. */
     private static final Map<String, List<Map<String, Object>>> MCP_TEMPLATES = new ConcurrentHashMap<>();
 
@@ -79,7 +78,11 @@ class EnterpriseConversationAssemblyTest extends ConversationAssemblyTest {
         MCP_TEMPLATES.clear();
     }
 
-    /** Agent-core would show a server of one agent to every agent of the process. */
+    /**
+     * Agent-core would show a server of one agent to every agent of the process.
+     *
+     * @throws IOException when the MCP server of the test cannot start
+     */
     @Test
     void chat_serverOfATemplate_isSeenByItsInstanceOnly() throws IOException {
         E2ARequestContext.TenantIdentity sameUser = new E2ARequestContext.TenantIdentity(TENANT.groupId(), "bot-2",
@@ -89,10 +92,10 @@ class EnterpriseConversationAssemblyTest extends ConversationAssemblyTest {
             MCP_TEMPLATES.put(TENANT.botId(), List.of(template("docs", server.url())));
             String session = createSession(TENANT);
 
-            chat(TENANT, session, "query", "one");
-            chat(sameUser, createSession(sameUser), "query", "two");
-            chat(stranger, createSession(stranger), "query", "three", "mcp", List.of("docs"));
-            chat(TENANT, session, "query", "four");
+            chat(TENANT, session, Map.of("query", "one"));
+            chat(sameUser, createSession(sameUser), Map.of("query", "two"));
+            chat(stranger, createSession(stranger), Map.of("query", "three", "mcp", List.of("docs")));
+            chat(TENANT, session, Map.of("query", "four"));
 
             assertThat(tools(0)).contains("mcp_docs_echo");
             assertThat(tools(1)).doesNotContain("mcp_docs_echo");
@@ -106,11 +109,11 @@ class EnterpriseConversationAssemblyTest extends ConversationAssemblyTest {
         MCP_TEMPLATES.put(TENANT.botId(), List.of(template("docs", "http://127.0.0.1:1/mcp")));
         String session = createSession(TENANT);
 
-        chat(TENANT, session, "query", "one");
+        chat(TENANT, session, Map.of("query", "one"));
         assertThat(tools(0)).isNotEmpty().doesNotContain("mcp_docs_echo");
 
         MODEL_REQUESTS.clear();
-        List<String> frames = send(TENANT, session, "query", "two", "mcp", List.of("docs"));
+        List<String> frames = send(TENANT, session, Map.of("query", "two", "mcp", List.of("docs")));
         assertThat(MODEL_REQUESTS).isEmpty();
         assertThat(frames).anySatisfy(frame -> assertThat(frame).contains("event_type=chat.error",
                 "code=enterprise_preset_mcp_unavailable", "mcp_names=[docs]",
@@ -124,19 +127,19 @@ class EnterpriseConversationAssemblyTest extends ConversationAssemblyTest {
     @Test
     void chat_skillAddedAndSwitchedOff_followAtTheNextMessageOfTheTenant() throws IOException {
         String session = createSession(TENANT);
-        chat(TENANT, session, "query", "one");
+        chat(TENANT, session, Map.of("query", "one"));
         assertThat(systemPrompt()).contains("tenant-skill").doesNotContain("late-skill");
 
         writeSkill(ExtensionPaths.enterprise(data, TenantKey.of(TENANT.groupId(), TENANT.botId(), TENANT.userId()))
                 .skillsDirectory(), "late-skill");
         MODEL_REQUESTS.clear();
-        chat(TENANT, session, "query", "two");
+        chat(TENANT, session, Map.of("query", "two"));
         assertThat(systemPrompt()).contains("tenant-skill", "late-skill");
 
         assertThat(handler.skills(request(TENANT, "skills.toggle", "name", "late-skill", "enabled", false))
                 .isSuccess()).isTrue();
         MODEL_REQUESTS.clear();
-        chat(TENANT, session, "query", "three");
+        chat(TENANT, session, Map.of("query", "three"));
         assertThat(systemPrompt()).contains("tenant-skill").doesNotContain("late-skill");
     }
 
@@ -146,9 +149,9 @@ class EnterpriseConversationAssemblyTest extends ConversationAssemblyTest {
             connect(TENANT, "echo-tenant", server);
             String session = createSession(TENANT);
 
-            chat(TENANT, session, "query", "one");
-            chat(TENANT, session, "query", "two", "mcp", List.of("echo-tenant"));
-            chat(TENANT, session, "query", "three", "mcp", List.of());
+            chat(TENANT, session, Map.of("query", "one"));
+            chat(TENANT, session, Map.of("query", "two", "mcp", List.of("echo-tenant")));
+            chat(TENANT, session, Map.of("query", "three", "mcp", List.of()));
 
             assertThat(tools(0)).doesNotContain("mcp_echo-tenant_echo");
             assertThat(tools(1)).contains("mcp_echo-tenant_echo");

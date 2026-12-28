@@ -29,7 +29,6 @@ import java.util.stream.Stream;
  * @since 2026-12-28
  */
 final class McpPackageSkills {
-
     private static final Logger log = LoggerFactory.getLogger(McpPackageSkills.class);
 
     private static final String DIRECTORY = "skills";
@@ -98,7 +97,13 @@ final class McpPackageSkills {
         }
     }
 
-    /** A declared directory is one skill, named like the package, or holds one skill per directory. */
+    /**
+     * A declared directory is one skill, named like the package, or holds one skill per directory.
+     *
+     * @param item the package
+     * @return source directory by skill name
+     * @throws IOException when a declared directory cannot be listed
+     */
     private static Map<String, Path> skillsOf(McpPackage item) throws IOException {
         Map<String, Path> skills = new LinkedHashMap<>();
         for (Path declared : item.skillDirectories()) {
@@ -135,6 +140,11 @@ final class McpPackageSkills {
     /**
      * Replaces {@code @skills/connector-<package>} by the directory of the skill: the shell the commands of the skill
      * run in does not know the placeholder. References to other packages stay.
+     *
+     * @param document Markdown file of the copied skill
+     * @param name package id
+     * @param directory directory of the copied skill
+     * @throws IOException when the document cannot be read or written
      */
     private static void insertPath(Path document, String name, Path directory) throws IOException {
         String text;
