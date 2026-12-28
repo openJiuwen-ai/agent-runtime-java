@@ -55,7 +55,9 @@ import java.util.concurrent.Flow;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * JSON-RPC controller for A2A protocol endpoints. Handles {@code SendMessage}, {@code SendStreamingMessage},
@@ -343,16 +345,34 @@ public class A2aJsonRpcController {
 
     private ResponseEntity<SseEmitter> streamToSse(Flow.Publisher<StreamingEventKind> publisher, Object requestId) {
         SseEmitter emitter = new SseEmitter(0L);
+        AtomicBoolean disconnected = new AtomicBoolean();
+        AtomicReference<Flow.Subscription> active = new AtomicReference<>();
+        Runnable cancel = () -> {
+            disconnected.set(true);
+            Flow.Subscription subscription = active.getAndSet(null);
+            if (subscription != null) {
+                subscription.cancel();
+            }
+        };
+        emitter.onCompletion(cancel);
+        emitter.onError(error -> cancel.run());
+        emitter.onTimeout(() -> {
+            cancel.run();
+            emitter.complete();
+        });
         CompletableFuture.runAsync(() -> publisher.subscribe(new Flow.Subscriber<>() {
-            private Flow.Subscription sub;
-
             /**
              * Called when the subscription is established.
              *
              * @param s the flow subscription
              */
             public void onSubscribe(Flow.Subscription s) {
-                sub = s;
+                active.set(s);
+                // The servlet can finish before the asynchronous subscribe call returns.
+                if (disconnected.get()) {
+                    cancel.run();
+                    return;
+                }
                 s.request(1);
             }
 
@@ -365,11 +385,14 @@ public class A2aJsonRpcController {
                 try {
                     String data = A2aJsonRpcProtocol.resultEnvelope(requestId, serializeA2aJson(e));
                     emitter.send(SseEmitter.event().name("jsonrpc").data(data));
-                    sub.request(1);
+                    Flow.Subscription subscription = active.get();
+                    if (subscription != null) {
+                        subscription.request(1);
+                    }
                 } catch (org.a2aproject.sdk.jsonrpc.common.json.JsonProcessingException | java.io.IOException
                         | RuntimeException ex) {
                     log.error("A2A SSE event delivery failed requestId={}", requestId, ex);
-                    sub.cancel();
+                    cancel.run();
                     emitter.completeWithError(ex);
                 }
             }
@@ -381,6 +404,7 @@ public class A2aJsonRpcController {
              */
             public void onError(Throwable t) {
                 log.error("A2A SSE publisher failed requestId={}", requestId, t);
+                active.set(null);
                 emitter.completeWithError(t);
             }
 
@@ -388,6 +412,7 @@ public class A2aJsonRpcController {
              * Called when the stream completes normally.
              */
             public void onComplete() {
+                active.set(null);
                 emitter.complete();
             }
         }), SSE_EXECUTOR).whenComplete((ignored, failure) -> {
@@ -397,10 +422,10 @@ public class A2aJsonRpcController {
                 // subscriber's onError is wired; without this the emitter never completes
                 // and the SSE connection hangs until the client times out. Complete on an
                 // already-completed emitter is a no-op, so this is safe on all paths.
+                cancel.run();
                 emitter.completeWithError(failure);
             }
         });
-        emitter.onTimeout(emitter::complete);
         return ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM).body(emitter);
     }
 
