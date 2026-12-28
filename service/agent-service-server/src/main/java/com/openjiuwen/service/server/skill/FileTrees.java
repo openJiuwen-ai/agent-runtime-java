@@ -30,29 +30,28 @@ final class FileTrees {
     /**
      * Replaces a file so that a reader sees either the old or the new content.
      *
-     * @param target the file
+     * @param targetPath the file
      * @param content its new content
-     * @param temporaryDirectory directory on the same file system that receives the temporary file
+     * @param temporaryDirectoryPath directory on the same file system that receives the temporary file
      * @throws IOException when the file cannot be written; the old content is then still in place
      */
-    static void replaceFile(Path target, byte[] content, Path temporaryDirectory) throws IOException {
-        Path temporary = Files.createTempFile(temporaryDirectory, "." + target.getFileName() + ".", ".tmp");
+    static void replaceFile(Path targetPath, byte[] content, Path temporaryDirectoryPath) throws IOException {
+        Path temporaryPath = Files.createTempFile(temporaryDirectoryPath, "." + targetPath.getFileName() + ".", ".tmp");
         try {
-            try (FileChannel channel = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
+            try (FileChannel fileChannel = FileChannel.open(temporaryPath, StandardOpenOption.WRITE)) {
                 ByteBuffer buffer = ByteBuffer.wrap(content);
                 while (buffer.hasRemaining()) {
-                    channel.write(buffer);
+                    fileChannel.write(buffer);
                 }
-                channel.force(true);
+                fileChannel.force(true);
             }
             try {
-                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                Files.move(temporaryPath, targetPath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } catch (AtomicMoveNotSupportedException | AccessDeniedException ignored) {
-                // Windows refuses the atomic form while another process has the file open.
-                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+                Files.move(temporaryPath, targetPath, StandardCopyOption.REPLACE_EXISTING);
             }
         } finally {
-            Files.deleteIfExists(temporary);
+            Files.deleteIfExists(temporaryPath);
         }
     }
 
