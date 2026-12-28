@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.agent;
@@ -22,17 +22,16 @@ import java.util.Map;
  * @param temperature sampling temperature
  * @param topP nucleus sampling parameter
  * @param timeout request timeout
- * @param verifySsl whether to verify the provider certificate
+ * @param isVerifySsl whether to verify the provider certificate
  * @param alias alternative name the gateway may select the model by
  * @param reasoningLevel reasoning effort hint, may be empty
- * @param defaultModel whether the entry is marked as the default
+ * @param isDefaultModel whether the entry is marked as the default
  * @param originIndex position of the entry in the configuration
  * @since 2026-12-18
  */
 public record ModelProfile(String modelName, String apiBase, String apiKey, String provider, double temperature,
-        double topP, Duration timeout, boolean verifySsl, String alias, String reasoningLevel,
-        boolean defaultModel, int originIndex) {
-
+        double topP, Duration timeout, boolean isVerifySsl, String alias, String reasoningLevel,
+        boolean isDefaultModel, int originIndex) {
     /** Text written instead of the API key in public representations. */
     public static final String MASKED_SECRET = "********";
 
@@ -86,7 +85,7 @@ public record ModelProfile(String modelName, String apiBase, String apiKey, Stri
         result.put("timeout", timeout.toSeconds());
         result.put("temperature", temperature);
         result.put("reasoning_level", reasoningLevel);
-        result.put("is_default", defaultModel);
+        result.put("is_default", isDefaultModel);
         if (!alias.isEmpty()) {
             result.put("alias", alias);
         }

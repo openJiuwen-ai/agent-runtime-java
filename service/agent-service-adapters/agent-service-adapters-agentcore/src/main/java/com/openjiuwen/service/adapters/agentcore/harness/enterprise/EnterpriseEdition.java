@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.enterprise;
@@ -23,7 +23,6 @@ import java.util.function.Function;
  * @since 2026-12-22
  */
 public final class EnterpriseEdition {
-
     /** Spring property naming the edition. */
     public static final String EDITION_PROPERTY = "openjiuwen.agent-server.edition";
 
@@ -33,10 +32,10 @@ public final class EnterpriseEdition {
     /** The value that selects the enterprise edition. */
     public static final String EDITION_ENTERPRISE = "enterprise";
 
-    private final boolean enterprise;
+    private final boolean isEnterpriseEdition;
 
-    private EnterpriseEdition(boolean enterprise) {
-        this.enterprise = enterprise;
+    private EnterpriseEdition(boolean isEnterpriseEdition) {
+        this.isEnterpriseEdition = isEnterpriseEdition;
     }
 
     /**
@@ -61,7 +60,7 @@ public final class EnterpriseEdition {
      * @return true for the enterprise edition
      */
     public boolean isEnterprise() {
-        return enterprise;
+        return isEnterpriseEdition;
     }
 
     private static String normalize(String value) {

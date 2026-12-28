@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.skill;
@@ -32,7 +32,6 @@ import java.util.Optional;
  * @since 2026-12-23
  */
 final class SkillFiles {
-
     /** Business code of a path that must not be read. */
     static final String CODE_UNSAFE_PATH = "SKILL_UNSAFE_PATH";
 
@@ -164,7 +163,13 @@ final class SkillFiles {
         }
     }
 
-    /** A hard link shares its content with a file elsewhere, which no path comparison can see. */
+    /**
+     * A hard link shares its content with a file elsewhere, which no path comparison can see.
+     *
+     * @param file the file that is checked
+     * @return whether the file is a hard link to a file elsewhere
+     * @throws IOException when the file attributes cannot be read
+     */
     private static boolean isHardLinked(Path file) throws IOException {
         return file.getFileSystem().supportedFileAttributeViews().contains("unix")
                 && Files.getAttribute(file, "unix:nlink") instanceof Integer count && count > 1;

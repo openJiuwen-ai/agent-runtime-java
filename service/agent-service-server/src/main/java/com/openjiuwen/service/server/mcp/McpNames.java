@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.mcp;
@@ -14,7 +14,6 @@ import java.nio.charset.StandardCharsets;
  * @since 2026-12-23
  */
 final class McpNames {
-
     /** File name limit of common file systems minus the suffix {@code .json}, as in the Python kernel. */
     private static final int MAX_BYTES = 250;
 

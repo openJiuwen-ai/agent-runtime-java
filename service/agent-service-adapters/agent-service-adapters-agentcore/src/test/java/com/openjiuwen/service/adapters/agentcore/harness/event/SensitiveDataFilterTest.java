@@ -18,7 +18,6 @@ import java.util.Map;
  * copies with one helper, so every pattern family is asserted separately here.
  */
 class SensitiveDataFilterTest {
-
     @Test
     void masksKeyValueSecretsWithFingerprint() {
         String masked = SensitiveDataFilter.sanitize("password=hunter2 token: abc123");

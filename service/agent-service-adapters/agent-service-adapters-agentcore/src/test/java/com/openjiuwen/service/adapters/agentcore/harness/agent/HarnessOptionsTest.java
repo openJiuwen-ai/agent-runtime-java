@@ -28,7 +28,6 @@ import java.util.function.Function;
  * Verifies the option defaults, validation and immutability of {@link HarnessOptions}.
  */
 class HarnessOptionsTest {
-
     @TempDir
     Path directory;
 

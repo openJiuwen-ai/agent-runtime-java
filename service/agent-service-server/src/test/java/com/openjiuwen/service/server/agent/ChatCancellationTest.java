@@ -56,13 +56,13 @@ import java.util.concurrent.atomic.AtomicInteger;
 @SpringBootTest(classes = AgentServerApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @DirtiesContext
 class ChatCancellationTest {
-    private static final ObjectMapper JSON = new ObjectMapper();
-    private static final AtomicInteger REQUESTS = new AtomicInteger();
-    private static final long LIMIT_SECONDS = 5;
-    private static final String TRANSPORT = "streamable-http";
-
     @TempDir
     static Path data;
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final AtomicInteger REQUESTS = new AtomicInteger();
+    private static final String TRANSPORT = "streamable-http";
+    private static final long LIMIT_SECONDS = 5;
 
     private static HttpServer model;
 
@@ -76,12 +76,12 @@ class ChatCancellationTest {
     static void startServer(DynamicPropertyRegistry registry) throws IOException {
         model = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         model.createContext("/", exchange -> {
-            boolean stream = JSON.readTree(exchange.getRequestBody()).path("stream").asBoolean();
+            boolean isStream = JSON.readTree(exchange.getRequestBody()).path("stream").asBoolean();
             String answer = "{\"id\":\"1\",\"object\":\"chat.completion\",\"model\":\"model-a\",\"choices\":["
-                    + "{\"index\":0,\"" + (stream ? "delta" : "message") + "\":{\"role\":\"assistant\","
+                    + "{\"index\":0,\"" + (isStream ? "delta" : "message") + "\":{\"role\":\"assistant\","
                     + "\"content\":\"done\"},\"finish_reason\":\"stop\"}]}";
-            respond(exchange, stream ? "text/event-stream" : "application/json",
-                    stream ? "data: " + answer + "\n\ndata: [DONE]\n\n" : answer);
+            respond(exchange, isStream ? "text/event-stream" : "application/json",
+                    isStream ? "data: " + answer + "\n\ndata: [DONE]\n\n" : answer);
         });
         model.start();
         Files.writeString(Files.createDirectories(data.resolve("config")).resolve("config.yaml"), """
@@ -136,7 +136,7 @@ class ChatCancellationTest {
         assertThat(firstChannel.text()).doesNotContain("chat.error", "capability unavailable");
         assertThat(statusOf(session, first)).isEqualTo("cancelled");
         assertThat(statusOf(session, supplement)).isEqualTo("complete");
-        assertThat(store.get(session).orElseThrow().processing()).isFalse();
+        assertThat(store.get(session).orElseThrow().isProcessing()).isFalse();
     }
 
     private String statusOf(String session, E2ARequestContext request) {
@@ -152,7 +152,14 @@ class ChatCancellationTest {
                 "agent", "work", "", "", "")).metadata().sessionId();
     }
 
-    /** Registers a server and records it as connected, as if this process had been restarted since. */
+    /**
+     * Registers a server and records it as connected, as if this process had been restarted since.
+     *
+     * @param name the name to register the server under
+     * @param url the url of the server
+     * @throws Exception if the registration does not finish within the limit of the test or the state file cannot be
+     *         handled
+     */
     private void registerAsConnected(String name, String url) throws Exception {
         RecordingChannel channel = new RecordingChannel();
         dispatcher.dispatch(request("mcp.register_custom", "name", name, "transport", TRANSPORT, "url", url), channel,

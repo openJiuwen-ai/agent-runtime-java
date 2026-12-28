@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.mcp;
@@ -78,12 +78,20 @@ final class ConnectedMcpClient implements McpClient {
         }
     }
 
-    /** @return the tools with the names the server gave them */
+    /**
+     * Returns the tools with the names the server gave them.
+     *
+     * @return the tools with the names the server gave them
+     */
     List<McpToolInfo> tools() {
         return List.copyOf(tools);
     }
 
-    /** @return the tools as a model sees them */
+    /**
+     * Returns the tools as a model sees them.
+     *
+     * @return the tools as a model sees them
+     */
     List<McpToolCard> cards() {
         return List.copyOf(cards);
     }
@@ -138,7 +146,9 @@ final class ConnectedMcpClient implements McpClient {
         }
     }
 
-    /** Ends the connection. Closing twice has no effect. */
+    /**
+     * Ends the connection. Closing twice has no effect.
+     */
     void close() {
         try {
             disconnect(CLOSE_SECONDS);

@@ -163,7 +163,8 @@ class E2AHttpControllerBindingTest {
                 .content("{\"session_id\":\"missing\",\"query\":\"hi\"}")).andReturn();
 
         String body = result.getResponse().getContentAsString();
-        assertThat(body).contains("\"request_id\":\"agg-wait\"").contains("SESSION_NOT_FOUND").doesNotContain("no answer");
+        assertThat(body).contains("\"request_id\":\"agg-wait\"").contains("SESSION_NOT_FOUND")
+                .doesNotContain("no answer");
     }
 
     @Test
@@ -239,7 +240,7 @@ class E2AHttpControllerBindingTest {
                 .header("X-User-Id", "user1")).andReturn();
 
         assertThat(handler.context.get().method()).isEqualTo("history.get");
-        assertThat(handler.context.get().stream()).isTrue();
+        assertThat(handler.context.get().isStream()).isTrue();
         assertThat(handler.context.get().params()).containsEntry("limit", 50);
         assertThat(result.getResponse().getContentAsString()).contains("history.message").contains("hello");
     }
@@ -374,9 +375,12 @@ class E2AHttpControllerBindingTest {
     }
 
     /**
-     * Builds the controller behind a {@link org.springframework.web.filter.RequestContextFilter}, so the
-     * servlet request is visible to the controller the way the {@code DispatcherServlet} makes it in
-     * production and the enterprise headers are collected.
+     * Builds the controller behind a {@link org.springframework.web.filter.RequestContextFilter}, so the servlet
+     *        request is visible to the controller the way the {@code DispatcherServlet} makes it in production and the
+     *        enterprise headers are collected.
+     *
+     * @param handler the handler that answers the requests of the test
+     * @return the MockMvc that serves the controller behind the filter
      */
     private static MockMvc enterpriseMvc(RecordingHandler handler) {
         Executor executor = Executors.newSingleThreadExecutor();

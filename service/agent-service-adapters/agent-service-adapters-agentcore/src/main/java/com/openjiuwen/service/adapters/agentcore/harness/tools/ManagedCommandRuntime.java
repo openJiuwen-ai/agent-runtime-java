@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.tools;
@@ -41,14 +41,19 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>Migrated from the private repository's {@code jiuwenswarm-agents} module, {@code agents/tools} package.
  * Every command runs through bubblewrap, which is only available on Linux; without it the command tools
  * report {@link IllegalStateException} instead of running a process on the host.
+ *
+ * @since 2026-12-21
  */
 public final class ManagedCommandRuntime implements AutoCloseable {
     /** Default per-stream output capture limit. */
     static final int DEFAULT_OUTPUT_LIMIT = 100_000;
+
     /** Largest per-stream output capture limit. */
     static final int MAX_OUTPUT_LIMIT = 1_000_000;
+
     /** Foreground timeout when the caller does not supply one. */
     static final Duration DEFAULT_TIMEOUT = Duration.ofMinutes(2);
+
     /** Time a terminated process gets to exit before it is killed forcibly. */
     static final Duration STOP_GRACE = Duration.ofSeconds(2);
     private static final int MAX_MANAGED_PROCESSES = 16;
@@ -72,7 +77,12 @@ public final class ManagedCommandRuntime implements AutoCloseable {
     private final AtomicBoolean closed = new AtomicBoolean();
     private final Object lifecycleLock = new Object();
 
-    /** Create a process owner confined to an existing canonical project directory. */
+    /**
+     * Create a process owner confined to an existing canonical project directory.
+     *
+     * @param workspaceRoot the canonical directory every process works in
+     * @param environment the environment variables every process is started with
+     */
     public ManagedCommandRuntime(Path workspaceRoot, Map<String, String> environment) {
         this(workspaceRoot, environment, Clock.systemUTC(), locateBubblewrap());
     }
@@ -93,36 +103,59 @@ public final class ManagedCommandRuntime implements AutoCloseable {
         }, new ThreadPoolExecutor.AbortPolicy());
     }
 
-    /** Execute one command synchronously with timeout and cancellation tracking. */
+    /**
+     * Execute one command synchronously with timeout and cancellation tracking.
+     *
+     * @param sessionId the session that owns the command
+     * @param command the command that is executed
+     * @param timeout the time the command may run before it is terminated
+     * @param outputLimit the maximum number of output characters that is kept
+     * @param writablePaths the paths the command may write to
+     * @return the result of the command, including its exit state and bounded output
+     */
     public CommandResult execute(String sessionId, String command, Duration timeout, int outputLimit,
             List<String> writablePaths) {
         requireOpen();
         Duration effectiveTimeout = boundedTimeout(timeout);
         ManagedProcess managed = startProcess(owner(sessionId), command, outputLimit, writablePaths, false);
-        boolean finished;
+        boolean isFinished;
         try {
-            finished = managed.process.waitFor(effectiveTimeout.toMillis(), TimeUnit.MILLISECONDS);
+            isFinished = managed.process.waitFor(effectiveTimeout.toMillis(), TimeUnit.MILLISECONDS);
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
             managed.cancelled.set(true);
             terminateTree(managed.process, STOP_GRACE);
             return finish(managed, false, true);
         }
-        if (!finished) {
+        if (!isFinished) {
             managed.timedOut.set(true);
             terminateTree(managed.process, STOP_GRACE);
         }
         return finish(managed, managed.timedOut.get(), managed.cancelled.get());
     }
 
-    /** Start a background service and return an opaque managed handle, never a PID. */
+    /**
+     * Start a background service and return an opaque managed handle, never a PID.
+     *
+     * @param sessionId the session that owns the service
+     * @param command the command that starts the service
+     * @param outputLimit the maximum number of output characters that is kept
+     * @param writablePaths the paths the service may write to
+     * @return the initial state of the service, including the opaque handle that identifies it
+     */
     public CommandResult start(String sessionId, String command, int outputLimit, List<String> writablePaths) {
         requireOpen();
         ManagedProcess managed = startProcess(owner(sessionId), command, outputLimit, writablePaths, true);
         return snapshot(managed, false, false);
     }
 
-    /** Return the latest state and bounded output for an owned process. */
+    /**
+     * Return the latest state and bounded output for an owned process.
+     *
+     * @param sessionId the session that owns the process
+     * @param handleId the opaque handle of the process
+     * @return the latest state and bounded output of the process
+     */
     public CommandResult status(String sessionId, String handleId) {
         ManagedProcess managed = owned(owner(sessionId), handleId);
         if (!managed.process.isAlive()) {
@@ -131,7 +164,13 @@ public final class ManagedCommandRuntime implements AutoCloseable {
         return snapshot(managed, false, false);
     }
 
-    /** Stop an owned background service and all of its descendants. */
+    /**
+     * Stop an owned background service and all of its descendants.
+     *
+     * @param sessionId the session that owns the service
+     * @param handleId the opaque handle of the service
+     * @return the final state of the service
+     */
     public CommandResult stop(String sessionId, String handleId) {
         ManagedProcess managed = owned(owner(sessionId), handleId);
         if (managed.process.isAlive()) {
@@ -141,7 +180,11 @@ public final class ManagedCommandRuntime implements AutoCloseable {
         return finish(managed, false, managed.cancelled.get());
     }
 
-    /** Cancel foreground commands for the interrupted Agent turn without stopping explicit services. */
+    /**
+     * Cancel foreground commands for the interrupted Agent turn without stopping explicit services.
+     *
+     * @param sessionId the session whose foreground commands are cancelled
+     */
     public void cancelActive(String sessionId) {
         activeProcesses(sessionId).forEach(process -> {
             process.cancelled.set(true);
@@ -149,7 +192,12 @@ public final class ManagedCommandRuntime implements AutoCloseable {
         });
     }
 
-    /** Whether the session still owns a live foreground command that an interrupt would cancel. */
+    /**
+     * Whether the session still owns a live foreground command that an interrupt would cancel.
+     *
+     * @param sessionId the session that is checked
+     * @return {@code true} when the session still owns a live foreground command
+     */
     public boolean hasActive(String sessionId) {
         return !activeProcesses(sessionId).isEmpty();
     }
@@ -158,11 +206,13 @@ public final class ManagedCommandRuntime implements AutoCloseable {
         String owner = owner(sessionId);
         return processes.values().stream()
                 .filter(process -> process.ownerId.equals(owner))
-                .filter(process -> !process.background && process.process.isAlive())
+                .filter(process -> !process.isBackground && process.process.isAlive())
                 .toList();
     }
 
-    /** Stop every owned process and release output workers. */
+    /**
+     * Stop every owned process and release output workers.
+     */
     @Override
     public void close() {
         List<ManagedProcess> owned;
@@ -181,28 +231,31 @@ public final class ManagedCommandRuntime implements AutoCloseable {
         outputWorkers.shutdownNow();
     }
 
-    /** Project root used for every process working directory. */
+    /**
+     * Returns the project root used for every process working directory.
+     *
+     * @return project root used for every process working directory
+     */
     public Path workspaceRoot() {
         return workspaceRoot;
     }
 
     private ManagedProcess startProcess(String ownerId, String command, int outputLimit,
-            List<String> writablePaths, boolean background) {
+            List<String> writablePaths, boolean isBackground) {
         synchronized (lifecycleLock) {
-            return startProcessLocked(ownerId, command, outputLimit, writablePaths, background);
+            return startProcessLocked(ownerId, command, outputLimit, writablePaths, isBackground);
         }
     }
 
     private ManagedProcess startProcessLocked(String ownerId, String command, int outputLimit,
-            List<String> writablePaths, boolean background) {
+            List<String> writablePaths, boolean isBackground) {
         requireOpen();
         String prohibited = CommandRiskClassifier.prohibitedReason(command);
         if (!prohibited.isEmpty()) {
             throw new IllegalArgumentException(prohibited);
         }
-        int boundedOutputLimit = Math.max(1_024, Math.min(MAX_OUTPUT_LIMIT, outputLimit));
         List<Path> externalWrites = resolveWritablePaths(writablePaths);
-        processes.entrySet().removeIf(entry -> entry.getValue().background
+        processes.entrySet().removeIf(entry -> entry.getValue().isBackground
                 && entry.getValue().finished.get() && !entry.getValue().process.isAlive());
         if (processes.size() >= MAX_MANAGED_PROCESSES) {
             throw new IllegalStateException("command runtime process limit reached");
@@ -218,16 +271,17 @@ public final class ManagedCommandRuntime implements AutoCloseable {
             Process startedProcess = builder.start();
             process = startedProcess;
             String handleId = UUID.randomUUID().toString();
+            int boundedOutputLimit = Math.max(1_024, Math.min(MAX_OUTPUT_LIMIT, outputLimit));
             BoundedOutput stdout = new BoundedOutput(boundedOutputLimit);
             BoundedOutput stderr = new BoundedOutput(boundedOutputLimit);
-            ManagedProcess managed = new ManagedProcess(handleId, ownerId, startedProcess, background,
+            ManagedProcess managed = new ManagedProcess(handleId, ownerId, startedProcess, isBackground,
                     clock.instant(), stdout, stderr, new AtomicBoolean(), new AtomicBoolean(), new AtomicBoolean());
             managed.stdoutFuture = CompletableFuture.runAsync(
                     () -> stdout.read(startedProcess.getInputStream()), outputWorkers);
             managed.stderrFuture = CompletableFuture.runAsync(
                     () -> stderr.read(startedProcess.getErrorStream()), outputWorkers);
             processes.put(handleId, managed);
-            if (background) {
+            if (isBackground) {
                 startedProcess.onExit().thenRun(() -> finish(managed, false, managed.cancelled.get()));
             }
             return managed;
@@ -241,29 +295,29 @@ public final class ManagedCommandRuntime implements AutoCloseable {
         }
     }
 
-    private CommandResult finish(ManagedProcess managed, boolean timedOut, boolean cancelled) {
+    private CommandResult finish(ManagedProcess managed, boolean isTimedOut, boolean isCancelled) {
         synchronized (managed) {
             if (managed.finished.compareAndSet(false, true)) {
                 managed.finishedAt = clock.instant();
                 joinOutput(managed.stdoutFuture);
                 joinOutput(managed.stderrFuture);
             }
-            CommandResult result = snapshot(managed, managed.timedOut.get() || timedOut,
-                    managed.cancelled.get() || cancelled);
-            if (!managed.background) {
+            CommandResult result = snapshot(managed, managed.timedOut.get() || isTimedOut,
+                    managed.cancelled.get() || isCancelled);
+            if (!managed.isBackground) {
                 processes.remove(managed.handleId, managed);
             }
             return result;
         }
     }
 
-    private CommandResult snapshot(ManagedProcess managed, boolean timedOut, boolean cancelled) {
-        boolean running = managed.process.isAlive();
-        Integer exitCode = running ? null : managed.process.exitValue();
-        String state = running ? "running" : cancelled ? "cancelled" : timedOut ? "timed_out" : "exited";
+    private CommandResult snapshot(ManagedProcess managed, boolean isTimedOut, boolean isCancelled) {
+        boolean isRunning = managed.process.isAlive();
+        Integer exitCode = isRunning ? null : managed.process.exitValue();
+        String state = isRunning ? "running" : isCancelled ? "cancelled" : isTimedOut ? "timed_out" : "exited";
         return new CommandResult(managed.handleId, state, exitCode,
                 sanitizeOutput(managed.stdout.value()), sanitizeOutput(managed.stderr.value()),
-                managed.stdout.truncated() || managed.stderr.truncated(), timedOut, cancelled,
+                managed.stdout.truncated() || managed.stderr.truncated(), isTimedOut, isCancelled,
                 managed.startedAt, managed.finishedAt);
     }
 
@@ -494,8 +548,12 @@ public final class ManagedCommandRuntime implements AutoCloseable {
 
     /** Safe process result exposed by command tools. */
     public record CommandResult(String handleId, String state, Integer exitCode, String stdout, String stderr,
-            boolean outputTruncated, boolean timedOut, boolean cancelled, Instant startedAt, Instant finishedAt) {
-        /** Convert to stable JSON-compatible snake-case keys. */
+            boolean isOutputTruncated, boolean isTimedOut, boolean isCancelled, Instant startedAt, Instant finishedAt) {
+        /**
+         * Convert to stable JSON-compatible snake-case keys.
+         *
+         * @return the command result as a map with stable JSON-compatible snake-case keys
+         */
         public Map<String, Object> toMap() {
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("handle_id", handleId);
@@ -503,9 +561,9 @@ public final class ManagedCommandRuntime implements AutoCloseable {
             result.put("exit_code", exitCode);
             result.put("stdout", stdout);
             result.put("stderr", stderr);
-            result.put("output_truncated", outputTruncated);
-            result.put("timed_out", timedOut);
-            result.put("cancelled", cancelled);
+            result.put("output_truncated", isOutputTruncated);
+            result.put("timed_out", isTimedOut);
+            result.put("cancelled", isCancelled);
             result.put("started_at", startedAt == null ? null : startedAt.toString());
             result.put("finished_at", finishedAt == null ? null : finishedAt.toString());
             return result;
@@ -516,7 +574,7 @@ public final class ManagedCommandRuntime implements AutoCloseable {
         private final String handleId;
         private final String ownerId;
         private final Process process;
-        private final boolean background;
+        private final boolean isBackground;
         private final Instant startedAt;
         private final BoundedOutput stdout;
         private final BoundedOutput stderr;
@@ -527,13 +585,13 @@ public final class ManagedCommandRuntime implements AutoCloseable {
         private volatile CompletableFuture<Void> stderrFuture;
         private volatile Instant finishedAt;
 
-        private ManagedProcess(String handleId, String ownerId, Process process, boolean background,
+        private ManagedProcess(String handleId, String ownerId, Process process, boolean isBackground,
                 Instant startedAt, BoundedOutput stdout, BoundedOutput stderr, AtomicBoolean timedOut,
                 AtomicBoolean cancelled, AtomicBoolean finished) {
             this.handleId = handleId;
             this.ownerId = ownerId;
             this.process = process;
-            this.background = background;
+            this.isBackground = isBackground;
             this.startedAt = startedAt;
             this.stdout = stdout;
             this.stderr = stderr;
@@ -550,7 +608,7 @@ public final class ManagedCommandRuntime implements AutoCloseable {
     private static final class BoundedOutput {
         private final int limit;
         private final StringBuilder value = new StringBuilder();
-        private boolean truncated;
+        private boolean isTruncated;
 
         private BoundedOutput(int limit) {
             this.limit = limit;
@@ -574,7 +632,7 @@ public final class ManagedCommandRuntime implements AutoCloseable {
                 value.append(chars, 0, Math.min(count, remaining));
             }
             if (count > remaining) {
-                truncated = true;
+                isTruncated = true;
             }
         }
 
@@ -583,7 +641,7 @@ public final class ManagedCommandRuntime implements AutoCloseable {
         }
 
         private synchronized boolean truncated() {
-            return truncated;
+            return isTruncated;
         }
     }
 }

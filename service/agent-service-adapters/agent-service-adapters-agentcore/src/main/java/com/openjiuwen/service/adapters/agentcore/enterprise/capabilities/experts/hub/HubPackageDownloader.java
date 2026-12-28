@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.experts.hub;
@@ -27,15 +27,18 @@ import java.util.zip.ZipFile;
  * @since 2026-12-23
  */
 public final class HubPackageDownloader {
-
     /** Most bytes a package archive may take. */
     public static final long MAX_DOWNLOAD_BYTES = 50L * 1024 * 1024;
+
     /** Most bytes an archive may unpack to. */
     public static final long MAX_TOTAL_UNCOMPRESSED_BYTES = 512L * 1024 * 1024;
+
     /** Most bytes one unpacked file may take. */
     public static final long MAX_SINGLE_FILE_BYTES = 64L * 1024 * 1024;
+
     /** Most entries an archive may have. */
     public static final int MAX_FILE_COUNT = 10_000;
+
     /** Deepest path an archive entry may have. */
     public static final int MAX_PATH_DEPTH = 32;
 
@@ -83,7 +86,11 @@ public final class HubPackageDownloader {
         return body;
     }
 
-    /** Refuses a download URL outside the configured host whitelist, matching the Python host rules. */
+    /**
+     * Refuses a download URL outside the configured host whitelist, matching the Python host rules.
+     *
+     * @param url the download URL to check
+     */
     public void assertHostAllowed(String url) {
         java.net.URI uri;
         try {

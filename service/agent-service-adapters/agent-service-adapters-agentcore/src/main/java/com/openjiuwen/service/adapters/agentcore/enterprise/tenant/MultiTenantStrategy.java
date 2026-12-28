@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.tenant;
@@ -10,7 +10,6 @@ import java.nio.file.Path;
 
 /** The enterprise edition: one tenant per request identity (port of {@code multi_tenant_strategy}). */
 enum MultiTenantStrategy implements TenantStrategy {
-
     INSTANCE;
 
     @Override

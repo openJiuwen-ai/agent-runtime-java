@@ -22,7 +22,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Unit tests for the image content stripping that protects models without image input.
  */
 class MultimodalImageRailTest {
-
     @Test
     void imageBlocksAreRemovedAndTextPartsAreJoined() {
         List<Object> parts = List.of("look at this", Map.of("type", "image_url", "image_url", "data:image/png;base64,AAA"),

@@ -1,7 +1,11 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
+
 package com.openjiuwen.service.adapters.agentcore.harness.event;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -9,9 +13,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 
 /**
  * Tool-call readable display name, mirroring
@@ -30,38 +31,54 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * @since 0.3.0
  */
 public final class ToolDisplay {
-    private ToolDisplay() {
-    }
-
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-
-    static final String[] CALL_GOAL_KEYS = {"call_goal", "callGoal"};
+    /** JSON schema for the optional {@code call_goal} parameter. */
+    public static final Map<String, Object> CALL_GOAL_SCHEMA = Map.of(
+            "type", "string",
+            "description",
+                    "一句简短中文，说明这次工具调用要达成的目标（仅界面展示），"
+                    + "例如「调研 openJiuwen 官网信息」「创建三子棋对战团队」「通知 player-x 落子」。"
+                    + "不要只写工具名或裸 URL；不影响工具实际执行。"
+                    + "与工具自带的 display_name（成员/团队展示名）以及 send_message.summary 都不是同一个字段，"
+                    + "调用 spawn_member / spawn_teammate / send_message / build_team 时也必须填写。"
+    );
 
     static final Map<String, String> VERB_BY_TOOL = Map.ofEntries(
             Map.entry("write", "写入"), Map.entry("write_file", "写入"), Map.entry("write_text_file", "写入"),
             Map.entry("create", "写入"), Map.entry("create_file", "写入"), Map.entry("write_memory", "写入"),
-            Map.entry("coding_memory_write", "写入"), Map.entry("upload_file", "上传"), Map.entry("send_file_to_user", "发送文件"),
-            Map.entry("read", "读取"), Map.entry("read_file", "读取"), Map.entry("read_text_file", "读取"), Map.entry("view", "读取"),
+            Map.entry("coding_memory_write", "写入"), Map.entry("upload_file", "上传"),
+            Map.entry("send_file_to_user", "发送文件"),
+            Map.entry("read", "读取"), Map.entry("read_file", "读取"), Map.entry("read_text_file", "读取"),
+            Map.entry("view", "读取"),
             Map.entry("read_memory", "读取"), Map.entry("memory_get", "读取"), Map.entry("coding_memory_read", "读取"),
             Map.entry("read_mcp_resource", "读取"),
-            Map.entry("edit", "编辑"), Map.entry("edit_file", "编辑"), Map.entry("search_replace", "编辑"), Map.entry("apply_patch", "编辑"),
+            Map.entry("edit", "编辑"), Map.entry("edit_file", "编辑"), Map.entry("search_replace", "编辑"),
+            Map.entry("apply_patch", "编辑"),
             Map.entry("str_replace", "编辑"), Map.entry("edit_memory", "编辑"), Map.entry("coding_memory_edit", "编辑"),
-            Map.entry("delete", "删除"), Map.entry("delete_file", "删除"), Map.entry("remove", "删除"), Map.entry("remove_file", "删除"), Map.entry("rm", "删除"),
-            Map.entry("move", "移动"), Map.entry("move_file", "移动"), Map.entry("rename", "重命名"), Map.entry("rename_file", "重命名"),
+            Map.entry("delete", "删除"), Map.entry("delete_file", "删除"), Map.entry("remove", "删除"),
+            Map.entry("remove_file", "删除"), Map.entry("rm", "删除"),
+            Map.entry("move", "移动"), Map.entry("move_file", "移动"), Map.entry("rename", "重命名"),
+            Map.entry("rename_file", "重命名"),
             Map.entry("list", "列出"), Map.entry("ls", "列出"), Map.entry("list_files", "列出"), Map.entry("list_dir", "列出"),
             Map.entry("list_directory", "列出"), Map.entry("list_directories", "列出"),
-            Map.entry("grep", "搜索"), Map.entry("rg", "搜索"), Map.entry("ripgrep", "搜索"), Map.entry("search", "搜索"), Map.entry("search_file", "搜索"),
-            Map.entry("memory_search", "搜索"), Map.entry("ltm_search", "搜索"), Map.entry("mem0_search", "搜索"), Map.entry("viking_search", "搜索"),
+            Map.entry("grep", "搜索"), Map.entry("rg", "搜索"), Map.entry("ripgrep", "搜索"), Map.entry("search", "搜索"),
+            Map.entry("search_file", "搜索"),
+            Map.entry("memory_search", "搜索"), Map.entry("ltm_search", "搜索"), Map.entry("mem0_search", "搜索"),
+            Map.entry("viking_search", "搜索"),
             Map.entry("glob", "查找"), Map.entry("glob_files", "查找"), Map.entry("glob_file_search", "查找"),
             Map.entry("web_search", "联网搜索"), Map.entry("web_free_search", "联网搜索"), Map.entry("free_search", "联网搜索"),
             Map.entry("web_paid_search", "联网搜索"), Map.entry("paid_search", "联网搜索"),
-            Map.entry("web_fetch", "抓取"), Map.entry("web_fetch_webpage", "抓取"), Map.entry("fetch", "抓取"), Map.entry("fetch_webpage", "抓取"),
-            Map.entry("run_command", "执行"), Map.entry("run", "执行"), Map.entry("bash", "执行"), Map.entry("shell", "执行"), Map.entry("sh", "执行"),
-            Map.entry("exec", "执行"), Map.entry("exec_command", "执行"), Map.entry("execute_bash", "执行"), Map.entry("command", "执行"),
+            Map.entry("web_fetch", "抓取"), Map.entry("web_fetch_webpage", "抓取"), Map.entry("fetch", "抓取"),
+            Map.entry("fetch_webpage", "抓取"),
+            Map.entry("run_command", "执行"), Map.entry("run", "执行"), Map.entry("bash", "执行"), Map.entry("shell", "执行"),
+            Map.entry("sh", "执行"),
+            Map.entry("exec", "执行"), Map.entry("exec_command", "执行"), Map.entry("execute_bash", "执行"),
+            Map.entry("command", "执行"),
             Map.entry("sandbox_run_command", "执行"),
             Map.entry("run_python", "运行代码"), Map.entry("python", "运行代码"), Map.entry("execute_python", "运行代码"),
-            Map.entry("run_code", "运行代码"), Map.entry("execute_code", "运行代码"), Map.entry("code_interpreter", "运行代码"), Map.entry("code", "运行代码"),
-            Map.entry("todo_create", "创建待办"), Map.entry("todo_modify", "更新待办"), Map.entry("todo_list", "查看待办"), Map.entry("todo_get", "读取待办"),
+            Map.entry("run_code", "运行代码"), Map.entry("execute_code", "运行代码"), Map.entry("code_interpreter", "运行代码"),
+            Map.entry("code", "运行代码"),
+            Map.entry("todo_create", "创建待办"), Map.entry("todo_modify", "更新待办"), Map.entry("todo_list", "查看待办"),
+            Map.entry("todo_get", "读取待办"),
             Map.entry("skill_tool", "查看技能"), Map.entry("package_skill", "打包技能"),
             Map.entry("spawn_member", "创建成员"), Map.entry("spawn_teammate", "创建成员"),
             Map.entry("send_message", "发送消息"),
@@ -80,23 +97,17 @@ public final class ToolDisplay {
             "file", "filename", "fileName", "dir", "directory",
             "abs_file_path_list", "skill_dir"
     };
-    static final String[] QUERY_ARG_KEYS = {"query", "q", "search_query", "searchQuery", "pattern", "keyword", "keywords"};
+    static final String[] QUERY_ARG_KEYS = {"query", "q", "search_query", "searchQuery", "pattern",
+            "keyword", "keywords"};
     static final String[] COMMAND_ARG_KEYS = {"command", "cmd", "script", "code", "source"};
     static final String[] URL_ARG_KEYS = {"url", "uri", "link", "webpage"};
     static final String[] SKILL_ARG_KEYS = {"skill_name", "skillName", "name"};
-
     static final int CALL_GOAL_MAX_LEN = 200;
+    static final String[] CALL_GOAL_KEYS = {"call_goal", "callGoal"};
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    /** JSON schema for the optional {@code call_goal} parameter. */
-    public static final Map<String, Object> CALL_GOAL_SCHEMA = Map.of(
-            "type", "string",
-            "description",
-                    "一句简短中文，说明这次工具调用要达成的目标（仅界面展示），"
-                    + "例如「调研 openJiuwen 官网信息」「创建三子棋对战团队」「通知 player-x 落子」。"
-                    + "不要只写工具名或裸 URL；不影响工具实际执行。"
-                    + "与工具自带的 display_name（成员/团队展示名）以及 send_message.summary 都不是同一个字段，"
-                    + "调用 spawn_member / spawn_teammate / send_message / build_team 时也必须填写。"
-    );
+    private ToolDisplay() {
+    }
 
     // ---- normalization helpers ----
 
@@ -183,8 +194,10 @@ public final class ToolDisplay {
     // ---- schema injection ----
 
     /**
-     * Inject the optional {@code call_goal} parameter into a tool's JSON
-     * Schema, for the main model to produce alongside the tool_call.
+     * Inject the optional {@code call_goal} parameter into a tool's JSON Schema, for the main model to produce
+     *        alongside the tool_call.
+     *
+     * @param parameters the JSON Schema of the tool parameters that receives {@code call_goal}
      */
     @SuppressWarnings("unchecked")
     public static void injectCallGoalSchema(Object parameters) {
@@ -217,8 +230,11 @@ public final class ToolDisplay {
     // ---- call_goal extraction ----
 
     /**
-     * Extract {@code call_goal} from arguments and return it with the cleaned
-     * arguments (preserving the original type style).
+     * Extract {@code call_goal} from arguments and return it with the cleaned arguments (preserving the original type
+     *         style).
+     *
+     * @param arguments the tool arguments that may carry {@code call_goal}
+     * @return the extracted goal together with the arguments without it
      */
     public static ExtractResult extractCallGoal(Object arguments) {
         if (arguments instanceof Map) {
@@ -290,8 +306,12 @@ public final class ToolDisplay {
     // ---- main display name builder ----
 
     /**
-     * Rule-based fallback: build a readable display name from the tool name
-     * and arguments. Returns an empty string when nothing reliable can be built.
+     * Rule-based fallback: build a readable display name from the tool name and arguments. Returns an empty string when
+     *            nothing reliable can be built.
+     *
+     * @param name the name of the tool that was called
+     * @param arguments the arguments the tool was called with
+     * @return a readable display name, or an empty string when nothing reliable can be built
      */
     @SuppressWarnings("unchecked")
     public static String buildToolDisplayName(String name, Object arguments) {

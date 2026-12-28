@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.enterprise;
@@ -10,6 +10,7 @@ import com.openjiuwen.service.adapters.agentcore.enterprise.config.store.Gateway
 import com.openjiuwen.service.adapters.agentcore.enterprise.config.store.GatewayDbSettings;
 import com.openjiuwen.service.adapters.agentcore.enterprise.config.store.GatewayStore;
 import com.openjiuwen.service.adapters.agentcore.enterprise.config.store.JdbcGatewayStore;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -33,10 +34,11 @@ import org.springframework.core.env.Environment;
  */
 @AutoConfiguration
 public class EnterpriseConfiguration {
-
     private static final Logger log = LoggerFactory.getLogger(EnterpriseConfiguration.class);
 
-    /** Creates the configuration. */
+    /**
+     * Creates the configuration.
+     */
     public EnterpriseConfiguration() {
     }
 
@@ -49,7 +51,8 @@ public class EnterpriseConfiguration {
     @Bean
     @ConditionalOnMissingBean(EnterpriseEdition.class)
     public EnterpriseEdition enterpriseEdition(Environment environment) {
-        EnterpriseEdition edition = EnterpriseEdition.resolve(environment.getProperty(EnterpriseEdition.EDITION_PROPERTY),
+        EnterpriseEdition edition = EnterpriseEdition.resolve(
+                environment.getProperty(EnterpriseEdition.EDITION_PROPERTY),
                 System::getenv);
         log.info("AgentServer edition resolved: {}", edition.isEnterprise() ? "enterprise" : "personal");
         return edition;

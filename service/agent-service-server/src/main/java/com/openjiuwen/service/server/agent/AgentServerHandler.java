@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.agent;
@@ -41,6 +41,7 @@ import com.openjiuwen.service.server.session.SessionStore;
 import com.openjiuwen.service.server.session.WorkMode;
 import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.spi.ServeOrchestrator;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -74,13 +75,12 @@ import java.util.function.Consumer;
  * @since 2026-12-18
  */
 public final class AgentServerHandler implements E2ARequestHandler {
-
-    private static final Logger log = LoggerFactory.getLogger(AgentServerHandler.class);
     /**
      * Metadata key that carries the request timeout, in seconds, of an enterprise model template to the
      * assembly of the agent. A request without the key runs on the agent's default request time.
      */
     public static final String MODEL_TIMEOUT_SECONDS_KEY = "model_timeout_seconds";
+
     /**
      * Metadata key that carries the tenant of a request to the assembly of its agent. The personal edition
      * writes no key.
@@ -99,6 +99,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
     private static final Set<String> PERMISSION_PROFILES = Set.of(
             SessionMetadata.PermissionSelection.PROFILE_DEFAULT, PROFILE_AUTOMATIC,
             SessionMetadata.PermissionSelection.PROFILE_FULL_ACCESS);
+    private static final Logger log = LoggerFactory.getLogger(AgentServerHandler.class);
 
     /**
      * The storage of one request: a session store and, when wired, a project registry built on the paths the
@@ -111,25 +112,15 @@ public final class AgentServerHandler implements E2ARequestHandler {
      *                  of the enterprise edition
      */
     private record RequestStores(SessionStore sessions, ProjectStore projects, Path agentRoot) {
-
-        /** @return a project handler over this request's registry and session storage, null without a registry */
+        /**
+         * Returns a project handler over this request's registry and session storage, {@code null} without a registry.
+         *
+         * @return a project handler over this request's registry and session storage, {@code null} without a registry
+         */
         ProjectRequestHandler projectHandler() {
             return projects == null ? null
                     : new ProjectRequestHandler(projects, sessions, agentRoot);
         }
-    }
-
-    /**
-     * A turn that waits for the user's answer to an approval question.
-     *
-     * <p>It is removed when an answer arrives, before the resumed turn connects its servers. An answer is therefore used
-     * up even when a server cannot be connected: that turn fails, the tool call is lost and the user has to ask again.
-     *
-     * @param interaction the question
-     * @param mcpNames MCP servers the turn started with; the resumed turn needs the same ones, because the tool that
-     *                 waits for the approval may belong to one of them
-     */
-    private record PausedTurn(PendingInteraction interaction, List<String> mcpNames) {
     }
 
     private final YamlModelConfigReader models;
@@ -139,23 +130,28 @@ public final class AgentServerHandler implements E2ARequestHandler {
     private final Path agentHome;
     private final ConcurrentHashMap<String, PausedTurn> pausedTurns = new ConcurrentHashMap<>();
     private final CommandRuntimeRegistry commandRuntimes;
+
     /**
      * The session storage the personal edition and the tests use: fixed paths, built once at construction
      * (design D9). The enterprise edition resolves per request instead, see {@link #storesOf(E2ARequestContext)}.
      */
     private final SessionStore personalStore;
+
     /** The project registry of the personal edition, consulted when a request names a project; null unwired. */
     private final ProjectStore personalProjects;
+
     /** Tenant keys whose processing flags this process has already reset; see section 5.15. */
     private final Set<String> resetTenants = ConcurrentHashMap.newKeySet();
 
     /** Handlers of the configuration and project RPCs this class delegates to; may be {@code null}. */
     private final ConfigRequestHandler configHandler;
+
     /**
      * Drops what the agent runtime keeps for a session outside the session files, called when a session is
      * deleted; {@code null} when the runtime has nothing to drop, so the deletion then only removes the files.
      */
     private final Consumer<String> sessionResourcesReleaser;
+
     /** The enterprise configuration source; {@code EMPTY} for the personal edition and unwired tests. */
     private final EnterpriseAgentOptions enterpriseOptions;
     private final EnterpriseWorkspace workspace;
@@ -189,6 +185,13 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * Creates the handler with the project registry a {@code session.create} consults to bind a session to
      * its project (design section 5.13). The registry is absent in tests that do not exercise projects.
      *
+     * @param store session storage of the personal edition
+     * @param models the reader of config.yaml
+     * @param routing the process-wide handler that cancels or clears a conversation
+     * @param orchestrator the orchestrator that runs the turns
+     * @param commandRuntimes the registry of the command runtimes
+     * @param workspaceRoot the root directory of the workspace
+     * @param agentHome the home directory of the agent
      * @param projects project registry shared with the Python kernel, may be {@code null}
      */
     public AgentServerHandler(SessionStore store, YamlModelConfigReader models, RoutingAgentHandler routing,
@@ -205,6 +208,12 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * triple resolves to the tenant's directories, every other request uses the given fixed stores.
      *
      * @param store session storage of the personal edition
+     * @param models the reader of config.yaml
+     * @param routing the process-wide handler that cancels or clears a conversation
+     * @param orchestrator the orchestrator that runs the turns
+     * @param commandRuntimes the registry of the command runtimes
+     * @param workspaceRoot the root directory of the workspace
+     * @param agentHome the home directory of the agent
      * @param projects project registry of the personal edition, may be {@code null}
      * @param configHandler handler of the five configuration RPCs, may be {@code null}
      */
@@ -220,9 +229,18 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * takes the enterprise configuration source a resolved enterprise edition supplies. All other parameters
      * are those of the nine-argument constructor.
      *
-     * @param sessionResourcesReleaser called with the session identifier when a session is deleted, to drop
-     *                                what the agent runtime keeps outside the session files (the checkpoints
-     *                                of the session); {@code null} when the runtime has nothing to drop
+     * @param store session storage of the personal edition
+     * @param models the reader of config.yaml
+     * @param routing the process-wide handler that cancels or clears a conversation
+     * @param orchestrator the orchestrator that runs the turns
+     * @param commandRuntimes the registry of the command runtimes
+     * @param workspaceRoot the root directory of the workspace
+     * @param agentHome the home directory of the agent
+     * @param projects project registry of the personal edition, may be {@code null}
+     * @param configHandler handler of the five configuration RPCs, may be {@code null}
+     * @param sessionResourcesReleaser called with the session identifier when a session is deleted, to drop what the
+     *                                 agent runtime keeps outside the session files (the checkpoints of the session);
+     *                                 {@code null} when the runtime has nothing to drop
      * @param enterpriseOptions the enterprise configuration source, {@code EMPTY} for the personal edition
      * @param workspace the workspace interface the {@code workspace.*} methods run on, may be {@code null}
      */
@@ -240,8 +258,22 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * and equips every turn with the skills and MCP servers of its user. All other parameters are those of the
      * twelve-argument constructor.
      *
-     * @param permissionHandler handler of the permission configuration RPCs, may be {@code null}; {@code null}
-     *                          leaves them at the interface defaults, which answer {@code METHOD_NOT_FOUND}
+     * @param store session storage of the personal edition
+     * @param models the reader of config.yaml
+     * @param routing the process-wide handler that cancels or clears a conversation
+     * @param orchestrator the orchestrator that runs the turns
+     * @param commandRuntimes the registry of the command runtimes
+     * @param workspaceRoot the root directory of the workspace
+     * @param agentHome the home directory of the agent
+     * @param projects project registry of the personal edition, may be {@code null}
+     * @param configHandler handler of the five configuration RPCs, may be {@code null}
+     * @param sessionResourcesReleaser called with the session identifier when a session is deleted, to drop what the
+     *                                 agent runtime keeps outside the session files; {@code null} when the runtime has
+     *                                 nothing to drop
+     * @param enterpriseOptions the enterprise configuration source, {@code EMPTY} for the personal edition
+     * @param workspace the workspace interface the {@code workspace.*} methods run on, may be {@code null}
+     * @param permissionHandler handler of the permission configuration RPCs, may be {@code null}; {@code null} leaves
+     *                          them at the interface defaults, which answer {@code METHOD_NOT_FOUND}
      * @param extensions skills and MCP servers, may be {@code null}
      */
     public AgentServerHandler(SessionStore store, YamlModelConfigReader models, RoutingAgentHandler routing,
@@ -266,7 +298,25 @@ public final class AgentServerHandler implements E2ARequestHandler {
         this.agentHome = agentHome.toAbsolutePath().normalize();
     }
 
-    /** @return the process-wide handler, for the assembly to cancel or clear a conversation from outside a chat */
+    /**
+     * A turn that waits for the user's answer to an approval question.
+     *
+     * <p>It is removed when an answer arrives, before the resumed turn connects its servers. An answer is
+     * therefore used up even when a server cannot be connected: that turn fails, the tool call is lost and the user
+     * has to ask again.
+     *
+     * @param interaction the question
+     * @param mcpNames MCP servers the turn started with; the resumed turn needs the same ones, because the tool that
+     *                 waits for the approval may belong to one of them
+     */
+    private record PausedTurn(PendingInteraction interaction, List<String> mcpNames) {
+    }
+
+    /**
+     * Returns the process-wide handler, for the assembly to cancel or clear a conversation from outside a chat.
+     *
+     * @return the process-wide handler, for the assembly to cancel or clear a conversation from outside a chat
+     */
     public RoutingAgentHandler routing() {
         return routing;
     }
@@ -351,7 +401,16 @@ public final class AgentServerHandler implements E2ARequestHandler {
         return createResolvedSession(request, createToken, mode, workMode, resolvedModel);
     }
 
-    /** Writes the session once the model has been resolved from either the enterprise templates or config.yaml. */
+    /**
+     * Writes the session once the model has been resolved from either the enterprise templates or config.yaml.
+     *
+     * @param request the request that creates the session
+     * @param createToken the token that makes the creation idempotent
+     * @param mode the mode of the session
+     * @param workMode the work mode of the session
+     * @param resolvedModel the model that was resolved for the session
+     * @return the answer of {@code session.create}
+     */
     private HandlerResult createResolvedSession(E2ARequestContext request, String createToken, String mode,
             String workMode, String resolvedModel) {
         SessionCreateRequest createRequest;
@@ -379,7 +438,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
             return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, invalid.getMessage());
         }
         Map<String, Object> payload = new LinkedHashMap<>(result.metadata().toMap());
-        payload.put("created", result.created());
+        payload.put("created", result.isCreated());
         return HandlerResult.ok(payload);
     }
 
@@ -387,10 +446,13 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * Resolves the project binding of a new session (design section 5.13). A request that names no project
      * is bound to the virtual default project of its work mode; a request that names a real project must
      * name one that exists and is visible, and a {@code project_dir} that contradicts the record is refused.
-     *
      * <p>Failures travel as {@link BindFailure}, so the caller answers the code the design fixes per case:
      * {@code NOT_FOUND} for a project that is absent or removed, {@code BAD_REQUEST} for contradictory or
      * malformed parameters.
+     *
+     * @param createRequest the parsed {@code session.create} request
+     * @param projects the project registry the binding is resolved against
+     * @return the binding of the session, or a {@code BindFailure} travels out of the method when it is refused
      */
     private ProjectBinding bindProject(SessionCreateRequest createRequest, ProjectStore projects) {
         String requestedId = createRequest.projectId();
@@ -420,7 +482,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         } catch (com.openjiuwen.service.server.session.ProjectStoreException malformed) {
             throw new BindFailure(malformed.code(), malformed.getMessage());
         }
-        if (project == null || project.hidden()) {
+        if (project == null || project.isHidden()) {
             // NOT_FOUND: the design fixes this code so the WebUI can tell a removed project from a bad one.
             throw new BindFailure(E2AConstants.CODE_NOT_FOUND,
                     "Project not found: " + requestedId);
@@ -521,7 +583,12 @@ public final class AgentServerHandler implements E2ARequestHandler {
         }
     }
 
-    /** Ownership rule of design section 1.6, fact 14: an empty side always passes. */
+    /**
+     * Ownership rule of design section 1.6, fact 14: an empty side always passes.
+     *
+     * @param request the request whose session is looked up
+     * @return the session the request may use, or empty when the ownership rule does not pass
+     */
     private Optional<SessionMetadata> authorizedSession(E2ARequestContext request) {
         String sessionId = request.sessionId();
         if (sessionId == null || sessionId.isBlank()) {
@@ -556,9 +623,9 @@ public final class AgentServerHandler implements E2ARequestHandler {
         String sessionId = session.get().sessionId();
         // The WebUI always asks with a cursor key, even for the first batch. Python picks the protocol the
         // same way: a cursor key, or a limit without a page number, means the cursor protocol.
-        boolean cursorProtocol = request.params().containsKey("cursor")
+        boolean isCursorProtocol = request.params().containsKey("cursor")
                 || (request.params().containsKey("limit") && !request.params().containsKey("page_idx"));
-        if (cursorProtocol) {
+        if (isCursorProtocol) {
             historyByCursor(request, channel, sessionId);
             return;
         }
@@ -583,7 +650,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
             done.put("session_id", sessionId);
             done.put("page_idx", page.pageIndex());
             done.put("total_pages", page.totalPages());
-            channel.send(E2AResponse.complete(request.requestId(), done, request.channel(), request.stream(), 0));
+            channel.send(E2AResponse.complete(request.requestId(), done, request.channel(), request.isStream(), 0));
         } catch (IllegalArgumentException invalid) {
             sendErrorAndClose(channel, request, E2AConstants.CODE_BAD_REQUEST, invalid.getMessage());
             return;
@@ -630,7 +697,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         done.put("event_type", E2AResponse.EVENT_HISTORY_MESSAGE);
         done.put("status", "done");
         done.putAll(cursorMeta(sessionId, cursor, page));
-        channel.send(E2AResponse.complete(request.requestId(), done, request.channel(), request.stream(), 0));
+        channel.send(E2AResponse.complete(request.requestId(), done, request.channel(), request.isStream(), 0));
         channel.close();
     }
 
@@ -677,7 +744,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         event.put("session_id", sessionId);
         event.put("subagent_id", "");
         event.put("cursor", cursor);
-        channel.send(E2AResponse.complete(request.requestId(), event, request.channel(), request.stream(), 0));
+        channel.send(E2AResponse.complete(request.requestId(), event, request.channel(), request.isStream(), 0));
         channel.close();
     }
 
@@ -692,7 +759,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         // The dispatcher has already cancelled the stream and owns the pending-approval rollback. What is
         // left for this handler is to make the execution itself stop: interrupt the thread that runs the
         // model loop and terminate the foreground commands the agent started for this session.
-        boolean cancelled = routing.interrupt(sessionId);
+        boolean isCancelled = routing.interrupt(sessionId);
         commandRuntimes.cancelActive(sessionId);
         pausedTurns.remove(sessionId);
         String intent = interruptIntent(request.params().get("intent"));
@@ -705,7 +772,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         payload.put("message", "supplement".equals(intent) ? "任务已切换" : "任务已取消");
         payload.put("accepted", true);
         // Nothing in flight is a normal outcome: the request may have finished or be waiting for an approval.
-        payload.put("cancelled", cancelled);
+        payload.put("cancelled", isCancelled);
         payload.put("session_id", sessionId);
         return HandlerResult.ok(payload);
     }
@@ -747,7 +814,6 @@ public final class AgentServerHandler implements E2ARequestHandler {
             return HandlerResult.fail(E2AConstants.CODE_NOT_FOUND,
                     "Session not found: " + request.sessionId());
         }
-        SessionMetadata metadata = existing.get();
         String profile = text(request.params().get("profile"), "");
         if (!PERMISSION_PROFILES.contains(profile)) {
             return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST,
@@ -764,9 +830,10 @@ public final class AgentServerHandler implements E2ARequestHandler {
             return HandlerResult.fail(E2AConstants.CODE_PERMISSION_CONFLICT,
                     "revision must be an integer or null");
         }
+        SessionMetadata metadata = existing.get();
         // The profile takes effect when the agent of the next chat turn is assembled, so it must not change
         // while a turn runs or waits for an approval: the turn would use two policies.
-        if (metadata.processing() || pausedTurns.containsKey(metadata.sessionId())) {
+        if (metadata.isProcessing() || pausedTurns.containsKey(metadata.sessionId())) {
             return HandlerResult.fail(E2AConstants.CODE_SESSION_BUSY,
                     "Session is processing a request or waiting for an approval");
         }
@@ -794,7 +861,6 @@ public final class AgentServerHandler implements E2ARequestHandler {
             return HandlerResult.fail(E2AConstants.CODE_NOT_FOUND,
                     "Session not found: " + request.sessionId());
         }
-        SessionMetadata metadata = existing.get();
         // The selection arrives as {type: "model"|"model_group", id: ...}; only a single model maps onto the
         // session's model field the chat chain resolves. A model group has no agent-core equivalent here.
         Object raw = request.params().get("model_selection");
@@ -836,8 +902,9 @@ public final class AgentServerHandler implements E2ARequestHandler {
             }
             resolvedModel = profile.get().modelName();
         }
+        SessionMetadata metadata = existing.get();
         // A model picked mid-turn would split the turn across two models; refuse it like a permission change.
-        if (metadata.processing() || pausedTurns.containsKey(metadata.sessionId())) {
+        if (metadata.isProcessing() || pausedTurns.containsKey(metadata.sessionId())) {
             return HandlerResult.fail(E2AConstants.CODE_SESSION_BUSY,
                     "Session is processing a request or waiting for an approval");
         }
@@ -853,7 +920,12 @@ public final class AgentServerHandler implements E2ARequestHandler {
         return HandlerResult.ok(payload);
     }
 
-    /** Resolves a model name against config.yaml, answering empty when it is unknown or unreadable. */
+    /**
+     * Resolves a model name against config.yaml, answering empty when it is unknown or unreadable.
+     *
+     * @param model the model name that is resolved
+     * @return the model profile of the name, or empty when it is unknown or unreadable
+     */
     private Optional<ModelProfile> resolveConfigModel(String model) {
         try {
             return models.resolve(model);
@@ -1149,8 +1221,8 @@ public final class AgentServerHandler implements E2ARequestHandler {
         String sessionId = metadata.sessionId();
         String userText = queryText(request);
         PausedTurn paused = pausedTurns.get(sessionId);
-        boolean resume = paused != null && isApprovalAnswer(request);
-        if (userText.isBlank() && !resume) {
+        boolean isResume = paused != null && isApprovalAnswer(request);
+        if (userText.isBlank() && !isResume) {
             sendErrorAndClose(channel, request, E2AConstants.CODE_BAD_REQUEST, "query or content is required");
             return;
         }
@@ -1163,7 +1235,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         ModelProfile profile = selection.profile();
         metadata = selection.metadata();
         ChatExtensionParams chosen = ChatExtensionParams.from(request, metadata.sessionEquipment());
-        List<String> mcpNames = resume ? paused.mcpNames() : chosen.mcpNames();
+        List<String> mcpNames = isResume ? paused.mcpNames() : chosen.mcpNames();
         ChunkEventMapper mapper;
         TurnEquipment equipment;
         try {
@@ -1177,24 +1249,24 @@ public final class AgentServerHandler implements E2ARequestHandler {
         RequestStores stores = storesOf(request);
         SessionStore store = stores.sessions();
         ChatExecution execution = new ChatExecution(sessionId, request.requestId(), channel(request), store,
-                orchestrator, mapper, channel, resume, request.tenantIdentity() != null,
+                orchestrator, mapper, channel, isResume, request.tenantIdentity() != null,
                 ended -> pausedTurns.put(sessionId, new PausedTurn(ended.pendingInteraction(), mcpNames)));
         Runnable saveEquipment = equipmentUpdate(store, metadata, chosen);
         ServeRequest serve;
-        boolean processing = false;
+        boolean isProcessing = false;
         try {
-            List<HistoryRecord> previous = resume ? List.of() : store.recentHistory(sessionId, HISTORY_WINDOW);
-            if (!resume) {
+            List<HistoryRecord> previous = isResume ? List.of() : store.recentHistory(sessionId, HISTORY_WINDOW);
+            if (!isResume) {
                 store.appendHistory(sessionId, userRecord(request, userText, chosen.skills()));
             }
             execution.accept(store.markProcessing(sessionId, true));
-            processing = true;
+            isProcessing = true;
             serve = E2AServeBridge.toServeRequest(request);
             serve.setStream(true);
             applySessionWorkspace(serve, metadata, selection.requestTimeout(), request);
-            serve.setMessages(resume ? List.of() : conversationMessages(previous, chosen.modelText(userText)));
+            serve.setMessages(isResume ? List.of() : conversationMessages(previous, chosen.modelText(userText)));
             mapper.setEstimatedTokens(new HarnessTokenEstimator().estimate(serve));
-            if (resume) {
+            if (isResume) {
                 Map<String, Object> serveMetadata = new LinkedHashMap<>(serve.getMetadata());
                 serveMetadata.put("runtime.remoteToolResults", approvalResults(paused.interaction(),
                         request.params().get("answers")));
@@ -1204,7 +1276,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
             RuntimePromptContextRegistry.put(runtimePromptContext(metadata, request));
             routing.bind(profile, equipment, saveEquipment, channel::isCancelled, serve.getConversationId());
         } catch (RuntimeException error) {
-            if (processing) {
+            if (isProcessing) {
                 clearProcessing(store, sessionId);
             }
             sendErrorAndClose(channel, request, E2AConstants.CODE_AGENT_EXECUTION_ERROR, error.getMessage());
@@ -1250,7 +1322,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
      */
     private static Runnable equipmentUpdate(SessionStore store, SessionMetadata metadata, ChatExtensionParams chosen) {
         return () -> {
-            if (chosen.equipmentSent() && !chosen.equipment().equals(metadata.sessionEquipment())) {
+            if (chosen.isEquipmentSent() && !chosen.equipment().equals(metadata.sessionEquipment())) {
                 store.updateSessionEquipment(metadata.sessionId(), chosen.equipment());
             }
         };
@@ -1259,6 +1331,11 @@ public final class AgentServerHandler implements E2ARequestHandler {
     /**
      * Builds the history record of a user message: the text the user typed and, as in Python, the chosen skills, from
      * which the WebUI redraws them.
+     *
+     * @param request the request that carries the message
+     * @param userText the text the user typed
+     * @param skills the skills chosen for the message
+     * @return the history record of the user message
      */
     private static HistoryRecord userRecord(E2ARequestContext request, String userText, List<String> skills) {
         HistoryRecord plain = HistoryRecord.user(request.requestId(), channel(request), userText, now());
@@ -1272,7 +1349,12 @@ public final class AgentServerHandler implements E2ARequestHandler {
                 plain.reasoningUpdatedAt(), payload);
     }
 
-    /** Clears the processing flag of a turn that failed before it ran, so the session can be used again. */
+    /**
+     * Clears the processing flag of a turn that failed before it ran, so the session can be used again.
+     *
+     * @param store the storage that holds the session
+     * @param sessionId the session whose processing flag is cleared
+     */
     private static void clearProcessing(SessionStore store, String sessionId) {
         try {
             store.markProcessing(sessionId, false);
@@ -1324,6 +1406,9 @@ public final class AgentServerHandler implements E2ARequestHandler {
     /**
      * The enterprise configuration source a request consults: a request that names an Agent reads the Agent
      * template past its cache, so a change made on the management side applies to it.
+     *
+     * @param request the request that consults the enterprise configuration
+     * @return the enterprise configuration source the request consults
      */
     private EnterpriseAgentOptions enterpriseOptionsOf(E2ARequestContext request) {
         return EnterpriseIdentityStore.namesAnAgent(request.metadata())
@@ -1622,8 +1707,9 @@ public final class AgentServerHandler implements E2ARequestHandler {
         return mode.startsWith(MODE_AGENT + ".") ? MODE_AGENT : mode;
     }
 
-    private static void sendErrorAndClose(ResponseChannel channel, E2ARequestContext request, String code, String message) {
-        channel.send(E2AResponse.error(request.requestId(), code, message, request.channel(), 0, request.stream()));
+    private static void sendErrorAndClose(ResponseChannel channel, E2ARequestContext request, String code,
+            String message) {
+        channel.send(E2AResponse.error(request.requestId(), code, message, request.channel(), 0, request.isStream()));
         channel.close();
     }
 
@@ -1649,42 +1735,73 @@ public final class AgentServerHandler implements E2ARequestHandler {
 
     // --- workspace -------------------------------------------------------------------------------
 
-    /** Lists the entries of a workspace directory of the request (design 6.4). */
+    /**
+     * Lists the entries of a workspace directory of the request (design 6.4).
+     *
+     * @param request the request that lists the directory
+     * @return the answer of the call
+     */
     @Override
     public HandlerResult workspaceTree(E2ARequestContext request) {
         return workspaceCall(request, tenantKey -> workspace.tree(tenantKey,
                 request.params().get("relative_path")));
     }
 
-    /** Answers the space the workspace of the request uses (design 6.4). */
+    /**
+     * Answers the space the workspace of the request uses (design 6.4).
+     *
+     * @param request the request that asks for the usage
+     * @return the answer of the call
+     */
     @Override
     public HandlerResult workspaceUsage(E2ARequestContext request) {
         return workspaceCall(request, tenantKey -> workspace.usage(tenantKey, request.params().get("force_refresh"),
                 usageIdentity(request)));
     }
 
-    /** Previews a workspace file of the request (design 6.4). */
+    /**
+     * Previews a workspace file of the request (design 6.4).
+     *
+     * @param request the request that previews the file
+     * @return the answer of the call
+     */
     @Override
     public HandlerResult workspacePreview(E2ARequestContext request) {
         return workspaceCall(request, tenantKey -> workspace.preview(tenantKey,
                 request.params().get("relative_path"), request.params().get("max_bytes")));
     }
 
-    /** Deletes workspace entries of the request (design 6.4). */
+    /**
+     * Deletes workspace entries of the request (design 6.4).
+     *
+     * @param request the request that deletes the entries
+     * @return the answer of the call
+     */
     @Override
     public HandlerResult deleteWorkspaceEntries(E2ARequestContext request) {
         return workspaceCall(request, tenantKey -> workspace.delete(tenantKey,
                 request.params().get("relative_paths"), usageIdentity(request)));
     }
 
-    /** Answers a workspace download of the request (design 6.4). */
+    /**
+     * Answers a workspace download of the request (design 6.4).
+     *
+     * @param request the request that downloads the entry
+     * @return the answer of the call
+     */
     @Override
     public HandlerResult downloadWorkspaceEntry(E2ARequestContext request) {
         return workspaceCall(request, tenantKey -> workspace.download(tenantKey,
                 request.params().get("relative_path")));
     }
 
-    /** Runs one workspace call; a business failure answers HTTP 200 with the failure, the gateway's rule. */
+    /**
+     * Runs one workspace call; a business failure answers HTTP 200 with the failure, the gateway's rule.
+     *
+     * @param request the request that is run
+     * @param call the workspace call that is run with the tenant key
+     * @return the answer of the call
+     */
     private HandlerResult workspaceCall(E2ARequestContext request,
             java.util.function.Function<String, Map<String, Object>> call) {
         if (workspace == null) {
@@ -1703,13 +1820,23 @@ public final class AgentServerHandler implements E2ARequestHandler {
         }
     }
 
-    /** @return the tenant of the request, or {@code null} when the request has no identity */
+    /**
+     * Returns the tenant of the request, or {@code null} when the request has no identity.
+     *
+     * @param request the request whose tenant is read
+     * @return the tenant of the request, or {@code null} when the request has no identity
+     */
     private static String tenantKeyOf(E2ARequestContext request) {
         E2ARequestContext.TenantIdentity identity = request.tenantIdentity();
         return identity == null ? null : TenantKey.of(identity.groupId(), identity.botId(), identity.userId());
     }
 
-    /** @return the identity the usage of the request is reported for, or {@code null} without a tenant */
+    /**
+     * Returns the identity the usage of the request is reported for, or {@code null} without a tenant.
+     *
+     * @param request the request whose usage identity is read
+     * @return the identity the usage of the request is reported for, or {@code null} without a tenant
+     */
     private static EnterpriseWorkspace.Identity usageIdentity(E2ARequestContext request) {
         E2ARequestContext.TenantIdentity identity = request.tenantIdentity();
         return identity == null ? null
@@ -1718,14 +1845,24 @@ public final class AgentServerHandler implements E2ARequestHandler {
 
     // --- agent templates -------------------------------------------------------------------------
 
-    /** Lists the agent templates the request may see (design 6.4, phase three). */
+    /**
+     * Lists the agent templates the request may see (design 6.4, phase three).
+     *
+     * @param request the request that lists the templates
+     * @return the answer of the call
+     */
     @Override
     public HandlerResult listAgentTemplates(E2ARequestContext request) {
         return templatesCall(request, tenantKey -> Map.of("templates",
                 workspace.agentTemplateList(tenantKey, request.metadata().get("expert_packages"))));
     }
 
-    /** Shows one agent template of the request (design 6.4, phase three). */
+    /**
+     * Shows one agent template of the request (design 6.4, phase three).
+     *
+     * @param request the request that shows the template
+     * @return the answer of the call
+     */
     @Override
     public HandlerResult showAgentTemplate(E2ARequestContext request) {
         return templatesCall(request, tenantKey -> Map.of("template",
@@ -1733,7 +1870,12 @@ public final class AgentServerHandler implements E2ARequestHandler {
                         templateName(request))));
     }
 
-    /** Lists the files of one agent template of the request (design 6.4, phase three). */
+    /**
+     * Lists the files of one agent template of the request (design 6.4, phase three).
+     *
+     * @param request the request that lists the files
+     * @return the answer of the call
+     */
     @Override
     public HandlerResult listAgentTemplateFiles(E2ARequestContext request) {
         return templatesCall(request, tenantKey -> Map.of("tree",
@@ -1741,7 +1883,12 @@ public final class AgentServerHandler implements E2ARequestHandler {
                         templateName(request))));
     }
 
-    /** Reads one file of an agent template of the request (design 6.4, phase three). */
+    /**
+     * Reads one file of an agent template of the request (design 6.4, phase three).
+     *
+     * @param request the request that reads the file
+     * @return the answer of the call
+     */
     @Override
     public HandlerResult readAgentTemplateFile(E2ARequestContext request) {
         return templatesCall(request, tenantKey -> workspace.agentTemplateFile(tenantKey,
@@ -1749,7 +1896,12 @@ public final class AgentServerHandler implements E2ARequestHandler {
                 request.params().get("path")));
     }
 
-    /** Installs one agent template from the Hub (design 6.4, phase three). */
+    /**
+     * Installs one agent template from the Hub (design 6.4, phase three).
+     *
+     * @param request the request that installs the template
+     * @return the answer of the call
+     */
     @Override
     public HandlerResult installAgentTemplate(E2ARequestContext request) {
         return templatesCall(request, tenantKey -> workspace.agentTemplateInstall(tenantKey,
@@ -1757,20 +1909,36 @@ public final class AgentServerHandler implements E2ARequestHandler {
                 request.params().get("version")));
     }
 
-    /** Uninstalls one agent template (design 6.4, phase three). */
+    /**
+     * Uninstalls one agent template (design 6.4, phase three).
+     *
+     * @param request the request that uninstalls the template
+     * @return the answer of the call
+     */
     @Override
     public HandlerResult uninstallAgentTemplate(E2ARequestContext request) {
         return templatesCall(request, tenantKey -> workspace.agentTemplateUninstall(tenantKey,
                 request.metadata().get("expert_packages"), templateName(request)));
     }
 
-    /** The package name of an agent template request: the id parameter wins over name, as in Python. */
+    /**
+     * The package name of an agent template request: the id parameter wins over name, as in Python.
+     *
+     * @param request the request that names the template
+     * @return the package name of an agent template request
+     */
     private static Object templateName(E2ARequestContext request) {
         Object id = request.params().get("id");
         return id != null && !String.valueOf(id).isEmpty() ? id : request.params().get("name");
     }
 
-    /** Runs one agent template call; a business failure answers HTTP 200 with the failure. */
+    /**
+     * Runs one agent template call; a business failure answers HTTP 200 with the failure.
+     *
+     * @param request the request that is run
+     * @param call the agent template call that is run with the package name
+     * @return the answer of the call
+     */
     private HandlerResult templatesCall(E2ARequestContext request,
             java.util.function.Function<String, Map<String, Object>> call) {
         if (workspace == null) {

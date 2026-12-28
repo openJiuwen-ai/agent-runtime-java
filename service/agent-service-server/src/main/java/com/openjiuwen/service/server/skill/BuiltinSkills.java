@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.skill;
@@ -18,7 +18,6 @@ import java.util.List;
  * @since 2026-12-23
  */
 public final class BuiltinSkills {
-
     private static final String RESOURCE_ROOT = "/skills/";
 
     /** Listed by name because the content of a directory inside a nested jar cannot be listed reliably. */

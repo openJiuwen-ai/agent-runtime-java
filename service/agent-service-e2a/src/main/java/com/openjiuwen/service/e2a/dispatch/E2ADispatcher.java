@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.dispatch;
@@ -10,6 +10,7 @@ import com.openjiuwen.service.e2a.bridge.HandlerResult;
 import com.openjiuwen.service.e2a.bridge.ResponseChannel;
 import com.openjiuwen.service.e2a.wire.E2AConstants;
 import com.openjiuwen.service.e2a.wire.E2AResponse;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -36,7 +37,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  * @since 2026-12-18
  */
 public final class E2ADispatcher {
-
     private static final Logger log = LoggerFactory.getLogger(E2ADispatcher.class);
 
     /**
@@ -50,7 +50,7 @@ public final class E2ADispatcher {
     private final Executor senderExecutor;
     private final Executor slowExecutor;
     private final InFlightRegistry registry = new InFlightRegistry();
-    private final AtomicBoolean closed = new AtomicBoolean();
+    private final AtomicBoolean isTerminated = new AtomicBoolean();
 
     /**
      * Create a dispatcher.
@@ -85,7 +85,7 @@ public final class E2ADispatcher {
      */
     public void dispatch(E2ARequestContext request, ResponseChannel channel, String connectionId) {
         String method = request.method() == null ? "" : request.method();
-        if (slowExecutor == null || !SLOW_METHODS.contains(method) || closed.get()) {
+        if (slowExecutor == null || !SLOW_METHODS.contains(method) || isTerminated.get()) {
             route(method, request, channel, connectionId);
             return;
         }
@@ -99,7 +99,7 @@ public final class E2ADispatcher {
 
     private void route(String method, E2ARequestContext request, ResponseChannel channel, String connectionId) {
         // Checked here as well for a slow call that waited in the queue while the server began to shut down.
-        if (closed.get()) {
+        if (isTerminated.get()) {
             fail(channel, request, E2AConstants.CODE_AGENT_EXECUTION_ERROR, "server is shutting down");
             return;
         }
@@ -200,8 +200,11 @@ public final class E2ADispatcher {
     }
 
     /**
-     * Run {@code history.get}. The handler streams the records and closes the channel itself; when it returns
-     * without closing, the answer is closed here so the transport never waits for a frame that will not come.
+     * Run {@code history.get}. The handler streams the records and closes the channel itself; when it returns without
+     *     closing, the answer is closed here so the transport never waits for a frame that will not come.
+     *
+     * @param channel the channel that carries the streamed records
+     * @param request the request that asked for the history
      */
     private void history(ResponseChannel channel, E2ARequestContext request) {
         handler.history(request, channel);
@@ -243,15 +246,15 @@ public final class E2ADispatcher {
             return;
         }
         InFlightRegistry.PendingApproval approval = registry.pending(sessionId);
-        boolean resume = approval != null && isApprovalAnswer(request);
-        if (approval != null && !resume) {
+        boolean isResume = approval != null && isApprovalAnswer(request);
+        if (approval != null && !isResume) {
             fail(transport, request, E2AConstants.CODE_APPROVAL_PENDING,
                     "Answer or cancel the pending tool approval before starting another request");
             return;
         }
         OrderedStreamSender outbound = new OrderedStreamSender(senderExecutor);
         InFlightRegistry.Active active = new InFlightRegistry.Active(sessionId, request.requestId(), connectionId,
-                new AtomicBoolean(), resume, new AtomicInteger(-1), outbound);
+                new AtomicBoolean(), isResume, new AtomicInteger(-1), outbound);
         if (!registry.register(active)) {
             fail(transport, request, E2AConstants.CODE_SESSION_BUSY, "Session already has an active chat stream");
             return;
@@ -308,10 +311,9 @@ public final class E2ADispatcher {
      * it reports cancellation and refuses frames once closed.
      */
     private final class StreamChannel implements ResponseChannel {
-
         private final InFlightRegistry.Active active;
         private final ResponseChannel transport;
-        private boolean closed;
+        private boolean isTerminated;
 
         StreamChannel(InFlightRegistry.Active active, ResponseChannel transport) {
             this.active = active;
@@ -320,10 +322,10 @@ public final class E2ADispatcher {
 
         @Override
         public synchronized void send(E2AResponse response) {
-            if (closed) {
+            if (isTerminated) {
                 return;
             }
-            if (response.finalFrame() && isApprovalRequest(response)) {
+            if (response.isFinalFrame() && isApprovalRequest(response)) {
                 registry.park(active.sessionId(), new InFlightRegistry.PendingApproval(active.requestId(),
                         List.of(), E2AResponse.EVENT_ASK_USER_QUESTION, response.body()));
             }
@@ -334,11 +336,11 @@ public final class E2ADispatcher {
 
         @Override
         public synchronized void close() {
-            if (closed) {
+            if (isTerminated) {
                 return;
             }
-            closed = true;
-            if (active.resume()) {
+            isTerminated = true;
+            if (active.isResume()) {
                 registry.takePending(active.sessionId());
             }
             registry.release(active);
@@ -350,9 +352,13 @@ public final class E2ADispatcher {
             return active.cancelled().get();
         }
 
-        /** @return whether the answer has been closed and no further frame will leave this channel */
+        /**
+         * Returns whether the answer has been closed and no further frame will leave this channel.
+         *
+         * @return whether the answer has been closed and no further frame will leave this channel
+         */
         synchronized boolean isClosed() {
-            return closed;
+            return isTerminated;
         }
     }
 
@@ -370,9 +376,11 @@ public final class E2ADispatcher {
         }
     }
 
-    /** Cancel every in-flight request and clear the bookkeeping. Called on shutdown. */
+    /**
+     * Cancel every in-flight request and clear the bookkeeping. Called on shutdown.
+     */
     public void shutdown() {
-        if (!closed.compareAndSet(false, true)) {
+        if (!isTerminated.compareAndSet(false, true)) {
             return;
         }
         for (InFlightRegistry.Active active : registry.all()) {

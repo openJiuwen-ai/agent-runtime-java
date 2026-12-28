@@ -27,7 +27,6 @@ import java.util.stream.Stream;
  * @since 2026-12-19
  */
 class DependencyRuleTest {
-
     private static final Pattern IMPORT = Pattern.compile("^import\\s+(static\\s+)?([\\w.]+)");
 
     /** The one adapter package the instance may use: the assembly entry points of the harness. */
@@ -79,6 +78,9 @@ class DependencyRuleTest {
     /**
      * True for every package agent-core owns. The list is by name rather than by one prefix because agent-core
      * spreads its modules over several top-level packages.
+     *
+     * @param type the fully qualified name of the type to check
+     * @return whether the type belongs to a package agent-core owns
      */
     private static boolean isAgentCore(String type) {
         return Stream.of("com.openjiuwen.core.", "com.openjiuwen.harness.", "com.openjiuwen.deepagents.",

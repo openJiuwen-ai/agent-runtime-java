@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.dispatch;
@@ -12,6 +12,7 @@ import com.openjiuwen.service.e2a.bridge.HandlerResult;
 import com.openjiuwen.service.e2a.bridge.ResponseChannel;
 import com.openjiuwen.service.e2a.wire.E2AConstants;
 import com.openjiuwen.service.e2a.wire.E2AResponse;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -30,23 +31,20 @@ import java.util.concurrent.RejectedExecutionException;
  * @since 2026-12-23
  */
 class E2ADispatcherPhaseTwoTest {
-
-
-
     /** Channel that records frames and whether it was closed. */
     private static final class RecordingChannel implements ResponseChannel {
         private final List<E2AResponse> frames = new CopyOnWriteArrayList<>();
-        private volatile boolean closed;
+        private volatile boolean isClosed;
 
         @Override
         public void send(E2AResponse response) {
-            assertThat(closed).as("frame after close").isFalse();
+            assertThat(isClosed).as("frame after close").isFalse();
             frames.add(response);
         }
 
         @Override
         public void close() {
-            closed = true;
+            isClosed = true;
         }
 
         @SuppressWarnings("unchecked")
@@ -74,7 +72,7 @@ class E2ADispatcherPhaseTwoTest {
             assertThat(handler.last().entryPoint()).as(method).isEqualTo(method.startsWith("mcp.") ? "mcp" : "skills");
             assertThat(channel.frames).as(method).hasSize(1);
             assertThat(channel.frames.get(0).responseKind()).isEqualTo(E2AConstants.KIND_COMPLETE);
-            assertThat(channel.closed).as(method).isTrue();
+            assertThat(channel.isClosed).as(method).isTrue();
         }
         assertThat(handler.calls).hasSize(20);
     }
@@ -102,7 +100,7 @@ class E2ADispatcherPhaseTwoTest {
 
         assertThat(channel.details()).containsEntry("code", "SKILL_ALREADY_EXISTS").containsEntry("error", "exists")
                 .containsEntry("detail_key", "skills.exists").containsEntry("detail_params", Map.of("name", "demo"));
-        assertThat(channel.closed).isTrue();
+        assertThat(channel.isClosed).isTrue();
     }
 
     @Test
@@ -131,11 +129,11 @@ class E2ADispatcherPhaseTwoTest {
 
         dispatcher.dispatch(request("mcp.connect"), channel, "c1");
         assertThat(channel.frames).isEmpty();
-        assertThat(channel.closed).isFalse();
+        assertThat(channel.isClosed).isFalse();
 
         queued.remove().run();
         assertThat(channel.frames).hasSize(1);
-        assertThat(channel.closed).isTrue();
+        assertThat(channel.isClosed).isTrue();
     }
 
     @Test
@@ -149,7 +147,7 @@ class E2ADispatcherPhaseTwoTest {
         dispatcher.dispatch(request("mcp.connect"), channel, "c1");
 
         assertThat(channel.details()).containsEntry("code", E2AConstants.CODE_SERVER_BUSY);
-        assertThat(channel.closed).isTrue();
+        assertThat(channel.isClosed).isTrue();
         assertThat(handler.calls).isEmpty();
     }
 
@@ -166,7 +164,7 @@ class E2ADispatcherPhaseTwoTest {
 
         assertThat(channel.details()).containsEntry("code", E2AConstants.CODE_AGENT_EXECUTION_ERROR)
                 .containsEntry("error", "broken");
-        assertThat(channel.closed).isTrue();
+        assertThat(channel.isClosed).isTrue();
     }
 
     @Test

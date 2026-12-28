@@ -43,7 +43,6 @@ import java.util.Optional;
  * @since 2026-12-21
  */
 public final class ProjectRequestHandler {
-
     /** Git snapshot answered for every project: {@code project.git.*} is out of scope in phase one. */
     private static final Map<String, Object> DISABLED_GIT = Map.of("enabled", false, "status", "disabled");
 
@@ -90,27 +89,27 @@ public final class ProjectRequestHandler {
         if (!List.of("all", "pinned", "unpinned").contains(filter)) {
             return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, "filter must be all, pinned or unpinned");
         }
-        Map<String, Double> usage = lastUseByProject();
-        List<Map<String, Object>> entries = new ArrayList<>();
         List<ProjectMetadata> stored = new ArrayList<>();
         for (ProjectMetadata project : projects.list(false)) {
             if (!workMode.isEmpty() && !project.workMode().equals(workMode)) {
                 continue;
             }
-            if ("pinned".equals(filter) && !project.pinned()) {
+            if ("pinned".equals(filter) && !project.isPinned()) {
                 continue;
             }
-            if ("unpinned".equals(filter) && project.pinned()) {
+            if ("unpinned".equals(filter) && project.isPinned()) {
                 continue;
             }
             stored.add(project);
         }
+        Map<String, Double> usage = lastUseByProject();
         // Pinned first by pin order, then unpinned by recent use, exactly as the page shows them.
-        stored.sort(Comparator.comparing(ProjectMetadata::pinned).reversed()
+        stored.sort(Comparator.comparing(ProjectMetadata::isPinned).reversed()
                 .thenComparingInt(ProjectMetadata::pinOrder)
                 .thenComparing(project -> usage.getOrDefault(project.projectId(), 0.0D),
                         Comparator.reverseOrder())
                 .thenComparing(ProjectMetadata::projectId));
+        List<Map<String, Object>> entries = new ArrayList<>();
         for (ProjectMetadata project : stored) {
             entries.add(listEntry(project, usage.getOrDefault(project.projectId(), 0.0D)));
         }
@@ -144,7 +143,7 @@ public final class ProjectRequestHandler {
             project = defaultProjectOfWorkMode(projectId);
         } else {
             Optional<ProjectMetadata> stored = projects.get(projectId);
-            if (stored.isEmpty() || stored.get().hidden()) {
+            if (stored.isEmpty() || stored.get().isHidden()) {
                 return notFound(projectId);
             }
             project = stored.get();
@@ -173,7 +172,7 @@ public final class ProjectRequestHandler {
         boolean isDefault = WorkMode.isDefaultProjectId(projectId);
         if (!isDefault) {
             Optional<ProjectMetadata> stored = projects.get(projectId);
-            if (stored.isEmpty() || stored.get().hidden()) {
+            if (stored.isEmpty() || stored.get().isHidden()) {
                 return notFound(projectId);
             }
         }
@@ -240,7 +239,7 @@ public final class ProjectRequestHandler {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("project_id", created.project().projectId());
         payload.put("project_dir", created.project().projectDir());
-        payload.put("restored", created.restored());
+        payload.put("restored", created.isRestored());
         payload.put("work_mode", created.project().workMode());
         payload.put("git", DISABLED_GIT);
         payload.put("project", created.project().toMap());
@@ -269,10 +268,10 @@ public final class ProjectRequestHandler {
      */
     public HandlerResult pinProject(E2ARequestContext request) {
         Object raw = request.params().get("pinned");
-        if (!(raw instanceof Boolean pinned)) {
+        if (!(raw instanceof Boolean isPinned)) {
             return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, "pinned must be a boolean");
         }
-        return mutate(request.params().get("project_id"), project -> projects.pin(project, pinned));
+        return mutate(request.params().get("project_id"), project -> projects.pin(project, isPinned));
     }
 
     /**
@@ -291,10 +290,9 @@ public final class ProjectRequestHandler {
             return forbidden(projectId, "removed");
         }
         Optional<ProjectMetadata> existing = projects.get(projectId);
-        if (existing.isEmpty() || existing.get().hidden()) {
+        if (existing.isEmpty() || existing.get().isHidden()) {
             return notFound(projectId);
         }
-        long affected = allSessions().stream().filter(session -> belongsTo(session, projectId, false)).count();
         Optional<ProjectMetadata> hidden;
         try {
             hidden = projects.hide(projectId);
@@ -304,6 +302,7 @@ public final class ProjectRequestHandler {
         if (hidden.isEmpty()) {
             return notFound(projectId);
         }
+        long affected = allSessions().stream().filter(session -> belongsTo(session, projectId, false)).count();
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("project_id", projectId);
         payload.put("hidden", true);
@@ -352,7 +351,12 @@ public final class ProjectRequestHandler {
         return HandlerResult.ok(payload);
     }
 
-    /** Generates the virtual default project of a work mode. It is never stored. */
+    /**
+     * Generates the virtual default project of a work mode. It is never stored.
+     *
+     * @param workMode the work mode whose default project is generated
+     * @return the virtual default project of the work mode
+     */
     private ProjectMetadata defaultProject(String workMode) {
         String projectId = WorkMode.resolveDefaultProjectId(workMode);
         Path directory = agentRoot.resolve("workspace").resolve(workMode);
@@ -362,13 +366,24 @@ public final class ProjectRequestHandler {
                 0.0D, 0.0D, workMode, DISABLED_GIT, extras);
     }
 
-    /** The default project for a given identifier, which must be one of the two defaults. */
+    /**
+     * The default project for a given identifier, which must be one of the two defaults.
+     *
+     * @param projectId the identifier of the default project
+     * @return the default project of the identifier
+     */
     private ProjectMetadata defaultProjectOfWorkMode(String projectId) {
         return defaultProject(WorkMode.DEFAULT_PROJECT_ID_CODE.equals(projectId)
                 ? WorkMode.DEFAULT_TUI_WORK_MODE : WorkMode.DEFAULT_WEB_WORK_MODE);
     }
 
-    /** One entry of the {@code project.list} answer. */
+    /**
+     * One entry of the {@code project.list} answer.
+     *
+     * @param project the project the entry describes
+     * @param lastUse the stamp of the newest user message of the project's sessions
+     * @return one entry of the {@code project.list} answer
+     */
     private static Map<String, Object> listEntry(ProjectMetadata project, double lastUse) {
         Map<String, Object> entry = new LinkedHashMap<>(project.toMap());
         entry.put("last_user_message_at", lastUse);
@@ -379,6 +394,8 @@ public final class ProjectRequestHandler {
      * The newest user message of each project's sessions, the stamp the list orders unpinned projects by.
      * A session written before the project binding existed carries the identifier {@code default}; the
      * default project of its work mode claims it.
+     *
+     * @return the newest user message of each project's sessions, by project identifier
      */
     private Map<String, Double> lastUseByProject() {
         Map<String, Double> usage = new LinkedHashMap<>();
@@ -390,7 +407,14 @@ public final class ProjectRequestHandler {
         return usage;
     }
 
-    /** Whether a session is attributed to a project, following the binding rules of design section 5.13. */
+    /**
+     * Whether a session is attributed to a project, following the binding rules of design section 5.13.
+     *
+     * @param session the session that is attributed
+     * @param projectId the identifier of the project
+     * @param isDefault whether the project is the virtual default project
+     * @return whether the session is attributed to the project
+     */
     private static boolean belongsTo(SessionMetadata session, String projectId, boolean isDefault) {
         return belongsToStatic(session, projectId) || (isDefault
                 && WorkMode.resolveDefaultProjectId(session.workMode()).equals(projectId)
@@ -401,7 +425,11 @@ public final class ProjectRequestHandler {
         return session.projectId() != null && session.projectId().equals(projectId);
     }
 
-    /** All visible sessions, paged through the store at full page size. */
+    /**
+     * All visible sessions, paged through the store at full page size.
+     *
+     * @return all visible sessions
+     */
     private List<SessionMetadata> allSessions() {
         List<SessionMetadata> all = new ArrayList<>();
         int offset = 0;
@@ -414,7 +442,12 @@ public final class ProjectRequestHandler {
         return all;
     }
 
-    /** Every absolute existing directory inside {@code additional_dirs} is accepted; anything else is not. */
+    /**
+     * Every absolute existing directory inside {@code additional_dirs} is accepted; anything else is not.
+     *
+     * @param raw the submitted {@code additional_dirs} value
+     * @return the answer of the call
+     */
     private HandlerResult validateAdditionalDirs(Object raw) {
         if (raw == null) {
             return null;

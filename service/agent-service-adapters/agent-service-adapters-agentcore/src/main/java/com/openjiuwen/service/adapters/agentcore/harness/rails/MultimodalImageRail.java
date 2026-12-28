@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.rails;
@@ -9,12 +9,11 @@ import com.openjiuwen.core.foundation.llm.schema.BaseMessage;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
 import com.openjiuwen.harness.rails.DeepAgentRail;
 
-import java.util.Map;
-import java.util.Set;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Map;
+import java.util.Set;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -33,18 +32,23 @@ import java.util.List;
  * @since 0.2.5
  */
 public class MultimodalImageRail extends DeepAgentRail {
+    /** Placeholder text left in a message whose image blocks were all removed. */
+    static final String IMAGE_CONTENT_OMITTED =
+            "[Image content omitted from chat-model context. Use the original image "
+                    + "path or a vision tool when image analysis is required.]";
 
     private static final Logger LOG = LoggerFactory.getLogger(MultimodalImageRail.class);
+    private static final Set<String> IMAGE_CONTENT_TYPES = Set.of("image", "image_url", "input_image");
 
-    private Boolean enableImageMultimodal;
+    private Boolean isEnableImageMultimodal;
     private Object deepAgent;
 
     public MultimodalImageRail() {
         this(null);
     }
 
-    public MultimodalImageRail(Boolean enableImageMultimodal) {
-        this.enableImageMultimodal = enableImageMultimodal;
+    public MultimodalImageRail(Boolean isEnableImageMultimodal) {
+        this.isEnableImageMultimodal = isEnableImageMultimodal;
     }
 
     @Override
@@ -79,8 +83,8 @@ public class MultimodalImageRail extends DeepAgentRail {
     }
 
     private boolean readImageMultimodalEnabled() {
-        if (enableImageMultimodal != null) {
-            return enableImageMultimodal;
+        if (isEnableImageMultimodal != null) {
+            return isEnableImageMultimodal;
         }
         Object deepConfig = getAttribute(deepAgent, "deepConfig");
         if (deepConfig == null) {
@@ -93,8 +97,8 @@ public class MultimodalImageRail extends DeepAgentRail {
         if (value == null) {
             value = getAttribute(deepConfig, "enable_read_image_multimodal");
         }
-        if (value instanceof Boolean b) {
-            return b;
+        if (value instanceof Boolean isParsed) {
+            return isParsed;
         }
         return false;
     }
@@ -102,13 +106,14 @@ public class MultimodalImageRail extends DeepAgentRail {
     /**
      * Strip image content blocks from all messages in the model context.
      *
+     * @param context the model context whose messages are cleaned
      * @return total number of blocks removed
      */
     static int stripImageContentFromModelContext(ModelContext context) {
         List<BaseMessage> messages = context.getMessages();
         int removedTotal = 0;
         List<BaseMessage> updated = new ArrayList<>();
-        boolean changed = false;
+        boolean isChanged = false;
 
         for (BaseMessage message : messages) {
             Object content = message.getContent();
@@ -122,22 +127,16 @@ public class MultimodalImageRail extends DeepAgentRail {
                 // the concrete class, which never declares it, so the lookup always failed and the image blocks
                 // were counted but never removed.
                 message.setContent(sanitized);
-                changed = true;
+                isChanged = true;
             }
             updated.add(message);
         }
 
-        if (changed) {
+        if (isChanged) {
             context.setMessages(updated);
         }
         return removedTotal;
     }
-
-    /** Placeholder text left in a message whose image blocks were all removed. */
-    static final String IMAGE_CONTENT_OMITTED =
-            "[Image content omitted from chat-model context. Use the original image "
-                    + "path or a vision tool when image analysis is required.]";
-    private static final Set<String> IMAGE_CONTENT_TYPES = Set.of("image", "image_url", "input_image");
 
     /**
      * Remove image content blocks from one message content value.

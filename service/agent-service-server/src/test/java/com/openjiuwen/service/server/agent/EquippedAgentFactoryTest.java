@@ -35,7 +35,6 @@ import java.util.Set;
  * @since 2026-12-23
  */
 class EquippedAgentFactoryTest {
-
     @TempDir
     Path home;
 
@@ -205,7 +204,12 @@ class EquippedAgentFactoryTest {
         }
     }
 
-    /** A closed runtime refuses to execute before it looks for bubblewrap. */
+    /**
+     * A closed runtime refuses to execute before it looks for bubblewrap.
+     *
+     * @param runtime the runtime to probe
+     * @return whether the runtime still accepts work
+     */
     private static boolean isOpen(ManagedCommandRuntime runtime) {
         try {
             runtime.execute("probe", "true", Duration.ofSeconds(1), 1_024, List.of());

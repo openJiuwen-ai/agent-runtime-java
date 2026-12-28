@@ -70,8 +70,8 @@ class AgentServerBootTest {
         AgentPool.Lease<String> second = AgentPool.PER_REQUEST.acquire("", "slot", "variant",
                 () -> "agent-" + built.incrementAndGet(), disposer);
 
-        assertThat(first.pooled()).isFalse();
-        assertThat(second.pooled()).isFalse();
+        assertThat(first.isPooled()).isFalse();
+        assertThat(second.isPooled()).isFalse();
         assertThat(second.agent()).isNotEqualTo(first.agent());
         AgentPool.PER_REQUEST.release(second, disposer);
     }

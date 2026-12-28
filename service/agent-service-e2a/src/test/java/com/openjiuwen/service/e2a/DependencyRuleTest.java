@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a;
@@ -26,7 +26,6 @@ import java.util.stream.Stream;
  * @since 2026-12-18
  */
 class DependencyRuleTest {
-
     /** Package prefixes this module must not depend on. */
     private static final Pattern FORBIDDEN = Pattern.compile(
             "^import\\s+(static\\s+)?com\\.openjiuwen\\.(agentcore|agent\\.core|harness|swarm)(\\.|;)");

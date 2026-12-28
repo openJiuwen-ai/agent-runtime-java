@@ -15,7 +15,6 @@ import java.util.Map;
  * Verifies the harness level the gateway logging configuration answers.
  */
 class EnterpriseLoggingTest {
-
     @Test
     void theHarnessColumnNamesTheLevelAndTheNamesMapToTheJavaOnes() {
         assertThat(EnterpriseLogging.harnessLevel(List.of(Map.of("harness", "debug")))).isEqualTo("DEBUG");

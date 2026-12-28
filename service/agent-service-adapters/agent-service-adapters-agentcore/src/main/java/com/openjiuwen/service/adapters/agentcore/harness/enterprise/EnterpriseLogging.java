@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.enterprise;
@@ -21,7 +21,6 @@ import java.util.Set;
  * @since 2026-12-23
  */
 public final class EnterpriseLogging {
-
     /** The levels the management plane writes, with the Java names they map to. */
     private static final Map<String, String> LEVELS = Map.of("DEBUG", "DEBUG", "INFO", "INFO", "WARNING", "WARN",
             "ERROR", "ERROR", "CRITICAL", "ERROR", "NOTSET", "INFO");
@@ -52,7 +51,12 @@ public final class EnterpriseLogging {
         return "INFO";
     }
 
-    /** @return whether the name is one the management plane may write */
+    /**
+     * Returns whether the name is one the management plane may write.
+     *
+     * @param name the level name to check
+     * @return whether the name is one the management plane may write
+     */
     public static boolean isKnownLevel(String name) {
         return name != null && Set.copyOf(LEVELS.values()).contains(name.toUpperCase(Locale.ROOT));
     }

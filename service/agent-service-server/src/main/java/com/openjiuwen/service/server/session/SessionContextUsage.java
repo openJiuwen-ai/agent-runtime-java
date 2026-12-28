@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.session;
@@ -14,14 +14,13 @@ import java.util.Map;
  * @param contextMax window size in tokens
  * @param tokensUsed tokens in use
  * @param rate usage percentage, derived
- * @param estimated whether the token count was estimated rather than reported by the model
+ * @param isEstimated whether the token count was estimated rather than reported by the model
  * @param model model the usage was measured with
  * @param updatedAt ISO 8601 time of the observation
  * @since 2026-12-18
  */
-public record SessionContextUsage(int contextMax, int tokensUsed, double rate, boolean estimated, String model,
+public record SessionContextUsage(int contextMax, int tokensUsed, double rate, boolean isEstimated, String model,
         String updatedAt) {
-
     private static final int SCHEMA_VERSION = 1;
 
     /**
@@ -40,12 +39,12 @@ public record SessionContextUsage(int contextMax, int tokensUsed, double rate, b
      *
      * @param contextMax window size in tokens
      * @param tokensUsed tokens in use
-     * @param estimated whether the count was estimated
+     * @param isEstimated whether the count was estimated
      * @param model model the usage was measured with
      * @return the snapshot
      */
-    public static SessionContextUsage of(int contextMax, int tokensUsed, boolean estimated, String model) {
-        return new SessionContextUsage(contextMax, tokensUsed, 0D, estimated, model, Instant.now().toString());
+    public static SessionContextUsage of(int contextMax, int tokensUsed, boolean isEstimated, String model) {
+        return new SessionContextUsage(contextMax, tokensUsed, 0D, isEstimated, model, Instant.now().toString());
     }
 
     /**
@@ -71,7 +70,7 @@ public record SessionContextUsage(int contextMax, int tokensUsed, double rate, b
         result.put("context_max", contextMax);
         result.put("tokens_used", tokensUsed);
         result.put("rate", rate);
-        result.put("estimated", estimated);
+        result.put("estimated", isEstimated);
         result.put("model", model);
         result.put("updated_at", updatedAt);
         return result;

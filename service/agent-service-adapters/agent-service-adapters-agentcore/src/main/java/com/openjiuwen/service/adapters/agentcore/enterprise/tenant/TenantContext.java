@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.tenant;
@@ -16,14 +16,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * @since 2026-12-23
  */
 public final class TenantContext {
-
     private static final ThreadLocal<Bound> CURRENT = new ThreadLocal<>();
+
+    private TenantContext() {
+    }
 
     /** The bound tenant of one thread. */
     public record Bound(String tenantKey, TenantIdentity identity, Path tenantWorkspaceRoot) {
-    }
-
-    private TenantContext() {
     }
 
     /**
@@ -38,12 +37,20 @@ public final class TenantContext {
         return new Scope(previous);
     }
 
-    /** @return the bound tenant of the calling thread, {@code null} when none is bound */
+    /**
+     * Returns the bound tenant of the calling thread, {@code null} when none is bound.
+     *
+     * @return the bound tenant of the calling thread, {@code null} when none is bound
+     */
     public static Bound current() {
         return CURRENT.get();
     }
 
-    /** @return the Agent id of the bound tenant, empty when none is bound */
+    /**
+     * Returns the Agent id of the bound tenant, empty when none is bound.
+     *
+     * @return the Agent id of the bound tenant, empty when none is bound
+     */
     public static String currentAgentId() {
         Bound bound = CURRENT.get();
         return bound == null ? "" : bound.identity().agentId();

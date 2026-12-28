@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.agent;
@@ -34,7 +34,6 @@ import java.util.concurrent.TimeUnit;
  * @since 2026-12-21
  */
 public final class HarnessModelProbe {
-
     /** Upper bound of one probe, so a hanging endpoint cannot hold the request thread indefinitely. */
     private static final Duration PROBE_TIMEOUT = Duration.ofSeconds(20);
 
@@ -115,7 +114,12 @@ public final class HarnessModelProbe {
         }
     }
 
-    /** Unwraps the agent-core error envelope and the completion wrapper down to a readable sentence. */
+    /**
+     * Unwraps the agent-core error envelope and the completion wrapper down to a readable sentence.
+     *
+     * @param failure the failure to describe
+     * @return a readable sentence for the failure
+     */
     private static String describe(Throwable failure) {
         Throwable cursor = failure;
         for (int depth = 0; depth < 6 && cursor != null; depth++) {
@@ -140,8 +144,12 @@ public final class HarnessModelProbe {
     }
 
     /** Result of one probe: whether the endpoint answered, and the answer or the failure reason. */
-    public record Outcome(boolean ok, String detail) {
-        /** @return the answer text on success, or the failure reason */
+    public record Outcome(boolean isOk, String detail) {
+        /**
+         * Returns the answer text on success, or the failure reason.
+         *
+         * @return the answer text on success, or the failure reason
+         */
         public String detail() {
             return detail == null ? "" : detail;
         }

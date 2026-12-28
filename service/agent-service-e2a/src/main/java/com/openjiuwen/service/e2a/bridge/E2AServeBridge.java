@@ -1,10 +1,11 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.bridge;
 
 import com.openjiuwen.service.spec.dto.ServeRequest;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -24,7 +25,6 @@ import java.util.Map;
  * @since 2026-12-18
  */
 public final class E2AServeBridge {
-
     private static final Logger log = LoggerFactory.getLogger(E2AServeBridge.class);
 
     private E2AServeBridge() {
@@ -41,7 +41,7 @@ public final class E2AServeBridge {
         serve.setConversationId(request.sessionId());
         serve.setUserId(request.userId());
         serve.setTenantId(request.userId());
-        serve.setStream(request.stream());
+        serve.setStream(request.isStream());
         serve.setMetadata(new LinkedHashMap<>(request.metadata()));
 
         Map<String, Object> params = request.params();

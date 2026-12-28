@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.wire;
@@ -21,11 +21,9 @@ import java.util.Map;
  * @since 2026-12-18
  */
 class WireCodecTest {
-
     @Nested
     @DisplayName("connection.ack handshake frame")
     class ConnectionAck {
-
         @Test
         void encodeConnectionAck_noArgs_carriesReadinessPayload() {
             // Given
@@ -45,7 +43,6 @@ class WireCodecTest {
     @Nested
     @DisplayName("request envelope decoding")
     class Envelope {
-
         @Test
         void decodeEnvelope_compatibilityKeys_readsCanonicalField() {
             // Given
@@ -58,7 +55,7 @@ class WireCodecTest {
             // Then
             assertThat(envelope.channel()).isEqualTo("web");
             assertThat(envelope.method()).isEqualTo("session.list");
-            assertThat(envelope.stream()).isTrue();
+            assertThat(envelope.isStream()).isTrue();
             assertThat(envelope.protocolVersion()).isEqualTo(E2AConstants.PROTOCOL_VERSION);
         }
 
@@ -156,7 +153,6 @@ class WireCodecTest {
     @Nested
     @DisplayName("response frame encoding")
     class Response {
-
         @Test
         void complete_result_putsResultInBodyAndOmitsNulls() {
             // Given
@@ -194,7 +190,7 @@ class WireCodecTest {
                     .containsEntry("rid", "round-1").containsEntry("member_name", "alpha");
             assertThat(response.responseKind()).isEqualTo("e2a.chunk");
             assertThat(response.status()).isEqualTo("in_progress");
-            assertThat(response.finalFrame()).isFalse();
+            assertThat(response.isFinalFrame()).isFalse();
         }
 
         @Test
@@ -273,7 +269,6 @@ class WireCodecTest {
     @Nested
     @DisplayName("wire value coercion")
     class Values {
-
         @Test
         void truthy_pythonSemantics_followsPythonTruthiness() {
             // Given / When / Then
@@ -322,7 +317,8 @@ class WireCodecTest {
         @Test
         void fromMap_listParams_keepsListValues() {
             // Given
-            String json = "{\"method\":\"chat.send\",\"params\":{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}}";
+            String json = "{\"method\":\"chat.send\",\"params\":"
+                    + "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}}";
 
             // When
             E2AEnvelope envelope = WireCodec.decodeEnvelope(json);

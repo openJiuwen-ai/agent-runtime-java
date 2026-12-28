@@ -33,7 +33,6 @@ import java.util.UUID;
  * @since 2026-12-21
  */
 public final class ConfigFileWriter {
-
     /** Marker for "this field is not part of the edit": whatever is in the file stays. */
     public static final Object UNCHANGED = new Object() {
         @Override
@@ -105,10 +104,15 @@ public final class ConfigFileWriter {
         return new ConfigFileEditor(original).apply(entries);
     }
 
-    /** Writes the text to a temporary file next to the target, then replaces the target atomically. */
+    /**
+     * Writes the text to a temporary file next to the target, then replaces the target atomically.
+     *
+     * @param file the file that is replaced
+     * @param text the text that is written
+     */
     private static void writeAtomically(Path file, String text) {
         Path temporary = file.resolveSibling(file.getFileName() + "." + UUID.randomUUID() + ".tmp");
-        boolean moved = false;
+        boolean isMoved = false;
         try {
             try (FileChannel channel = FileChannel.open(temporary, StandardOpenOption.CREATE_NEW,
                     StandardOpenOption.WRITE)) {
@@ -120,11 +124,11 @@ public final class ConfigFileWriter {
             } catch (AtomicMoveNotSupportedException ignored) {
                 Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
             }
-            moved = true;
+            isMoved = true;
         } catch (IOException error) {
             throw new ConfigWriteException("Failed to write " + file, error);
         } finally {
-            if (!moved) {
+            if (!isMoved) {
                 deleteQuietly(temporary);
             }
         }

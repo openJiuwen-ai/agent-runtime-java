@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.config.store;
@@ -22,7 +22,6 @@ import java.util.Optional;
  * @since 2026-12-22
  */
 public interface GatewayStore extends AutoCloseable {
-
     /**
      * Finds the enabled instance Agent resource of one bot.
      *
@@ -49,7 +48,9 @@ public interface GatewayStore extends AutoCloseable {
      */
     List<Map<String, Object>> findEnabledTemplates(TemplateSlot slot, Collection<String> templateIds);
 
-    /** Releases the underlying connections; the store is unusable afterwards. */
+    /**
+     * Releases the underlying connections; the store is unusable afterwards.
+     */
     @Override
     void close();
 }

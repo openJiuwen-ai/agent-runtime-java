@@ -17,7 +17,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Unit tests for the todo snapshot formatter the stream rail sends to the front end.
  */
 class TodoSnapshotTest {
-
     @Test
     void itemsAreFormattedWithAFallbackActiveForm() {
         List<Map<String, Object>> todos = List.of(item("1", "write tests", "in_progress"), item("2", "ship", "pending"));

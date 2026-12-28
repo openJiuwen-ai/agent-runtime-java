@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.ingress;
@@ -24,7 +24,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  * @since 2026-12-18
  */
 public final class E2AExecutors {
-
     /** Tasks that may wait in one pool before further ones are rejected. */
     private static final int QUEUE_CAPACITY = 256;
 

@@ -32,7 +32,6 @@ import java.util.UUID;
 
 /** Tests the download token of the {@code chat.file} event. */
 class HarnessChunkEventMapperFileTokenTest {
-
     private static final String SESSION = "session-1";
 
     @TempDir(factory = DirectoryWithoutDigits.class)
@@ -117,7 +116,6 @@ class HarnessChunkEventMapperFileTokenTest {
      * a telephone or identity number.
      */
     static final class DirectoryWithoutDigits implements TempDirFactory {
-
         @Override
         public Path createTempDirectory(AnnotatedElementContext element, ExtensionContext context) throws IOException {
             String name = UUID.randomUUID().toString().chars()

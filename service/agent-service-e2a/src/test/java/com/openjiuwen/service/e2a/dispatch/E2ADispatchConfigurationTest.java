@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.dispatch;
@@ -13,6 +13,7 @@ import com.openjiuwen.service.e2a.bridge.ResponseChannel;
 import com.openjiuwen.service.e2a.http.E2AExtensionHttpController;
 import com.openjiuwen.service.e2a.http.E2AHttpConfiguration;
 import com.openjiuwen.service.e2a.wire.E2AResponse;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
@@ -29,7 +30,6 @@ import java.util.concurrent.atomic.AtomicReference;
  * @since 2026-12-23
  */
 class E2ADispatchConfigurationTest {
-
     private final FamilyHandler handler = new FamilyHandler();
 
     private final WebApplicationContextRunner runner = new WebApplicationContextRunner()

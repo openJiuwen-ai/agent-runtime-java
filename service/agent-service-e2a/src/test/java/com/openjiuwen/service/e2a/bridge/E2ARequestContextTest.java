@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.bridge;
@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.openjiuwen.service.e2a.wire.E2AEnvelope;
 import com.openjiuwen.service.spec.dto.ServeRequest;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -22,7 +23,6 @@ import java.util.Map;
  * @since 2026-12-18
  */
 class E2ARequestContextTest {
-
     private static E2AEnvelope envelope(String method, Map<String, Object> params, String userId) {
         return new E2AEnvelope(null, "r1", "s1", "web", userId, method, params, true, null, null, null, null);
     }
@@ -30,7 +30,6 @@ class E2ARequestContextTest {
     @Nested
     @DisplayName("request context")
     class Context {
-
         @Test
         void fromEnvelope_missingUser_becomesAnonymous() {
             // Given
@@ -75,7 +74,6 @@ class E2ARequestContextTest {
     @Nested
     @DisplayName("conversion to serve request")
     class Serve {
-
         @Test
         void toServeRequest_queryText_becomesUserMessage() {
             // Given
@@ -143,7 +141,6 @@ class E2ARequestContextTest {
     @Nested
     @DisplayName("chunk text extraction")
     class Text {
-
         @Test
         void extract_stringData_returnedVerbatim() {
             // Given / When / Then

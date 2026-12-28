@@ -48,7 +48,6 @@ import java.util.Map;
  * <p>The agents are never initialised, so no model request is made.
  */
 class HarnessAgentFactoryTest {
-
     private static final ModelDefinition MODEL = new ModelDefinition("openai", "key", "http://localhost:1/v1",
             "test-model", true);
 

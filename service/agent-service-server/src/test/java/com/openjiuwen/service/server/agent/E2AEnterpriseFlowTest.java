@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.agent;
@@ -58,7 +58,6 @@ import java.util.stream.Stream;
  * reach the adapters module untouched, which is what these tests pin down.
  */
 class E2AEnterpriseFlowTest {
-
     private static final String PREFIX = "/api/v1";
     private static final String GROUP = "group-e2e";
     private static final String BOT = "bot-e2e";
@@ -75,7 +74,6 @@ class E2AEnterpriseFlowTest {
 
     @BeforeEach
     void setUp() throws IOException {
-        FileSessionStore store = new FileSessionStore(home.resolve("sessions"));
         Path configFile = home.resolve("config/config.yaml");
         Files.createDirectories(configFile.getParent());
         Files.writeString(configFile, "models:\n  defaults:\n    - model_client_config:\n"
@@ -87,6 +85,7 @@ class E2AEnterpriseFlowTest {
         commandRuntimes = new CommandRuntimeRegistry();
         workspace = new EnterpriseWorkspace(home, EnterpriseEdition.resolve("enterprise", name -> null),
                 GatewayAccess.NONE, name -> null);
+        FileSessionStore store = new FileSessionStore(home.resolve("sessions"));
         AgentServerHandler handler = new AgentServerHandler(store, models, routing, orchestrator,
                 commandRuntimes, home.resolve("workspace"), home, null, new ConfigRequestHandler(models),
                 null, templateModel(), workspace);
@@ -327,7 +326,11 @@ class E2AEnterpriseFlowTest {
         }
     }
 
-    /** Answers one enterprise model template with a timeout of 900 seconds. */
+    /**
+     * Answers one enterprise model template with a timeout of 900 seconds.
+     *
+     * @return the options that answer one enterprise model template
+     */
     private static EnterpriseAgentOptions templateModel() {
         return new EnterpriseAgentOptions() {
             @Override

@@ -19,7 +19,6 @@ import java.util.Map;
  * with the timeout of the template, and the pass-through of the MCP and permission answers.
  */
 class EnterpriseConfigResolverTest {
-
     private static final String BOT = "bot-1";
 
     private final InMemoryGatewayStore store = new InMemoryGatewayStore();

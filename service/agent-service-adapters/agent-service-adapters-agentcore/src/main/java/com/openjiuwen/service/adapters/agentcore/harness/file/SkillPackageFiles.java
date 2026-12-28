@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.file;
@@ -23,7 +23,6 @@ import java.util.zip.ZipFile;
  * @since 2026-12-23
  */
 public final class SkillPackageFiles {
-
     private static final Logger log = LoggerFactory.getLogger(SkillPackageFiles.class);
 
     private SkillPackageFiles() {

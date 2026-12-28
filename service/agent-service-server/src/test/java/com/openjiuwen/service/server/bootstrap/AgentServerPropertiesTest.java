@@ -20,7 +20,6 @@ import java.util.Map;
  * @since 2026-12-19
  */
 class AgentServerPropertiesTest {
-
     @Test
     void defaultsToTheGatewayDataDirectory() {
         AgentServerProperties properties = new AgentServerProperties(name -> null);

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.mcp;
@@ -34,11 +34,10 @@ import java.util.concurrent.locks.ReentrantLock;
  * @since 2026-12-23
  */
 final class McpFiles {
-
     private static final Logger log = LoggerFactory.getLogger(McpFiles.class);
 
     private static final Map<Path, ReentrantLock> LOCKS = new ConcurrentHashMap<>();
-    private static final boolean POSIX = FileSystems.getDefault().supportedFileAttributeViews().contains("posix");
+    private static final boolean IS_POSIX = FileSystems.getDefault().supportedFileAttributeViews().contains("posix");
 
     private McpFiles() {
     }
@@ -132,13 +131,19 @@ final class McpFiles {
     }
 
     private static FileAttribute<?>[] ownerOnly(String permissions) {
-        return POSIX ? new FileAttribute<?>[] {
+        return IS_POSIX ? new FileAttribute<?>[] {
             PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString(permissions))
         } : new FileAttribute<?>[0];
     }
 
     /** Gives a complete temporary file its final name. */
     private interface Placement {
+        /**
+         * Moves the completed temporary file to the name it keeps.
+         *
+         * @param temporary the temporary file, complete and closed
+         * @throws IOException when the file cannot be moved
+         */
         void place(Path temporary) throws IOException;
     }
 }

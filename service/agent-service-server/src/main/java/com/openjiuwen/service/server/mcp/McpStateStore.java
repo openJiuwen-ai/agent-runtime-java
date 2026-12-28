@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.mcp;
@@ -33,7 +33,6 @@ import java.util.function.Function;
  * @since 2026-12-23
  */
 final class McpStateStore {
-
     /** Key of a record's connection state. */
     static final String STATE = "state";
 
@@ -160,7 +159,11 @@ final class McpStateStore {
         }
     }
 
-    /** Reads the file and adds the keys every state has. An absent file is an empty state. */
+    /**
+     * Reads the file and adds the keys every state has. An absent file is an empty state.
+     *
+     * @return the state of the file with the keys every state has
+     */
     private Map<String, Object> load() {
         Map<String, Object> root;
         try {
@@ -183,7 +186,12 @@ final class McpStateStore {
         return root;
     }
 
-    /** Returns the live map of records, so that a change to it is a change to the root. */
+    /**
+     * Returns the live map of records, so that a change to it is a change to the root.
+     *
+     * @param root the state that holds the records
+     * @return the live map of records, so that a change to it is a change to the root
+     */
     private static Map<String, Object> serversOf(Map<String, Object> root) {
         @SuppressWarnings("unchecked") // load() accepts nothing but an object here.
         Map<String, Object> servers = (Map<String, Object>) root.get(SERVERS);

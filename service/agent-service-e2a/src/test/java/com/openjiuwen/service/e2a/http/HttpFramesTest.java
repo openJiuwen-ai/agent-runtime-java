@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.http;
@@ -9,6 +9,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.openjiuwen.service.e2a.wire.E2AConstants;
 import com.openjiuwen.service.e2a.wire.E2AJson;
 import com.openjiuwen.service.e2a.wire.E2AResponse;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -23,11 +24,9 @@ import java.util.Map;
  * @since 2026-12-18
  */
 class HttpFramesTest {
-
     @Nested
     @DisplayName("SSE records")
     class Sse {
-
         @Test
         void pushReady_noArgs_isGatewayPushReadyEvent() {
             // Given / When
@@ -103,7 +102,6 @@ class HttpFramesTest {
     @Nested
     @DisplayName("unary channel")
     class Channel {
-
         @Test
         void send_intermediateThenTerminal_returnsTerminal() {
             // Given
@@ -114,7 +112,7 @@ class HttpFramesTest {
             channel.send(E2AResponse.complete("r1", Map.of("event_type", "chat.final"), "web", true, 1));
 
             // Then
-            assertThat(channel.response().finalFrame()).isTrue();
+            assertThat(channel.response().isFinalFrame()).isTrue();
             assertThat(channel.response().body().get("result")).isEqualTo(Map.of("event_type", "chat.final"));
         }
 
@@ -190,7 +188,7 @@ class HttpFramesTest {
             // have answered an empty success
             E2AResponse answer = channel.response();
             assertThat(answer.responseKind()).isEqualTo(E2AConstants.KIND_ERROR);
-            assertThat(answer.finalFrame()).isTrue();
+            assertThat(answer.isFinalFrame()).isTrue();
             assertThat(answer.requestId()).isEqualTo("r1");
             assertThat(answer.channel()).isEqualTo("web");
             assertThat(answer.body().get(E2AResponse.BODY_DETAILS)).isEqualTo(Map.of("code", "AGENT_STREAM_ERROR",
@@ -234,7 +232,6 @@ class HttpFramesTest {
     @Nested
     @DisplayName("unary bodies")
     class Unary {
-
         @Test
         void ok_successFrame_hasOkTrueAndBareData() {
             // Given

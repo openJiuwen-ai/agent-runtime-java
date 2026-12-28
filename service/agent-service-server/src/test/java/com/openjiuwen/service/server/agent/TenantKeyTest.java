@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.agent;
@@ -16,7 +16,6 @@ import org.junit.jupiter.api.Test;
  * @since 2026-12-21
  */
 class TenantKeyTest {
-
     @Test
     void threeMissingValues_matchThePythonDigest() {
         // Python: build_tenant_key() -> md5("default::default::default")

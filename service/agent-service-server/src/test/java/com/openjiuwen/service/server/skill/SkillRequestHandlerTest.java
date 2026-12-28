@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.skill;
@@ -46,7 +46,6 @@ import java.util.stream.IntStream;
  * @since 2026-12-23
  */
 class SkillRequestHandlerTest {
-
     private static final String SESSION = "s1";
     private static final String UPLOAD = "jiuwenswarm_skill_upload_x1/pack.zip";
 
@@ -70,7 +69,11 @@ class SkillRequestHandlerTest {
         handler = new SkillRequestHandler(request -> store(), tokens, new UploadedPackages(List.of(temporary)));
     }
 
-    /** Resolves the store like the assembly does; what a test puts in front runs after the token was resolved. */
+    /**
+     * Resolves the store like the assembly does; what a test puts in front runs after the token was resolved.
+     *
+     * @return the store, resolved the way the assembly does
+     */
     private SkillStore store() {
         beforeStore.run();
         return fixture.store.inLanguage(language);

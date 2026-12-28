@@ -1,11 +1,12 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.enterprise;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -34,36 +35,31 @@ import java.util.function.Function;
  * @since 2026-12-23
  */
 public final class LinkMtlsProfile {
-
     /** Environment variable that selects the mode. */
     public static final String MODE_ENVIRONMENT = "JIUWENSWARM_LINK_MTLS_MODE";
+
     /** Environment variable that names the profile file. */
     public static final String PROFILE_ENVIRONMENT = "JIUWENSWARM_LINK_MTLS_PROFILE";
+
     /** Environment variable that names the CA certificate file. */
     public static final String CA_FILE_ENVIRONMENT = "JIUWENSWARM_LINK_MTLS_CA_FILE";
+
     /** Environment variable that names the certificate file. */
     public static final String CERT_FILE_ENVIRONMENT = "JIUWENSWARM_LINK_MTLS_CERT_FILE";
+
     /** Environment variable that names the private key file. */
     public static final String KEY_FILE_ENVIRONMENT = "JIUWENSWARM_LINK_MTLS_KEY_FILE";
-
-    /** The modes. */
-    public enum Mode {
-        /** No TLS is configured and no request is checked. */
-        OFF,
-        /** The peer is identified and reported, but a request from an unknown peer goes through. */
-        OBSERVE,
-        /** A request from an unknown peer is refused. */
-        ENFORCE
-    }
 
     private static final Logger LOG = LoggerFactory.getLogger(LinkMtlsProfile.class);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Set<String> ROLES = Set.of("gateway", "runtime", "agentserver", "manager");
+
     /** The path of the health probe, which more roles may call. */
     private static final String HEALTH_PATH = "/api/v1/health";
 
     private final Mode mode;
     private final Map<String, Set<String>> peers;
+
     /** The peers inverted: a certificate fingerprint to the roles it belongs to. */
     private final Map<String, Set<String>> byFingerprint;
     private final Path caFile;
@@ -80,6 +76,16 @@ public final class LinkMtlsProfile {
         this.certFile = certFile;
         this.keyFile = keyFile;
         this.role = role;
+    }
+
+    /** The modes. */
+    public enum Mode {
+        /** No TLS is configured and no request is checked. */
+        OFF,
+        /** The peer is identified and reported, but a request from an unknown peer goes through. */
+        OBSERVE,
+        /** A request from an unknown peer is refused. */
+        ENFORCE
     }
 
     /**
@@ -123,37 +129,65 @@ public final class LinkMtlsProfile {
         }
     }
 
-    /** @return whether the TLS material is configured and requests are identified */
+    /**
+     * Returns whether the TLS material is configured and requests are identified.
+     *
+     * @return whether the TLS material is configured and requests are identified
+     */
     public boolean enabled() {
         return mode != Mode.OFF;
     }
 
-    /** @return whether a request from an unknown peer is refused */
+    /**
+     * Returns whether a request from an unknown peer is refused.
+     *
+     * @return whether a request from an unknown peer is refused
+     */
     public boolean enforcing() {
         return mode == Mode.ENFORCE;
     }
 
-    /** @return the role of this process, empty in the off mode */
+    /**
+     * Returns the role of this process, empty in the off mode.
+     *
+     * @return the role of this process, empty in the off mode
+     */
     public String role() {
         return role;
     }
 
-    /** @return the CA file, {@code null} in the off mode */
+    /**
+     * Returns the CA file, {@code null} in the off mode.
+     *
+     * @return the CA file, {@code null} in the off mode
+     */
     public Path caFile() {
         return caFile;
     }
 
-    /** @return the certificate file, {@code null} in the off mode */
+    /**
+     * Returns the certificate file, {@code null} in the off mode.
+     *
+     * @return the certificate file, {@code null} in the off mode
+     */
     public Path certFile() {
         return certFile;
     }
 
-    /** @return the private key file, {@code null} in the off mode */
+    /**
+     * Returns the private key file, {@code null} in the off mode.
+     *
+     * @return the private key file, {@code null} in the off mode
+     */
     public Path keyFile() {
         return keyFile;
     }
 
-    /** @return the fingerprints per peer role */
+    /**
+     * Returns the fingerprints per peer role.
+     *
+     * @return the fingerprints per peer role
+     */
     public Map<String, Set<String>> peers() {
         return peers;
     }
@@ -188,7 +222,12 @@ public final class LinkMtlsProfile {
         return roles == null ? Set.of() : roles;
     }
 
-    /** The peers inverted: a certificate fingerprint to the roles it belongs to. */
+    /**
+     * The peers inverted: a certificate fingerprint to the roles it belongs to.
+     *
+     * @param peers the roles with their certificate fingerprints
+     * @return the peers inverted, a certificate fingerprint to the roles it belongs to
+     */
     private static Map<String, Set<String>> invert(Map<String, Set<String>> peers) {
         Map<String, Set<String>> byFingerprint = new java.util.LinkedHashMap<>();
         peers.forEach((role, fingerprints) -> fingerprints.forEach(fingerprint ->
@@ -213,7 +252,12 @@ public final class LinkMtlsProfile {
         };
     }
 
-    /** The {@code peers} object: a role per entry, its certificate fingerprints as the value. */
+    /**
+     * The {@code peers} object: a role per entry, its certificate fingerprints as the value.
+     *
+     * @param raw the {@code peers} object of the configuration
+     * @return a role per entry with its certificate fingerprints as the value
+     */
     private static Map<String, Set<String>> peers(Object raw) {
         Map<String, Set<String>> peers = new LinkedHashMap<>();
         if (!(raw instanceof Map<?, ?> values)) {
@@ -245,5 +289,4 @@ public final class LinkMtlsProfile {
     private static String text(Object value) {
         return value == null ? "" : String.valueOf(value).strip();
     }
-
 }

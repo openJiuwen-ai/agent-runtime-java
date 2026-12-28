@@ -22,14 +22,13 @@ import java.util.Map;
  * it had not been sent; a chat message is not refused because of it.
  *
  * @param equipment equipment after this message, {@code null} when neither the session nor the message has any
- * @param equipmentSent whether the message carried at least one usable equipment field
+ * @param isEquipmentSent whether the message carried at least one usable equipment field
  * @param skills names of the skills chosen for this message
  * @param scene skill creation fields of this message, in the order the model sees them
  * @since 2026-12-23
  */
-record ChatExtensionParams(SessionEquipment equipment, boolean equipmentSent, List<String> skills,
+record ChatExtensionParams(SessionEquipment equipment, boolean isEquipmentSent, List<String> skills,
         Map<String, String> scene) {
-
     private static final Logger log = LoggerFactory.getLogger(ChatExtensionParams.class);
     private static final String KEY_SKILLS = "skills";
     private static final String KEY_METADATA = "metadata";
@@ -43,24 +42,28 @@ record ChatExtensionParams(SessionEquipment equipment, boolean equipmentSent, Li
      * @return the fields
      */
     static ChatExtensionParams from(E2ARequestContext request, SessionEquipment stored) {
-        Map<String, Object> params = request.params();
         SessionEquipment base = stored == null ? SessionEquipment.EMPTY : stored;
         String template = usable(request, SessionEquipment.KEY_AGENT_TEMPLATE_NAME, String.class);
         List<String> plugins = names(request, SessionEquipment.KEY_PLUGIN_NAMES);
         List<String> mcp = names(request, SessionEquipment.KEY_MCP);
         List<String> presets = names(request, SessionEquipment.KEY_PRESET_MCP_APPLIED);
-        boolean sent = template != null || plugins != null || mcp != null || presets != null;
-        SessionEquipment equipment = !sent ? stored : new SessionEquipment(
+        boolean isSent = template != null || plugins != null || mcp != null || presets != null;
+        SessionEquipment equipment = !isSent ? stored : new SessionEquipment(
                 template == null ? base.agentTemplateName() : template,
                 plugins == null ? base.pluginNames() : plugins,
                 mcp == null ? base.mcp() : mcp,
                 presets == null ? base.presetMcpApplied() : presets);
         List<String> skills = names(request, KEY_SKILLS);
-        return new ChatExtensionParams(equipment, sent, skills == null ? List.of() : skills,
+        Map<String, Object> params = request.params();
+        return new ChatExtensionParams(equipment, isSent, skills == null ? List.of() : skills,
                 scene(request, params.get(KEY_METADATA)));
     }
 
-    /** @return names of the MCP servers this turn uses */
+    /**
+     * Returns names of the MCP servers this turn uses.
+     *
+     * @return names of the MCP servers this turn uses
+     */
     List<String> mcpNames() {
         return equipment == null ? List.of() : equipment.mcp();
     }
@@ -110,7 +113,13 @@ record ChatExtensionParams(SessionEquipment equipment, boolean equipmentSent, Li
         return scene;
     }
 
-    /** Returns the usable names of a list, or {@code null} when the field is absent or not a list. */
+    /**
+     * Returns the usable names of a list, or {@code null} when the field is absent or not a list.
+     *
+     * @param request the request whose params are read
+     * @param key the key of the list
+     * @return the usable names of the list, or {@code null} when the field is absent or not a list
+     */
     private static List<String> names(E2ARequestContext request, String key) {
         List<?> items = usable(request, key, List.class);
         if (items == null) {
@@ -143,6 +152,9 @@ record ChatExtensionParams(SessionEquipment equipment, boolean equipmentSent, Li
 
     /**
      * Escapes text for XML. Control characters that XML 1.0 forbids are written as a backslash escape, as Python does.
+     *
+     * @param text the text that is escaped
+     * @return the text with the characters XML forbids escaped
      */
     private static String escape(String text) {
         StringBuilder out = new StringBuilder(text.length());

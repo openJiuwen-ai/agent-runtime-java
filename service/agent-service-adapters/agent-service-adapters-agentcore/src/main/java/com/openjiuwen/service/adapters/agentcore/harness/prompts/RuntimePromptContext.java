@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.prompts;
@@ -38,7 +38,6 @@ public record RuntimePromptContext(
         Path agentWorkspaceDirectory,
         Path configurationDirectory,
         Path skillsDirectory) {
-
     /**
      * Create a runtime context with blank values replaced by their defaults.
      */

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.config.store;
@@ -39,7 +39,6 @@ import java.util.Set;
  * @since 2026-12-22
  */
 public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
-
     private static final ObjectMapper JSON = new ObjectMapper();
 
     /**
@@ -65,19 +64,34 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
             Map.entry("a2a_access_policy_template", Set.of("member_template_ids", "data")));
 
     private final GatewayConnectionPool pool;
-    private final boolean sqlite;
+    private final boolean isSqlite;
 
-    /** Wraps a pool; closing the store closes the pool, so the two share one lifecycle. */
+    /**
+     * Wraps a pool; closing the store closes the pool, so the two share one lifecycle.
+     *
+     * @param pool the connection pool the store reads and writes through
+     */
     public JdbcGatewayStore(GatewayConnectionPool pool) {
         this(pool, false);
     }
 
-    /** SQLite writes ISO timestamps just as the Python/SQLAlchemy gateway does. */
-    private JdbcGatewayStore(GatewayConnectionPool pool, boolean sqlite) {
+    /**
+     * SQLite writes ISO timestamps just as the Python/SQLAlchemy gateway does.
+     *
+     * @param pool the connection pool the store reads and writes through
+     * @param isSqlite whether the database is SQLite
+     */
+    private JdbcGatewayStore(GatewayConnectionPool pool, boolean isSqlite) {
         this.pool = java.util.Objects.requireNonNull(pool, "pool is required");
-        this.sqlite = sqlite;
+        this.isSqlite = isSqlite;
     }
 
+    /**
+     * Creates a store for a SQLite database, which stores timestamps the way the Python gateway does.
+     *
+     * @param pool the connection pool the store reads and writes through
+     * @return the store
+     */
     public static JdbcGatewayStore sqlite(GatewayConnectionPool pool) {
         return new JdbcGatewayStore(pool, true);
     }
@@ -225,7 +239,15 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
                 });
     }
 
-    /** Reads every row a statement selects. */
+    /**
+     * Reads every row a statement selects.
+     *
+     * @param table the table the statement reads from
+     * @param sql the SQL statement to run
+     * @param setting the statement setting applied before the statement runs
+     * @return every row the statement selects
+     * @throws IllegalStateException when the statement fails
+     */
     private List<Map<String, Object>> query(String table, String sql, SqlSetting setting) {
         Set<String> jsonColumns = JSON_COLUMNS.getOrDefault(table, Set.of());
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -247,7 +269,13 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
         return List.copyOf(rows);
     }
 
-    /** Runs one write. */
+    /**
+     * Runs one write.
+     *
+     * @param sql the SQL statement to run
+     * @param setting the statement setting applied before the statement runs
+     * @throws IllegalStateException when the statement fails
+     */
     private void update(String sql, SqlSetting setting) {
         try {
             withConnection(connection -> {
@@ -265,6 +293,12 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
     /** Binds the parameters of a statement. */
     @FunctionalInterface
     private interface SqlSetting {
+        /**
+         * Binds the parameters of the statement before the statement runs.
+         *
+         * @param statement the statement whose parameters are bound
+         * @throws SQLException when a parameter cannot be bound
+         */
         void apply(PreparedStatement statement) throws SQLException;
     }
 
@@ -272,6 +306,10 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
      * Runs one unit of work on a borrowed connection and hands the connection back afterwards, whether the
      * work succeeded or failed: the pool is small, and a connection that is not returned is lost to every
      * later query.
+     *
+     * @param work the unit of work to run
+     * @return the result of the work
+     * @throws SQLException when borrowing a connection or running the work fails
      */
     private <T> T withConnection(SqlWork<T> work) throws SQLException {
         Connection connection = pool.borrow();
@@ -284,12 +322,19 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
 
     /** One unit of work on a pooled connection. */
     @FunctionalInterface
-    private interface SqlWork<T> {
+    private interface SqlWork<T extends Object> {
+        /**
+         * Runs the unit of work on the connection it is given.
+         *
+         * @param connection the pooled connection the work runs on
+         * @return the result of the work
+         * @throws SQLException when the work fails
+         */
         T run(Connection connection) throws SQLException;
     }
 
     private String timestamp(LocalDateTime value) {
-        return sqlite ? value.toString().replace('T', ' ') + (value.getSecond() == 0 && value.getNano() == 0
+        return isSqlite ? value.toString().replace('T', ' ') + (value.getSecond() == 0 && value.getNano() == 0
                 ? ":00" : "") : value.toString();
     }
 
@@ -310,9 +355,9 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
     }
 
     private Object columnValue(ResultSet resultSet, int column, int sqlType) throws SQLException {
-        if (sqlite && (sqlType == Types.BOOLEAN || sqlType == Types.BIT)) {
-            boolean value = resultSet.getBoolean(column);
-            return resultSet.wasNull() ? null : value;
+        if (isSqlite && (sqlType == Types.BOOLEAN || sqlType == Types.BIT)) {
+            boolean isValue = resultSet.getBoolean(column);
+            return resultSet.wasNull() ? null : isValue;
         }
         return resultSet.getObject(column);
     }

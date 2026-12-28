@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.enterprise;
@@ -23,30 +23,6 @@ import java.util.function.Supplier;
  * @since 2026-12-23
  */
 public interface AgentPool extends AutoCloseable {
-
-    /**
-     * What one request holds.
-     *
-     * @param tenantKey the tenant the agent belongs to
-     * @param slot the slot inside the tenant, for instance the session mode and project directory
-     * @param agent the agent
-     * @param pooled whether the pool keeps the agent for later requests
-     * @param <T> the agent type
-     */
-    record Lease<T>(String tenantKey, String slot, T agent, boolean pooled) {
-    }
-
-    /** Releases an agent the pool no longer serves. */
-    @FunctionalInterface
-    interface Disposer<T> {
-        /**
-         * Releases the resources of the agent.
-         *
-         * @param agent the agent to release
-         */
-        void dispose(T agent);
-    }
-
     /** The pool of the personal edition: every request gets a fresh agent, released when the request ends. */
     AgentPool PER_REQUEST = new AgentPool() {
         @Override
@@ -65,6 +41,29 @@ public interface AgentPool extends AutoCloseable {
             // Nothing is kept.
         }
     };
+
+    /**
+     * What one request holds.
+     *
+     * @param tenantKey the tenant the agent belongs to
+     * @param slot the slot inside the tenant, for instance the session mode and project directory
+     * @param agent the agent
+     * @param isPooled whether the pool keeps the agent for later requests
+     * @param <T> the agent type
+     */
+    record Lease<T>(String tenantKey, String slot, T agent, boolean isPooled) {
+    }
+
+    /** Releases an agent the pool no longer serves. */
+    @FunctionalInterface
+    interface Disposer<T extends Object> {
+        /**
+         * Releases the resources of the agent.
+         *
+         * @param agent the agent to release
+         */
+        void dispose(T agent);
+    }
 
     /**
      * Creates the pool of an edition.
@@ -107,7 +106,9 @@ public interface AgentPool extends AutoCloseable {
      */
     <T> void release(Lease<T> lease, Disposer<T> disposer);
 
-    /** Releases every agent the pool keeps. */
+    /**
+     * Releases every agent the pool keeps.
+     */
     @Override
     void close();
 }

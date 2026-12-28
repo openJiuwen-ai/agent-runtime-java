@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.skills;
@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.experts.hub.HubClient;
 import com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.experts.hub.HubPackageDownloader;
 import com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.experts.hub.HubSettings;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -50,11 +51,6 @@ import java.util.stream.Stream;
  * @since 2026-12-23
  */
 public final class PrebuiltSkillInstaller {
-
-    /** The outcome of one row. */
-    public record Result(String skillId, String skillName, boolean ok, String error) {
-    }
-
     private static final Logger LOG = LoggerFactory.getLogger(PrebuiltSkillInstaller.class);
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -75,6 +71,10 @@ public final class PrebuiltSkillInstaller {
         this.downloader = new HubPackageDownloader(settings, client.byteFetcher());
         this.client = client;
         this.state = new SkillState(skillsDir);
+    }
+
+    /** The outcome of one row. */
+    public record Result(String skillId, String skillName, boolean isOk, String error) {
     }
 
     /**
@@ -168,7 +168,13 @@ public final class PrebuiltSkillInstaller {
         }
     }
 
-    /** A recorded skill stays when its origin, checksum and version still match the row. */
+    /**
+     * A recorded skill stays when its origin, checksum and version still match the row.
+     *
+     * @param record the installed record of the skill
+     * @param item the skill as the template lists it
+     * @return whether the installed skill may stay in place
+     */
     private boolean reusable(Map<String, Object> record, Item item) {
         if (!"prebuilt".equals(text(record.get("source_type")))) {
             return false;
@@ -219,7 +225,11 @@ public final class PrebuiltSkillInstaller {
         state.put(record);
     }
 
-    /** Removes the prebuilt skills of the workspace that the template no longer references. */
+    /**
+     * Removes the prebuilt skills of the workspace that the template no longer references.
+     *
+     * @param referenced the ids of the skills the template still references
+     */
     private void removeStale(Set<String> referenced) {
         for (Map<String, Object> record : state.records()) {
             if (!"prebuilt".equals(text(record.get("source_type")))) {
@@ -331,8 +341,6 @@ public final class PrebuiltSkillInstaller {
     }
 
     private static Item item(Map<String, Object> row) {
-        String id = text(row.get("skill_id"));
-        String packageUrl = text(row.get("package_url"));
         Object dataRaw = row.get("data");
         Map<?, ?> data = dataRaw instanceof Map<?, ?> values ? values : Map.of();
         String sourceId = !text(row.get("source_id")).isEmpty() ? text(row.get("source_id"))
@@ -343,6 +351,8 @@ public final class PrebuiltSkillInstaller {
         if (sha.isEmpty()) {
             sha = text(row.get("sha256"));
         }
+        String id = text(row.get("skill_id"));
+        String packageUrl = text(row.get("package_url"));
         return new Item(id, packageUrl, sourceId, versionId, sha);
     }
 

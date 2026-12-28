@@ -28,7 +28,6 @@ import java.util.Optional;
  * request works on, the inline download and the usage reporting.
  */
 class EnterpriseWorkspaceTest {
-
     @TempDir
     Path dataRoot;
 
@@ -120,8 +119,8 @@ class EnterpriseWorkspaceTest {
 
     @Test
     void theQuotaIsOnForTheEnterpriseEditionAndOffForThePersonalOne() {
-        assertThat(workspace("enterprise", GatewayAccess.NONE).quota().enabled()).isTrue();
-        assertThat(workspace("personal", GatewayAccess.NONE).quota().enabled()).isFalse();
+        assertThat(workspace("enterprise", GatewayAccess.NONE).quota().isEnabled()).isTrue();
+        assertThat(workspace("personal", GatewayAccess.NONE).quota().isEnabled()).isFalse();
     }
 
     private EnterpriseWorkspace workspace(String edition, GatewayAccess gateway) {

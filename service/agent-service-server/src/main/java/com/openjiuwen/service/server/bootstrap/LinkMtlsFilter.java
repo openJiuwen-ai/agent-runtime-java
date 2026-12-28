@@ -1,10 +1,11 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.bootstrap;
 
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.LinkMtlsProfile;
+
 import jakarta.servlet.Filter;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -12,6 +13,7 @@ import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -35,7 +37,6 @@ import java.util.HexFormat;
  * @since 2026-12-23
  */
 public final class LinkMtlsFilter implements Filter {
-
     /** The request attribute the servlet container fills with the authenticated client certificates. */
     public static final String CERTIFICATE_ATTRIBUTE = "jakarta.servlet.request.X509Certificate";
 
@@ -74,7 +75,12 @@ public final class LinkMtlsFilter implements Filter {
         chain.doFilter(request, response);
     }
 
-    /** @return the fingerprint of the authenticated client certificate, {@code null} without one */
+    /**
+     * Returns the fingerprint of the authenticated client certificate, {@code null} without one.
+     *
+     * @param request the request that carries the client certificate
+     * @return the fingerprint of the authenticated client certificate, {@code null} without one
+     */
     static String fingerprintOf(HttpServletRequest request) {
         if (!(request.getAttribute(CERTIFICATE_ATTRIBUTE) instanceof X509Certificate[] certificates)
                 || certificates.length == 0) {

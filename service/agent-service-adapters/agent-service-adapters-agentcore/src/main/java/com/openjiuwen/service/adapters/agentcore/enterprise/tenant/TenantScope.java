@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.tenant;
@@ -28,7 +28,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * @since 2026-12-22
  */
 public final class TenantScope implements EnterpriseRequestScope {
-
     private final String previousTenantRoot;
     private final AtomicBoolean closed = new AtomicBoolean();
 
@@ -60,7 +59,9 @@ public final class TenantScope implements EnterpriseRequestScope {
         return new TenantScope(previous);
     }
 
-    /** Restores the binding the thread carried before this scope; closing twice keeps the first restore. */
+    /**
+     * Restores the binding the thread carried before this scope; closing twice keeps the first restore.
+     */
     @Override
     public void close() {
         if (!closed.compareAndSet(false, true)) {

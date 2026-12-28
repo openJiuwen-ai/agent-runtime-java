@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.rails;
@@ -20,10 +20,16 @@ import java.util.function.Consumer;
  *
  * <p>A "token" in Python's {@code ContextVar} sense becomes a no-op reset handle
  * here; callers that previously held the token simply call {@link #resetToolProgress()}.
+ *
+ * @since 2026-12-21
  */
 public final class ToolProgressContext {
-
     private static final Logger LOG = LoggerFactory.getLogger(ToolProgressContext.class);
+
+    private static final ThreadLocal<ToolProgressCallback> CURRENT_TOOL_PROGRESS = new ThreadLocal<>();
+
+    private ToolProgressContext() {
+    }
 
     /**
      * Functional interface mirroring Python's
@@ -34,12 +40,12 @@ public final class ToolProgressContext {
      */
     @FunctionalInterface
     public interface ToolProgressCallback {
+        /**
+         * Reports one progress event of the running tool.
+         *
+         * @param event the progress event, with the fields the tool chooses to report
+         */
         void onProgress(Map<String, Object> event);
-    }
-
-    private static final ThreadLocal<ToolProgressCallback> CURRENT_TOOL_PROGRESS = new ThreadLocal<>();
-
-    private ToolProgressContext() {
     }
 
     /**

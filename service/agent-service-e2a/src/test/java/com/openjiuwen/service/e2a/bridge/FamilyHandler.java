@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.bridge;
@@ -16,27 +16,36 @@ import java.util.function.Function;
  * @since 2026-12-23
  */
 public class FamilyHandler implements E2ARequestHandler {
-
-    /** One call as the handler saw it. */
-    public record Call(String entryPoint, E2ARequestContext request, String thread) {
-    }
-
     /** Calls of the two families in the order they arrived. */
     public final List<Call> calls = new CopyOnWriteArrayList<>();
 
     private final Function<E2ARequestContext, HandlerResult> answer;
 
-    /** Create a handler that answers every call with an empty result. */
+    /**
+     * Create a handler that answers every call with an empty result.
+     */
     public FamilyHandler() {
         this(request -> HandlerResult.ok(Map.of()));
     }
 
-    /** @param answer computes the answer of a call of the two families */
+    /**
+     * Create a handler that computes every answer with the given function.
+     *
+     * @param answer computes the answer of a call of the two families
+     */
     public FamilyHandler(Function<E2ARequestContext, HandlerResult> answer) {
         this.answer = answer;
     }
 
-    /** @return the most recent call of the two families */
+    /** One call as the handler saw it. */
+    public record Call(String entryPoint, E2ARequestContext request, String thread) {
+    }
+
+    /**
+     * Returns the most recent call of the two families.
+     *
+     * @return the most recent call of the two families
+     */
     public Call last() {
         return calls.get(calls.size() - 1);
     }

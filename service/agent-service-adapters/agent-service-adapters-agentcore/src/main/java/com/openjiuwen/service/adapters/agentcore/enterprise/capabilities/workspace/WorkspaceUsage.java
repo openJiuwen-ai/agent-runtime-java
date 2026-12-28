@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.workspace;
@@ -32,54 +32,17 @@ import java.util.function.Function;
  * @since 2026-12-23
  */
 public final class WorkspaceUsage implements AutoCloseable {
-
     /** Environment variable that overrides the pause between two measurement passes, in seconds. */
     public static final String RECONCILE_INTERVAL_ENVIRONMENT = "AGENT_WORKSPACE_QUOTA_RECONCILE_INTERVAL_SECONDS";
+
     /** Default pause between two measurement passes. */
     public static final Duration DEFAULT_RECONCILE_INTERVAL = Duration.ofSeconds(300);
+
     /** Most profiles one pass measures; the rest follow in the next pass. */
     static final int RECONCILE_BATCH = 8;
 
-    /** Where a measurement is reported: the identity a tenant resolves to. */
-    @FunctionalInterface
-    public interface Reporter {
-        /**
-         * Reports the usage of one identity.
-         *
-         * @param userId the user of the identity
-         * @param groupId the group of the identity
-         * @param botId the bot of the identity
-         * @param usedBytes the bytes the profile uses
-         */
-        void report(String userId, String groupId, String botId, long usedBytes);
-    }
-
-    /** The identity a tenant resolves to. */
-    public record Identity(String userId, String groupId, String botId) {
-    }
-
     private static final Logger LOG = LoggerFactory.getLogger(WorkspaceUsage.class);
     private static final AtomicInteger THREADS = new AtomicInteger();
-
-    /** The measurement of one profile; its fields are guarded by the entry's monitor. */
-    private static final class Entry {
-        private long usedBytes;
-        private boolean hasValue;
-        private long measuredAtNanos;
-        private Identity identity;
-
-        private synchronized void store(long used, long now) {
-            usedBytes = Math.max(0, used);
-            hasValue = true;
-            measuredAtNanos = now;
-        }
-
-        private synchronized void activate(Identity tenant) {
-            if (tenant != null) {
-                identity = tenant;
-            }
-        }
-    }
 
     private final Map<Path, Entry> entries = new ConcurrentHashMap<>();
     private final Reporter reporter;
@@ -109,6 +72,44 @@ public final class WorkspaceUsage implements AutoCloseable {
                 TimeUnit.MILLISECONDS);
     }
 
+    /** Where a measurement is reported: the identity a tenant resolves to. */
+    @FunctionalInterface
+    public interface Reporter {
+        /**
+         * Reports the usage of one identity.
+         *
+         * @param userId the user of the identity
+         * @param groupId the group of the identity
+         * @param botId the bot of the identity
+         * @param usedBytes the bytes the profile uses
+         */
+        void report(String userId, String groupId, String botId, long usedBytes);
+    }
+
+    /** The identity a tenant resolves to. */
+    public record Identity(String userId, String groupId, String botId) {
+    }
+
+    /** The measurement of one profile; its fields are guarded by the entry's monitor. */
+    private static final class Entry {
+        private long usedBytes;
+        private boolean hasValue;
+        private long measuredAtNanos;
+        private Identity identity;
+
+        private synchronized void store(long used, long now) {
+            usedBytes = Math.max(0, used);
+            hasValue = true;
+            measuredAtNanos = now;
+        }
+
+        private synchronized void activate(Identity tenant) {
+            if (tenant != null) {
+                identity = tenant;
+            }
+        }
+    }
+
     /**
      * Reads the pause between two measurement passes from the environment.
      *
@@ -131,7 +132,12 @@ public final class WorkspaceUsage implements AutoCloseable {
         }
     }
 
-    /** @return the last measurement of a profile, {@code 0} when there is none */
+    /**
+     * Returns the last measurement of a profile.
+     *
+     * @param profileRoot the root directory of the profile
+     * @return the last measurement of a profile, {@code 0} when there is none
+     */
     public long cached(Path profileRoot) {
         Entry entry = entries.get(key(profileRoot));
         if (entry == null) {
@@ -142,7 +148,12 @@ public final class WorkspaceUsage implements AutoCloseable {
         }
     }
 
-    /** @return whether a profile was measured at least once */
+    /**
+     * Tells whether a profile was measured at least once.
+     *
+     * @param profileRoot the root directory of the profile
+     * @return whether a profile was measured at least once
+     */
     public boolean hasValue(Path profileRoot) {
         Entry entry = entries.get(key(profileRoot));
         if (entry == null) {

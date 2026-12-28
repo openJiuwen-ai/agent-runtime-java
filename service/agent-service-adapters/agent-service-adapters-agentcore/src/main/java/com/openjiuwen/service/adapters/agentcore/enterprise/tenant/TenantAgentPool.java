@@ -1,10 +1,11 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.tenant;
 
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.AgentPool;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -40,54 +41,29 @@ import java.util.function.Supplier;
  * @since 2026-12-23
  */
 public final class TenantAgentPool implements AgentPool {
-
     /** Default number of tenants whose agents are kept. */
     public static final int DEFAULT_MAX_SIZE = 100;
+
     /** Default time a tenant goes unserved before its agents are released. */
     public static final Duration DEFAULT_TTL = Duration.ofSeconds(600);
+
     /** Environment variable that overrides the number of tenants. */
     public static final String MAX_SIZE_ENVIRONMENT = "AGENT_POOL_MAX_SIZE";
+
     /** Environment variable that overrides the idle time, in seconds. */
     public static final String TTL_ENVIRONMENT = "AGENT_POOL_TTL";
 
     private static final Logger LOG = LoggerFactory.getLogger(TenantAgentPool.class);
 
-    /** One agent of a tenant slot, with what it was built for. */
-    private static final class Instance {
-        private final Object agent;
-        private final Object variant;
-        private final Disposer<Object> disposer;
-        private boolean busy;
-
-        private Instance(Object agent, Object variant, Disposer<Object> disposer) {
-            this.agent = agent;
-            this.variant = variant;
-            this.disposer = disposer;
-        }
-    }
-
-    /** The agents of one tenant. */
-    private static final class Tenant {
-        private final Map<String, Instance> slots = new HashMap<>();
-        private long lastAccessMillis;
-
-        private boolean serving() {
-            return slots.values().stream().anyMatch(instance -> instance.busy);
-        }
-
-        private void touch(long now) {
-            lastAccessMillis = now;
-        }
-    }
-
     private final Integer maxSize;
     private final Duration ttl;
     private final Set<String> pinnedTenantKeys;
     private final Clock clock;
+
     /** The kept tenants, least recently used first. Guarded by the monitor of this pool. */
     private final Map<String, Tenant> tenants = new LinkedHashMap<>(16, 0.75F, true);
     private final ConcurrentMap<String, ReentrantLock> locks = new ConcurrentHashMap<>();
-    private boolean closed;
+    private boolean isClosed;
 
     /**
      * Creates a pool with explicit limits.
@@ -102,6 +78,34 @@ public final class TenantAgentPool implements AgentPool {
         this.ttl = ttl == null || ttl.isNegative() ? null : ttl;
         this.pinnedTenantKeys = Set.copyOf(pinnedTenantKeys);
         this.clock = Objects.requireNonNull(clock, "clock is required");
+    }
+
+    /** One agent of a tenant slot, with what it was built for. */
+    private static final class Instance {
+        private final Object agent;
+        private final Object variant;
+        private final Disposer<Object> disposer;
+        private boolean isBusy;
+
+        private Instance(Object agent, Object variant, Disposer<Object> disposer) {
+            this.agent = agent;
+            this.variant = variant;
+            this.disposer = disposer;
+        }
+    }
+
+    /** The agents of one tenant. */
+    private static final class Tenant {
+        private final Map<String, Instance> slots = new HashMap<>();
+        private long lastAccessMillis;
+
+        private boolean serving() {
+            return slots.values().stream().anyMatch(instance -> instance.isBusy);
+        }
+
+        private void touch(long now) {
+            lastAccessMillis = now;
+        }
     }
 
     /**
@@ -127,7 +131,6 @@ public final class TenantAgentPool implements AgentPool {
         Objects.requireNonNull(variant, "variant is required");
         Objects.requireNonNull(factory, "factory is required");
         Objects.requireNonNull(disposer, "disposer is required");
-        List<Instance> discarded = new ArrayList<>();
         evictIdle();
         // Fast path: an idle agent of the same variant is lent without taking the creation lock, so a
         // cache hit never waits for another request of the tenant that is building an agent.
@@ -135,7 +138,7 @@ public final class TenantAgentPool implements AgentPool {
             ensureOpen();
             Instance idle = idleInstance(tenants.get(tenantKey), slot);
             if (idle != null && idle.variant.equals(variant)) {
-                idle.busy = true;
+                idle.isBusy = true;
                 return new Lease<>(tenantKey, slot, cast(idle.agent), true);
             }
         }
@@ -148,13 +151,14 @@ public final class TenantAgentPool implements AgentPool {
                 ensureOpen();
                 Instance idle = idleInstance(tenants.get(tenantKey), slot);
                 if (idle != null && idle.variant.equals(variant)) {
-                    idle.busy = true;
+                    idle.isBusy = true;
                     return new Lease<>(tenantKey, slot, cast(idle.agent), true);
                 }
             }
             // The agent is built outside the monitor: building takes time and must not block other tenants.
             T agent = factory.get();
-            boolean pooled;
+            List<Instance> discarded = new ArrayList<>();
+            boolean isPooled;
             synchronized (this) {
                 ensureOpen();
                 Tenant tenant = tenants.get(tenantKey);
@@ -168,18 +172,18 @@ public final class TenantAgentPool implements AgentPool {
                 tenant.touch(clock.millis());
                 Instance previous = tenant.slots.get(slot);
                 // The agent of the slot that serves another request stays; this request runs on its own.
-                pooled = previous == null || !previous.busy;
-                if (pooled) {
+                isPooled = previous == null || !previous.isBusy;
+                if (isPooled) {
                     if (previous != null) {
                         discarded.add(previous);
                     }
                     Instance instance = new Instance(agent, variant, cast(disposer));
-                    instance.busy = true;
+                    instance.isBusy = true;
                     tenant.slots.put(slot, instance);
                 }
             }
             release(discarded);
-            return new Lease<>(tenantKey, slot, agent, pooled);
+            return new Lease<>(tenantKey, slot, agent, isPooled);
         } finally {
             lock.unlock();
             dropStaleLock(lockKey, tenantKey);
@@ -188,7 +192,7 @@ public final class TenantAgentPool implements AgentPool {
 
     @Override
     public <T> void release(Lease<T> lease, Disposer<T> disposer) {
-        if (!lease.pooled()) {
+        if (!lease.isPooled()) {
             disposer.dispose(lease.agent());
             return;
         }
@@ -196,19 +200,28 @@ public final class TenantAgentPool implements AgentPool {
             Tenant tenant = tenants.get(lease.tenantKey());
             Instance instance = tenant == null ? null : tenant.slots.get(lease.slot());
             if (instance != null && instance.agent == lease.agent()) {
-                instance.busy = false;
+                instance.isBusy = false;
                 tenant.touch(clock.millis());
             }
             // An instance that is gone was released by close(), together with the whole pool.
         }
     }
 
-    /** @return the number of tenants whose agents are kept */
+    /**
+     * Returns the number of tenants whose agents are kept.
+     *
+     * @return the number of tenants whose agents are kept
+     */
     public synchronized int tenants() {
         return tenants.size();
     }
 
-    /** @return the number of agents kept for one tenant */
+    /**
+     * Returns the number of agents kept for the tenant.
+     *
+     * @param tenantKey the tenant key
+     * @return the number of agents kept for the tenant
+     */
     public synchronized int agents(String tenantKey) {
         Tenant tenant = tenants.get(tenantKey);
         return tenant == null ? 0 : tenant.slots.size();
@@ -218,10 +231,10 @@ public final class TenantAgentPool implements AgentPool {
     public void close() {
         List<Instance> kept = new ArrayList<>();
         synchronized (this) {
-            if (closed) {
+            if (isClosed) {
                 return;
             }
-            closed = true;
+            isClosed = true;
             tenants.values().forEach(tenant -> kept.addAll(tenant.slots.values()));
             tenants.clear();
             locks.clear();
@@ -229,20 +242,27 @@ public final class TenantAgentPool implements AgentPool {
         release(kept);
     }
 
-    /** The agent of a tenant slot that was returned, when there is one. */
+    /**
+     * The agent of a tenant slot that was returned, when there is one.
+     *
+     * @param tenant the tenant of the slot
+     * @param slot the slot name
+     * @return the agent of the slot that was returned, {@code null} when there is none
+     */
     private static Instance idleInstance(Tenant tenant, String slot) {
         if (tenant == null) {
             return null;
         }
         Instance instance = tenant.slots.get(slot);
-        return instance != null && !instance.busy ? instance : null;
+        return instance != null && !instance.isBusy ? instance : null;
     }
 
     /**
      * Makes room for a tenant that is not kept yet by evicting the least recently used tenants that may go.
      *
+     * @param tenantKey the key of the tenant that is to be kept
      * @param discarded receives the agents of the evicted tenants
-     * @return whether the tenant can be kept; false when every place is taken by tenants that cannot go
+     * @return whether the tenant can be kept; {@code false} when every place is taken by tenants that cannot go
      */
     private boolean admit(String tenantKey, List<Instance> discarded) {
         if (maxSize == null || pinnedTenantKeys.contains(tenantKey)) {
@@ -258,7 +278,9 @@ public final class TenantAgentPool implements AgentPool {
         return unpinnedTenants() < maxSize;
     }
 
-    /** Releases the agents of the tenants that went unserved for longer than the idle time. */
+    /**
+     * Releases the agents of the tenants that went unserved for longer than the idle time.
+     */
     private void evictIdle() {
         if (ttl == null) {
             return;
@@ -281,7 +303,11 @@ public final class TenantAgentPool implements AgentPool {
         release(discarded);
     }
 
-    /** The least recently used tenant that may be evicted, or {@code null} when there is none. */
+    /**
+     * Returns the least recently used tenant that may be evicted, or {@code null} when there is none.
+     *
+     * @return the least recently used tenant that may be evicted, or {@code null} when there is none
+     */
     private Map.Entry<String, Tenant> leastRecentlyUsedEvictable() {
         for (Map.Entry<String, Tenant> entry : tenants.entrySet()) {
             if (!pinnedTenantKeys.contains(entry.getKey()) && !entry.getValue().serving()) {
@@ -295,7 +321,12 @@ public final class TenantAgentPool implements AgentPool {
         return (int) tenants.keySet().stream().filter(key -> !pinnedTenantKeys.contains(key)).count();
     }
 
-    /** Forgets the lock of a tenant that is not kept, when no request holds or waits for it. */
+    /**
+     * Forgets the lock of a tenant that is not kept, when no request holds or waits for it.
+     *
+     * @param lockKey the key of the lock that may be forgotten
+     * @param tenantKey the key of the tenant that is no longer kept
+     */
     private void dropStaleLock(String lockKey, String tenantKey) {
         synchronized (this) {
             if (!tenants.containsKey(tenantKey)) {
@@ -306,7 +337,7 @@ public final class TenantAgentPool implements AgentPool {
     }
 
     private void ensureOpen() {
-        if (closed) {
+        if (isClosed) {
             throw new IllegalStateException("agent pool is closed");
         }
     }
@@ -329,6 +360,11 @@ public final class TenantAgentPool implements AgentPool {
     /**
      * Reads a limit from the environment: absent is the default, empty or non-positive removes the limit, and
      * an invalid value is the default.
+     *
+     * @param environment the environment the limit is read from
+     * @param name the name of the limit
+     * @param fallback the value used when the limit is unset or invalid
+     * @return the limit, {@code null} when the limit is removed
      */
     private static Integer limit(Function<String, String> environment, String name, int fallback) {
         String raw = environment.apply(name);

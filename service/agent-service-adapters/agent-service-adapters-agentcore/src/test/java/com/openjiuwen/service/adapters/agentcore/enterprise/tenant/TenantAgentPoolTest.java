@@ -28,7 +28,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  * rule, the capacity and idle evictions, the pinned tenant and the environment limits.
  */
 class TenantAgentPoolTest {
-
     private final List<String> disposed = new ArrayList<>();
     private final MutableClock clock = new MutableClock(0);
 
@@ -37,11 +36,11 @@ class TenantAgentPoolTest {
         TenantAgentPool pool = pool(10, Duration.ofSeconds(600));
         AgentPool.Lease<String> first = pool.acquire("t1", "s1", "v", () -> "agent-1", this::dispose);
 
-        assertThat(first.pooled()).isTrue();
+        assertThat(first.isPooled()).isTrue();
         pool.release(first, this::dispose);
         AgentPool.Lease<String> second = pool.acquire("t1", "s1", "v", () -> "agent-2", this::dispose);
 
-        assertThat(second.pooled()).isTrue();
+        assertThat(second.isPooled()).isTrue();
         assertThat(second.agent()).isEqualTo("agent-1");
         assertThat(pool.agents("t1")).isEqualTo(1);
         assertThat(disposed).isEmpty();
@@ -54,7 +53,7 @@ class TenantAgentPoolTest {
         AgentPool.Lease<String> concurrent = pool.acquire("t1", "s1", "v", () -> "agent-2", this::dispose);
 
         // One agent serves one request at a time: the second request runs on its own agent.
-        assertThat(concurrent.pooled()).isFalse();
+        assertThat(concurrent.isPooled()).isFalse();
         assertThat(concurrent.agent()).isEqualTo("agent-2");
         pool.release(concurrent, this::dispose);
         assertThat(disposed).containsExactly("agent-2");
@@ -71,7 +70,7 @@ class TenantAgentPoolTest {
 
         AgentPool.Lease<String> rebuilt = pool.acquire("t1", "s1", "model-b", () -> "agent-2", this::dispose);
 
-        assertThat(rebuilt.pooled()).isTrue();
+        assertThat(rebuilt.isPooled()).isTrue();
         assertThat(rebuilt.agent()).isEqualTo("agent-2");
         assertThat(disposed).containsExactly("agent-1");
         assertThat(pool.agents("t1")).isEqualTo(1);
@@ -82,7 +81,7 @@ class TenantAgentPoolTest {
         TenantAgentPool pool = pool(10, Duration.ofSeconds(600));
         pool.release(pool.acquire("t1", "s1", "v", () -> "agent-1", this::dispose), this::dispose);
         clock.advance(Duration.ofSeconds(600));
-        assertThat(pool.acquire("t2", "s1", "v", () -> "agent-2", this::dispose).pooled()).isTrue();
+        assertThat(pool.acquire("t2", "s1", "v", () -> "agent-2", this::dispose).isPooled()).isTrue();
         assertThat(disposed).isEmpty();
 
         clock.advance(Duration.ofSeconds(1));
@@ -102,7 +101,7 @@ class TenantAgentPoolTest {
         clock.advance(Duration.ofSeconds(1));
         pool.release(pool.acquire("t1", "s1", "v", () -> "agent-x", this::dispose), this::dispose);
 
-        assertThat(pool.acquire("t3", "s1", "v", () -> "agent-3", this::dispose).pooled()).isTrue();
+        assertThat(pool.acquire("t3", "s1", "v", () -> "agent-3", this::dispose).isPooled()).isTrue();
 
         assertThat(disposed).containsExactly("agent-2");
         assertThat(pool.tenants()).isEqualTo(2);
@@ -116,7 +115,7 @@ class TenantAgentPoolTest {
         AgentPool.Lease<String> newcomer = pool.acquire("t2", "s1", "v", () -> "agent-2", this::dispose);
 
         // Every place is taken by a tenant that cannot go: the newcomer gets an agent of its own.
-        assertThat(newcomer.pooled()).isFalse();
+        assertThat(newcomer.isPooled()).isFalse();
         assertThat(disposed).isEmpty();
         pool.release(newcomer, this::dispose);
         assertThat(disposed).containsExactly("agent-2");
@@ -130,10 +129,10 @@ class TenantAgentPoolTest {
         pool.release(pool.acquire("default", "s1", "v", () -> "agent-default", this::dispose), this::dispose);
 
         AgentPool.Lease<String> first = pool.acquire("t1", "s1", "v", () -> "agent-1", this::dispose);
-        assertThat(first.pooled()).isTrue();
+        assertThat(first.isPooled()).isTrue();
         pool.release(first, this::dispose);
         clock.advance(Duration.ofSeconds(3600));
-        assertThat(pool.acquire("t2", "s1", "v", () -> "agent-2", this::dispose).pooled()).isTrue();
+        assertThat(pool.acquire("t2", "s1", "v", () -> "agent-2", this::dispose).isPooled()).isTrue();
 
         // t1 expired and t2 was admitted; the pinned tenant is still there.
         assertThat(disposed).containsExactly("agent-1");
@@ -190,7 +189,7 @@ class TenantAgentPoolTest {
             start.countDown();
             int pooled = 0;
             for (Future<AgentPool.Lease<String>> lease : leases) {
-                if (lease.get(10, TimeUnit.SECONDS).pooled()) {
+                if (lease.get(10, TimeUnit.SECONDS).isPooled()) {
                     pooled++;
                 }
             }
@@ -210,13 +209,13 @@ class TenantAgentPoolTest {
 
     @Test
     void limitsComeFromTheEnvironmentLikeThePythonOnes() {
-        assertThat(poolOf("5", "30").acquire("t1", "s1", "v", () -> "a", this::dispose).pooled()).isTrue();
+        assertThat(poolOf("5", "30").acquire("t1", "s1", "v", () -> "a", this::dispose).isPooled()).isTrue();
 
         // Blank and non-positive values remove a limit; an invalid value keeps the default.
         TenantAgentPool unlimited = poolOf("", "0");
         for (int index = 0; index < 3; index++) {
             String tenant = "t" + index;
-            assertThat(unlimited.acquire(tenant, "s1", "v", () -> "agent-" + tenant, this::dispose).pooled())
+            assertThat(unlimited.acquire(tenant, "s1", "v", () -> "agent-" + tenant, this::dispose).isPooled())
                     .isTrue();
         }
         assertThat(unlimited.tenants()).isEqualTo(3);
@@ -231,7 +230,7 @@ class TenantAgentPoolTest {
         TenantAgentPool pool = poolOf("1", "600");
         pool.release(pool.acquire("t1", "s1", "v", () -> "agent-1", this::dispose), this::dispose);
 
-        assertThat(pool.acquire("t2", "s1", "v", () -> "agent-2", this::dispose).pooled()).isTrue();
+        assertThat(pool.acquire("t2", "s1", "v", () -> "agent-2", this::dispose).isPooled()).isTrue();
 
         assertThat(disposed).containsExactly("agent-1");
     }

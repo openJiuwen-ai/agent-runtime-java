@@ -1,14 +1,16 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.bootstrap;
 
-import ch.qos.logback.classic.Level;
-import ch.qos.logback.classic.Logger;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseEdition;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseLogging;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.GatewayAccess;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+
 import org.slf4j.LoggerFactory;
 
 /**
@@ -23,7 +25,6 @@ import org.slf4j.LoggerFactory;
  * @since 2026-12-23
  */
 public final class EnterpriseLoggingApplier {
-
     private static final org.slf4j.Logger LOG = LoggerFactory.getLogger(EnterpriseLoggingApplier.class);
 
     private final EnterpriseEdition edition;
@@ -40,7 +41,9 @@ public final class EnterpriseLoggingApplier {
         this.gateway = gateway;
     }
 
-    /** Reads the logging configuration and applies it; called once, when the context assembles. */
+    /**
+     * Reads the logging configuration and applies it; called once, when the context assembles.
+     */
     public void applyNow() {
         if (!edition.isEnterprise()) {
             return;

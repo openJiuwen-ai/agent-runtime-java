@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.mcp;
@@ -54,7 +54,6 @@ import java.util.function.LongSupplier;
  * @since 2026-12-23
  */
 public final class McpConnections implements AutoCloseable {
-
     private static final Logger log = LoggerFactory.getLogger(McpConnections.class);
 
     /** Tag no agent has. A missing tag would mean "visible to every agent" to agent-core. */
@@ -81,9 +80,11 @@ public final class McpConnections implements AutoCloseable {
     private final Set<Connection> registered = new HashSet<>();
     private final McpConnector connector = new McpConnector();
     private final LongSupplier nanoTime;
-    private boolean closed;
+    private boolean isClosed;
 
-    /** Creates an owner without connections. */
+    /**
+     * Creates an owner without connections.
+     */
     public McpConnections() {
         this(System::nanoTime);
     }
@@ -188,12 +189,14 @@ public final class McpConnections implements AutoCloseable {
         }
     }
 
-    /** Closes every connection, also those in use. Later calls fail. */
+    /**
+     * Closes every connection, also those in use. Later calls fail.
+     */
     @Override
     public void close() {
         List<Connection> open;
         synchronized (lock) {
-            closed = true;
+            isClosed = true;
             open = List.copyOf(registered);
             registered.clear();
             slots.clear();
@@ -273,7 +276,16 @@ public final class McpConnections implements AutoCloseable {
         }
     }
 
-    /** Reuses or replaces the connection of one server. The caller holds the gate of that server. */
+    /**
+     * Reuses or replaces the connection of one server. The caller holds the gate of that server.
+     *
+     * @param key the key of the server
+     * @param slot the slot of the server
+     * @param disconnects the disconnect count the connection must still match
+     * @param spec the specification of the server
+     * @param isLeased whether the connection is leased
+     * @return the connection of the server
+     */
     private Connection openAlone(Key key, Slot slot, long disconnects, McpServerSpec spec, boolean isLeased) {
         Connection open;
         boolean isShared;
@@ -328,7 +340,12 @@ public final class McpConnections implements AutoCloseable {
         return fresh;
     }
 
-    /** The caller holds {@link #lock}. */
+    /**
+     * Marks a connection as in use. The caller holds {@link #lock}.
+     *
+     * @param connection the connection to mark as in use
+     * @param isLeased whether the use is a lease
+     */
     private void use(Connection connection, boolean isLeased) {
         connection.leases += isLeased ? 1 : 0;
         connection.lastUse = nanoTime.getAsLong();
@@ -339,15 +356,25 @@ public final class McpConnections implements AutoCloseable {
                 cause);
     }
 
-    /** The caller holds {@link #lock}. */
+    /**
+     * Checks that the server is still wanted. The caller holds {@link #lock}.
+     *
+     * @param slot the slot of the server
+     * @param disconnects the disconnect count the connection must still match
+     */
     private void requireWanted(Slot slot, long disconnects) {
-        if (closed || slot.disconnects != disconnects) {
+        if (isClosed || slot.disconnects != disconnects) {
             throw new McpConnectException("MCP_CONNECT_FAILED", "The MCP server was disconnected meanwhile", Map.of(),
                     null);
         }
     }
 
-    /** The caller holds {@link #lock}. */
+    /**
+     * Forgets the connection of a server that is no longer used. The caller holds {@link #lock}.
+     *
+     * @param key the key of the server
+     * @param slot the slot of the server
+     */
     private void forgetIfUnused(Key key, Slot slot) {
         if (slot.waiting == 0 && slot.current == null) {
             slots.remove(key, slot);
@@ -382,7 +409,12 @@ public final class McpConnections implements AutoCloseable {
         }
     }
 
-    /** Connects a server and hands the connection to agent-core under the private tag. */
+    /**
+     * Connects a server and hands the connection to agent-core under the private tag.
+     *
+     * @param spec the specification of the server
+     * @return the connection handed to agent-core
+     */
     private Connection register(McpServerSpec spec) {
         String serverPart = McpFunctionNames.server(spec.name());
         // No dots: agent-core separates connection id, server name and tool name with them.
@@ -411,7 +443,11 @@ public final class McpConnections implements AutoCloseable {
         return connection;
     }
 
-    /** Ends a connection. It must not be called with {@link #lock} held, because a child process may take a moment. */
+    /**
+     * Ends a connection. It must not be called with {@link #lock} held, because a child process may take a moment.
+     *
+     * @param connection the connection to end
+     */
     private static void unregister(Connection connection) {
         try {
             Runner.resourceMgr().removeMcpServer(connection.id, null, null, null, true);

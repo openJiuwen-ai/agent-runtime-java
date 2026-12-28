@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.skill;
@@ -26,7 +26,6 @@ import java.util.Set;
  * @since 2026-12-23
  */
 final class SkillLedger {
-
     /** File name inside the managed skills directory. */
     static final String FILE_NAME = "skills_state.json";
 
@@ -111,7 +110,11 @@ final class SkillLedger {
         FileTrees.replaceFile(file, MAPPER.writerWithDefaultPrettyPrinter().writeValueAsBytes(root), file.getParent());
     }
 
-    /** @return the names whose enabled flag is false */
+    /**
+     * Returns the names whose enabled flag is {@code false}.
+     *
+     * @return the names whose enabled flag is {@code false}
+     */
     Set<String> disabledNames() {
         Set<String> names = new LinkedHashSet<>();
         root.path(CONFIGS).fields().forEachRemaining(entry -> {
@@ -237,7 +240,13 @@ final class SkillLedger {
         return Optional.empty();
     }
 
-    /** An installation record may name a directory that differs from the skill name. */
+    /**
+     * An installation record may name a directory that differs from the skill name.
+     *
+     * @param entry the installation record that is checked
+     * @param name the name of the skill
+     * @return whether the record is an installation record of the skill
+     */
     private static boolean isRecordOf(JsonNode entry, String name) {
         return name.equals(text(entry, "entity_dir").or(() -> text(entry, NAME)).orElse(""));
     }

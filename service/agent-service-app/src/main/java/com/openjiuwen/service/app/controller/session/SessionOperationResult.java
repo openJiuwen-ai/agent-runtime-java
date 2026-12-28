@@ -16,7 +16,6 @@ package com.openjiuwen.service.app.controller.session;
  */
 public record SessionOperationResult(boolean isAccepted, SessionState state, boolean isAlreadyInState,
         String detail) {
-
     /**
      * Build an accepted result for a state transition now in progress.
      *

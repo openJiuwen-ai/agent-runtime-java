@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.prompts;
@@ -12,9 +12,10 @@ import com.openjiuwen.harness.rails.DeepAgentRail;
  *
  * <p>Migrated from the private repository's {@code jiuwenswarm-server} module, {@code server/agent/prompt}
  * package. The section name is unchanged: it is part of the model request, not a module or package name.
+ *
+ * @since 2026-12-21
  */
 public final class ResponsePromptRail extends DeepAgentRail {
-
     /** Name of the system-prompt section this rail owns. */
     static final String MESSAGE_NAME = "jiuwenswarm.response";
 

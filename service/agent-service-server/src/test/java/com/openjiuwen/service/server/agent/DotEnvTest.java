@@ -21,7 +21,6 @@ import java.util.Map;
  * @since 2026-12-19
  */
 class DotEnvTest {
-
     @TempDir
     Path directory;
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.extension;
@@ -21,7 +21,6 @@ import java.util.Set;
  */
 public record TurnEquipment(List<Path> skillDirectories, Set<String> disabledSkills, String mcpScope,
         List<McpServerSpec> mcpServers) {
-
     /** Equipment of a turn without skills and MCP servers. */
     public static final TurnEquipment NONE = new TurnEquipment(List.of(), Set.of(), "", List.of());
 

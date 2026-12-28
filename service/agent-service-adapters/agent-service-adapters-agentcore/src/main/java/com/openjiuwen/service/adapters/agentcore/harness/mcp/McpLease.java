@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.mcp;
@@ -12,7 +12,6 @@ package com.openjiuwen.service.adapters.agentcore.harness.mcp;
  * @since 2026-12-23
  */
 public interface McpLease extends AutoCloseable {
-
     /**
      * Makes the servers of this lease, and no others, available to an agent.
      *
@@ -20,11 +19,17 @@ public interface McpLease extends AutoCloseable {
      */
     void attachTo(Object agent);
 
-    /** Ends the use. Closing twice has no effect. */
+    /**
+     * Ends the use. Closing twice has no effect.
+     */
     @Override
     void close();
 
-    /** @return a lease without servers */
+    /**
+     * Returns a lease without servers.
+     *
+     * @return a lease without servers
+     */
     static McpLease none() {
         return new McpLease() {
             @Override

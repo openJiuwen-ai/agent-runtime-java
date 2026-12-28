@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.mcp;
@@ -25,7 +25,6 @@ import java.util.Map;
  */
 public record McpServerSpec(String name, String transport, String command, List<String> args,
         Map<String, String> env, String url, Map<String, String> headers, Duration timeout) {
-
     /** Child process speaking MCP over its standard streams. */
     public static final String STDIO = "stdio";
 
