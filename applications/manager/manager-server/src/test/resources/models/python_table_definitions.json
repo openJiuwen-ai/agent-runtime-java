@@ -1,0 +1,1261 @@
+{
+ "a2a_access_policy_template": {
+  "python_attr": "template_models.A2A_ACCESS_POLICY_TEMPLATE_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "policy_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "policy_name", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "description", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "mode", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 16},
+   {"name": "member_template_ids", "data_type": "json", "primary_key": false, "nullable": false, "default": "list", "default_type": "callable", "unique": false, "autoincrement": false, "length": null},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "revision", "data_type": "integer", "primary_key": false, "nullable": false, "default": 1, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["policy_id"], "name": null, "unique": true}
+  ]
+ },
+ "a2a_discovery_settings": {
+  "python_attr": "template_models.A2A_DISCOVERY_SETTINGS_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "settings_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 32},
+   {"name": "allow_http", "data_type": "boolean", "primary_key": false, "nullable": false, "default": false, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "allow_private_network", "data_type": "boolean", "primary_key": false, "nullable": false, "default": false, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "allow_public_http", "data_type": "boolean", "primary_key": false, "nullable": false, "default": false, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["settings_id"], "name": null, "unique": true}
+  ]
+ },
+ "a2a_outbound_discovery": {
+  "python_attr": "template_models.A2A_OUTBOUND_DISCOVERY_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "discovery_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "payload", "data_type": "json", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "expires_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["discovery_id"], "name": null, "unique": true}
+  ]
+ },
+ "a2a_outbound_template": {
+  "python_attr": "template_models.A2A_OUTBOUND_TEMPLATE_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "template_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "template_name", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "description", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "a2a_tags", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "source_url", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 2048},
+   {"name": "card_path", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "registration_key", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 71},
+   {"name": "agent_card", "data_type": "json", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "card_fingerprint", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "card_revision", "data_type": "integer", "primary_key": false, "nullable": false, "default": 1, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "selected_interface", "data_type": "json", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "credential", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 4096},
+   {"name": "connect_timeout_seconds", "data_type": "float", "primary_key": false, "nullable": false, "default": 10.0, "default_type": "float", "unique": false, "autoincrement": false, "length": null},
+   {"name": "sync_wait_seconds", "data_type": "float", "primary_key": false, "nullable": false, "default": 120.0, "default_type": "float", "unique": false, "autoincrement": false, "length": null},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "pending_revision", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "last_checked_at", "data_type": "datetime", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "last_error_code", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "last_error_summary", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["template_id"], "name": null, "unique": true},
+   {"columns": ["registration_key"], "name": null, "unique": true}
+  ]
+ },
+ "a2ui_template": {
+  "python_attr": "template_models.A2UI_TEMPLATE_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "template_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "template_name", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "description", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "a2ui_enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": false, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "protocol_version", "data_type": "string", "primary_key": false, "nullable": false, "default": "0.8", "default_type": "str", "unique": false, "autoincrement": false, "length": 16},
+   {"name": "stream_validation_enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "dev_smoke_tools_enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": false, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["template_id"], "name": null, "unique": true}
+  ]
+ },
+ "advanced_config_template": {
+  "python_attr": "template_models.ADVANCED_CONFIG_TEMPLATE_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "template_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "template_name", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "description", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "progressive_tool_enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "progressive_tool_optimize", "data_type": "boolean", "primary_key": false, "nullable": false, "default": false, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "a4p_enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": false, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "enable_kv_cache_affinity", "data_type": "boolean", "primary_key": false, "nullable": false, "default": false, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["template_id"], "name": null, "unique": true}
+  ]
+ },
+ "agent_definition": {
+  "python_attr": "agent_definition_models.AGENT_DEFINITION_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "agent_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 43},
+   {"name": "agent_name", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "agent_config_template_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "runtime_template_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "agent_config_template_name", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "runtime_template_name", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "deleted", "data_type": "boolean", "primary_key": false, "nullable": false, "default": false, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "deleted_reason", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 32},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["agent_id"], "name": null, "unique": true},
+   {"columns": ["agent_config_template_id", "runtime_template_id"], "name": "uq_agent_id_rt_id", "unique": true},
+   {"columns": ["runtime_template_id"], "name": null, "unique": false},
+   {"columns": ["agent_name"], "name": null, "unique": false}
+  ]
+ },
+ "agent_template": {
+  "python_attr": "template_models.AGENT_TEMPLATE_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "template_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "template_name", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "description", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "agent_tags", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "template_ref", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["template_id"], "name": null, "unique": true}
+  ]
+ },
+ "approval_order": {
+  "python_attr": "approval_models.APPROVAL_ORDER_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "bigint", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "cluster_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "order_num", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "title", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "applicant_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "approver_id", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "group_id", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "bot_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "status", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 16},
+   {"name": "expires_at", "data_type": "datetime3", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "finished_at", "data_type": "datetime3", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "business_type", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "reason", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 1024},
+   {"name": "apply_data", "data_type": "json", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "result_data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime3", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "updated_at", "data_type": "datetime3", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["order_num"], "name": null, "unique": true},
+   {"columns": ["business_type", "status", "expires_at"], "name": null, "unique": false}
+  ]
+ },
+ "approval_record": {
+  "python_attr": "approval_models.APPROVAL_RECORD_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "bigint", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "record_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "order_num", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "operator_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "action", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 16},
+   {"name": "comment", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 1024},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime3", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "updated_at", "data_type": "datetime3", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["record_id"], "name": null, "unique": true}
+  ]
+ },
+ "audit_log_config": {
+  "python_attr": "application_config_models.AUDIT_LOG_CONFIG_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "cluster_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "schema_version", "data_type": "string", "primary_key": false, "nullable": false, "default": "1.0.0", "default_type": "str", "unique": false, "autoincrement": false, "length": 32},
+   {"name": "otel_enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "otel_endpoint", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "otel_protocol", "data_type": "string", "primary_key": false, "nullable": false, "default": "grpc", "default_type": "str", "unique": false, "autoincrement": false, "length": 16},
+   {"name": "data_center", "data_type": "string", "primary_key": false, "nullable": false, "default": "N", "default_type": "str", "unique": false, "autoincrement": false, "length": 32},
+   {"name": "system_code", "data_type": "string", "primary_key": false, "nullable": false, "default": "-", "default_type": "str", "unique": false, "autoincrement": false, "length": 64},
+   {"name": "node", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "ntp_servers", "data_type": "json", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "ntp_sync_interval", "data_type": "string", "primary_key": false, "nullable": false, "default": "300s", "default_type": "str", "unique": false, "autoincrement": false, "length": 32},
+   {"name": "ntp_max_offset_ms", "data_type": "integer", "primary_key": false, "nullable": false, "default": 500, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "ntp_failover", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "body", "data_type": "json", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "source", "data_type": "string", "primary_key": false, "nullable": false, "default": "manager", "default_type": "str", "unique": false, "autoincrement": false, "length": 16},
+   {"name": "revision", "data_type": "integer", "primary_key": false, "nullable": false, "default": 1, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["cluster_id"], "name": null, "unique": true}
+  ]
+ },
+ "authz_permission": {
+  "python_attr": "authz_models.AUTHZ_PERMISSION_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "bigint", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "permission_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "name", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "description", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "resource_type", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 32},
+   {"name": "action", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 32},
+   {"name": "scope", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 16},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime3", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "updated_at", "data_type": "datetime3", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["permission_id"], "name": null, "unique": true}
+  ]
+ },
+ "authz_role": {
+  "python_attr": "authz_models.AUTHZ_ROLE_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "bigint", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "role_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "name", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "description", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "scope", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 16},
+   {"name": "is_system", "data_type": "boolean", "primary_key": false, "nullable": false, "default": false, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime3", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "updated_at", "data_type": "datetime3", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["role_id"], "name": null, "unique": true}
+  ]
+ },
+ "authz_role_permission": {
+  "python_attr": "authz_models.AUTHZ_ROLE_PERMISSION_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "bigint", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "role_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "permission_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "created_at", "data_type": "datetime3", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "updated_at", "data_type": "datetime3", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64}
+  ],
+  "indexes": [
+   {"columns": ["role_id", "permission_id"], "name": null, "unique": true}
+  ]
+ },
+ "authz_role_user": {
+  "python_attr": "authz_models.AUTHZ_ROLE_USER_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "bigint", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "role_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "user_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "granted_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "expires_at", "data_type": "datetime3", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime3", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "updated_at", "data_type": "datetime3", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64}
+  ],
+  "indexes": [
+   {"columns": ["role_id", "user_id"], "name": null, "unique": true}
+  ]
+ },
+ "content_masking_config": {
+  "python_attr": "application_config_models.CONTENT_MASKING_CONFIG_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "cluster_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": false, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "rules", "data_type": "json", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "source", "data_type": "string", "primary_key": false, "nullable": false, "default": "manager", "default_type": "str", "unique": false, "autoincrement": false, "length": 16},
+   {"name": "revision", "data_type": "integer", "primary_key": false, "nullable": false, "default": 1, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["cluster_id"], "name": null, "unique": true}
+  ]
+ },
+ "cron_policy": {
+  "python_attr": "application_config_models.CRON_POLICY_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "cluster_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "max_jobs_per_user", "data_type": "integer", "primary_key": false, "nullable": false, "default": 5, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["cluster_id"], "name": null, "unique": true}
+  ]
+ },
+ "deployment_default_env": {
+  "python_attr": "deployment_models.DEPLOYMENT_DEFAULT_ENV_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "string", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 32},
+   {"name": "env_json", "data_type": "json", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime3", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime3", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+  ]
+ },
+ "deployment_log": {
+  "python_attr": "deployment_models.DEPLOYMENT_LOG_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "bigint", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "deployment_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "seq", "data_type": "int", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "content", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 2048},
+   {"name": "created_at", "data_type": "datetime3", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime3", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["deployment_id", "seq"], "name": null, "unique": true}
+  ]
+ },
+ "deployment_task": {
+  "python_attr": "deployment_models.DEPLOYMENT_TASK_TABLE_DEF",
+  "columns": [
+   {"name": "deployment_id", "data_type": "string", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "namespace", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "cluster_name", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "deploy_mode", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 16},
+   {"name": "status", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 16},
+   {"name": "phase", "data_type": "string", "primary_key": false, "nullable": false, "default": "pending", "default_type": "str", "unique": false, "autoincrement": false, "length": 32},
+   {"name": "progress", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "params", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "defaults_snapshot", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "tool_version", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "instance_jid", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "exit_code", "data_type": "int", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "error_summary", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 2048},
+   {"name": "cancel_requested", "data_type": "bool", "primary_key": false, "nullable": false, "default": false, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_by", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "created_at", "data_type": "datetime3", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime3", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "started_at", "data_type": "datetime3", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "finished_at", "data_type": "datetime3", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "heartbeat_at", "data_type": "datetime3", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["status"], "name": null, "unique": false},
+   {"columns": ["namespace", "status"], "name": null, "unique": false},
+   {"columns": ["created_at"], "name": null, "unique": false}
+  ]
+ },
+ "embedding_template": {
+  "python_attr": "template_models.EMBEDDING_TEMPLATE_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "template_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "template_name", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "description", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "embed_tags", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "api_base", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "api_key", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 4096},
+   {"name": "model_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "model_provider", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "parameters", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "client_config", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["template_id"], "name": null, "unique": true}
+  ]
+ },
+ "execution_guard_template": {
+  "python_attr": "template_models.EXECUTION_GUARD_TEMPLATE_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "template_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "template_name", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "description", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "body", "data_type": "json", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["template_id"], "name": null, "unique": true}
+  ]
+ },
+ "expert_package_template": {
+  "python_attr": "template_models.EXPERT_PACKAGE_TEMPLATE_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "template_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "template_name", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "description", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "packages", "data_type": "json", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "swarmflow", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "revision", "data_type": "integer", "primary_key": false, "nullable": false, "default": 0, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["template_id"], "name": null, "unique": true}
+  ]
+ },
+ "extension_config_template": {
+  "python_attr": "template_models.EXTENSION_CONFIG_TEMPLATE_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "template_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "template_name", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "description", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "component", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 32},
+   {"name": "hook_type", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 32},
+   {"name": "hook_config", "data_type": "json", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "custom_config", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["template_id"], "name": null, "unique": true}
+  ]
+ },
+ "instance_agent_resource": {
+  "python_attr": "instance_resource_models.INSTANCE_AGENT_RESOURCE_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "cluster_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "resource_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "resource_name", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "resource_desc", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "ref_template_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "match_expr", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "granted_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "expires_at", "data_type": "datetime", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["resource_id"], "name": null, "unique": true}
+  ]
+ },
+ "instance_enc_pubkey": {
+  "python_attr": "key_models.INSTANCE_ENC_PUBKEY_TABLE_DEF",
+  "columns": [
+   {"name": "cluster_id", "data_type": "string", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "enc_alg", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 32},
+   {"name": "public_key", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "fingerprint", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "status", "data_type": "string", "primary_key": false, "nullable": false, "default": "bound", "default_type": "str", "unique": false, "autoincrement": false, "length": 32},
+   {"name": "bound_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["status"], "name": null, "unique": false}
+  ]
+ },
+ "instance_grant": {
+  "python_attr": "instance_access_models.INSTANCE_GRANT_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "cluster_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "subject_type", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 16},
+   {"name": "subject_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "granted_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "login_policy", "data_type": "string", "primary_key": false, "nullable": false, "default": "allow", "default_type": "str", "unique": false, "autoincrement": false, "length": 16},
+   {"name": "expires_at", "data_type": "datetime", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["cluster_id", "subject_type", "subject_id"], "name": null, "unique": true}
+  ]
+ },
+ "instance_info": {
+  "python_attr": "instance_models.INSTANCE_INFO_TABLE_DEF",
+  "columns": [
+   {"name": "cluster_id", "data_type": "string", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "cluster_name", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "description", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 4096},
+   {"name": "namespace", "data_type": "string", "primary_key": false, "nullable": false, "default": "default", "default_type": "str", "unique": false, "autoincrement": false, "length": 64},
+   {"name": "gateway_host", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "gateway_status", "data_type": "string", "primary_key": false, "nullable": false, "default": "pending", "default_type": "str", "unique": false, "autoincrement": false, "length": 32},
+   {"name": "gateway_last_alive", "data_type": "datetime", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "runtime_host", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "runtime_status", "data_type": "string", "primary_key": false, "nullable": false, "default": "pending", "default_type": "str", "unique": false, "autoincrement": false, "length": 32},
+   {"name": "runtime_last_alive", "data_type": "datetime", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "user_web_host", "data_type": "string", "primary_key": false, "nullable": false, "default": "", "default_type": "str", "unique": false, "autoincrement": false, "length": 512},
+   {"name": "user_web_status", "data_type": "string", "primary_key": false, "nullable": false, "default": "pending", "default_type": "str", "unique": false, "autoincrement": false, "length": 32},
+   {"name": "user_web_last_alive", "data_type": "datetime", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "space_id", "data_type": "string", "primary_key": false, "nullable": false, "default": "default", "default_type": "str", "unique": false, "autoincrement": false, "length": 64},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_by", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["updated_at"], "name": null, "unique": false}
+  ]
+ },
+ "instance_link_binding": {
+  "python_attr": "link_binding_models.INSTANCE_LINK_BINDING_TABLE_DEF",
+  "columns": [
+   {"name": "cluster_id", "data_type": "string", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "mtls_binding_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "mtls_binding_epoch", "data_type": "integer", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "protocol_version", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 32},
+   {"name": "mtls_gateway_endpoint", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "mtls_runtime_endpoint", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "mtls_gateway_active_key", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "mtls_runtime_active_key", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "gateway_cert_fingerprint", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "runtime_cert_fingerprint", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "agentserver_cert_fingerprint", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "trust_bundle_ref", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "status", "data_type": "string", "primary_key": false, "nullable": false, "default": "bound", "default_type": "str", "unique": false, "autoincrement": false, "length": 32},
+   {"name": "bound_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "unbound_at", "data_type": "datetime", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_by", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["mtls_binding_id"], "name": "uq_link_binding_mtls_binding_id", "unique": true},
+   {"columns": ["mtls_gateway_active_key"], "name": "uq_link_binding_gateway_active", "unique": true},
+   {"columns": ["mtls_runtime_active_key"], "name": "uq_link_binding_runtime_active", "unique": true},
+   {"columns": ["status"], "name": "ix_link_binding_status", "unique": false}
+  ]
+ },
+ "instance_service_resource": {
+  "python_attr": "instance_resource_models.INSTANCE_SERVICE_RESOURCE_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "cluster_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "resource_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "resource_name", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "resource_desc", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "ref_template_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "match_expr", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "priority", "data_type": "integer", "primary_key": false, "nullable": false, "default": 0, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "granted_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "expires_at", "data_type": "datetime", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["resource_id"], "name": null, "unique": true}
+  ]
+ },
+ "jid_template_ref": {
+  "python_attr": "jid_template_ref_models.JID_TEMPLATE_REF_TABLE_DEF",
+  "columns": [
+   {"name": "cluster_id", "data_type": "string", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "slot", "data_type": "string", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "template_id", "data_type": "string", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "ref_count", "data_type": "integer", "primary_key": false, "nullable": false, "default": 0, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["template_id"], "name": null, "unique": false}
+  ]
+ },
+ "log_masking_rule": {
+  "python_attr": "application_config_models.LOG_MASKING_RULE_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "cluster_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "rule_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "rule_name", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "description", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "pattern", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "replacement", "data_type": "string", "primary_key": false, "nullable": false, "default": "******", "default_type": "str", "unique": false, "autoincrement": false, "length": 64},
+   {"name": "priority", "data_type": "integer", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "with_fingerprint", "data_type": "boolean", "primary_key": false, "nullable": false, "default": false, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "source", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 16},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["cluster_id", "rule_id"], "name": null, "unique": true}
+  ]
+ },
+ "logging_config": {
+  "python_attr": "application_config_models.LOGGING_CONFIG_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "cluster_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "level", "data_type": "string", "primary_key": false, "nullable": false, "default": "INFO", "default_type": "str", "unique": false, "autoincrement": false, "length": 16},
+   {"name": "console_level", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 16},
+   {"name": "gateway", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 16},
+   {"name": "channel", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 16},
+   {"name": "agent_server", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 16},
+   {"name": "full", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 16},
+   {"name": "harness", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 16},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["cluster_id"], "name": null, "unique": true}
+  ]
+ },
+ "manager_identity": {
+  "python_attr": "key_models.MANAGER_IDENTITY_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "string", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 32},
+   {"name": "sign_alg", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 32},
+   {"name": "private_key", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "public_key", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "key_version", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 32},
+   {"name": "fingerprint", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+  ]
+ },
+ "mcp_template": {
+  "python_attr": "template_models.MCP_TEMPLATE_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "template_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "template_name", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "description", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "mcp_entry", "data_type": "json", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["template_id"], "name": null, "unique": true}
+  ]
+ },
+ "memory_config": {
+  "python_attr": "application_config_models._MEMORY_CONFIG_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "cluster_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "body", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "source", "data_type": "string", "primary_key": false, "nullable": false, "default": "manager", "default_type": "str", "unique": false, "autoincrement": false, "length": 16},
+   {"name": "revision", "data_type": "integer", "primary_key": false, "nullable": false, "default": 1, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["cluster_id"], "name": null, "unique": true}
+  ]
+ },
+ "model_response_language_default": {
+  "python_attr": "application_config_models.MODEL_RESPONSE_LANGUAGE_DEFAULT_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "cluster_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "model_response_language", "data_type": "string", "primary_key": false, "nullable": false, "default": "auto", "default_type": "str", "unique": false, "autoincrement": false, "length": 8},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["cluster_id"], "name": null, "unique": true}
+  ]
+ },
+ "model_template": {
+  "python_attr": "template_models.MODEL_TEMPLATE_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "template_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "template_name", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "description", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "model_type", "data_type": "json", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "model_tags", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "api_base", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "api_key", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 4096},
+   {"name": "model_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "model_provider", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "parameters", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "timeout", "data_type": "integer", "primary_key": false, "nullable": false, "default": 360, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "retry_count", "data_type": "integer", "primary_key": false, "nullable": false, "default": 3, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "verify_ssl", "data_type": "boolean", "primary_key": false, "nullable": false, "default": false, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["template_id"], "name": null, "unique": true},
+   {"columns": ["template_name"], "name": "uq_model_template_name_ci", "unique": true}
+  ]
+ },
+ "permissions_template": {
+  "python_attr": "template_models.PERMISSIONS_TEMPLATE_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "template_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "template_name", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "description", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "body", "data_type": "json", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["template_id"], "name": null, "unique": true}
+  ]
+ },
+ "react_template": {
+  "python_attr": "template_models.REACT_TEMPLATE_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "template_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "template_name", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "description", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["template_id"], "name": null, "unique": true}
+  ]
+ },
+ "recommendation_template": {
+  "python_attr": "template_models.RECOMMENDATION_TEMPLATE_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "template_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "template_name", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "description", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "topic_enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": false, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "prompt_enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "model", "data_type": "string", "primary_key": false, "nullable": false, "default": "", "default_type": "str", "unique": false, "autoincrement": false, "length": 128},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["template_id"], "name": null, "unique": true}
+  ]
+ },
+ "service_config_container": {
+  "python_attr": "template_models.SERVICE_CONFIG_CONTAINER_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "container_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "name", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "image", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "image_pull_policy", "data_type": "string", "primary_key": false, "nullable": false, "default": "IfNotPresent", "default_type": "str", "unique": false, "autoincrement": false, "length": 64},
+   {"name": "ports", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "env", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "env_from", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "resources", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "volume_mounts", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "security_context", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "command", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "args", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "readiness_probe", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["container_id"], "name": null, "unique": true}
+  ]
+ },
+ "service_config_template": {
+  "python_attr": "template_models.SERVICE_CONFIG_TEMPLATE_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "template_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "template_name", "data_type": "string", "primary_key": false, "nullable": false, "default": "", "default_type": "str", "unique": false, "autoincrement": false, "length": 128},
+   {"name": "description", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "namespace", "data_type": "string", "primary_key": false, "nullable": false, "default": "default", "default_type": "str", "unique": false, "autoincrement": false, "length": 128},
+   {"name": "node_name", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "fs_group", "data_type": "integer", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "pod_name", "data_type": "string", "primary_key": false, "nullable": false, "default": "agentserver", "default_type": "str", "unique": false, "autoincrement": false, "length": 128},
+   {"name": "sse_path", "data_type": "string", "primary_key": false, "nullable": false, "default": "/sse", "default_type": "str", "unique": false, "autoincrement": false, "length": 128},
+   {"name": "kubeconfig", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "ready_timeout", "data_type": "integer", "primary_key": false, "nullable": false, "default": 300, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "ready_poll_interval", "data_type": "integer", "primary_key": false, "nullable": false, "default": 2, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "main_container_id", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "sidecar_container_ids", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "volumes", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "pod_labels", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "min_idle_pods", "data_type": "integer", "primary_key": false, "nullable": false, "default": 0, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "pod_concurrency", "data_type": "integer", "primary_key": false, "nullable": false, "default": 2, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "pod_ttl", "data_type": "integer", "primary_key": false, "nullable": false, "default": 300, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "scope_concurrency", "data_type": "integer", "primary_key": false, "nullable": false, "default": 3, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "session_ttl", "data_type": "integer", "primary_key": false, "nullable": false, "default": 60, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "message_timeout", "data_type": "integer", "primary_key": false, "nullable": false, "default": 600, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "periodic_refresh_enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": false, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "periodic_refresh_times", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "periodic_refresh_timezone", "data_type": "string", "primary_key": false, "nullable": false, "default": "Asia/Shanghai", "default_type": "str", "unique": false, "autoincrement": false, "length": 64},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["template_id"], "name": null, "unique": true}
+  ]
+ },
+ "skill_prebuilt_template": {
+  "python_attr": "template_models.SKILL_PREBUILT_TEMPLATE_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "template_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "template_name", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "description", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "skill_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "package_url", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 2048},
+   {"name": "source_id", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "version_id", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["template_id"], "name": null, "unique": true}
+  ]
+ },
+ "source_config_template": {
+  "python_attr": "template_models.SOURCE_CONFIG_TEMPLATE_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "template_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 100},
+   {"name": "template_name", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 128},
+   {"name": "description", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "kind", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 32},
+   {"name": "source_entry", "data_type": "json", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "data", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["template_id"], "name": null, "unique": true},
+   {"columns": ["kind"], "name": null, "unique": false}
+  ]
+ },
+ "task_memory_config": {
+  "python_attr": "application_config_models._TASK_MEMORY_CONFIG_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "cluster_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": false, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "llm_model", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "embedding_model", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "api_key", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "api_base", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 1024},
+   {"name": "retrieval_algo", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "summary_algo", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["cluster_id"], "name": null, "unique": true}
+  ]
+ },
+ "team_quota_policy": {
+  "python_attr": "quota_models.TEAM_QUOTA_POLICY_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "cluster_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "policy_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": true, "autoincrement": false, "length": 64},
+   {"name": "policy_name", "data_type": "string", "primary_key": false, "nullable": false, "default": "", "default_type": "str", "unique": false, "autoincrement": false, "length": 128},
+   {"name": "policy_desc", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "match_expr", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "priority", "data_type": "integer", "primary_key": false, "nullable": false, "default": 0, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "max_teams_per_user", "data_type": "integer", "primary_key": false, "nullable": false, "default": 5, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "max_teammates_per_team", "data_type": "integer", "primary_key": false, "nullable": false, "default": 5, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "max_teams_per_org", "data_type": "integer", "primary_key": false, "nullable": false, "default": 0, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "source", "data_type": "string", "primary_key": false, "nullable": false, "default": "manual", "default_type": "str", "unique": false, "autoincrement": false, "length": 32},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["cluster_id"], "name": null, "unique": false}
+  ]
+ },
+ "team_swarmflow_policy": {
+  "python_attr": "quota_models.TEAM_SWARMFLOW_POLICY_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "cluster_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "policy_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": true, "autoincrement": false, "length": 64},
+   {"name": "policy_name", "data_type": "string", "primary_key": false, "nullable": false, "default": "", "default_type": "str", "unique": false, "autoincrement": false, "length": 128},
+   {"name": "policy_desc", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "match_expr", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "priority", "data_type": "integer", "primary_key": false, "nullable": false, "default": 0, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "swarmflow", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "source", "data_type": "string", "primary_key": false, "nullable": false, "default": "manual", "default_type": "str", "unique": false, "autoincrement": false, "length": 32},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["cluster_id"], "name": null, "unique": false},
+   {"columns": ["enabled", "priority"], "name": "idx_team_swarmflow_policy_pri", "unique": false}
+  ]
+ },
+ "user_preference_default": {
+  "python_attr": "application_config_models.USER_PREFERENCE_DEFAULT_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "cluster_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "preferred_language", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 8},
+   {"name": "extras", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["cluster_id"], "name": null, "unique": true}
+  ]
+ },
+ "workspace_quota_policy": {
+  "python_attr": "quota_models.WORKSPACE_QUOTA_POLICY_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "cluster_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "policy_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": true, "autoincrement": false, "length": 64},
+   {"name": "policy_name", "data_type": "string", "primary_key": false, "nullable": false, "default": "", "default_type": "str", "unique": false, "autoincrement": false, "length": 128},
+   {"name": "policy_desc", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 512},
+   {"name": "match_expr", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "priority", "data_type": "integer", "primary_key": false, "nullable": false, "default": 0, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "limit_bytes", "data_type": "bigint", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "soft_percent", "data_type": "integer", "primary_key": false, "nullable": false, "default": 80, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "hard_percent", "data_type": "integer", "primary_key": false, "nullable": false, "default": 100, "default_type": "int", "unique": false, "autoincrement": false, "length": null},
+   {"name": "source", "data_type": "string", "primary_key": false, "nullable": false, "default": "manual", "default_type": "str", "unique": false, "autoincrement": false, "length": 32},
+   {"name": "source_order_num", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "enabled", "data_type": "boolean", "primary_key": false, "nullable": false, "default": true, "default_type": "bool", "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["cluster_id"], "name": null, "unique": false}
+  ]
+ },
+ "workspace_quota_usage": {
+  "python_attr": "quota_models.WORKSPACE_QUOTA_USAGE_TABLE_DEF",
+  "columns": [
+   {"name": "id", "data_type": "integer", "primary_key": true, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": true, "length": null},
+   {"name": "cluster_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "user_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "group_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "bot_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "used_bytes", "data_type": "bigint", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "limit_bytes", "data_type": "bigint", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "source_policy_id", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "status", "data_type": "string", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 16},
+   {"name": "reported_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "created_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "updated_at", "data_type": "datetime", "primary_key": false, "nullable": false, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "updated_by", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 64},
+   {"name": "reserve1", "data_type": "string", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": 256},
+   {"name": "reserve2", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve3", "data_type": "bigint", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve4", "data_type": "text", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null},
+   {"name": "reserve5", "data_type": "json", "primary_key": false, "nullable": true, "default": null, "default_type": null, "unique": false, "autoincrement": false, "length": null}
+  ],
+  "indexes": [
+   {"columns": ["cluster_id", "user_id", "group_id", "bot_id"], "name": null, "unique": true},
+   {"columns": ["cluster_id", "status"], "name": null, "unique": false}
+  ]
+ }
+}

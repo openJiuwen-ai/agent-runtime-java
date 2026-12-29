@@ -1,0 +1,33 @@
+# identity-center (port of applications/manager/identity_center).
+# Environment variable names and defaults are the Python ones (IDENTITY_*); the management-plane
+# .env file is imported from the working directory or its parent (applications/manager/.env).
+server:
+  address: ${IDENTITY_REST_HOST:0.0.0.0}
+  port: ${IDENTITY_REST_PORT:8770}
+spring:
+  application:
+    name: identity-center
+  autoconfigure:
+    # The identity database handler (infrastructure.Db) owns its connection pool, built from IDENTITY_DB_* /
+    # IDENTITY_SQLITE_PATH like Python create_db_handler(); Spring Boot must not create a second DataSource from
+    # spring.datasource.* (which is unset and would fail startup).
+    exclude:
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+  config:
+    # Parsed with the python-dotenv rules (quotes, export, inline comments, ${VAR} interpolation) by
+    # infrastructure.DotenvPropertySourceLoader; real environment variables keep precedence over the file.
+    import: "optional:file:../.env[.dotenv],optional:file:.env[.dotenv]"
+  http:
+    converters:
+      # Jackson 2 mapper configured by JacksonConfig (SNAKE_CASE, Python isoformat datetimes).
+      preferred-json-mapper: jackson2
+  web:
+    resources:
+      # No static resources: unknown paths are a JSON 404 {"detail": "Not Found"} like FastAPI.
+      add-mappings: false
+logging:
+  level:
+    root: INFO
+  pattern:
+    # ISO-8601 UTC timestamp and level first, like the structlog console renderer of the Python service.
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXX,UTC} [%-5level] %logger: %msg%n"

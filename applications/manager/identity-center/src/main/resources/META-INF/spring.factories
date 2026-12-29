@@ -1,0 +1,4 @@
+# Parses the management-plane .env file with the python-dotenv rules (port of the pydantic-settings env_file of
+# identity_center/infrastructure/config.py); selected by the [.dotenv] hint of spring.config.import.
+org.springframework.boot.env.PropertySourceLoader=\
+com.openjiuwen.manager.identity.infrastructure.DotenvPropertySourceLoader

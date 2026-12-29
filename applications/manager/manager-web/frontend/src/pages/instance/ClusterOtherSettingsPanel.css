@@ -1,0 +1,133 @@
+.cluster-settings {
+  --cluster-setting-search-width: 32rem;
+  min-width: 0;
+}
+/* Keep every search field on Other Settings the same width (wide enough for log-masking placeholder). */
+.cluster-settings .cluster-setting-list__toolbar .input,
+.cluster-settings .quota-section__search-actions .input {
+  flex: 0 1 var(--cluster-setting-search-width);
+  width: var(--cluster-setting-search-width);
+  min-width: 0;
+  max-width: var(--cluster-setting-search-width);
+}
+.cluster-settings .quota-section__header .quota-section__search-actions {
+  flex: 0 1 auto;
+  justify-content: flex-end;
+  max-width: none;
+}
+.cluster-settings-layout { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 15px; align-items: start; }
+.cluster-settings-directory {
+  position: sticky;
+  top: 16px;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--brand-blue) 14%, var(--border));
+  border-radius: 14px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--panel) 92%, #fff 8%), var(--panel)),
+    var(--brand-soft);
+  box-shadow: var(--brand-shadow-sm);
+}
+.cluster-settings-directory__group + .cluster-settings-directory__group { margin-top: 16px; }
+.cluster-settings-directory__group h3 {
+  padding: 8px 10px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--brand-blue);
+}
+.cluster-settings-directory__item {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 10px 10px 10px 12px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  font-size: 13px;
+  text-align: left;
+  color: var(--text);
+  transition: background .15s, color .15s, border-color .15s, box-shadow .15s;
+}
+.cluster-settings-directory__item:hover {
+  background: linear-gradient(135deg, rgba(10, 89, 247, 0.08), rgba(115, 38, 255, 0.06));
+  color: var(--brand-blue);
+  border-color: color-mix(in srgb, var(--brand-blue) 16%, transparent);
+}
+.cluster-settings-directory__item.active {
+  color: var(--brand-blue);
+  background: linear-gradient(135deg, rgba(10, 89, 247, 0.14), rgba(115, 38, 255, 0.1));
+  border-color: color-mix(in srgb, var(--brand-blue) 24%, transparent);
+  font-weight: 600;
+  box-shadow: inset 3px 0 0 0 var(--brand-blue);
+}
+.cluster-settings-directory__status { flex-shrink: 0; font-size: 10px; font-weight: 400; color: var(--muted); }
+.cluster-settings-scroll { min-width: 0; }
+.cluster-settings-scroll:focus-visible { outline: 2px solid var(--brand-blue); outline-offset: 2px; }
+.cluster-settings-content { min-width: 0; }
+.cluster-settings-compact-directory { display: none; }
+.cluster-settings-group + .cluster-settings-group { margin-top: 32px; }
+.cluster-settings-group__header { margin-bottom: 16px; }
+.cluster-settings-group__header h3 { font-size: 16px; font-weight: 650; }
+.cluster-settings-group__header p { margin-top: 5px; font-size: 12px; color: var(--muted); line-height: 1.6; }
+.cluster-setting-card { min-width: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); scroll-margin-top: 16px; }
+.cluster-setting-card + .cluster-setting-card { margin-top: 16px; }
+.cluster-setting-card__header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 18px 20px; border-bottom: 1px solid var(--border); background: var(--bg); border-radius: 10px 10px 0 0; }
+.cluster-setting-card__header h4 { font-size: 14px; font-weight: 600; }
+.cluster-setting-card__header p { margin-top: 6px; font-size: 12px; line-height: 1.6; color: var(--muted); max-width: 62em; }
+.cluster-setting-card__header > .tag { flex-shrink: 0; font-size: 10px; }
+.cluster-setting-card__badge { color: var(--muted); }
+.cluster-setting-card__body { padding: 20px; min-width: 0; }
+.cluster-setting-card__body:has(> .cluster-setting-list) { padding: 0; }
+.cluster-setting-card__body > .flex > .card { box-shadow: none; }
+.cluster-setting-list { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+.cluster-setting-list__toolbar {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+.cluster-setting-list__hint { padding: 12px 20px 0; }
+.cluster-setting-list__table { min-width: 0; padding: 8px 10px 10px; overflow: hidden; }
+.cluster-setting-list__table:last-child { border-radius: 0 0 10px 10px; }
+.cluster-setting-list__footer { padding: 12px 20px 16px; border-top: 1px solid var(--border); border-radius: 0 0 10px 10px; }
+.cluster-setting-list__table:has(+ .cluster-setting-list__footer) { border-radius: 0; }
+.cluster-settings-unavailable { display: flex; align-items: flex-start; gap: 12px; padding: 8px 0; color: var(--muted); }
+.cluster-settings-unavailable > span { font-size: 24px; line-height: 1; }
+.cluster-settings-unavailable strong { color: var(--text); font-size: 13px; font-weight: 500; }
+.cluster-settings-unavailable p { margin-top: 7px; font-size: 12px; line-height: 1.6; }
+@media (max-width: 1100px), (max-height: 760px) {
+  .cluster-settings-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .cluster-settings-directory { display: none; }
+  .cluster-settings-compact-directory {
+    display: flex;
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 14px;
+    background: linear-gradient(105deg, rgba(10, 89, 247, 0.08), var(--panel));
+    border: 1px solid color-mix(in srgb, var(--brand-blue) 14%, var(--border));
+    border-radius: 12px;
+    box-shadow: var(--brand-shadow-sm);
+  }
+  .cluster-settings-compact-directory > span { font-size: 12px; font-weight: 650; flex-shrink: 0; color: var(--brand-blue); }
+  .cluster-settings-compact-directory > select { width: min(100%, 320px); min-width: 0; }
+}
+@media (max-width: 720px) {
+  .cluster-setting-card__header { flex-wrap: wrap; gap: 8px; padding: 14px; }
+  .cluster-setting-card__body { padding: 14px; }
+  .cluster-setting-card__body:has(> .cluster-setting-list) { padding: 0; }
+  .cluster-setting-list__toolbar { padding: 14px; }
+  .cluster-setting-list__hint { padding: 10px 14px 0; }
+  .cluster-setting-list__table { padding: 8px; }
+  .cluster-setting-list__footer { padding: 10px 14px 14px; }
+}
