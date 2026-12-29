@@ -4,6 +4,8 @@
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.experts;
 
+import com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.experts.hub.HubInstallState;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -39,6 +41,7 @@ public final class AgentTemplates {
 
     private final Path pluginsRoot;
     private final List<ExpertPackages.Package> granted;
+    private final HubInstallState hubState;
 
     /**
      * Creates the template access of one profile.
@@ -49,6 +52,7 @@ public final class AgentTemplates {
     public AgentTemplates(Path agentWorkspace, List<ExpertPackages.Package> granted) {
         this.pluginsRoot = agentWorkspace.toAbsolutePath().normalize().resolve("plugins").resolve("agent_templates");
         this.granted = List.copyOf(granted);
+        this.hubState = new HubInstallState(this.pluginsRoot);
     }
 
     /**
@@ -198,20 +202,61 @@ public final class AgentTemplates {
      * @return whether the package may be shown or installed for this request
      */
     private boolean allowed(String packageId) {
-        if (ExpertPackages.hiddenFromEnterprise(packageId)) {
+        Set<String> candidates = candidateIds(packageId);
+        if (candidates.stream().anyMatch(ExpertPackages::hiddenFromEnterprise)) {
             return false;
         }
-        for (String source : new String[] {"local", "built_in"}) {
-            if (Files.isDirectory(pluginsRoot.resolve(source).resolve(packageId))) {
-                return true;
+        for (String source : new String[] {"built_in"}) {
+            for (String id : candidates) {
+                if (Files.isDirectory(pluginsRoot.resolve(source).resolve(id))) {
+                    return true;
+                }
             }
         }
+        if (candidates.stream().anyMatch(this::isUserOwned)) {
+            return true;
+        }
         for (ExpertPackages.Package granted : this.granted) {
-            if (granted.kind() == ExpertPackages.Kind.AGENT_TEMPLATE && granted.id().equals(packageId)) {
+            if (granted.kind() == ExpertPackages.Kind.AGENT_TEMPLATE && candidates.contains(granted.id())) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * Returns the ids a package can be named by: the requested one, its Hub asset id and its runtime package
+     * id.
+     *
+     * @param packageId the package id named by the caller
+     * @return the candidate ids of the package
+     */
+    private Set<String> candidateIds(String packageId) {
+        Set<String> ids = new LinkedHashSet<>();
+        ids.add(packageId);
+        hubState.find(packageId).ifPresent(record -> {
+            ids.add(record.assetId());
+            ids.add(record.packageId());
+        });
+        return ids;
+    }
+
+    /**
+     * A package in the local root is the user's own when neither the Hub ledger nor the marketplace names it
+     * as a Hub package; the Python visibility rule makes the same distinction.
+     *
+     * @param packageId the package id to test
+     * @return whether the local package belongs to the user
+     */
+    private boolean isUserOwned(String packageId) {
+        if (hubState.find(packageId).isPresent()) {
+            return false;
+        }
+        Map<String, Object> entry = marketplaceIndex().get(packageId);
+        if (entry != null && "hub".equals(text(entry.get("source"), ""))) {
+            return false;
+        }
+        return Files.isDirectory(pluginsRoot.resolve("local").resolve(packageId));
     }
 
     /**
@@ -244,6 +289,8 @@ public final class AgentTemplates {
         card.put("package_name", id);
         card.put("displayName", text(manifest.get("display_name"), id));
         card.put("displayDescription", manifest.get("display_description"));
+        card.put("display_name_i18n", i18nMap(manifest.get("display_name"), id));
+        card.put("description_i18n", i18nMap(manifest.get("display_description"), ""));
         card.put("details", text(manifest.get("description"), ""));
         card.put("category", text(manifest.get("category"), ""));
         card.put("source", source);
@@ -256,7 +303,71 @@ public final class AgentTemplates {
         card.put("tools", mapClassEntries(manifest, "tools"));
         card.put("rails", mapClassEntries(manifest, "rails"));
         card.put("mcps", mapMcps(directory, manifest));
+        Map<String, Object> marketplace = marketplaceIndex().get(id);
+        card.put("installed", marketplace != null && Boolean.TRUE.equals(marketplace.get("installed")));
+        card.put("quickInputs", manifest.get("quick_inputs") instanceof List<?> quick ? quick : List.of());
+        if (manifest.get("runtime") instanceof Map<?, ?> runtime) {
+            Map<String, Object> runtimeCard = new LinkedHashMap<>();
+            runtime.forEach((key, value) -> runtimeCard.put(String.valueOf(key), value));
+            card.put("runtime", runtimeCard);
+        }
+        card.put("persona", personaText(directory));
         return card;
+    }
+
+    /**
+     * Returns the persona markdown of a template: the zh/cn file first, then en, then any markdown file.
+     *
+     * @param directory the package directory
+     * @return the persona markdown, or an empty string when the package has none
+     */
+    private static String personaText(Path directory) {
+        Path persona = directory.resolve("persona");
+        if (!Files.isDirectory(persona)) {
+            return "";
+        }
+        for (String language : new String[] {"zh", "cn", "en"}) {
+            Path languageDirectory = persona.resolve(language);
+            if (!Files.isDirectory(languageDirectory)) {
+                continue;
+            }
+            String text = firstMarkdown(languageDirectory);
+            if (text != null) {
+                return text;
+            }
+        }
+        for (String language : new String[] {"zh", "cn", "en"}) {
+            try (Stream<Path> files = Files.list(persona)) {
+                for (Path file : files.filter(path -> path.getFileName().toString().endsWith("." + language + ".md"))
+                        .sorted().toList()) {
+                    String text = readPackageText(directory, directory.relativize(file).toString());
+                    if (text != null) {
+                        return text;
+                    }
+                }
+            } catch (IOException ignored) {
+                // The next language or the flat files are tried.
+            }
+        }
+        String text = firstMarkdown(persona);
+        return text == null ? "" : text;
+    }
+
+    private static String firstMarkdown(Path directory) {
+        String markdown = null;
+        try (Stream<Path> files = Files.list(directory)) {
+            for (Path file : files.filter(path -> path.getFileName().toString().toLowerCase(Locale.ROOT)
+                    .endsWith(".md")).sorted().toList()) {
+                String text = readPackageText(directory, file.getFileName().toString());
+                if (text != null) {
+                    markdown = text;
+                    break;
+                }
+            }
+        } catch (IOException ignored) {
+            // A directory that cannot be listed has no persona.
+        }
+        return markdown;
     }
 
     /**
@@ -606,6 +717,31 @@ public final class AgentTemplates {
     }
 
     /**
+     * Returns the zh/en projection of a display value, the shape the gateway cards carry.
+     *
+     * @param value the value of the manifest field
+     * @param fallback the value used for a missing language
+     * @return the map with {@code zh} and {@code en} entries
+     */
+    private static Map<String, String> i18nMap(Object value, String fallback) {
+        String zh = fallback;
+        String en = fallback;
+        if (value instanceof String text) {
+            zh = text;
+            en = text;
+        }
+        if (value instanceof Map<?, ?> values) {
+            if (values.get("zh") instanceof String text && !text.isBlank()) {
+                zh = text;
+            }
+            if (values.get("en") instanceof String text && !text.isBlank()) {
+                en = text;
+            }
+        }
+        return Map.of("zh", zh, "en", en);
+    }
+
+    /**
      * Python's rule: a NUL byte, or many unprintable control characters, make a binary file.
      *
      * @param sample the leading bytes of the file
@@ -628,6 +764,12 @@ public final class AgentTemplates {
         return textish / (double) sample.length >= 0.85D;
     }
 
+    /**
+     * Returns the MIME type of a file name, or the generic binary type when the extension is unknown.
+     *
+     * @param name the file name
+     * @return the MIME type
+     */
     private static String mimeHint(String name) {
         int dot = name.lastIndexOf('.');
         if (dot < 0 || dot == name.length() - 1) {

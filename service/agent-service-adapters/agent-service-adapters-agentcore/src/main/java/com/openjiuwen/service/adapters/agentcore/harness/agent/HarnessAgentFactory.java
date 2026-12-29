@@ -17,12 +17,14 @@ import com.openjiuwen.harness.rails.security.AgentGuardRail;
 import com.openjiuwen.harness.rails.security.SecurityRail;
 import com.openjiuwen.harness.rails.skills.SkillUseRail;
 import com.openjiuwen.harness.rails.SysOperationRail;
+import com.openjiuwen.harness.rails.ProgressiveToolRail;
 import com.openjiuwen.harness.schema.config.DeepAgentConfig;
 import com.openjiuwen.harness.workspace.Workspace;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.HarnessPromptTemplates;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.ResponsePromptRail;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.RuntimePromptRail;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.SystemPromptRefreshRail;
+import com.openjiuwen.service.adapters.agentcore.harness.rails.SkillAuthorizationMount;
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermissionRail;
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessStreamEventRail;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessToolContext;
@@ -93,8 +95,7 @@ public final class HarnessAgentFactory {
             toolContext = toolContext.withCommandRuntime(commandRuntime);
         }
         List<Object> tools = new ArrayList<>(HarnessToolRegistry.defaults().build(toolContext));
-        return buildWithPrompt(HARNESS_AGENT_ID, DEFAULT_NAME, "Harness Deep agent", model, resolvedWorkspace,
-                options, tools);
+        return buildWithPrompt(model, resolvedWorkspace, options, tools);
     }
 
     /**
@@ -142,8 +143,7 @@ public final class HarnessAgentFactory {
         Objects.requireNonNull(model, "model");
         Objects.requireNonNull(options, "options");
         Objects.requireNonNull(tools, "tools");
-        return buildWithPrompt(HARNESS_AGENT_ID, DEFAULT_NAME, "Harness Deep agent", model, workspace(workspaceRoot),
-                options, new ArrayList<>(tools));
+        return buildWithPrompt(model, workspace(workspaceRoot), options, new ArrayList<>(tools));
     }
 
     /**
@@ -166,27 +166,107 @@ public final class HarnessAgentFactory {
         return new HistoryAwareCoreAgentHandler(agent, lifecycle);
     }
 
-    private static DeepAgent buildWithPrompt(String agentId, String name, String description, ModelDefinition model,
-            Path workspaceRoot, HarnessOptions options, List<Object> tools) {
-        String workspacePath = workspaceRoot.toString();
-        List<String> skillDirectories = options.skillDirectories();
+    private static DeepAgent buildWithPrompt(ModelDefinition model, Path workspaceRoot, HarnessOptions options,
+            List<Object> tools) {
         // Core's resource manager is process-global. Tool names stay public and stable,
         // but each built agent must own distinct resources and workspace closures.
         String toolScope = TOOL_SCOPE_PREFIX + UUID.randomUUID();
+        List<Object> resolvedTools = scopeTools(tools, toolScope);
+        List<String> skillDirectories = options.skillDirectories();
+        // An empty enabled list means every skill of the directories except the disabled ones.
+        SkillUseRail skillUseRail = new SkillUseRail(skillDirectories, "all", List.of(), options.disabledSkills());
+        Map<String, Object> policy = permissionPolicy(options);
+        List<String> toolNames = collectToolNames(resolvedTools);
+        SkillAuthorizationMount.Mounted skillAuthorization = SkillAuthorizationMount.mounted(
+                new SkillAuthorizationMount.MountRequest(options.skillGrantStore(), policy, workspaceRoot,
+                        skillUseRail::getSkillsMeta, () -> skillDirectories, toolNames,
+                        options.skillStaleInvokeLimit(), options.permissionPolicyFactory(),
+                        options.permissionDecisionSink()));
+        if (skillAuthorization != null) {
+            resolvedTools.add(new ScopedAgentTool(toolScope, skillAuthorization.completeTool()));
+        }
+        List<Object> rails = defaultRails(options, workspaceRoot, skillUseRail, skillAuthorization);
+        addProgressiveRail(options, rails);
+        DeepAgentConfig agentConfig = buildAgentConfig(workspaceRoot, model, options, resolvedTools, rails);
+        AgentCard card = AgentCard.builder().id(HARNESS_AGENT_ID).name(DEFAULT_NAME)
+                .description("Harness Deep agent").build();
+        Workspace workspace = Workspace.builder().rootPath(workspaceRoot.toString()).language(LANGUAGE).build();
+        DeepAgent agent = HarnessFactory.createDeepAgent(card, agentConfig, workspace);
+        // HarnessFactory registers tool instances with ResourceMgr only. DeepAgent.registerHarnessTool
+        // is the public forwarder that also adds the ToolCard to AbilityManager.tools; without it
+        // the LLM emits a tool call whose name dispatch cannot resolve.
+        registerToolsWithAbilityManager(agent, resolvedTools);
+        attachMcpLease(agent, options);
+        return agent;
+    }
+
+    /**
+     * Wraps every tool in a scope private to one built agent.
+     *
+     * @param tools the tools to scope
+     * @param toolScope the resource scope prefix of the agent
+     * @return the scoped tools, keeping non-tool entries unchanged
+     */
+    private static List<Object> scopeTools(List<Object> tools, String toolScope) {
         List<Object> resolvedTools = new ArrayList<>();
         for (Object candidate : tools) {
             resolvedTools.add(candidate instanceof Tool tool ? new ScopedAgentTool(toolScope, tool) : candidate);
         }
-        DeepAgentConfig agentConfig = DeepAgentConfig.builder()
+        return resolvedTools;
+    }
+
+    /**
+     * Collects the card names of the tools in a resolved tool list.
+     *
+     * @param resolvedTools the tools of the agent
+     * @return the tool card names in list order
+     */
+    private static List<String> collectToolNames(List<Object> resolvedTools) {
+        List<String> toolNames = new ArrayList<>();
+        for (Object tool : resolvedTools) {
+            if (tool instanceof Tool toolInstance) {
+                toolNames.add(toolInstance.getCard().getName());
+            }
+        }
+        return toolNames;
+    }
+
+    /**
+     * Adds the progressive tool rail when the options switch it on and no rail of that type is present.
+     *
+     * @param options the options carrying the progressive tool switch
+     * @param rails the rails of the agent
+     */
+    private static void addProgressiveRail(HarnessOptions options, List<Object> rails) {
+        if (Boolean.TRUE.equals(options.progressiveToolEnabled())
+                && rails.stream().noneMatch(rail -> rail instanceof ProgressiveToolRail)) {
+            rails.add(new ProgressiveToolRail());
+        }
+    }
+
+    /**
+     * Builds the DeepAgent configuration of one agent.
+     *
+     * @param workspaceRoot the directory the agent works in
+     * @param model the resolved model connection
+     * @param options rails, MCP servers, skills and loop settings of the agent
+     * @param resolvedTools the tools of the agent
+     * @param rails the rails of the agent
+     * @return the configuration passed to the harness factory
+     */
+    private static DeepAgentConfig buildAgentConfig(Path workspaceRoot, ModelDefinition model,
+            HarnessOptions options, List<Object> resolvedTools, List<Object> rails) {
+        String workspacePath = workspaceRoot.toString();
+        return DeepAgentConfig.builder()
             .systemPrompt(HarnessPromptTemplates.identityAndTaskExecution())
             .maxIterations(options.maxIterations())
             .language(LANGUAGE)
             .workspacePath(workspacePath)
             .tools(resolvedTools)
-            .rails(defaultRails(options, workspaceRoot))
+            .rails(rails)
             .mcps(options.mcps())
             .subagents(List.of())
-            .skillDirectories(skillDirectories)
+            .skillDirectories(options.skillDirectories())
             .skillMode("all")
             .enableSkillDiscovery(true)
             .model(buildModel(model, options.timeout()))
@@ -194,15 +274,18 @@ public final class HarnessAgentFactory {
             .enableTaskLoop(options.isTaskLoopEnabled())
             .enableTaskPlanning(false)
             .addGeneralPurposeAgent(false)
-            .isEnableKvCacheAffinity(isAscendAffinityModel(model))
+            .isEnableKvCacheAffinity(options.kvCacheAffinityEnabled() != null
+                    ? options.kvCacheAffinityEnabled() : isAscendAffinityModel(model))
             .build();
-        AgentCard card = AgentCard.builder().id(agentId).name(name).description(description).build();
-        Workspace workspace = Workspace.builder().rootPath(workspacePath).language(LANGUAGE).build();
-        DeepAgent agent = HarnessFactory.createDeepAgent(card, agentConfig, workspace);
-        // HarnessFactory registers tool instances with ResourceMgr only. DeepAgent.registerHarnessTool
-        // is the public forwarder that also adds the ToolCard to AbilityManager.tools; without it
-        // the LLM emits a tool call whose name dispatch cannot resolve.
-        registerToolsWithAbilityManager(agent, resolvedTools);
+    }
+
+    /**
+     * Attaches the caller-owned MCP lease to the agent, closing the agent when attaching fails.
+     *
+     * @param agent the agent to attach the lease to
+     * @param options the options carrying the lease
+     */
+    private static void attachMcpLease(DeepAgent agent, HarnessOptions options) {
         boolean isAttached = false;
         try {
             options.mcpLease().attachTo(agent);
@@ -213,7 +296,6 @@ public final class HarnessAgentFactory {
                 agent.close();
             }
         }
-        return agent;
     }
 
     /**
@@ -272,20 +354,40 @@ public final class HarnessAgentFactory {
         return new Model(clientConfig, requestConfig);
     }
 
-    private static List<Object> defaultRails(HarnessOptions options, Path workspaceRoot) {
+    /**
+     * Builds the rails every agent has: the prompt rails, the stream rail, the skill rail, the security rail,
+     * the AgentGuard rail and the permission rail, followed by the rails the options add. An agent with the
+     * skill authorization feature gets the rails of that feature in place of the plain permission rail.
+     *
+     * @param options the options carrying the AgentGuard mode and the additional rails
+     * @param workspaceRoot directory the agent works in
+     * @param skillUseRail the skill rail of the agent, shared with the skill authorization feature
+     * @param skillAuthorization the mounted skill authorization feature, or {@code null} when it is not mounted
+     * @return the rails of the agent
+     */
+    private static List<Object> defaultRails(HarnessOptions options, Path workspaceRoot,
+            SkillUseRail skillUseRail, SkillAuthorizationMount.Mounted skillAuthorization) {
         List<Object> result = new ArrayList<>();
         result.add(new RuntimePromptRail());
         result.add(new ResponsePromptRail());
         result.add(new HarnessStreamEventRail());
         result.add(new SysOperationRail());
-        // An empty enabled list means every skill of the directories except the disabled ones.
-        result.add(new SkillUseRail(options.skillDirectories(), "all", List.of(), options.disabledSkills()));
+        result.add(skillUseRail);
         result.add(new SecurityRail());
         AgentGuardRail agentGuard = agentGuardRail(options.agentGuardMode());
         if (agentGuard != null) {
             result.add(agentGuard);
         }
-        result.add(permissionRail(workspaceRoot, options));
+        if (skillAuthorization != null) {
+            result.add(skillAuthorization.featureSync());
+            result.add(skillAuthorization.gate());
+            result.add(skillAuthorization.permission());
+            if (skillAuthorization.activeState() != null) {
+                result.add(skillAuthorization.activeState());
+            }
+        } else {
+            result.add(permissionRail(workspaceRoot, options));
+        }
         // Its priority, not this position, makes it run after every rail that contributes a prompt section.
         result.add(new SystemPromptRefreshRail());
         for (Object rail : options.additionalRails()) {
@@ -319,7 +421,7 @@ public final class HarnessAgentFactory {
     }
 
     /**
-     * Builds the permission rail for one agent.
+     * Builds the permission rail of an agent without the skill authorization feature.
      *
      * <p>A policy provider, set through {@link HarnessOptions.Builder#permissionPolicyFactory}, wins over the
      * other two sources: the rail asks it for the policy of the conversation on every tool call. Otherwise an
@@ -342,6 +444,50 @@ public final class HarnessAgentFactory {
         if (isEnabled && policyBody == null) {
             return new HarnessPermissionRail(workspaceRoot);
         }
+        return new HarnessPermissionRail(permissionPolicy(isEnabled, policyBody), workspaceRoot);
+    }
+
+    /**
+     * Resolves the permission policy the skill authorization feature of an agent is mounted for.
+     *
+     * <p>An agent whose policy comes from a provider is mounted for the policy the provider gives a
+     * conversation without an id, which is also the policy the permission rail fixes its intercepted tools
+     * from. Otherwise an external policy body replaces the built-in policy. With the policy enabled that body
+     * applies unchanged. With the policy disabled the body is used with {@code enabled} set to {@code false}:
+     * the permission rail re-reads the policy on every tool call and lets a tool through without asking when
+     * {@code enabled} is not {@code true}, so every tool of such an agent runs without approval.
+     *
+     * @param options the options carrying the policy sources
+     * @return the policy the rails of the agent decide against
+     */
+    private static Map<String, Object> permissionPolicy(HarnessOptions options) {
+        Function<String, Map<String, Object>> policyFactory = options.permissionPolicyFactory();
+        Map<String, Object> policyBody = options.permissionPolicyBody();
+        if (policyFactory != null) {
+            Map<String, Object> provided = policyFactory.apply(null);
+            if (provided != null) {
+                policyBody = provided;
+            }
+        }
+        return permissionPolicy(options.isPermissionPolicyEnabled(), policyBody);
+    }
+
+    /**
+     * Resolves the permission policy of one agent.
+     *
+     * <p>An external policy body replaces the built-in policy. With the policy enabled that body applies
+     * unchanged. With the policy disabled the body is used with {@code enabled} set to {@code false}: the
+     * permission rail re-reads the policy on every tool call and lets a tool through without asking when
+     * {@code enabled} is not {@code true}, so every tool of such an agent runs without approval.
+     *
+     * @param isEnabled whether the permission engine asks the user before a restricted tool runs
+     * @param policyBody the policy that replaces the built-in one, or {@code null} to apply the built-in policy
+     * @return the policy the rails of the agent decide against
+     */
+    private static Map<String, Object> permissionPolicy(boolean isEnabled, Map<String, Object> policyBody) {
+        if (isEnabled && policyBody == null) {
+            return HarnessPermissionRail.builtInPermissions();
+        }
         if (policyBody != null && !(policyBody.get("enabled") instanceof Boolean)) {
             // A body without a boolean enabled leaves the engine off, the way Python's
             // permission_config.get("enabled") is not True means off; say so, so a template that forgot
@@ -354,7 +500,7 @@ public final class HarnessAgentFactory {
         if (!isEnabled) {
             policy.put("enabled", false);
         }
-        return new HarnessPermissionRail(policy, workspaceRoot);
+        return policy;
     }
 
     private static Path workspace(Path workspaceRoot) {

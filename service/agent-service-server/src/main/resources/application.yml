@@ -24,12 +24,14 @@ openjiuwen:
     llm:
       model-selection-enabled: false
     # Middleware of the service SDK. The checkpoint type follows the example modules of the demo
-    # (agent-service-demo/example/redis): "redis" writes the checkpoints to the named Redis connection,
-    # "in_memory" keeps them in the process and is the default, so an installation without Redis starts
-    # as before. Switch it with OPENJIUWEN_SERVICE_MIDDLEWARE_CHECKPOINTER_TYPE=redis.
+    # (agent-service-demo/example/redis): "redis" writes the checkpoints to the named Redis connection and
+    # "in_memory" keeps them in the process. Left unset, the edition decides: the personal edition keeps the
+    # checkpoints in the process, the enterprise edition shares them through the gateway database. Name
+    # "in_memory" to keep them in the process in the enterprise edition as well.
+    # Switch it with OPENJIUWEN_SERVICE_MIDDLEWARE_CHECKPOINTER_TYPE=redis.
     middleware:
       checkpointer:
-        type: ${OPENJIUWEN_SERVICE_MIDDLEWARE_CHECKPOINTER_TYPE:in_memory}
+        type: ${OPENJIUWEN_SERVICE_MIDDLEWARE_CHECKPOINTER_TYPE:}
         redis-ref: default
         ttl-seconds: 604800
       redis:

@@ -13,6 +13,9 @@ import com.openjiuwen.core.runner.RunnerConfig;
 import com.openjiuwen.core.session.checkpointer.CheckpointerConfig;
 import com.openjiuwen.core.session.checkpointer.CheckpointerFactory;
 import com.openjiuwen.core.session.checkpointer.PersistenceCheckpointer;
+import com.openjiuwen.service.adapters.agentcore.enterprise.config.store.GatewayDbSettings;
+import com.openjiuwen.service.adapters.agentcore.enterprise.config.store.GatewayDataSource;
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseCheckpointStore;
 import com.openjiuwen.service.adapters.agentcore.middleware.CheckpointKVStoreProvider;
 import com.openjiuwen.service.adapters.agentcore.middleware.MiddlewareAdapterRegistrar;
 import com.openjiuwen.service.adapters.common.credential.CredentialDecryptor;
@@ -73,6 +76,51 @@ class MiddlewareAdaptersAutoConfigurationTest {
             assertThat(context).hasSingleBean(CredentialDecryptor.class);
             assertThat(context.getBean(CredentialDecryptor.class).decrypt("ENC")).isEqualTo("decrypted");
         });
+    }
+
+    @Test
+    void anEnterpriseEditionSharesCheckpointsThroughTheGatewayDatabase() {
+        EnterpriseCheckpointStore store = openGatewayStore();
+        contextRunner.withBean(EnterpriseCheckpointStore.class, () -> store).run(context -> {
+            CheckpointerConfig checkpointerConfig = RunnerConfig.getRunnerConfig().getCheckpointerConfig();
+            assertThat(checkpointerConfig.getType()).isEqualTo("persistence");
+            assertThat(checkpointerConfig.getConf().get("kv_store")).isSameAs(store.kvStore());
+        });
+    }
+
+    @Test
+    void anEnterpriseEditionSharesCheckpointsWhenTheTypeIsLeftEmpty() {
+        contextRunner.withBean(EnterpriseCheckpointStore.class,
+                MiddlewareAdaptersAutoConfigurationTest::openGatewayStore)
+                .withPropertyValues("openjiuwen.service.middleware.checkpointer.type=")
+                .run(context -> assertThat(RunnerConfig.getRunnerConfig().getCheckpointerConfig().getType())
+                        .isEqualTo("persistence"));
+    }
+
+    @Test
+    void anEnterpriseEditionThatConfiguredRedisKeepsIt() {
+        contextRunner.withBean(EnterpriseCheckpointStore.class,
+                MiddlewareAdaptersAutoConfigurationTest::openGatewayStore)
+                .withPropertyValues("openjiuwen.service.middleware.checkpointer.type=redis",
+                        "openjiuwen.service.middleware.redis.default.host=redis.local")
+                .run(context -> assertThat(RunnerConfig.getRunnerConfig().getCheckpointerConfig().getType())
+                        .isEqualTo("redis"));
+    }
+
+    @Test
+    void anEnterpriseEditionThatNamedInMemoryKeepsItsCheckpointsInTheProcess() {
+        contextRunner.withBean(EnterpriseCheckpointStore.class,
+                MiddlewareAdaptersAutoConfigurationTest::openGatewayStore)
+                .withPropertyValues("openjiuwen.service.middleware.checkpointer.type=in_memory")
+                .run(context -> assertThat(RunnerConfig.getRunnerConfig().getCheckpointerConfig().getType())
+                        .isEqualTo("in_memory"));
+    }
+
+    /** A store on a database nobody connects to: the pool opens its connections lazily. */
+    private static EnterpriseCheckpointStore openGatewayStore() {
+        GatewayDbSettings settings = new GatewayDbSettings("mysql", "db.internal", 3306, "gateway_user", "",
+                "gateway", "public", null);
+        return EnterpriseCheckpointStore.of(new GatewayDataSource(settings, 1));
     }
 
     @Configuration

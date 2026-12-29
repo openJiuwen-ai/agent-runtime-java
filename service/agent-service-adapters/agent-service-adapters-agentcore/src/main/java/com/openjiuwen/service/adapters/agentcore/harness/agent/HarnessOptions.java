@@ -7,6 +7,7 @@ package com.openjiuwen.service.adapters.agentcore.harness.agent;
 import com.fasterxml.jackson.core.type.TypeReference;
 
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
+import com.openjiuwen.harness.security.skillauthorization.SkillGrantStore;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpLease;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessJson;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.ManagedCommandRuntime;
@@ -48,6 +49,10 @@ public final class HarnessOptions {
     private final Function<String, Map<String, Object>> permissionPolicyFactory;
     private final String agentGuardMode;
     private final Consumer<RememberedPermission> permissionDecisionSink;
+    private final SkillGrantStore skillGrantStore;
+    private final Integer skillStaleInvokeLimit;
+    private final Boolean isProgressiveToolEnabled;
+    private final Boolean isKvCacheAffinityEnabled;
 
     private HarnessOptions(Builder builder) {
         this.additionalRails = List.copyOf(builder.additionalRails);
@@ -65,6 +70,10 @@ public final class HarnessOptions {
         this.permissionPolicyFactory = builder.permissionPolicyFactory;
         this.agentGuardMode = builder.agentGuardMode;
         this.permissionDecisionSink = builder.permissionDecisionSink;
+        this.skillGrantStore = builder.skillGrantStore;
+        this.skillStaleInvokeLimit = builder.skillStaleInvokeLimit;
+        this.isProgressiveToolEnabled = builder.isProgressiveToolEnabled;
+        this.isKvCacheAffinityEnabled = builder.isKvCacheAffinityEnabled;
     }
 
     /**
@@ -256,6 +265,48 @@ public final class HarnessOptions {
     }
 
     /**
+     * Returns the store the skill grants of the agent live in, or {@code null} when the agent has no skill
+     * authorization: an agent without a store keeps the personal-edition behavior and never asks for a skill.
+     *
+     * @return the store, or {@code null}
+     * @since 2026-12-25
+     */
+    public SkillGrantStore skillGrantStore() {
+        return skillGrantStore;
+    }
+
+    /**
+     * Returns the number of turns without a skill tool call after which the skill active in a session
+     * expires, or {@code null} when the default of {@code 5} applies. {@code 0} or less turns the expiry off.
+     *
+     * @return the limit, or {@code null}
+     * @since 2026-12-26
+     */
+    public Integer skillStaleInvokeLimit() {
+        return skillStaleInvokeLimit;
+    }
+
+    /**
+     * Returns whether the enterprise advanced config turns the progressive tool rail on, or {@code null} when
+     * no enterprise switch applies and the harness keeps its default.
+     *
+     * @return the switch, or {@code null}
+     */
+    public Boolean progressiveToolEnabled() {
+        return isProgressiveToolEnabled;
+    }
+
+    /**
+     * Returns whether the enterprise advanced config turns KV cache affinity on, or {@code null} when
+     * no enterprise switch applies and the harness keeps its model-based default.
+     *
+     * @return the switch, or {@code null}
+     */
+    public Boolean kvCacheAffinityEnabled() {
+        return isKvCacheAffinityEnabled;
+    }
+
+    /**
      * Builder for {@link HarnessOptions}.
      *
      * @since 0.1.0
@@ -276,6 +327,10 @@ public final class HarnessOptions {
         private Function<String, Map<String, Object>> permissionPolicyFactory;
         private String agentGuardMode = HarnessAgentGuardMode.fromEnvironment();
         private Consumer<RememberedPermission> permissionDecisionSink;
+        private SkillGrantStore skillGrantStore;
+        private Integer skillStaleInvokeLimit;
+        private Boolean isProgressiveToolEnabled;
+        private Boolean isKvCacheAffinityEnabled;
 
         private Builder() {
         }
@@ -359,6 +414,28 @@ public final class HarnessOptions {
                 throw new IllegalArgumentException("maxIterations must be positive");
             }
             this.maxIterations = iterations;
+            return this;
+        }
+
+        /**
+         * Sets whether the enterprise advanced config turns the progressive tool rail on.
+         *
+         * @param isEnabled the switch, {@code null} keeps the harness default
+         * @return this builder
+         */
+        public Builder progressiveToolEnabled(Boolean isEnabled) {
+            this.isProgressiveToolEnabled = isEnabled;
+            return this;
+        }
+
+        /**
+         * Sets whether the enterprise advanced config turns KV cache affinity on.
+         *
+         * @param isEnabled the switch, {@code null} keeps the model-based default
+         * @return this builder
+         */
+        public Builder kvCacheAffinityEnabled(Boolean isEnabled) {
+            this.isKvCacheAffinityEnabled = isEnabled;
             return this;
         }
 
@@ -453,6 +530,21 @@ public final class HarnessOptions {
     }
 
     /**
+     * Sets the store the skill grants of the agent live in. The skill authorization feature is mounted when
+     * a store is set and the permission policy switches the feature on through
+     * {@code skill_authorization.enabled}; the agent then asks before it loads the body of a skill that
+     * asks for more than the policy allows.
+     *
+     * @param store the store, or {@code null} for no skill authorization
+     * @return this builder
+     * @since 2026-12-25
+     */
+    public Builder skillGrantStore(SkillGrantStore store) {
+        this.skillGrantStore = store;
+        return this;
+    }
+
+    /**
      * Sets the run mode of the AgentGuard rail of the built agent. An unknown value is rejected when the
      * options are built, instead of being read as {@code enforce} by the rail.
      *
@@ -476,6 +568,18 @@ public final class HarnessOptions {
      */
     public Builder permissionDecisionSink(Consumer<RememberedPermission> sink) {
         this.permissionDecisionSink = sink;
+        return this;
+    }
+
+    /**
+     * Sets the number of turns without a skill tool call after which the skill active in a session expires.
+     *
+     * @param limit the limit, {@code null} for the default of {@code 5}, {@code 0} or less to turn it off
+     * @return this builder
+     * @since 2026-12-26
+     */
+    public Builder skillStaleInvokeLimit(Integer limit) {
+        this.skillStaleInvokeLimit = limit;
         return this;
     }
 

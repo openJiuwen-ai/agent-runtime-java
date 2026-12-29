@@ -6,6 +6,7 @@ package com.openjiuwen.service.server.agent;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.AgentPool;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseAgentOptions;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseIdentityStore;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterprisePaths;
@@ -41,6 +42,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 /**
  * Covers the business rules of the request handler (requirement R3): parameter checks and error codes of the
@@ -289,6 +291,52 @@ class AgentServerHandlerTest {
         assertThat(result.getResult().get("session_id")).isEqualTo(sessionId);
         assertThat(store.get(sessionId)).isEmpty();
         assertThat(sessions(handler.listSessions(request("session.list")))).isEmpty();
+    }
+
+    @Test
+    void deleteSessionReleasesWhatTheSessionLeftInTheAgents() {
+        List<String> released = new ArrayList<>();
+        String sessionId = createSession("t1");
+
+        HandlerResult result = enterpriseHandler(EnterpriseAgentOptions.EMPTY, failingPool(released))
+                .deleteSession(request("session.delete", "session_id", sessionId));
+
+        assertThat(result.getResult().get("session_id")).as("the session is deleted whatever the agents did")
+                .isEqualTo(sessionId);
+        assertThat(released).containsExactly(sessionId);
+        assertThat(store.get(sessionId)).isEmpty();
+    }
+
+    /**
+     * A pool that keeps no agent but answers the session cleanup, which fails as an agent can.
+     *
+     * @param asked the session ids the pool was asked to clean up
+     * @return the pool
+     */
+    private AgentPool failingPool(List<String> asked) {
+        return new AgentPool() {
+            @Override
+            public <T> Lease<T> acquire(String tenantKey, String slot, Object variant,
+                    Supplier<? extends T> factory, Disposer<T> disposer) {
+                return new Lease<>(tenantKey, slot, factory.get(), false);
+            }
+
+            @Override
+            public <T> void release(Lease<T> lease, Disposer<T> disposer) {
+                disposer.dispose(lease.agent());
+            }
+
+            @Override
+            public boolean cleanupSessionRuntime(String sessionId) {
+                asked.add(sessionId);
+                throw new IllegalStateException("adapter busy");
+            }
+
+            @Override
+            public void close() {
+                // Nothing is kept.
+            }
+        };
     }
 
     @Test
@@ -668,8 +716,13 @@ class AgentServerHandlerTest {
     }
 
     private AgentServerHandler enterpriseHandler(EnterpriseAgentOptions options) {
+        return enterpriseHandler(options, null);
+    }
+
+    private AgentServerHandler enterpriseHandler(EnterpriseAgentOptions options, AgentPool agentPool) {
         return new AgentServerHandler(store, models, routing, orchestrator, commandRuntimes,
-                home.resolve("workspace"), home, null, new ConfigRequestHandler(models), null, options, null);
+                home.resolve("workspace"), home, null, new ConfigRequestHandler(models), null, options, null,
+                agentPool);
     }
 
     private static EnterpriseAgentOptions templateModel(Duration timeout) {
