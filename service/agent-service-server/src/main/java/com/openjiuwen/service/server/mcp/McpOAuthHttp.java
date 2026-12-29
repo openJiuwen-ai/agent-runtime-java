@@ -4,6 +4,8 @@
 
 package com.openjiuwen.service.server.mcp;
 
+import com.openjiuwen.service.adapters.agentcore.harness.hub.InterruptibleWaits;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -27,11 +29,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -273,15 +273,15 @@ final class McpOAuthHttp {
                 info -> new LimitedBody(maxBytes));
         try {
             // The timeout of the request ends with the headers of the answer; this one covers the content, too.
-            HttpResponse<Optional<byte[]>> response = pending.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            if (!InterruptibleWaits.isDone(pending, timeout)) {
+                throw McpOAuthException.unreachable();
+            }
+            HttpResponse<Optional<byte[]>> response = pending.join();
             byte[] body = response.body()
                     .orElseThrow(() -> new McpOAuthException("OAuth server response is too large"));
             return new Answer(response.statusCode(),
                     String.join(", ", response.headers().allValues("WWW-Authenticate")), body);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw McpOAuthException.unreachable();
-        } catch (ExecutionException | TimeoutException e) {
+        } catch (CompletionException e) {
             // Without the cause: its text can contain the address with its query.
             throw McpOAuthException.unreachable();
         } finally {

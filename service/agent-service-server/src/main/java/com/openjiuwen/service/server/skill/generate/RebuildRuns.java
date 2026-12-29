@@ -4,6 +4,7 @@
 
 package com.openjiuwen.service.server.skill.generate;
 
+import com.openjiuwen.service.adapters.agentcore.harness.hub.InterruptibleWaits;
 import com.openjiuwen.service.adapters.agentcore.harness.skill.SkillPackageException;
 import com.openjiuwen.service.e2a.ingress.E2AExecutors;
 import com.openjiuwen.service.server.agent.SilentAgentRun;
@@ -14,6 +15,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
@@ -134,12 +136,8 @@ final class RebuildRuns implements AutoCloseable {
         heartbeats.shutdownNow();
         // A rebuild that never started finds itself ended and only removes its copy.
         runs.shutdownNow().forEach(Runnable::run);
-        try {
-            if (!runs.awaitTermination(CLOSE_SECONDS, TimeUnit.SECONDS)) {
-                log.warn("An agent of an interrupted rebuild is still running");
-            }
-        } catch (InterruptedException error) {
-            Thread.currentThread().interrupt();
+        if (!InterruptibleWaits.isReached(runs::isTerminated, Duration.ofSeconds(CLOSE_SECONDS))) {
+            log.warn("An agent of an interrupted rebuild is still running");
         }
     }
 }

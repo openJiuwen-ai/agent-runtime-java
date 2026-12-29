@@ -5,6 +5,7 @@
 package com.openjiuwen.service.server.mcp;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -38,10 +39,10 @@ final class McpCliLogins {
      * @param limits longest times
      * @return the address, empty when none appeared in time
      * @throws IOException when the program cannot start
-     * @throws InterruptedException when the thread is interrupted; the login has been ended
+     * @throws InterruptedIOException when the thread is interrupted; the login has been ended
      */
     static String start(Key key, List<String> arguments, Map<String, String> environment, McpCliManifest.Step step,
-            McpCliDriver.Limits limits) throws IOException, InterruptedException {
+            McpCliDriver.Limits limits) throws IOException {
         // First the old one: a login may listen on a fixed port.
         end(key);
         McpCliProcess login = McpCliProcess.start(arguments, environment, true);
@@ -50,19 +51,18 @@ final class McpCliLogins {
             other.end();
         }
         login.limit(limits.login(), key.name());
-        try {
-            return waitForUrl(login, step.domain(), step.isWaiting() ? limits.url() : limits.requiredUrl());
-        } catch (InterruptedException e) {
+        String url = waitForUrl(login, step.domain(), step.isWaiting() ? limits.url() : limits.requiredUrl());
+        if (Thread.currentThread().isInterrupted()) {
             RUNNING.remove(key, login);
             login.end();
-            throw e;
+            throw new InterruptedIOException("interrupted");
         }
+        return url;
     }
 
-    private static String waitForUrl(McpCliProcess login, String domain, Duration longest)
-            throws InterruptedException {
+    private static String waitForUrl(McpCliProcess login, String domain, Duration longest) {
         long deadline = System.nanoTime() + longest.toNanos();
-        while (System.nanoTime() < deadline && !login.waitFor(POLL)) {
+        while (System.nanoTime() < deadline && !login.waitFor(POLL) && !Thread.currentThread().isInterrupted()) {
             if (!domain.isEmpty() && !urlIn(login.text(), domain, false).isEmpty()) {
                 break;
             }

@@ -28,6 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -187,8 +188,7 @@ class McpCliDriverTest {
         program("setup", LOGIN + "wait; touch installed");
         AtomicBoolean isWanted = new AtomicBoolean(true);
         Future<Install> install = installer.submit(() -> driver().install(isWanted::get));
-        Path child = directory.resolve("child.pid");
-        await().until(() -> Files.exists(child) && !Files.readString(child).isBlank());
+        awaitContent("child.pid");
 
         // When
         isWanted.set(false);
@@ -199,6 +199,39 @@ class McpCliDriverTest {
         assertEnded("login.pid");
         assertEnded("child.pid");
         assertThat(directory.resolve("installed")).doesNotExist();
+    }
+
+    @Test
+    void install_threadInterrupted_endsTheProgramWithItsChildren() throws Exception {
+        program("tool", "echo 1.0.0");
+        program("setup", LOGIN + "wait; touch installed");
+        CompletableFuture<Install> install = new CompletableFuture<>();
+        installer.execute(() -> install.complete(driver().install(() -> true)));
+        awaitContent("child.pid");
+
+        // Interrupts the running task.
+        installer.shutdownNow();
+
+        assertThat(install.get(20, TimeUnit.SECONDS).message()).contains("init failed (rc=-1): interrupted");
+        assertEnded("login.pid");
+        assertEnded("child.pid");
+        assertThat(directory.resolve("installed")).doesNotExist();
+    }
+
+    @Test
+    void authStep_threadInterrupted_endsTheLogin() throws Exception {
+        login("echo no address");
+        CompletableFuture<AuthStep> step = new CompletableFuture<>();
+        installer.execute(() -> step.complete(driver().authStep(0)));
+        awaitContent("child.pid");
+
+        // Interrupts the running task.
+        installer.shutdownNow();
+
+        assertThat(step.get(20, TimeUnit.SECONDS)).isEqualTo(failure("mcp 'demo' auth step 0 failed: interrupted"));
+        assertEnded("login.pid");
+        assertEnded("child.pid");
+        assertThat(driver().isAuthDone()).isNull();
     }
 
     @Test
@@ -428,6 +461,11 @@ class McpCliDriverTest {
         Path script = bin.resolve(name);
         Files.writeString(script, "#!/bin/sh\ncd '" + directory + "'\n" + body + "\n");
         assertThat(script.toFile().setExecutable(true)).isTrue();
+    }
+
+    private void awaitContent(String name) {
+        Path written = directory.resolve(name);
+        await().until(() -> Files.exists(written) && !Files.readString(written).isBlank());
     }
 
     private ProcessHandle process(String pidFile) throws IOException {

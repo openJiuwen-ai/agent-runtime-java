@@ -7,6 +7,7 @@ package com.openjiuwen.service.server.skill.market;
 import com.openjiuwen.service.adapters.agentcore.harness.hub.ArtifactDownloads;
 import com.openjiuwen.service.adapters.agentcore.harness.hub.HubAccess;
 import com.openjiuwen.service.adapters.agentcore.harness.hub.HubFailure;
+import com.openjiuwen.service.adapters.agentcore.harness.hub.InterruptibleWaits;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -28,11 +29,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
@@ -199,15 +199,15 @@ final class HubHttp implements HubApi {
     private HttpResponse<byte[]> send(HttpRequest request) {
         CompletableFuture<HttpResponse<byte[]>> pending = CLIENT.sendAsync(request, info -> new BoundedBody());
         try {
-            return pending.get((long) (timeoutSeconds() * 1000), TimeUnit.MILLISECONDS);
-        } catch (TimeoutException error) {
-            throw new HubFailure(HubFailure.UNAVAILABLE, "Hub 响应超时，请稍后重试", 0, error);
-        } catch (ExecutionException error) {
+            Duration timeout = Duration.ofNanos(TimeUnit.MILLISECONDS.toNanos((long) (timeoutSeconds() * 1000)));
+            if (!InterruptibleWaits.isDone(pending, timeout)) {
+                throw new HubFailure(HubFailure.UNAVAILABLE, Thread.currentThread().isInterrupted()
+                        ? "The request to the hub was interrupted" : "Hub 响应超时，请稍后重试", 0, null);
+            }
+            return pending.join();
+        } catch (CompletionException error) {
             throw new HubFailure(HubFailure.UNAVAILABLE, "无法连接 Team Skills Hub（"
                     + error.getCause().getClass().getSimpleName() + "），请检查网络后重试", 0, error);
-        } catch (InterruptedException error) {
-            Thread.currentThread().interrupt();
-            throw new HubFailure(HubFailure.UNAVAILABLE, "The request to the hub was interrupted", 0, error);
         } finally {
             pending.cancel(true);
         }

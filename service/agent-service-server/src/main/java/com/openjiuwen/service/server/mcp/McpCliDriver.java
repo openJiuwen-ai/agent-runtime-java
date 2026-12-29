@@ -13,6 +13,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -275,12 +276,11 @@ final class McpCliDriver {
         try {
             String url = McpCliLogins.start(loginKey, arguments(step.command()), environment, step, limits);
             return new AuthStep(true, manifest.isBrowserOpenedByProgram() ? "" : url, true, "");
+        } catch (InterruptedIOException e) {
+            return failed(index, "interrupted");
         } catch (IOException | IllegalArgumentException e) {
             String reason = "failed to start auth: " + reasonOf(e);
             return isMissing(e) ? missing(index, reason) : failed(index, reason);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return failed(index, "interrupted");
         }
     }
 
@@ -428,11 +428,11 @@ final class McpCliDriver {
                 program.end();
             }
             program.waitForOutput();
+            if (Thread.currentThread().isInterrupted()) {
+                program.end();
+                return new Result(-1, "interrupted", false, false);
+            }
             return new Result(isEnded ? program.exitCode() : -1, program.text().strip(), !isEnded, false);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            program.end();
-            return new Result(-1, "interrupted", false, false);
         } finally {
             INSTALLATIONS.remove(loginKey, program);
         }

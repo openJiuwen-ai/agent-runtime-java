@@ -4,6 +4,8 @@
 
 package com.openjiuwen.service.server.mcp;
 
+import com.openjiuwen.service.adapters.agentcore.harness.hub.InterruptibleWaits;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -17,6 +19,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.RejectedExecutionException;
@@ -61,12 +64,14 @@ final class McpCliProcess {
     }
 
     private final Process process;
+    private final CompletableFuture<Process> exit;
     private final CountDownLatch readers;
     private final StringBuilder output = new StringBuilder();
     private final StringBuilder errors = new StringBuilder();
 
     private McpCliProcess(Process process, boolean hasErrors) {
         this.process = process;
+        this.exit = process.onExit();
         this.readers = new CountDownLatch(hasErrors ? 2 : 1);
     }
 
@@ -86,7 +91,7 @@ final class McpCliProcess {
         builder.environment().putAll(environment);
         McpCliProcess result = new McpCliProcess(builder.start(), !isMerged);
         RUNNING.add(result);
-        result.process.onExit().thenRun(() -> RUNNING.remove(result));
+        result.exit.thenRun(() -> RUNNING.remove(result));
         try {
             result.process.getOutputStream().close();
         } catch (IOException e) {
@@ -129,20 +134,17 @@ final class McpCliProcess {
      * Waits for the end of the program.
      *
      * @param time longest time to wait
-     * @return true when it has ended
-     * @throws InterruptedException when the thread is interrupted; the program goes on
+     * @return true when it has ended, false when the time is over or the thread is interrupted; it then goes on
      */
-    boolean waitFor(Duration time) throws InterruptedException {
-        return process.waitFor(time.toMillis(), TimeUnit.MILLISECONDS);
+    boolean waitFor(Duration time) {
+        return InterruptibleWaits.isDone(exit, time);
     }
 
     /**
-     * Waits a short time for the rest of the output.
-     *
-     * @throws InterruptedException when the thread is interrupted while it waits
+     * Waits a short time for the rest of the output. Returns at once when the thread is interrupted.
      */
-    void waitForOutput() throws InterruptedException {
-        readers.await(DRAIN.toMillis(), TimeUnit.MILLISECONDS);
+    void waitForOutput() {
+        InterruptibleWaits.isReached(() -> readers.getCount() == 0, DRAIN);
     }
 
     /**
@@ -154,13 +156,9 @@ final class McpCliProcess {
     void limit(Duration time, String name) {
         try {
             THREADS.execute(() -> {
-                try {
-                    if (!waitFor(time)) {
-                        log.warn("Login of a connector program ended after the longest time, package={}", name);
-                        end();
-                    }
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
+                if (!waitFor(time) && !Thread.currentThread().isInterrupted()) {
+                    log.warn("Login of a connector program ended after the longest time, package={}", name);
+                    end();
                 }
             });
         } catch (RejectedExecutionException e) {
@@ -182,14 +180,7 @@ final class McpCliProcess {
         tree.add(process.toHandle());
         if (!grace.isZero()) {
             tree.forEach(ProcessHandle::destroy);
-            try {
-                long deadline = System.nanoTime() + grace.toNanos();
-                while (tree.stream().anyMatch(ProcessHandle::isAlive) && System.nanoTime() < deadline) {
-                    TimeUnit.MILLISECONDS.sleep(20);
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
+            InterruptibleWaits.isReached(() -> tree.stream().noneMatch(ProcessHandle::isAlive), grace);
         }
         tree.addAll(process.descendants().toList());
         tree.stream().filter(ProcessHandle::isAlive).forEach(ProcessHandle::destroyForcibly);

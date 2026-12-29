@@ -6,6 +6,7 @@ package com.openjiuwen.service.server.skill.market;
 
 import com.openjiuwen.service.adapters.agentcore.harness.hub.ArtifactDownloads;
 import com.openjiuwen.service.adapters.agentcore.harness.hub.HubFailure;
+import com.openjiuwen.service.adapters.agentcore.harness.hub.InterruptibleWaits;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -267,17 +268,9 @@ final class SkillNetRepository {
                     throw error;
                 }
             }
-            pause(delay);
+            // An interrupt ends the pause, too; the next round then sees it.
+            InterruptibleWaits.pause(Duration.ofMillis(delay));
             delay *= 2;
-        }
-    }
-
-    private static void pause(long millis) {
-        try {
-            Thread.sleep(millis);
-        } catch (InterruptedException ignored) {
-            // The server stops; the next attempt sees the flag.
-            Thread.currentThread().interrupt();
         }
     }
 

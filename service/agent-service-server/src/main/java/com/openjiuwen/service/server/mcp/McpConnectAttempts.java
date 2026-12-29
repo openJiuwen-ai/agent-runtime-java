@@ -4,6 +4,7 @@
 
 package com.openjiuwen.service.server.mcp;
 
+import com.openjiuwen.service.adapters.agentcore.harness.hub.InterruptibleWaits;
 import com.openjiuwen.service.e2a.bridge.HandlerResult;
 
 import org.slf4j.Logger;
@@ -12,11 +13,9 @@ import org.slf4j.LoggerFactory;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 /**
@@ -85,7 +84,7 @@ final class McpConnectAttempts {
     void withdraw(Path directory, String name) {
         Attempt attempt = running.remove(new Target(directory, name));
         if (attempt != null) {
-            attempt.withdrawn.countDown();
+            attempt.withdrawn.complete(null);
         }
     }
 
@@ -119,7 +118,7 @@ final class McpConnectAttempts {
     /** One run of a connect; the future carries its answer to callers that joined it. */
     static final class Attempt {
         private final CompletableFuture<HandlerResult> answer = new CompletableFuture<>();
-        private final CountDownLatch withdrawn = new CountDownLatch(1);
+        private final CompletableFuture<Void> withdrawn = new CompletableFuture<>();
         private final boolean isLogin;
 
         private Attempt(boolean isLogin) {
@@ -133,21 +132,16 @@ final class McpConnectAttempts {
          * @return true when it was withdrawn or the server shuts down, false when the time is over
          */
         boolean isWithdrawnWithin(Duration limit) {
-            try {
-                return withdrawn.await(limit.toMillis(), TimeUnit.MILLISECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return true;
-            }
+            return InterruptibleWaits.isDone(withdrawn, limit) || Thread.currentThread().isInterrupted();
         }
 
         private HandlerResult await() {
             HandlerResult result = McpAnswers.internal("MCP connect failed");
             try {
-                result = answer.get();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            } catch (ExecutionException e) {
+                if (InterruptibleWaits.isDone(answer)) {
+                    result = answer.join();
+                }
+            } catch (CompletionException e) {
                 // The owner completes the future with an answer in every case.
                 log.warn("MCP connect ended without an answer", e);
             }

@@ -265,7 +265,7 @@ public final class OnlineSkillMethods implements SkillMethods, AutoCloseable {
             return OnlineParams.refusal(detail, null);
         } catch (InterruptedException error) {
             all.values().forEach(other -> other.cancel(true));
-            Thread.currentThread().interrupt();
+            // The exception ends the request, so nothing after it needs the interrupted status.
             throw new InterruptedIOException("The search was interrupted");
         }
     }

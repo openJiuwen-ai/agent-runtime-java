@@ -26,10 +26,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 import javax.net.ssl.SSLContext;
@@ -113,8 +112,14 @@ final class BoundedHttp {
         CompletableFuture<HttpResponse<Reply>> exchange = client.sendAsync(message,
                 info -> new Receiver(info, sink, maxBytes));
         try {
-            return exchange.get(request.deadline() - System.nanoTime(), TimeUnit.NANOSECONDS).body();
-        } catch (ExecutionException error) {
+            if (!InterruptibleWaits.isDone(exchange, Duration.ofNanos(request.deadline() - System.nanoTime()))) {
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new HubFailure(HubFailure.UNAVAILABLE, "请求已中断", 0, null);
+                }
+                throw new TimeoutException("No whole answer in time");
+            }
+            return exchange.join().body();
+        } catch (CompletionException error) {
             if (error.getCause() instanceof IOException failure) {
                 throw failure;
             }
@@ -122,9 +127,6 @@ final class BoundedHttp {
                 throw failure;
             }
             throw new IOException(error.getCause());
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            throw new HubFailure(HubFailure.UNAVAILABLE, "请求已中断", 0, interrupted);
         } finally {
             // Closes the connection after a timeout or an interrupt; a finished exchange is not affected.
             exchange.cancel(true);
