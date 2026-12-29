@@ -78,8 +78,9 @@ class E2ADispatcherPhaseTwoTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"skills.installed", "skills.install", "skills.create_from_knowledge", "skills.",
-        "skills.LIST", "mcp.install", "mcp.import_local", "mcp.server.list", "mcp.wait_auth", "plugin_packages.update"})
+    @ValueSource(strings = {"skills.installed", "skills.install", "skills.marketplace.list", "skills.",
+        "skills.LIST", "mcp.oauth_start", "mcp.sources_providers", "mcp.server.list", "skills.skillnet.evaluate",
+        "skills.teamskillshub.publish", "plugin_packages.update"})
     void dispatch_otherMethodOfAFamily_answersMethodNotFound(String method) {
         FamilyHandler handler = new FamilyHandler();
         RecordingChannel channel = new RecordingChannel();
@@ -113,10 +114,12 @@ class E2ADispatcherPhaseTwoTest {
             dispatcher.dispatch(request(method), new RecordingChannel(), "c1");
         }
 
-        // Every other method, mcp.cancel_connect among them, was answered while the slow ones still wait.
-        assertThat(handler.calls).hasSize(17).noneMatch(call -> Set.of("mcp.connect", "skills.import_upload",
-                "skills.import_local").contains(call.request().method()));
-        assertThat(queued).hasSize(3);
+        // Every other method, mcp.cancel_connect among them, was answered while the slow ones still wait. The
+        // listing of the connector store is slow since it asks a hub.
+        assertThat(handler.calls).hasSize(12).noneMatch(call -> Set.of("mcp.connect", "mcp.list", "mcp.show",
+                "mcp.disconnect", "mcp.uninstall", "mcp.delete_custom",
+                "skills.import_upload", "skills.import_local").contains(call.request().method()));
+        assertThat(queued).hasSize(8);
         queued.forEach(Runnable::run);
         assertThat(handler.calls).hasSize(20);
     }

@@ -131,7 +131,7 @@ final class SkillFiles {
         String normalized = requested.replace('\\', '/');
         Path candidate = resolve(root, normalized);
         if (!Files.exists(candidate)) {
-            throw new SkillPackageException(CODE_NOT_FOUND, "File not found: " + normalized, null, null);
+            throw new SkillPackageException(CODE_NOT_FOUND, "文件不存在: " + normalized, null, null);
         }
         // The real path decides: a link inside the skill may point anywhere.
         Path real = candidate.toRealPath();
@@ -176,8 +176,7 @@ final class SkillFiles {
     }
 
     private static SkillPackageException unsafe() {
-        return new SkillPackageException(CODE_UNSAFE_PATH, "The path does not name a readable file of the skill", null,
-                null);
+        return new SkillPackageException(CODE_UNSAFE_PATH, "文件路径非法或指向保留目录", null, null);
     }
 
     private static String mimeType(Path file) {

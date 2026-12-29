@@ -11,6 +11,8 @@ import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
 
 import java.nio.file.Path;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -24,7 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * @since 2026-12-19
  */
-public final class CommandScopedAgentHandler implements AgentHandler {
+public final class CommandScopedAgentHandler implements AgentHandler, ReusableAgent {
     private final AgentHandler delegate;
     private final CommandRuntimeRegistry runtimes;
     private final Path workspace;
@@ -85,6 +87,17 @@ public final class CommandScopedAgentHandler implements AgentHandler {
     @Override
     public boolean supportsSessionOperations() {
         return delegate.supportsSessionOperations();
+    }
+
+    /**
+     * A missing server the turn asks for is tried at once: the user expects it, and the turn fails without it.
+     *
+     * @param mcpNames names of the MCP servers the turn asks for
+     * @return whether none of them is missing in this agent and its connections are current
+     */
+    @Override
+    public boolean isReusable(Collection<String> mcpNames) {
+        return Collections.disjoint(lease.missing(), mcpNames) && lease.isCurrent();
     }
 
     /**

@@ -7,6 +7,12 @@ package com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.expert
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import com.openjiuwen.service.adapters.agentcore.harness.hub.ArtifactDownloads;
+import com.openjiuwen.service.adapters.agentcore.harness.hub.HubFailure;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -14,9 +20,14 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
+import java.time.Duration;
+import java.util.Comparator;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
@@ -35,6 +46,7 @@ import javax.net.ssl.X509TrustManager;
  * @since 2026-12-23
  */
 public final class HubClient {
+    private static final Logger LOG = LoggerFactory.getLogger(HubClient.class);
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final HubSettings settings;
@@ -42,7 +54,7 @@ public final class HubClient {
     private final ByteFetcher byteFetcher;
 
     /**
-     * Creates the client with the JDK HTTP client.
+     * Creates the client with the JDK HTTP client. The credential goes to the hub only, not to a download host.
      *
      * @param settings the Hub endpoint and credential
      */
@@ -59,9 +71,9 @@ public final class HubClient {
      */
     public HubClient(HubSettings settings, JsonFetcher jsonFetcher, ByteFetcher byteFetcher) {
         this.settings = settings;
-        this.jsonFetcher = jsonFetcher != null ? jsonFetcher : path -> text(get(http(settings), settings,
-                settings.baseUrl() + path));
-        this.byteFetcher = byteFetcher != null ? byteFetcher : url -> bytes(get(http(settings), settings, url));
+        this.jsonFetcher = jsonFetcher != null ? jsonFetcher : path -> new String(bytes(get(http(settings),
+                settings, settings.authHeaders(), settings.baseUrl() + path)), StandardCharsets.UTF_8);
+        this.byteFetcher = byteFetcher != null ? byteFetcher : url -> download(settings, url);
     }
 
     /** A Hub failure with a message the gateway can show. */
@@ -126,7 +138,7 @@ public final class HubClient {
         String catalog = jsonFetcher.get("/api/v1/plugins?asset_id=" + encode(wanted) + "&page=1&page_size=100");
         Map<String, Object> item = null;
         try {
-            Map<String, Object> page = JSON.readValue(catalog, new TypeReference<Map<String, Object>>() { });
+            Map<String, Object> page = data(catalog);
             if (page.get("items") instanceof java.util.List<?> items) {
                 for (Object candidate : items) {
                     if (candidate instanceof Map<?, ?> values && wanted.equals(text(values.get("asset_id")))) {
@@ -151,7 +163,7 @@ public final class HubClient {
         String detailBody = jsonFetcher.get("/api/v1/plugins/" + encode(wanted) + "/versions/"
                 + encode(resolvedVersion));
         try {
-            Map<String, Object> detail = JSON.readValue(detailBody, new TypeReference<Map<String, Object>>() { });
+            Map<String, Object> detail = data(detailBody);
             String detailVersion = text(detail.get("version"));
             if (!resolvedVersion.equals(detailVersion)) {
                 throw new HubException("Hub version identity mismatch");
@@ -182,7 +194,7 @@ public final class HubClient {
         String body = jsonFetcher.get("/api/v1/artifacts/" + encode(assetId) + "?is_cli_download=false"
                 + (version == null || version.isBlank() ? "" : "&version=" + encode(version)));
         try {
-            Map<String, Object> artifact = JSON.readValue(body, new TypeReference<Map<String, Object>>() { });
+            Map<String, Object> artifact = data(body);
             String returnedStatus = text(artifact.get("asset_id"));
             String returnedVersion = text(artifact.get("version"));
             if (!assetId.equals(returnedStatus) || (version != null && !version.isBlank()
@@ -199,6 +211,19 @@ public final class HubClient {
         } catch (IOException error) {
             throw new HubException("Hub artifact response is malformed");
         }
+    }
+
+    /**
+     * Reads an answer; the hub wraps it in {@code data}, a hub without that envelope answers the object itself.
+     *
+     * @param body the JSON text of the answer
+     * @return the object inside {@code data}, or the whole answer when {@code data} holds no object
+     * @throws IOException when the text is not a JSON object
+     */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> data(String body) throws IOException {
+        Map<String, Object> answer = JSON.readValue(body, new TypeReference<Map<String, Object>>() { });
+        return answer.get("data") instanceof Map<?, ?> data ? (Map<String, Object>) data : answer;
     }
 
     private static long longValue(Object value) {
@@ -239,14 +264,16 @@ public final class HubClient {
         return builder.build();
     }
 
-    private static HttpResponse<byte[]> get(HttpClient http, HubSettings settings, String url) {
+    private static HttpResponse<byte[]> get(HttpClient http, HubSettings settings,
+            Map<String, String> headers, String url) {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url)).timeout(settings.timeout())
                 .GET();
-        settings.authHeaders().forEach(request::header);
+        headers.forEach(request::header);
         try {
             HttpResponse<byte[]> response = http.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new HubException("Hub request failed: HTTP " + response.statusCode() + " " + url);
+                throw new HubException("Hub request failed: HTTP " + response.statusCode() + " "
+                        + url.split("\\?", 2)[0]);
             }
             return response;
         } catch (IOException error) {
@@ -254,6 +281,45 @@ public final class HubClient {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new HubException("Hub request interrupted");
+        }
+    }
+
+    /**
+     * Reads a package under the rules of a download: allowed hosts, size and one deadline for the whole body.
+     *
+     * @param settings the Hub settings with the allowed hosts, the timeout and the certificate check
+     * @param url the address of the package
+     * @return the bytes of the package
+     */
+    private static byte[] download(HubSettings settings, String url) {
+        Duration timeout = settings.timeout().compareTo(HubSettings.DEFAULT_TIMEOUT) < 0 ? HubSettings.DEFAULT_TIMEOUT
+                : settings.timeout();
+        // Plain HTTP is a matter of the host list here, as in HubPackageDownloader#assertHostAllowed.
+        ArtifactDownloads.Policy policy = new ArtifactDownloads.Policy(settings.allowedDownloadHosts(),
+                HubPackageDownloader.MAX_DOWNLOAD_BYTES, timeout, true, settings.isVerifySsl());
+        Path directory = null;
+        try {
+            directory = Files.createTempDirectory("hub-package-");
+            return Files.readAllBytes(new ArtifactDownloads().download(url, Map.of(), "", policy, directory));
+        } catch (HubFailure error) {
+            throw new HubException(error.getMessage());
+        } catch (IOException error) {
+            throw new HubException("Hub package cannot be stored: " + error.getClass().getSimpleName());
+        } finally {
+            delete(directory);
+        }
+    }
+
+    private static void delete(Path directory) {
+        if (directory == null) {
+            return;
+        }
+        try (Stream<Path> files = Files.walk(directory)) {
+            for (Path file : files.sorted(Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(file);
+            }
+        } catch (IOException error) {
+            LOG.warn("A temporary directory of a hub package remains directory={}", directory, error);
         }
     }
 

@@ -18,6 +18,8 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -55,6 +57,7 @@ public final class SkillRequestHandler {
     private final Function<E2ARequestContext, SkillStore> stores;
     private final FileDownloadTokens tokens;
     private final UploadedPackages uploads;
+    private final Map<String, SkillMethods> further = new HashMap<>();
 
     /**
      * Creates the handler.
@@ -67,6 +70,22 @@ public final class SkillRequestHandler {
     }
 
     /**
+     * Creates the handler with further groups of RPCs.
+     *
+     * @param stores resolves the store of a request
+     * @param tokens issues and resolves download tokens
+     * @param uploads checks uploaded packages
+     * @param groups RPCs answered elsewhere
+     */
+    public SkillRequestHandler(Function<E2ARequestContext, SkillStore> stores, FileDownloadTokens tokens,
+            UploadedPackages uploads, Collection<SkillMethods> groups) {
+        this.stores = stores;
+        this.tokens = tokens;
+        this.uploads = uploads;
+        groups.forEach(group -> group.methods().forEach(method -> further.put(method, group)));
+    }
+
+    /**
      * Creates the handler from its parts.
      *
      * @param stores resolves the store of a request
@@ -75,9 +94,7 @@ public final class SkillRequestHandler {
      */
     SkillRequestHandler(Function<E2ARequestContext, SkillStore> stores, FileDownloadTokens tokens,
             UploadedPackages uploads) {
-        this.stores = stores;
-        this.tokens = tokens;
-        this.uploads = uploads;
+        this(stores, tokens, uploads, List.of());
     }
 
     /**
@@ -98,10 +115,14 @@ public final class SkillRequestHandler {
                 case "skills.import_local" -> HandlerResult.ok(importDelivered(request));
                 case "skills.uninstall" -> HandlerResult.ok(uninstall(stores.apply(request), request.params()));
                 case "skills.uninstall_batch" -> HandlerResult.ok(uninstallBatch(request));
-                case "skills.versions.list" -> HandlerResult.ok(noVersions(request));
+                case "skills.versions.list" -> HandlerResult.ok(listVersions(request));
                 case "plugin_packages.list" -> HandlerResult.ok(Map.of("items", List.of()));
-                default -> HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
-                        "Method is not implemented: " + request.method());
+                default -> {
+                    SkillMethods group = further.get(request.method());
+                    yield group != null ? group.answer(request, stores.apply(request))
+                            : HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                                    "Method is not implemented: " + request.method());
+                }
             };
         } catch (SkillPackageException error) {
             return failure(error);
@@ -120,7 +141,10 @@ public final class SkillRequestHandler {
                 details.put("detail_params", error.detailParams());
             }
         }
-        return HandlerResult.fail(error.code(), error.getMessage(), details);
+        String message = SkillMessages.of(error);
+        // The WebUI reads the text from here, the gateway from the error itself.
+        details.put("message", message);
+        return HandlerResult.fail(error.code(), message, details);
     }
 
     private HandlerResult list(E2ARequestContext request) {
@@ -133,10 +157,7 @@ public final class SkillRequestHandler {
     }
 
     private Map<String, Object> get(E2ARequestContext request) {
-        if (request.params().get("version") != null) {
-            throw new SkillPackageException("SKILL_VERSION_NOT_FOUND", "Skill versions are not supported", null, null);
-        }
-        return stores.apply(request).get(text(request.params(), NAME));
+        return stores.apply(request).get(text(request.params(), NAME), text(request.params(), "version"));
     }
 
     private Map<String, Object> listFiles(E2ARequestContext request) throws IOException {
@@ -193,7 +214,7 @@ public final class SkillRequestHandler {
         result.put("parent_skillpacks", List.of());
         if (!isDryRun) {
             result.put("config", Map.of(ENABLED, isEnabled));
-            result.put(DETAIL, "The change applies from the next message on");
+            result.put(DETAIL, "配置已更新；下次 reload / rebuild / 新会话后执行面生效。");
         }
         return result;
     }
@@ -207,12 +228,14 @@ public final class SkillRequestHandler {
     private Map<String, Object> importDelivered(E2ARequestContext request) {
         String token = text(request.params(), "download_token");
         if (token.isEmpty() || !text(request.params(), "path").isEmpty()) {
-            throw new SkillPackageException("SKILL_INVALID_PACKAGE", "Exactly the parameter download_token is required",
-                    null, null);
+            throw new SkillPackageException("SKILL_INVALID_PACKAGE", "download_token 与 path 必须且只能提供一个", null, null);
         }
-        Path archive = tokens.resolve(token, sessionOf(request)).filter(SkillRequestHandler::isPackage)
-                .orElseThrow(() -> new SkillPackageException(SkillStore.CODE_INVALID_TOKEN,
-                        "The download token is invalid, expired or belongs to no skill package", null, null));
+        Path archive = tokens.resolve(token, sessionOf(request)).orElseThrow(() -> new SkillPackageException(
+                SkillStore.CODE_INVALID_TOKEN, SkillMessages.INVALID_TOKEN, null, null));
+        if (!isPackage(archive)) {
+            throw new SkillPackageException(SkillStore.CODE_INVALID_TOKEN, SkillMessages.TOKEN_OF_NO_PACKAGE, null,
+                    null);
+        }
         return imported(stores.apply(request).install(archive, copy -> tokens.isContentOf(token, copy),
                 "download_token:" + archive.getFileName(),
                 isTrue(request.params().get("force")), "SKILL_IMPORT_OVERWRITE_REQUIRED"));
@@ -327,13 +350,9 @@ public final class SkillRequestHandler {
         return E2AConstants.CODE_BAD_REQUEST.equals(error.code()) ? CODE_INVALID_PARAMS : error.code();
     }
 
-    private static Map<String, Object> noVersions(E2ARequestContext request) {
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put(SUCCESS, true);
-        result.put(NAME, text(request.params(), NAME));
-        result.put("default_version", null);
-        result.put("versions", List.of());
-        return result;
+    private Map<String, Object> listVersions(E2ARequestContext request) {
+        String name = text(request.params(), NAME);
+        return SkillVersions.of(stores.apply(request).directoryOf(name)).list(name);
     }
 
     private static String lookupOrigin(String origin) {

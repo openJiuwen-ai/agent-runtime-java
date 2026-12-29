@@ -33,6 +33,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -60,7 +61,9 @@ public final class FileSessionStore implements SessionStore {
     private static final String CONTEXT_USAGE_FILE = "context-usage.json";
     private static final Set<String> SUPPORTED_MODES = Set.of("agent");
     private static final Set<String> SUPPORTED_WORK_MODES = Set.of("work", "code");
-    private static final Map<Path, ReentrantLock> JVM_LOCKS = new ConcurrentHashMap<>();
+
+    /** Locks in use, by lock file. An entry goes with its last user; one per session ever opened would pile up. */
+    private static final ConcurrentMap<Path, JvmLock> JVM_LOCKS = new ConcurrentHashMap<>();
     private static final TypeReference<LinkedHashMap<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
 
@@ -102,6 +105,15 @@ public final class FileSessionStore implements SessionStore {
         } catch (IOException e) {
             throw new IllegalStateException("Failed to initialize session store at " + sessionsRoot, e);
         }
+    }
+
+    /**
+     * Lists the session locks in use, so that a test can tell whether one is left behind.
+     *
+     * @return the lock files below this root whose lock a thread of this process holds or waits for
+     */
+    List<Path> locksInUse() {
+        return JVM_LOCKS.keySet().stream().filter(path -> path.startsWith(locksRoot)).toList();
     }
 
     /**
@@ -598,7 +610,9 @@ public final class FileSessionStore implements SessionStore {
             throw new IllegalArgumentException("invalid lock key");
         }
         rejectSymbolicLinkChain(lockPath);
-        ReentrantLock processLock = JVM_LOCKS.computeIfAbsent(lockPath, ignored -> new ReentrantLock());
+        // Counted inside compute, so nobody can remove the lock between here and lock().
+        JvmLock processLock = JVM_LOCKS.compute(lockPath,
+                (ignored, used) -> (used == null ? new JvmLock() : used).join());
         processLock.lock();
         try {
             try (FileChannel channel = FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
@@ -609,6 +623,29 @@ public final class FileSessionStore implements SessionStore {
             }
         } finally {
             processLock.unlock();
+            JVM_LOCKS.computeIfPresent(lockPath, (ignored, used) -> used.leave().orElse(null));
+        }
+    }
+
+    /** Lock with the number of threads that hold it or wait for it; the number changes inside the map only. */
+    private static final class JvmLock extends ReentrantLock {
+        private static final long serialVersionUID = 1L;
+
+        private int users;
+
+        JvmLock join() {
+            users++;
+            return this;
+        }
+
+        /**
+         * Takes back one {@link #join()}.
+         *
+         * @return this lock, empty after its last user
+         */
+        Optional<JvmLock> leave() {
+            users--;
+            return users == 0 ? Optional.empty() : Optional.of(this);
         }
     }
 
@@ -699,14 +736,14 @@ public final class FileSessionStore implements SessionStore {
     }
 
     /**
-     * Rejects any symbolic link below the canonical session root.
+     * Rejects any symbolic link below the canonical session root. The way to the root is trusted: the gateway moves
+     * {@code <data>/agent} and leaves a link in its place while this server runs, when it first starts.
      *
-     * @param path the path whose chain of directories is checked
+     * @param path a path below the session root
      */
-    private static void rejectSymbolicLinkChain(Path path) {
-        Path absolute = path.toAbsolutePath().normalize();
-        Path current = absolute.getRoot();
-        for (Path segment : absolute) {
+    private void rejectSymbolicLinkChain(Path path) {
+        Path current = root;
+        for (Path segment : root.relativize(path.toAbsolutePath().normalize())) {
             current = current.resolve(segment);
             rejectSymbolicLink(current);
         }

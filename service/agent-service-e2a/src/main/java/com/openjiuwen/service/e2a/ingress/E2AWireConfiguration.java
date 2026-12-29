@@ -9,6 +9,7 @@ import com.openjiuwen.service.e2a.dispatch.E2ADispatcher;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureAfter;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -49,12 +50,15 @@ public class E2AWireConfiguration {
      * Create the WebSocket handler and its dispatch pool.
      *
      * @param dispatcher the shared dispatcher
+     * @param gatewayToken recognises the gateway; without such a bean the process environment holds the secret
      * @return the handler
      */
     @Bean
-    public E2AWireHandler e2aWireHandler(E2ADispatcher dispatcher) {
+    public E2AWireHandler e2aWireHandler(E2ADispatcher dispatcher,
+            ObjectProvider<GatewayInternalToken> gatewayToken) {
         log.info("E2A WebSocket endpoint registered at path={}", WS_PATH);
-        return new E2AWireHandler(dispatcher, E2AExecutors.fixedPool("e2a-dispatch-", DISPATCH_POOL_SIZE));
+        return new E2AWireHandler(dispatcher, E2AExecutors.fixedPool("e2a-dispatch-", DISPATCH_POOL_SIZE),
+                gatewayToken.getIfAvailable(() -> new GatewayInternalToken(System::getenv)));
     }
 
     /**

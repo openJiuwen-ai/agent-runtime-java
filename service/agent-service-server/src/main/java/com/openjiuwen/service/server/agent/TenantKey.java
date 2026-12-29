@@ -25,7 +25,8 @@ import java.util.HexFormat;
  * value domain does not keep a gap.
  *
  * <p>The class holds no state; every call recomputes the digest. The key is an opaque identifier: it never
- * enters an answer and is never logged (invariant I16).
+ * enters an answer and is never logged (invariant I16), except as the start of the state of an OAuth login, which has
+ * the format of the Python kernel.
  *
  * @since 2026-12-21
  */

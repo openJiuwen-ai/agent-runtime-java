@@ -28,7 +28,7 @@ import java.util.stream.Stream;
  *
  * @since 2026-12-23
  */
-final class UploadedPackages {
+public final class UploadedPackages {
     private static final String DIRECTORY_PREFIX = "jiuwenswarm_skill_upload";
     private static final String INVALID_PACKAGE = "SKILL_INVALID_PACKAGE";
 
@@ -49,7 +49,7 @@ final class UploadedPackages {
      * @param environment environment lookup
      * @return the check
      */
-    static UploadedPackages of(Function<String, String> environment) {
+    public static UploadedPackages of(Function<String, String> environment) {
         List<Path> directories = new ArrayList<>(List.of(Path.of(System.getProperty("java.io.tmpdir"))));
         Stream.of("TMPDIR", "TEMP", "TMP").map(environment).filter(value -> value != null && !value.isBlank())
                 .map(Path::of).filter(Path::isAbsolute).forEach(directories::add);
@@ -126,6 +126,6 @@ final class UploadedPackages {
 
     private static SkillPackageException unsafe() {
         return new SkillPackageException(SkillFiles.CODE_UNSAFE_PATH, "The path is not an uploaded file",
-                "skills.errors.uploadUnsafePath", null);
+                "skills.errors.uploadUnsafePath", Map.of("reason", "place"));
     }
 }

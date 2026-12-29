@@ -23,7 +23,7 @@ import java.nio.file.attribute.BasicFileAttributes;
  *
  * @since 2026-12-23
  */
-final class FileTrees {
+public final class FileTrees {
     private FileTrees() {
     }
 
@@ -62,7 +62,7 @@ final class FileTrees {
      * @param rootPath the tree, may be missing or itself a link
      * @throws IOException when an entry cannot be deleted
      */
-    static void delete(Path rootPath) throws IOException {
+    public static void delete(Path rootPath) throws IOException {
         if (!Files.exists(rootPath, LinkOption.NOFOLLOW_LINKS)) {
             return;
         }
@@ -92,6 +92,38 @@ final class FileTrees {
                 return FileVisitResult.CONTINUE;
             }
         });
+    }
+
+    /**
+     * Copies a directory tree of regular files.
+     *
+     * @param source the tree
+     * @param target directory that does not exist yet
+     * @throws IOException when an entry cannot be copied or leads somewhere else
+     */
+    public static void copy(Path source, Path target) throws IOException {
+        Files.walkFileTree(source, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes)
+                    throws IOException {
+                requireNoLink(directory, attributes);
+                Files.createDirectory(target.resolve(source.relativize(directory).toString()));
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
+                requireNoLink(file, attributes);
+                Files.copy(file, target.resolve(source.relativize(file).toString()), LinkOption.NOFOLLOW_LINKS);
+                return FileVisitResult.CONTINUE;
+            }
+        });
+    }
+
+    private static void requireNoLink(Path entry, BasicFileAttributes attributes) throws IOException {
+        if (isLink(attributes)) {
+            throw new IOException("A link cannot be copied: " + entry.getFileName());
+        }
     }
 
     /**

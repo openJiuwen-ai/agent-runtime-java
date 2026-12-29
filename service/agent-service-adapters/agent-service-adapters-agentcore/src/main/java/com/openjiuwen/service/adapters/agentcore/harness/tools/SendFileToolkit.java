@@ -127,7 +127,9 @@ public final class SendFileToolkit {
                 throw new SecurityException("private file");
             }
         }
-        for (Path current = path; current != null; current = current.getParent()) {
+        // Only what lies inside the project counts: the way to it is trusted and may lead through a link, because the
+        // gateway replaces <data>/workspace and <data>/agent by links when it first starts.
+        for (Path current = path.normalize(); !current.equals(workspace); current = current.getParent()) {
             if (Files.isSymbolicLink(current)) {
                 throw new SecurityException("symbolic link");
             }

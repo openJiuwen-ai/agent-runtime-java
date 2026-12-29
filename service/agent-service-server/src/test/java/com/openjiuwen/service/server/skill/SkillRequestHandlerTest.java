@@ -105,6 +105,26 @@ class SkillRequestHandlerTest {
     }
 
     @Test
+    void list_prebuiltSkill_tellsItsOriginAndThatItStays() throws IOException {
+        SkillFixture.skill(fixture.skills, "pre", "pre", "Text");
+        SkillFixture.skill(fixture.skills, "own", "own", "Text");
+        SkillFixture.file(fixture.ledger(), """
+                {"installed_plugins": [{"name": "pre", "entity_dir": "pre", "source_type": "prebuilt",
+                "origin": "https://e.com/pre.zip", "skill_id": "id-1", "source_id": "hub", "version_id": "v1",
+                "installation_id": "i-1", "installed_at": "t1", "updated_at": "t2"}]}""");
+
+        Map<String, Map<String, Object>> skills = skills(ok("skills.list"));
+
+        assertThat(skills.get("pre")).containsEntry("removable", false).containsEntry("version", "v1")
+                .containsEntry("origin", "https://e.com/pre.zip").containsEntry("skill_id", "id-1")
+                .containsEntry("source_id", "hub").containsEntry("version_id", "v1")
+                .containsEntry("installation_id", "i-1").containsEntry("installed_at", "t1")
+                .containsEntry("updated_at", "t2");
+        assertThat(skills.get("own")).containsEntry("removable", true).containsEntry("version", null)
+                .doesNotContainKey("skill_id");
+    }
+
+    @Test
     void list_withoutInstalledFlag_hasNoPlugins() {
         assertThat(ok("skills.list")).containsOnlyKeys("skills");
     }
@@ -397,7 +417,8 @@ class SkillRequestHandlerTest {
         HandlerResult conflict = fail("skills.import_upload", "path", path, "overwrite", false);
         assertThat(conflict.getCode()).isEqualTo("SKILL_ALREADY_EXISTS");
         assertThat(conflict.getDetails()).isEqualTo(Map.of("detail_key", "skills.errors.importOverwriteRequired",
-                "detail_params", Map.of("name", "s")));
+                "detail_params", Map.of("name", "s"), "message", "skill s 已存在，需确认覆盖"));
+        assertThat(conflict.getMessage()).isEqualTo("skill s 已存在，需确认覆盖");
         assertThat(ok("skills.get", "name", "s")).containsEntry("content", "Old");
 
         ok("skills.import_upload", "path", path, "overwrite", true);
@@ -766,10 +787,89 @@ class SkillRequestHandlerTest {
         assertThat(fixture.skills.resolve("a")).exists();
     }
 
+    // ---- archived versions, written by the Python kernel ----
+
+    @Test
+    void versions_archive_isListedNewestFirstAndReadable() throws IOException {
+        Path skill = SkillFixture.skill(fixture.skills, "s", "s", "Working copy");
+        SkillFixture.skill(skill.resolve(".archive/versions/content"), "id-1", "s", "First");
+        SkillFixture.file(skill.resolve(".archive/versions/index.json"), """
+                {"current_version": "v2", "versions": [
+                {"version": "v1", "storage_id": "id-1", "created_at": "2026-11-10T00:00:00Z", "updated_at": "u1"},
+                {"version": "v2", "storage_id": "gone", "created_at": "2026-11-14T00:00:00Z", "source": "local"},
+                {"version": " "}, "no entry"]}""");
+
+        assertThat(ok("skills.versions.list", "name", "s")).isEqualTo(mapOf("success", true, "name", "s",
+                "default_version", "v2", "versions", List.of(
+                        Map.of("version", "v2", "is_default", true, "source", "local", "available", false,
+                                "created_at", "2026-11-14T00:00:00Z", "updated_at", ""),
+                        Map.of("version", "v1", "is_default", false, "source", "skillhub", "available", true,
+                                "created_at", "2026-11-10T00:00:00Z", "updated_at", "u1"))));
+        assertThat(ok("skills.get", "name", "s")).containsEntry("content", "Working copy")
+                .containsEntry("version", "v2");
+        assertThat(ok("skills.get", "name", "s", "version", "v1")).containsEntry("content", "First")
+                .containsEntry("version", "v1").containsEntry("name", "s");
+        assertThat(skills(ok("skills.list")).get("s")).containsEntry("version", "v2");
+        for (String version : List.of("v2", "v3")) {
+            assertThat(fail("skills.get", "name", "s", "version", version).getCode())
+                    .isEqualTo("SKILL_VERSION_NOT_FOUND");
+        }
+    }
+
+    @Test
+    void versions_copyOutsideTheArchive_isNotRead() throws IOException {
+        Path skill = SkillFixture.skill(fixture.skills, "s", "s", "Working copy");
+        SkillFixture.skill(fixture.skills, "other", "other", "Other");
+        SkillFixture.skill(skill.resolve(".archive/versions/content/nested"), "deep", "deep", "Deep");
+        for (String id : List.of("../../../../other", "nested/deep", ".", "", "..")) {
+            SkillFixture.file(skill.resolve(".archive/versions/index.json"),
+                    "{\"versions\": [{\"version\": \"v1\", \"storage_id\": \"" + id + "\"}]}");
+
+            assertThat(fail("skills.get", "name", "s", "version", "v1").getCode()).as(id)
+                    .isEqualTo("SKILL_VERSION_NOT_FOUND");
+        }
+    }
+
+    @Test
+    void versions_damagedIndex_failsButTheSkillStaysVisible() throws IOException {
+        Path skill = SkillFixture.skill(fixture.skills, "s", "s", "Working copy");
+        for (String index : List.of("", "[]", "no json", "{\"versions\": {}}",
+                "{\"current_version\": \"v9\", \"versions\": [{\"version\": \"v1\"}]}")) {
+            SkillFixture.file(skill.resolve(".archive/versions/index.json"), index);
+
+            assertThat(fail("skills.versions.list", "name", "s").getCode()).as(index)
+                    .isEqualTo("SKILL_VERSION_CONTENT_INVALID");
+            assertThat(ok("skills.get", "name", "s")).as(index).containsEntry("content", "Working copy");
+        }
+    }
+
+    // ---- texts ----
+
+    @Test
+    void failures_carryTheTextsOfThePythonKernel() throws IOException {
+        assertThat(message("skills.get", "name", "nobody")).isEqualTo("未找到 skill: nobody");
+        assertThat(message("skills.import_upload", "path", upload("no front matter")))
+                .isEqualTo("SKILL.md 开头必须是 --- frontmatter（仅允许前置空行）");
+        assertThat(message("skills.import_upload", "path", upload("---\nname: s\n---\n")))
+                .isEqualTo("SKILL.md YAML 须明确包含非空字符串 description");
+        assertThat(message("skills.import_upload", "path", upload(SkillFixture.document("s", "x"), "../a", "x")))
+                .isEqualTo("ZIP 包含非法路径");
+        assertThat(message("skills.import_local", "download_token", "forged"))
+                .isEqualTo("download_token 无效、已过期或会话不匹配");
+    }
+
+    private String message(String method, String parameter, String value) {
+        HandlerResult result = fail(method, parameter, value);
+        assertThat(result.getDetails()).containsEntry("message", result.getMessage());
+        return result.getMessage();
+    }
+
     // ---- the empty methods ----
 
     @Test
-    void emptyMethods_answerWhatTheWebUiExpects() {
+    void emptyMethods_answerWhatTheWebUiExpects() throws IOException {
+        SkillFixture.skill(fixture.skills, "s", "s", "Text");
+
         assertThat(ok("skills.versions.list", "name", "s")).isEqualTo(mapOf("success", true, "name", "s",
                 "default_version", null, "versions", List.of()));
         assertThat(ok("plugin_packages.list")).isEqualTo(Map.of("items", List.of()));

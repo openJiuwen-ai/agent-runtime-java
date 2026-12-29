@@ -5,6 +5,7 @@
 package com.openjiuwen.service.adapters.agentcore.harness.event;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+
 import com.openjiuwen.core.foundation.llm.schema.ToolCall;
 import com.openjiuwen.core.foundation.llm.schema.UsageMetadata;
 import com.openjiuwen.service.adapters.agentcore.harness.file.FileDownloadTokens;
@@ -470,6 +471,8 @@ public final class HarnessChunkEventMapper implements ChunkEventMapper {
             emittedToolCallIds.add(pending.id);
             Map<String, Object> toolCall = new LinkedHashMap<>();
             toolCall.put("id", pending.id);
+            // Clients of the Python kernel read this name.
+            toolCall.put("tool_call_id", pending.id);
             toolCall.put("name", pending.name);
             toolCall.put("arguments", SensitiveDataFilter.sanitize(pending.arguments.toString()));
             toolCall.put("type", pending.type.isBlank() ? "function" : pending.type);

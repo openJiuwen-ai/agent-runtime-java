@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -74,6 +75,41 @@ class PooledTurnFactoryTest {
         assertThat(built).extracting(agent -> agent.stops).containsExactly(0, 1, 1);
     }
 
+    @Test
+    void build_agentLostItsServers_isReplacedOnceAndThenReused() {
+        turn(equipment(Set.of(), List.of()));
+        built.get(0).isReusable = false;
+        turn(equipment(Set.of(), List.of()));
+        turn(equipment(Set.of(), List.of()));
+
+        assertThat(built).extracting(agent -> agent.stops).containsExactly(1, 0);
+
+        built.get(1).isReusable = false;
+        turn(equipment(Set.of(), List.of()));
+
+        assertThat(built).extracting(agent -> agent.stops).containsExactly(1, 1, 0);
+    }
+
+    @Test
+    void build_asksTheAgentForTheServersOfTheTurn() {
+        turn(equipment(Set.of(), List.of()));
+        turn(new TurnEquipment(List.of(Path.of("skills")), Set.of(), "tenant-a", List.of(), List.of("docs")));
+
+        assertThat(built).hasSize(1);
+        assertThat(built.get(0).asked).isEqualTo(List.of("docs"));
+    }
+
+    @Test
+    void build_runWhoseWorkspaceIsDeleted_leavesNothingInThePool() {
+        ServeRequest request = new ServeRequest();
+        request.setMetadata(Map.of(AgentServerHandler.TENANT_KEY_KEY, "tenant-a", AgentServerHandler.SINGLE_USE_KEY,
+                true));
+
+        factory.build(PROFILE, equipment(Set.of(), List.of()), request).stop();
+
+        assertThat(built).extracting(agent -> agent.stops).containsExactly(1);
+    }
+
     private void turn(TurnEquipment equipment) {
         ServeRequest request = new ServeRequest();
         request.setMetadata(Map.of(AgentServerHandler.TENANT_KEY_KEY, "tenant-a", "mode", "agent", "project_dir",
@@ -90,8 +126,16 @@ class PooledTurnFactoryTest {
                 null);
     }
 
-    private static final class RecordingAgent implements AgentHandler {
+    private static final class RecordingAgent implements AgentHandler, ReusableAgent {
         private int stops;
+        private boolean isReusable = true;
+        private Collection<String> asked;
+
+        @Override
+        public boolean isReusable(Collection<String> mcpNames) {
+            asked = mcpNames;
+            return isReusable;
+        }
 
         @Override
         public QueryResponse query(ServeRequest request) {

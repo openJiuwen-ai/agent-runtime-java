@@ -776,11 +776,11 @@ class AgentServerHandlerTest {
     /**
      * The WebUI's session list only leaves "processing" on a {@code chat.processing_status} event whose
      * {@code is_processing} is false, and the personal gateway forwards that event without synthesizing it,
-     * so the turn must end with it right before the closing frame. Whatever else the turn emitted, such as
-     * the context usage event, comes before it.
+     * so the turn must end with it. It must also be the last frame: the enterprise gateway ends its event stream
+     * there. Whatever else the turn emitted, such as the answer or the context usage event, comes before it.
      */
     @Test
-    void chatAnnouncesTheEndOfProcessingRightBeforeTheFinalFrame() {
+    void chatEndsWithTheAnswerAndThenTheEndOfProcessing() {
         String sessionId = createSession("t1");
 
         RecordingChannel channel = new RecordingChannel();
@@ -788,17 +788,17 @@ class AgentServerHandlerTest {
 
         List<Object> types = channel.frames.stream().map(AgentServerHandlerTest::eventType).toList();
         assertThat(types.subList(types.size() - 2, types.size()))
-                .containsExactly("chat.processing_status", "chat.final");
+                .containsExactly("chat.final", "chat.processing_status");
         assertThat(types).contains("context.usage");
 
-        E2AResponse statusFrame = channel.frames.get(channel.frames.size() - 2);
+        E2AResponse statusFrame = channel.frames.get(channel.frames.size() - 1);
         Map<String, Object> status = event(statusFrame);
         assertThat(status.get("is_processing")).isEqualTo(false);
         assertThat(status.get("is_complete")).isEqualTo(true);
         assertThat(status.get("session_id")).isEqualTo(sessionId);
         assertThat(status.get("request_id")).isEqualTo(statusFrame.requestId());
-        assertThat(statusFrame.isFinalFrame()).isFalse();
-        assertThat(channel.frames.get(channel.frames.size() - 1).isFinalFrame()).isTrue();
+        assertThat(statusFrame.isFinalFrame()).isTrue();
+        assertThat(channel.frames.get(channel.frames.size() - 2).isFinalFrame()).isFalse();
     }
 
     /**
@@ -855,7 +855,7 @@ class AgentServerHandlerTest {
         // a failed turn announces the end of processing too, after its error event, and with the version
         // the WebUI requires just the same
         assertThat(channel.frames).extracting(frame -> eventType(frame)).containsExactly("chat.error",
-                "chat.processing_status", "chat.final");
+                "chat.final", "chat.processing_status");
         assertThat(lastStatusEvent(channel).get("is_processing")).isEqualTo(false);
         assertThat(lastStatusEvent(channel).get("runtime_state_revision")).isEqualTo(1L);
         assertThat(channel.frames).extracting(frame -> frame.isFinalFrame()).containsExactly(false, false, true);
@@ -1230,7 +1230,8 @@ class AgentServerHandlerTest {
      */
     @SuppressWarnings("unchecked")
     private static Map<String, Object> event(E2AResponse frame) {
-        return (Map<String, Object>) frame.body().get(E2AResponse.BODY_DELTA);
+        return (Map<String, Object>) frame.body().get(frame.isFinalFrame() ? E2AResponse.BODY_RESULT
+                : E2AResponse.BODY_DELTA);
     }
 
     /**
@@ -1259,13 +1260,13 @@ class AgentServerHandlerTest {
     }
 
     /**
-     * The {@code chat.processing_status} event of a chat stream, which a finished turn sends before its closing frame.
+     * The {@code chat.processing_status} event of a chat stream, which closes a finished turn.
      *
      * @param channel the channel that received the stream
      * @return the last {@code chat.processing_status} event of the stream
      */
     private static Map<String, Object> lastStatusEvent(RecordingChannel channel) {
-        return event(channel.frames.get(channel.frames.size() - 2));
+        return event(channel.frames.get(channel.frames.size() - 1));
     }
 
     private static E2ARequestContext request(String method, Object... keyValues) {

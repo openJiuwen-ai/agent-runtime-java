@@ -27,6 +27,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -108,6 +109,21 @@ class McpRequestHandlerTest {
         assertThat(server.at("/headers/X").asText()).isEqualTo("${VAR}");
         assertThat(server.path("update_time").asLong()).isPositive();
         assertThat(connector.connected).isEmpty();
+    }
+
+    /**
+     * The rule of the Python kernel: the name or the content of a value decides.
+     */
+    @Test
+    void register_answer_masksOnlyWhatLooksLikeASecret() {
+        Map<String, Object> answer = ok("mcp.register_custom", Map.of("name", "web", "transport", "http",
+                "url", "https://example.com/mcp", "headers", Map.of("X-Client", "demo", "X_API_KEY", "k1",
+                        "X-Auth", "Bearer abc", "Authorization", "${T}")));
+
+        assertThat(answer.get("item")).asInstanceOf(InstanceOfAssertFactories.MAP)
+                .containsEntry("url", "https://example.com/mcp")
+                .containsEntry("headers", Map.of("X-Client", "demo", "X_API_KEY", "***", "X-Auth", "***",
+                        "Authorization", "***"));
     }
 
     @Test

@@ -5,13 +5,18 @@
 package com.openjiuwen.service.adapters.agentcore.harness.agent;
 
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
+import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpServerSpec;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -30,9 +35,9 @@ import java.util.regex.Pattern;
  *
  * <p>The rules follow the Python {@code build_mcp_server_config}: an entry needs a name and one of the
  * transports {@code stdio}, {@code sse}, {@code http} and {@code streamable-http}; a stdio entry needs a
- * command and a remote one a URL. An entry is skipped with a warning instead of failing the others. The
- * settings the Java MCP clients do not have are left out: {@code timeout_s} and {@code server_tls_verify}
- * of an entry are not applied.
+ * command and a remote one a URL. An entry is skipped with a warning instead of failing the others.
+ * {@code server_tls_verify} is not applied, because the Java MCP clients do not have it; {@code timeout_s} is
+ * applied by {@link #specs} only.
  *
  * <p>{@code ${VAR}} placeholders in a command, arguments, environment values, URLs and headers are replaced
  * with the value of the process environment variable of that name; a variable that is not set leaves the
@@ -52,6 +57,7 @@ public final class HarnessMcpServers {
     private static final String STREAMABLE_HTTP = "streamable_http";
     private static final Set<String> REMOTE_TRANSPORTS = Set.of("sse", "http", "streamable-http",
             "streamable_http");
+    private static final BigDecimal TIMEOUT_LIMIT_SECONDS = BigDecimal.valueOf(Integer.MAX_VALUE);
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{(\\w+)}");
     private static final Pattern UNSAFE_ID_PART = Pattern.compile("[^A-Za-z0-9_]+");
     private static final ObjectMapper CANONICAL = new ObjectMapper()
@@ -92,6 +98,63 @@ public final class HarnessMcpServers {
             build(ownerScope, entry).ifPresent(configs::add);
         }
         return List.copyOf(configs);
+    }
+
+    /**
+     * Builds the servers of every usable entry for {@code McpConnections}, keeping the order of the list. Agents must
+     * get the servers of an owner this way: agent-core shows a server registered through {@link #build} to every agent
+     * with the same card id, and all agents of this runtime have the same one.
+     *
+     * @param entries the {@code mcp.servers[]} entries
+     * @return the servers, empty when there is none
+     * @since 2026-12-28
+     */
+    public List<McpServerSpec> specs(List<Map<String, Object>> entries) {
+        List<McpServerSpec> specs = new ArrayList<>();
+        for (Map<String, Object> entry : entries == null ? List.<Map<String, Object>>of() : entries) {
+            build("", entry).ifPresent(config -> specs.add(spec(config, timeout(entry.get("timeout_s")).orElse(null))));
+        }
+        return List.copyOf(specs);
+    }
+
+    private static McpServerSpec spec(McpServerConfig config, Duration timeout) {
+        if (!STDIO.equals(config.getClientType())) {
+            return new McpServerSpec(config.getServerName(), "sse".equals(config.getClientType()) ? McpServerSpec.SSE
+                    : McpServerSpec.STREAMABLE_HTTP, "", List.of(), Map.of(), config.getServerPath(),
+                    config.getAuthHeaders(), timeout);
+        }
+        Map<String, Object> params = config.getParams();
+        List<String> args = new ArrayList<>();
+        if (params.get("args") instanceof List<?> values) {
+            values.forEach(value -> args.add(String.valueOf(value)));
+        }
+        Map<String, String> env = new LinkedHashMap<>();
+        if (params.get("env") instanceof Map<?, ?> values) {
+            values.forEach((key, value) -> env.put(String.valueOf(key), String.valueOf(value)));
+        }
+        return new McpServerSpec(config.getServerName(), McpServerSpec.STDIO, text(params.get("command")), args, env,
+                "", Map.of(), timeout, text(params.get("cwd")));
+    }
+
+    /**
+     * A value that is no positive number means the default, as in the Python kernel.
+     *
+     * @param value the {@code timeout_s} of an entry, a number of seconds or its text
+     * @return the timeout, rounded up to milliseconds; empty for the default
+     */
+    private static Optional<Duration> timeout(Object value) {
+        BigDecimal seconds;
+        try {
+            // Parsed as a double first, which bounds the exponent; NaN and infinity are refused by valueOf.
+            seconds = BigDecimal.valueOf(Double.parseDouble(text(value)));
+        } catch (NumberFormatException error) {
+            return Optional.empty();
+        }
+        if (seconds.signum() <= 0 || seconds.compareTo(TIMEOUT_LIMIT_SECONDS) >= 0) {
+            return Optional.empty();
+        }
+        return Optional.of(Duration.ofMillis(
+                seconds.movePointRight(3).setScale(0, RoundingMode.CEILING).longValueExact()));
     }
 
     /**

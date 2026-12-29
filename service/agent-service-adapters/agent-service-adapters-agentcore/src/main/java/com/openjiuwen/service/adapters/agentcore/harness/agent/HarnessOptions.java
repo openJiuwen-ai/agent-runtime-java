@@ -5,6 +5,7 @@
 package com.openjiuwen.service.adapters.agentcore.harness.agent;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpLease;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessJson;
@@ -482,6 +483,10 @@ public final class HarnessOptions {
      * Adds the MCP servers a configuration source provides as {@code mcp.servers[]} entries, for instance the
      * MCP templates an enterprise instance is bound to. An entry that cannot be used is skipped with a
      * warning; the others are registered.
+     *
+     * <p>Agent-core shows these servers to every agent with the same card id, which all agents of this runtime have.
+     * Where agents of several owners run in one process, use {@code HarnessMcpServers#specs} with a lease of
+     * {@code McpConnections#acquireAvailable} instead.
      *
      * @param ownerScope what the entries belong to; it separates the server ids of two owners that name a
      *                   server alike

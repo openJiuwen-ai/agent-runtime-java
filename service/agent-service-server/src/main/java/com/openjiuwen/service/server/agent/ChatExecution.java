@@ -7,6 +7,7 @@ package com.openjiuwen.service.server.agent;
 import com.openjiuwen.service.e2a.bridge.ChunkEventMapper;
 import com.openjiuwen.service.e2a.bridge.ResponseChannel;
 import com.openjiuwen.service.adapters.agentcore.harness.event.HarnessChunkEventMapper;
+import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpUnavailableException;
 import com.openjiuwen.service.e2a.wire.E2AConstants;
 import com.openjiuwen.service.e2a.wire.E2AResponse;
 import com.openjiuwen.service.server.session.HistoryRecord;
@@ -42,6 +43,12 @@ import java.util.function.Consumer;
  * @since 2026-12-18
  */
 final class ChatExecution {
+    /** Code of the Python kernel for a connector of the administrator that the user selected and that is broken. */
+    static final String CODE_PRESET_UNAVAILABLE = "enterprise_preset_mcp_unavailable";
+
+    /** Code of the error of a turn that needed an approval and could not ask for it. */
+    static final String CODE_APPROVAL_IMPOSSIBLE = "APPROVAL_IMPOSSIBLE";
+
     private static final Logger log = LoggerFactory.getLogger(ChatExecution.class);
     private static final String TERMINAL_COMPLETE = "complete";
     private static final String TERMINAL_CANCELLED = "cancelled";
@@ -60,6 +67,9 @@ final class ChatExecution {
     private final boolean isResumed;
     private final boolean isEnterprise;
     private final AtomicBoolean terminal = new AtomicBoolean();
+
+    /** Fields of the error event that replace the general ones. */
+    private volatile Map<String, Object> errorDetails = Map.of();
     private volatile PendingInteraction pendingInteraction;
     private volatile long runtimeStateRevision;
 
@@ -78,7 +88,8 @@ final class ChatExecution {
      * @param isEnterprise whether the session belongs to the enterprise edition, which decides the choices an
      *                   approval offers
      * @param onPaused receives this execution when it pauses on an approval, so the caller can record the
-     *                  pending interaction and resume it with the next request
+     *                  pending interaction and resume it with the next request; null when nobody can answer, a
+     *                  tool call that needs an approval then fails the execution
      */
     ChatExecution(String sessionId, String requestId, String channel, SessionStore store,
             ServeOrchestrator orchestrator,
@@ -156,7 +167,7 @@ final class ChatExecution {
             finish(true, null);
         } catch (RuntimeException error) {
             log.warn("chat failed, session_id={} request_id={}", sessionId, requestId, error);
-            fail(error.getMessage());
+            fail(error);
         } finally {
             // An interrupt that arrived after the end was recorded must not reach the next task of this thread.
             clearInterrupt();
@@ -166,13 +177,19 @@ final class ChatExecution {
     /**
      * Ends the turn after a failure. What fails after the user cancelled is a consequence of that, not an error.
      *
-     * @param error the text that reports the failure
+     * @param error the failure
      */
-    private void fail(String error) {
+    private void fail(Throwable error) {
         if (outbound.isCancelled()) {
             finish(true, null);
         } else {
-            finish(false, error);
+            for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+                if (cause instanceof McpUnavailableException unavailable && unavailable.isPreset()) {
+                    // The WebUI switches these connectors off in the conversation, as with the Python kernel.
+                    errorDetails = Map.of("code", CODE_PRESET_UNAVAILABLE, "mcp_names", unavailable.names());
+                }
+            }
+            finish(false, error.getMessage());
         }
     }
 
@@ -206,7 +223,7 @@ final class ChatExecution {
 
             @Override
             public void onError(Throwable error) {
-                fail(error == null ? "Agent stream failed" : error.getMessage());
+                fail(error == null ? new IllegalStateException("Agent stream failed") : error);
             }
 
             @Override
@@ -236,12 +253,16 @@ final class ChatExecution {
         mapper.closePendingTools(isCancelledRequested).forEach(this::send);
         boolean isFailed = error != null && !error.isBlank();
         if (isFailed) {
-            send(mapper.errorEvent(E2AConstants.CODE_AGENT_STREAM_ERROR, error));
+            Map<String, Object> event = new LinkedHashMap<>(
+                    mapper.errorEvent(E2AConstants.CODE_AGENT_STREAM_ERROR, error));
+            event.putAll(errorDetails);
+            send(event);
         } else {
             mapper.fallbackUsageEvent().ifPresent(this::send);
         }
-        send(processingStatusEvent());
-        sendTerminal(mapper.finalEvent(isCancelledRequested));
+        // The status comes last: the enterprise gateway ends its event stream there, and an answer after it is lost.
+        send(mapper.finalEvent(isCancelledRequested));
+        sendTerminal(processingStatusEvent());
         persistAssistant(isCancelledRequested, isFailed ? error : null);
     }
 
@@ -253,6 +274,12 @@ final class ChatExecution {
      * @param interruptData the interrupt data of the execution
      */
     void pause(Object interruptData) {
+        if (onPaused == null) {
+            errorDetails = Map.of("code", CODE_APPROVAL_IMPOSSIBLE);
+            finish(false, "An approval is required, which nobody can give here, for tool: "
+                    + PendingInteraction.from(interruptData, mapper, requestId).toolName());
+            return;
+        }
         if (!terminal.compareAndSet(false, true)) {
             return;
         }
@@ -301,8 +328,9 @@ final class ChatExecution {
     }
 
     /**
-     * Builds the event that tells the WebUI the turn is no longer processing. It is sent as the frame
-     * before the terminal one: the WebUI only updates the session's processing state from this event, and
+     * Builds the event that tells the WebUI the turn is no longer processing. It is the terminal frame, after
+     * {@code chat.final}, in the order of the Python kernel: the WebUI only updates the session's processing
+     * state from this event, and
      * the personal gateway forwards it for a {@code chat.send} but never synthesizes it, so a turn that ends
      * without it leaves the session shown as processing. The version is written at the top level and under
      * {@code metadata}, the two places the WebUI reads it from.

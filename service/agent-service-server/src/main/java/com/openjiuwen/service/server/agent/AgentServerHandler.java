@@ -86,7 +86,11 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * writes no key.
      */
     public static final String TENANT_KEY_KEY = "tenant_key";
-    private static final String CODE_MODEL_NOT_CONFIGURED = "MODEL_NOT_CONFIGURED";
+
+    /** Metadata key of a run whose workspace is deleted afterwards, so that its agent must not serve another turn. */
+    static final String SINGLE_USE_KEY = "agent_single_use";
+
+    static final String CODE_MODEL_NOT_CONFIGURED = "MODEL_NOT_CONFIGURED";
     private static final String CODE_INVALID_HISTORY_CURSOR = "INVALID_HISTORY_CURSOR";
     private static final String CODE_HISTORY_SNAPSHOT_CHANGED = "HISTORY_SNAPSHOT_CHANGED";
     private static final String MODE_AGENT = "agent";
@@ -568,12 +572,16 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * @return the session the request may use, or empty when the ownership rule does not pass
      */
     private Optional<SessionMetadata> authorizedSession(E2ARequestContext request) {
+        return authorizedSession(request, storesOf(request).sessions());
+    }
+
+    private static Optional<SessionMetadata> authorizedSession(E2ARequestContext request, SessionStore sessions) {
         String sessionId = request.sessionId();
         if (sessionId == null || sessionId.isBlank()) {
             return Optional.empty();
         }
         try {
-            Optional<SessionMetadata> metadata = storesOf(request).sessions().get(sessionId);
+            Optional<SessionMetadata> metadata = sessions.get(sessionId);
             return metadata.filter(value -> ownedBy(value, requester(request)));
         } catch (IllegalArgumentException malformed) {
             return Optional.empty();
@@ -737,8 +745,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         // The dispatcher has already cancelled the stream and owns the pending-approval rollback. What is
         // left for this handler is to make the execution itself stop: interrupt the thread that runs the
         // model loop and terminate the foreground commands the agent started for this session.
-        boolean isCancelled = routing.interrupt(sessionId);
-        commandRuntimes.cancelActive(sessionId);
+        boolean isCancelled = stopAgent(sessionId);
         pausedTurns.remove(sessionId);
         String intent = interruptIntent(request.params().get("intent"));
         // The gateway decides whether an interrupt succeeded from the event type alone, and reads accepted
@@ -753,6 +760,18 @@ public final class AgentServerHandler implements E2ARequestHandler {
         payload.put("cancelled", isCancelled);
         payload.put("session_id", sessionId);
         return HandlerResult.ok(payload);
+    }
+
+    /**
+     * Makes the running agent of a session stop, without waiting for its end.
+     *
+     * @param sessionId the session
+     * @return whether an agent was being built or running
+     */
+    boolean stopAgent(String sessionId) {
+        boolean isRunning = routing.interrupt(sessionId);
+        commandRuntimes.cancelActive(sessionId);
+        return isRunning;
     }
 
     /**
@@ -1189,16 +1208,51 @@ public final class AgentServerHandler implements E2ARequestHandler {
 
     @Override
     public void chat(E2ARequestContext request, ResponseChannel channel) {
-        Optional<SessionMetadata> session = authorizedSession(request);
+        chat(request, channel, storesOf(request), true);
+    }
+
+    /**
+     * Runs one turn on a session outside the sessions of the user. No approval can be given to it: a tool call that
+     * needs one fails the turn. Nothing of the session is left in this process afterwards; its files belong to the
+     * caller.
+     *
+     * @param request a chat request on a session of the given storage
+     * @param sessions storage of that session
+     * @param agentRoot takes the place of the agent root of the user; the agent of a tenant is confined to the
+     *                  {@code workspace} below it
+     * @param channel receives the frames
+     */
+    void chatApart(E2ARequestContext request, SessionStore sessions, Path agentRoot, ResponseChannel channel) {
+        try {
+            chat(request, channel, new RequestStores(sessions, null, agentRoot), false);
+        } finally {
+            releaseSessionResources(request.sessionId());
+            RuntimePromptContextRegistry.remove(request.sessionId());
+        }
+    }
+
+    /**
+     * Returns the model a request asks for: the one it names, else that of the session it was sent from.
+     *
+     * @param request any request
+     * @return the model name, empty for the default model
+     */
+    String requestedModel(E2ARequestContext request) {
+        return text(request.params().get("model_name"),
+                authorizedSession(request).map(SessionMetadata::model).orElse(""));
+    }
+
+    private void chat(E2ARequestContext request, ResponseChannel channel, RequestStores stores,
+            boolean canAskForApproval) {
+        Optional<SessionMetadata> session = authorizedSession(request, stores.sessions());
         if (session.isEmpty()) {
             sendErrorAndClose(channel, request, E2AConstants.CODE_SESSION_NOT_FOUND,
                     "Session not found: " + request.sessionId());
             return;
         }
         SessionMetadata metadata = session.get();
-        String sessionId = metadata.sessionId();
         String userText = queryText(request);
-        PausedTurn paused = pausedTurns.get(sessionId);
+        PausedTurn paused = pausedTurns.get(metadata.sessionId());
         boolean isResume = paused != null && isApprovalAnswer(request);
         if (userText.isBlank() && !isResume) {
             sendErrorAndClose(channel, request, E2AConstants.CODE_BAD_REQUEST, "query or content is required");
@@ -1210,57 +1264,128 @@ public final class AgentServerHandler implements E2ARequestHandler {
             sendErrorAndClose(channel, request, CODE_MODEL_NOT_CONFIGURED, "Agent model is not configured");
             return;
         }
-        ModelProfile profile = selection.profile();
-        metadata = selection.metadata();
-        ChatExtensionParams chosen = ChatExtensionParams.from(request, metadata.sessionEquipment());
-        List<String> mcpNames = isResume ? paused.mcpNames() : chosen.mcpNames();
+        ChatExtensionParams chosen = ChatExtensionParams.from(request, selection.metadata().sessionEquipment());
+        runTurn(new ChatTurn(request, channel, stores, selection, new TurnInput(userText, chosen,
+                isResume ? Optional.of(paused) : Optional.empty(), canAskForApproval)));
+    }
+
+    /**
+     * Equips a turn whose request is valid, starts it and runs it to its end.
+     *
+     * @param turn the turn
+     */
+    private void runTurn(ChatTurn turn) {
+        E2ARequestContext request = turn.request();
+        ResponseChannel channel = turn.channel();
+        TurnInput input = turn.input();
+        String sessionId = turn.sessionId();
+        List<String> mcpNames = input.mcpNames();
         ChunkEventMapper mapper;
         TurnEquipment equipment;
         try {
-            mapper = eventMapper(profile, sessionId);
+            mapper = eventMapper(turn.selection().profile(), sessionId);
             // Resolved before anything is stored: a turn that cannot be equipped leaves no trace in the session.
             equipment = extensions == null ? TurnEquipment.NONE : extensions.equipment().resolve(request, mcpNames);
         } catch (RuntimeException error) {
             sendErrorAndClose(channel, request, E2AConstants.CODE_AGENT_EXECUTION_ERROR, error.getMessage());
             return;
         }
-        RequestStores stores = storesOf(request);
-        SessionStore store = stores.sessions();
-        ChatExecution execution = new ChatExecution(sessionId, request.requestId(), channel(request), store,
-                orchestrator, mapper, channel, isResume, request.tenantIdentity() != null,
-                ended -> pausedTurns.put(sessionId, new PausedTurn(ended.pendingInteraction(), mcpNames)));
-        Runnable saveEquipment = equipmentUpdate(store, metadata, chosen);
-        ServeRequest serve;
+        ChatExecution execution = new ChatExecution(sessionId, request.requestId(), channel(request), turn.store(),
+                orchestrator, mapper, channel, input.isResume(), request.tenantIdentity() != null,
+                input.canAskForApproval()
+                        ? ended -> pausedTurns.put(sessionId, new PausedTurn(ended.pendingInteraction(), mcpNames))
+                        : null);
+        startTurn(turn, execution, mapper, equipment).ifPresent(serve -> execute(turn, execution, serve));
+    }
+
+    /**
+     * Records the message, marks the session as processing and binds what the agent of the turn is built from. A
+     * failure is answered on the channel and leaves the session ready for the next message.
+     *
+     * @param turn the turn
+     * @param execution the execution that receives the new state of the session
+     * @param mapper the event mapper, which receives the estimated size of the prompt
+     * @param equipment the skills and MCP servers of the turn
+     * @return the request for the orchestrator, empty when the turn could not be started
+     */
+    private Optional<ServeRequest> startTurn(ChatTurn turn, ChatExecution execution, ChunkEventMapper mapper,
+            TurnEquipment equipment) {
+        E2ARequestContext request = turn.request();
+        TurnInput input = turn.input();
+        SessionStore store = turn.store();
+        String sessionId = turn.sessionId();
         boolean isProcessing = false;
         try {
-            List<HistoryRecord> previous = isResume ? List.of() : store.recentHistory(sessionId, HISTORY_WINDOW);
-            if (!isResume) {
-                store.appendHistory(sessionId, userRecord(request, userText, chosen.skills()));
+            List<HistoryRecord> previous = input.isResume() ? List.of()
+                    : store.recentHistory(sessionId, HISTORY_WINDOW);
+            if (!input.isResume()) {
+                store.appendHistory(sessionId, userRecord(request, input.userText(), input.chosen().skills()));
             }
             execution.accept(store.markProcessing(sessionId, true));
             isProcessing = true;
-            serve = E2AServeBridge.toServeRequest(request);
-            serve.setStream(true);
-            applySessionWorkspace(serve, metadata, selection.requestTimeout(), request);
-            serve.setMessages(isResume ? List.of() : conversationMessages(previous, chosen.modelText(userText)));
+            ServeRequest serve = serveRequest(turn, previous);
             mapper.setEstimatedTokens(new HarnessTokenEstimator().estimate(serve));
-            if (isResume) {
-                Map<String, Object> serveMetadata = new LinkedHashMap<>(serve.getMetadata());
-                serveMetadata.put("runtime.remoteToolResults", approvalResults(paused.interaction(),
-                        request.params().get("answers")));
-                pausedTurns.remove(sessionId);
-                serve.setMetadata(serveMetadata);
-            }
-            RuntimePromptContextRegistry.put(runtimePromptContext(metadata, request));
-            routing.bind(profile, equipment, saveEquipment, channel::isCancelled, serve.getConversationId());
+            input.resumed().ifPresent(paused -> addApprovalResults(serve, paused, request, sessionId));
+            RuntimePromptContextRegistry.put(runtimePromptContext(turn.metadata(), request));
+            routing.bind(turn.selection().profile(), equipment, equipmentUpdate(store, turn.metadata(),
+                    input.chosen()), turn.channel()::isCancelled, serve.getConversationId());
+            return Optional.of(serve);
         } catch (RuntimeException error) {
             if (isProcessing) {
                 clearProcessing(store, sessionId);
             }
-            sendErrorAndClose(channel, request, E2AConstants.CODE_AGENT_EXECUTION_ERROR, error.getMessage());
-            return;
+            sendErrorAndClose(turn.channel(), request, E2AConstants.CODE_AGENT_EXECUTION_ERROR, error.getMessage());
+            return Optional.empty();
         }
-        if (request.tenantIdentity() == null) {
+    }
+
+    /**
+     * Builds the request for the orchestrator: the workspace and the model of the session, and the conversation.
+     *
+     * @param turn the turn
+     * @param previous the conversation before the message, not used by a resumed turn
+     * @return the request, without messages when the turn is resumed
+     */
+    private ServeRequest serveRequest(ChatTurn turn, List<HistoryRecord> previous) {
+        TurnInput input = turn.input();
+        ServeRequest serve = E2AServeBridge.toServeRequest(turn.request());
+        serve.setStream(true);
+        applySessionWorkspace(serve, turn.metadata(), turn.selection().requestTimeout(), turn.request());
+        if (!input.canAskForApproval()) {
+            serve.getMetadata().put(SINGLE_USE_KEY, true);
+        }
+        serve.setMessages(input.isResume() ? List.of()
+                : conversationMessages(previous, input.chosen().modelText(input.userText())));
+        return serve;
+    }
+
+    /**
+     * Hands the decisions of the user to the tool calls that wait for them. The paused turn is used up by this.
+     *
+     * @param serve the request for the orchestrator
+     * @param paused the turn that waits for the approval
+     * @param request the request that carries the answers
+     * @param sessionId the session of the paused turn
+     */
+    private void addApprovalResults(ServeRequest serve, PausedTurn paused, E2ARequestContext request,
+            String sessionId) {
+        Map<String, Object> serveMetadata = new LinkedHashMap<>(serve.getMetadata());
+        serveMetadata.put("runtime.remoteToolResults", approvalResults(paused.interaction(),
+                request.params().get("answers")));
+        pausedTurns.remove(sessionId);
+        serve.setMetadata(serveMetadata);
+    }
+
+    /**
+     * Runs a started turn, within the workspace of its tenant when it has one.
+     *
+     * @param turn the turn
+     * @param execution the execution that reports the turn to its channel
+     * @param serve the request for the orchestrator
+     */
+    private static void execute(ChatTurn turn, ChatExecution execution, ServeRequest serve) {
+        E2ARequestContext.TenantIdentity tenant = turn.request().tenantIdentity();
+        if (tenant == null) {
             // The personal edition has no tenant to confine to: the agent works in its own workspace.
             execution.run(serve);
             return;
@@ -1268,15 +1393,15 @@ public final class AgentServerHandler implements E2ARequestHandler {
         // The tenant workspace is bound for the whole turn: the tools the agent runs on this thread confine to
         // the tenant's directories, and the binding is restored before the thread serves the next request.
         // The identity the request named is noted in the tenant workspace; a failure to note it only logs.
-        EnterpriseIdentityStore.persist(stores.agentRoot(), serve.getMetadata().get("agent_identity"));
-        E2ARequestContext.TenantIdentity tenant = request.tenantIdentity();
+        Path agentRoot = turn.stores().agentRoot();
+        EnterpriseIdentityStore.persist(agentRoot, serve.getMetadata().get("agent_identity"));
         String agentId = "";
         if (serve.getMetadata().get("agent_identity") instanceof Map<?, ?> identity
                 && identity.get("agent_id") instanceof String text) {
             agentId = text;
         }
         try (EnterpriseRequestScope scope = EnterpriseRequestScope.open(tenant.groupId(), tenant.botId(),
-                tenant.userId(), agentId, stores.agentRoot().resolve("workspace"))) {
+                tenant.userId(), agentId, agentRoot.resolve("workspace"))) {
             execution.run(serve);
         }
     }
@@ -1965,5 +2090,48 @@ public final class AgentServerHandler implements E2ARequestHandler {
      *                       config.yaml, which keeps the agent's default request time
      */
     private record ModelSelection(ModelProfile profile, SessionMetadata metadata, Duration requestTimeout) {
+    }
+
+    /**
+     * What one chat message asks for.
+     *
+     * @param userText the text the user typed, blank only for a resumed turn
+     * @param chosen the equipment, skills and scene the message selects
+     * @param resumed the paused turn the message answers, empty for a new turn
+     * @param canAskForApproval whether the turn may pause and wait for an approval
+     */
+    private record TurnInput(String userText, ChatExtensionParams chosen, Optional<PausedTurn> resumed,
+            boolean canAskForApproval) {
+        private boolean isResume() {
+            return resumed.isPresent();
+        }
+
+        private List<String> mcpNames() {
+            return resumed.map(PausedTurn::mcpNames).orElseGet(chosen::mcpNames);
+        }
+    }
+
+    /**
+     * One chat turn whose session and model are known.
+     *
+     * @param request the chat request
+     * @param channel receives the frames
+     * @param stores the storage of the request
+     * @param selection the model of the turn and the session it runs in
+     * @param input what the message asks for
+     */
+    private record ChatTurn(E2ARequestContext request, ResponseChannel channel, RequestStores stores,
+            ModelSelection selection, TurnInput input) {
+        private SessionStore store() {
+            return stores.sessions();
+        }
+
+        private SessionMetadata metadata() {
+            return selection.metadata();
+        }
+
+        private String sessionId() {
+            return metadata().sessionId();
+        }
     }
 }
