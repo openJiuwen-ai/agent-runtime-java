@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * Repeats the conversations of the personal edition in the enterprise edition, whose agent pool keeps an agent for the
@@ -37,6 +38,9 @@ class EnterpriseConversationAssemblyTest extends ConversationAssemblyTest {
     /** MCP templates by instance, in the form of {@code mcp.servers[]}. */
     private static final Map<String, List<Map<String, Object>>> MCP_TEMPLATES = new ConcurrentHashMap<>();
 
+    /** The instances whose extension templates were asked for. */
+    private static final List<String> EXTENSION_READS = new CopyOnWriteArrayList<>();
+
     private static final EnterpriseAgentOptions TEMPLATES = new EnterpriseAgentOptions() {
         @Override
         public Optional<EnterpriseModel> resolveModel(String botId, String requestedModel) {
@@ -46,6 +50,12 @@ class EnterpriseConversationAssemblyTest extends ConversationAssemblyTest {
         @Override
         public List<Map<String, Object>> mcpServers(String botId) {
             return MCP_TEMPLATES.getOrDefault(botId, List.of());
+        }
+
+        @Override
+        public List<Map<String, Object>> extensionConfig(String botId) {
+            EXTENSION_READS.add(botId);
+            return List.of(Map.of("template_name", "extension", "enabled", true));
         }
 
         @Override
@@ -76,6 +86,7 @@ class EnterpriseConversationAssemblyTest extends ConversationAssemblyTest {
     @AfterEach
     void removeTemplates() {
         MCP_TEMPLATES.clear();
+        EXTENSION_READS.clear();
     }
 
     /**
@@ -102,6 +113,16 @@ class EnterpriseConversationAssemblyTest extends ConversationAssemblyTest {
             assertThat(tools(2)).doesNotContain("mcp_docs_echo");
             assertThat(tools(3)).contains("mcp_docs_echo");
         }
+    }
+
+    @Test
+    void chat_keptAgent_readsTheExtensionTemplatesEveryTurn() {
+        String session = createSession(TENANT);
+
+        chat(TENANT, session, Map.of("query", "one"));
+        chat(TENANT, session, Map.of("query", "two"));
+
+        assertThat(EXTENSION_READS).containsExactly(TENANT.botId(), TENANT.botId());
     }
 
     @Test

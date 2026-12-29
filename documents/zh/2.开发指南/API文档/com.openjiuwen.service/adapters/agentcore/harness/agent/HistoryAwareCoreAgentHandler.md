@@ -19,6 +19,7 @@ public final class HistoryAwareCoreAgentHandler
 | `HistoryAwareCoreAgentHandler(DeepAgent agent)` | 不注册外部服务。 |
 | `HistoryAwareCoreAgentHandler(DeepAgent agent, ExternalSvcAdapterRegistrar registrar)` | 使用显式的外部服务注册器。 |
 | `HistoryAwareCoreAgentHandler(DeepAgent agent, PooledCoreRunnerLifecycle lifecycle)` | 由池化生命周期托管进程级 Runner；本处理方只释放自己的 agent 与工具。 |
+| `HistoryAwareCoreAgentHandler(DeepAgent agent, PooledCoreRunnerLifecycle lifecycle, Supplier<List<Map<String, Object>>> extensionConfig)` | The same for an agent whose rails can read the extension templates of its instance. The source is asked before every turn. |
 
 ## 方法
 

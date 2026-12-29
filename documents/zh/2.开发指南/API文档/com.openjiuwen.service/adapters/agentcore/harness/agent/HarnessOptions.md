@@ -29,6 +29,7 @@ public final class HarnessOptions
 | `Function<String, Map<String, Object>> permissionPolicyFactory()` | 按会话号给出有效策略的提供方；非 `null` 时优先于上面两个来源，rail 在**每次工具调用**时调用它。 |
 | `String agentGuardMode()` | AgentGuard rail 的运行模式：`off`、`observe` 或 `enforce`。默认取环境变量 `AGENT_GUARD_MODE`，未设置或无法识别时为 `enforce`。 |
 | `Consumer<RememberedPermission> permissionDecisionSink()` | 接收用户要求记住的审批决定的回调；为 `null` 表示不接收。 |
+| `Supplier<List<Map<String, Object>>> extensionConfig()` | Source of the extension templates of the instance, asked before every turn. |
 
 ## Builder
 
@@ -49,6 +50,7 @@ public final class HarnessOptions
 | `Builder permissionPolicyFactory(Function<String, Map<String, Object>> factory)` | 设置按会话取策略的提供方；设置后内置策略与 `externalPermissionPolicy` 均不再生效。 |
 | `Builder agentGuardMode(String mode)` | 设置 AgentGuard 模式；未知值在构建选项时即抛 `IllegalArgumentException`，而不是被 rail 当作 `enforce`。 |
 | `Builder permissionDecisionSink(Consumer<RememberedPermission> sink)` | 设置接收被记住决定的回调。 |
+| `Builder extensionConfig(Supplier<List<Map<String, Object>>> source)` | Sets the source of the extension templates. The rails find the enabled ones with `ExtensionConfig.of(ctx.getValues())`. |
 | `Builder addMcpServers(String ownerScope, List<Map<String, Object>> entries)` | 把配置源给出的 `mcp.servers[]` 条目（如企业版绑定的 MCP 模板）注册进来；不可用的条目跳过并告警。 |
 | `HarnessOptions build()` | 构建不可变选项。 |
 
@@ -62,6 +64,7 @@ public final class HarnessOptions
 | `permissionPolicy` | `true` |
 | `agentGuardMode` | 环境变量 `AGENT_GUARD_MODE`，缺省 `enforce` |
 | `permissionPolicyFactory`、`permissionDecisionSink` | `null` |
+| `extensionConfig` | No templates |
 
 ## RememberedPermission
 

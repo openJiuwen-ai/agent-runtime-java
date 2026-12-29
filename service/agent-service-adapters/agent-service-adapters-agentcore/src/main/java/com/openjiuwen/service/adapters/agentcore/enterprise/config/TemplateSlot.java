@@ -45,7 +45,7 @@ public enum TemplateSlot {
     /** The data source configuration; loaded for later use, no Java consumer yet. */
     SOURCE_CONFIG("source_config", "source_config_template", "template_id"),
 
-    /** The extension configuration; loaded for later use, no Java consumer yet. */
+    /** The extension configuration, handed to the rails of every turn. */
     EXTENSION_CONFIG("extension_config", "extension_config_template", "template_id"),
 
     /** The A2A access policy; a single literal policy id only, as in the Python loader. */

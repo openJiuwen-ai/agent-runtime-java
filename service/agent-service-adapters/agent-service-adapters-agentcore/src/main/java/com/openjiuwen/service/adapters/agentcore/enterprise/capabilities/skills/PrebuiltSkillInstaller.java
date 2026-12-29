@@ -181,7 +181,7 @@ public final class PrebuiltSkillInstaller {
                     staging);
             Path skillDir = SkillPackages.unpack(download.archive(),
                     Files.createDirectory(staging.resolve("content")));
-            SkillManifest manifest = SkillPackages.readManifest(skillDir);
+            SkillManifest manifest = SkillPackages.readPublishedManifest(skillDir);
             Map<String, Object> meta = manifest.frontMatter();
             Map<String, Object> details = new LinkedHashMap<>();
             details.put("version", firstText(text(meta.get("version")), download.version(), item.versionId()));

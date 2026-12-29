@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Options applied on top of the built-in defaults when {@link HarnessAgentFactory} builds an agent.
@@ -48,6 +49,7 @@ public final class HarnessOptions {
     private final Function<String, Map<String, Object>> permissionPolicyFactory;
     private final String agentGuardMode;
     private final Consumer<RememberedPermission> permissionDecisionSink;
+    private final Supplier<List<Map<String, Object>>> extensionConfig;
 
     private HarnessOptions(Builder builder) {
         this.additionalRails = List.copyOf(builder.additionalRails);
@@ -65,6 +67,7 @@ public final class HarnessOptions {
         this.permissionPolicyFactory = builder.permissionPolicyFactory;
         this.agentGuardMode = builder.agentGuardMode;
         this.permissionDecisionSink = builder.permissionDecisionSink;
+        this.extensionConfig = builder.extensionConfig;
     }
 
     /**
@@ -256,6 +259,17 @@ public final class HarnessOptions {
     }
 
     /**
+     * Returns the source of the extension templates the rails of the agent may read. An agent serves several turns, so
+     * the source is asked again for every turn.
+     *
+     * @return the source of the template rows, never {@code null}
+     * @since 2026-12-29
+     */
+    public Supplier<List<Map<String, Object>>> extensionConfig() {
+        return extensionConfig;
+    }
+
+    /**
      * Builder for {@link HarnessOptions}.
      *
      * @since 0.1.0
@@ -276,6 +290,7 @@ public final class HarnessOptions {
         private Function<String, Map<String, Object>> permissionPolicyFactory;
         private String agentGuardMode = HarnessAgentGuardMode.fromEnvironment();
         private Consumer<RememberedPermission> permissionDecisionSink;
+        private Supplier<List<Map<String, Object>>> extensionConfig = List::of;
 
         private Builder() {
         }
@@ -498,6 +513,18 @@ public final class HarnessOptions {
         this.mcps.addAll(new HarnessMcpServers().build(ownerScope, entries));
         return this;
     }
+
+        /**
+         * Sets the source of the extension templates, asked before every turn.
+         *
+         * @param source the source of the template rows
+         * @return this builder
+         * @since 2026-12-29
+         */
+        public Builder extensionConfig(Supplier<List<Map<String, Object>>> source) {
+            this.extensionConfig = Objects.requireNonNull(source, "source");
+            return this;
+        }
 
         /**
          * Builds the options.

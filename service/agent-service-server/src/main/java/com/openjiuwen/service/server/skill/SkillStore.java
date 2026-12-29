@@ -64,6 +64,9 @@ public final class SkillStore {
     private static final String DISPLAY_NAME = "display_name";
     private static final String DESCRIPTION = "description";
     private static final String VERSION = "version";
+    private static final Set<String> SERVER_FIELDS = Set.of(VERSION, ORIGIN, "source_id", "skill_id", "version_id",
+            "installation_id", "installed_at", "updated_at", "market_display_name", "consistency", "sync_status",
+            "file_path", "content", "body", "config", "entity_dir", "verification", "plugins");
     private static final String NOT_INSTALLED = "The skill could not be installed";
     private static final String NOT_DELETED = "The skill could not be deleted";
 
@@ -309,6 +312,12 @@ public final class SkillStore {
         result.put("description_zh", display.getOrDefault("description_zh", skill.description()));
         result.put("display_name_en", display.getOrDefault("display_name_en", ""));
         result.put("description_en", display.getOrDefault("description_en", ""));
+        // Authors may add entries of their own; none of them can pose as a field of the server.
+        skill.frontMatter().forEach((key, value) -> {
+            if (!SERVER_FIELDS.contains(key)) {
+                result.putIfAbsent(key, value);
+            }
+        });
         return result;
     }
 
@@ -402,7 +411,10 @@ public final class SkillStore {
     public Map<String, Object> install(SkillInstall what) {
         return withStaging(NOT_INSTALLED, staging -> {
             Path source = stage(what, staging);
-            String name = requireInstallableName(SkillPackages.readManifest(source).name());
+            // Whoever prepared a directory has checked it; a published skill need not have a description.
+            boolean isPrepared = Files.isDirectory(what.content(), LinkOption.NOFOLLOW_LINKS);
+            String name = requireInstallableName((isPrepared ? SkillPackages.readPublishedManifest(source)
+                    : SkillPackages.readManifest(source)).name());
             return write(NOT_INSTALLED, root -> {
                 SkillLedger ledger = SkillLedger.read(root);
                 Path target = targetOf(root, name);

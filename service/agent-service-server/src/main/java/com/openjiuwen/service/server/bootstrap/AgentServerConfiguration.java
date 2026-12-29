@@ -23,6 +23,7 @@ import com.openjiuwen.service.adapters.agentcore.harness.file.FileDownloadTokens
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpConnections;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpLease;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpServerSpec;
+import com.openjiuwen.service.adapters.agentcore.harness.rails.ExtensionConfigDebugRail;
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessQuotaRail;
 import com.openjiuwen.service.adapters.common.llm.LlmModelCatalog;
 import com.openjiuwen.service.e2a.bridge.E2ARequestContext;
@@ -760,6 +761,10 @@ public class AgentServerConfiguration {
             // and the task loop switch. The remaining react keys, the advanced switches and the execution
             // guard have no Java harness config item yet and stay loaded but unapplied.
             source.react(botId).ifPresent(react -> applyReact(options, react));
+            options.extensionConfig(() -> source.extensionConfig(botId));
+            if (ExtensionConfigDebugRail.isEnabled(System::getenv)) {
+                options.addRail(new ExtensionConfigDebugRail());
+            }
             if (tenantKey != null && !tenantKey.isBlank() && source.hasConfig(botId)) {
                 workspace.syncPrebuiltSkills(tenantKey, source.skillPrebuilt(botId),
                         sourceSkills.prebuiltDownload(source.sourceConfig(botId)));

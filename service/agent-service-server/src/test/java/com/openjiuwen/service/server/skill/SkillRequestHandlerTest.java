@@ -125,6 +125,29 @@ class SkillRequestHandlerTest {
     }
 
     @Test
+    void list_entriesOfTheAuthor_cannotPoseAsFieldsOfTheServer() throws IOException {
+        SkillFixture.file(fixture.skills.resolve("s/SKILL.md"), """
+                ---
+                name: s
+                description: x
+                own: {a: [1]}
+                removable: false
+                source_type: prebuilt
+                source_id: hub
+                sync_status: synced
+                version: "9"
+                content: y
+                ---
+                Body
+                """);
+
+        assertThat(skills(ok("skills.list")).get("s")).containsEntry("own", Map.of("a", List.of(1)))
+                .containsEntry("removable", true).containsEntry("source_type", "user").containsEntry("version", null)
+                .doesNotContainKeys("source_id", "sync_status", "content");
+        assertThat(ok("skills.get", "name", "s")).containsEntry("content", "Body").containsKey("own");
+    }
+
+    @Test
     void list_withoutInstalledFlag_hasNoPlugins() {
         assertThat(ok("skills.list")).containsOnlyKeys("skills");
     }
