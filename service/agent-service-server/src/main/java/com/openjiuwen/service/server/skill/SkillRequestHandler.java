@@ -116,7 +116,7 @@ public final class SkillRequestHandler {
                 case "skills.uninstall" -> HandlerResult.ok(uninstall(stores.apply(request), request.params()));
                 case "skills.uninstall_batch" -> HandlerResult.ok(uninstallBatch(request));
                 case "skills.versions.list" -> HandlerResult.ok(listVersions(request));
-                case "plugin_packages.list" -> HandlerResult.ok(Map.of("items", List.of()));
+                case "plugin_packages.list" -> HandlerResult.ok(Map.of("packages", List.of()));
                 default -> {
                     SkillMethods group = further.get(request.method());
                     yield group != null ? group.answer(request, stores.apply(request))

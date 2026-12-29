@@ -13,14 +13,22 @@ import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
 
 import org.junit.jupiter.api.Test;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Covers the lifecycle contract of the routing handler: one agent per prepared request, released exactly once
@@ -29,6 +37,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * @since 2026-12-18
  */
 class RoutingAgentHandlerTest {
+    private static final Logger log = LoggerFactory.getLogger(RoutingAgentHandlerTest.class);
     private static final String CONVERSATION = "session-1";
 
     private final List<RecordingHandler> built = new ArrayList<>();
@@ -127,28 +136,22 @@ class RoutingAgentHandlerTest {
                 new CountDownLatch(1).await();
             } catch (InterruptedException error) {
                 interrupted.countDown();
-                Thread.currentThread().interrupt();
             }
         };
         RoutingAgentHandler handler = new RoutingAgentHandler((profile, request) -> blocking);
         handler.bind(profile(), CONVERSATION);
         Optional<Object> token = handler.prepareTask(request(CONVERSATION));
-        AtomicReference<Throwable> failure = new AtomicReference<>();
-        Thread runner = new Thread(() -> {
-            try {
-                handler.streamQuery(request(CONVERSATION), observer());
-            } catch (Throwable error) {
-                failure.set(error);
-            }
-        });
-        runner.start();
+        ThreadPoolExecutor runners = runnerPool();
+        try {
+            Future<?> running = runners.submit(() -> handler.streamQuery(request(CONVERSATION), observer()));
+            assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(handler.interrupt(CONVERSATION)).isTrue();
+            assertThat(interrupted.await(5, TimeUnit.SECONDS)).isTrue();
+            running.get(5, TimeUnit.SECONDS);
+        } finally {
+            runners.shutdownNow();
+        }
 
-        assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
-        assertThat(handler.interrupt(CONVERSATION)).isTrue();
-        assertThat(interrupted.await(5, TimeUnit.SECONDS)).isTrue();
-        runner.join(5000);
-
-        assertThat(failure.get()).isNull();
         handler.completeTask(token);
         assertThat(blocking.stopped.get()).isEqualTo(1);
     }
@@ -175,6 +178,67 @@ class RoutingAgentHandlerTest {
 
         router.completeTask(token);
         assertThat(handler.stopped.get()).isEqualTo(1);
+    }
+
+    @Test
+    void cancelAllInflightWorkInterruptsEveryExecutionButTheExcludedOnes() throws Exception {
+        CountDownLatch streaming = new CountDownLatch(2);
+        CountDownLatch interruptedA = new CountDownLatch(1);
+        CountDownLatch interruptedB = new CountDownLatch(1);
+        Map<String, RecordingHandler> agents = new HashMap<>();
+        for (String conversation : List.of("session-a", "session-b")) {
+            CountDownLatch interrupted = "session-a".equals(conversation) ? interruptedA : interruptedB;
+            RecordingHandler blocking = new RecordingHandler();
+            blocking.onStream = () -> {
+                streaming.countDown();
+                try {
+                    new CountDownLatch(1).await();
+                } catch (InterruptedException error) {
+                    interrupted.countDown();
+                }
+            };
+            agents.put(conversation, blocking);
+        }
+        RoutingAgentHandler handler = new RoutingAgentHandler((profile, request) ->
+                agents.get(request.getConversationId()));
+        List<Optional<Object>> tokens = new ArrayList<>();
+        ThreadPoolExecutor runners = runnerPool();
+        try {
+            for (String conversation : List.of("session-a", "session-b")) {
+                handler.bind(profile(), conversation);
+                tokens.add(handler.prepareTask(request(conversation)));
+                runners.execute(() -> handler.streamQuery(request(conversation), observer()));
+            }
+            assertThat(streaming.await(5, TimeUnit.SECONDS)).isTrue();
+
+            assertThat(handler.cancelAllInflightWork("[gateway link lost] ", Set.of("session-b"))).isEqualTo(1);
+
+            assertThat(interruptedA.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(interruptedB.getCount()).as("the excluded conversation keeps running").isEqualTo(1);
+            handler.close();
+            assertThat(interruptedB.await(5, TimeUnit.SECONDS)).as("closing cancels the rest").isTrue();
+            runners.shutdown();
+            assertThat(runners.awaitTermination(5, TimeUnit.SECONDS)).as("the cancelled executions end").isTrue();
+        } finally {
+            runners.shutdownNow();
+        }
+        for (Optional<Object> token : tokens) {
+            handler.completeTask(token);
+        }
+    }
+
+    private static ThreadPoolExecutor runnerPool() {
+        return new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(2),
+                new CustomizableThreadFactory("routing-agent-test-") {
+                    @Override
+                    public Thread newThread(Runnable task) {
+                        Thread thread = super.newThread(task);
+                        thread.setDaemon(true);
+                        thread.setUncaughtExceptionHandler((failed, error) ->
+                                log.warn("Routing agent test thread {} failed: {}", failed.getName(), error));
+                        return thread;
+                    }
+                }, new ThreadPoolExecutor.AbortPolicy());
     }
 
     private static ModelProfile profile() {

@@ -213,7 +213,40 @@ public final class EnterpriseWorkspace implements AutoCloseable {
      * @return the prompt language name
      */
     public String preferredLanguage(String tenantKey, String userId) {
-        return PreferredLanguage.resolve(isEnterprise, gateway, userId, null);
+        return preferredLanguage(tenantKey, userId, null);
+    }
+
+    /**
+     * The language of a request: an explicit {@code preferred_response_language} of {@code zh} or {@code en}
+     * wins over the preference chain, as the Python turn-language resolution keeps the requested envelope.
+     *
+     * @param tenantKey the tenant of the request, {@code null} for the personal profile
+     * @param userId the user of the request, may be blank
+     * @param requested the explicit language of the request, may be {@code null}
+     * @return the prompt language name
+     */
+    public String preferredLanguage(String tenantKey, String userId, Object requested) {
+        return preferredLanguage(tenantKey, userId, requested, null);
+    }
+
+    /**
+     * The language of a turn: an explicit request language wins, then the language its instruction suggests,
+     * then the preference chain. The Java side has no session language lock yet; this covers the explicit and
+     * detected turn language of the Python resolution.
+     *
+     * @param tenantKey the tenant of the request, {@code null} for the personal profile
+     * @param userId the user of the request, may be blank
+     * @param requested the explicit language of the request, may be {@code null}
+     * @param content the instruction text of the turn, may be {@code null}
+     * @return the prompt language name
+     */
+    public String preferredLanguage(String tenantKey, String userId, Object requested, Object content) {
+        String explicit = PreferredLanguage.promptNameOf(requested);
+        if (explicit != null) {
+            return explicit;
+        }
+        String detected = PreferredLanguage.detectPromptName(content);
+        return detected != null ? detected : PreferredLanguage.resolve(isEnterprise, gateway, userId, null);
     }
 
     /**
@@ -313,7 +346,7 @@ public final class EnterpriseWorkspace implements AutoCloseable {
                 identity == null ? "" : identity.userId(), identity == null ? "" : identity.groupId(),
                 identity == null ? "" : identity.botId());
         Path target = agentWorkspace.resolve(text(arguments.get("path"))).normalize();
-        byte[] content = WorkspaceQuota.utf8(String.valueOf(arguments.getOrDefault("content", "")));
+        byte[] content = WorkspaceQuota.writePayload(arguments);
         boolean shouldAppend = Boolean.TRUE.equals(arguments.get("append"));
         long additional = WorkspaceQuota.estimateWrite(target, content, shouldAppend);
         WorkspaceQuota.Snapshot snapshot = quota.snapshot(quotaIdentity, usage.cached(profile));

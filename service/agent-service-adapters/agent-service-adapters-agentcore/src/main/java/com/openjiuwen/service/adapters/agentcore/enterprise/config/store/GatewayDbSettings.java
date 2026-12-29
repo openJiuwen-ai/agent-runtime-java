@@ -6,6 +6,7 @@ package com.openjiuwen.service.adapters.agentcore.enterprise.config.store;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.List;
 import java.util.Locale;
 import java.util.function.Function;
 
@@ -53,6 +54,15 @@ public record GatewayDbSettings(String type, String host, int port, String user,
     /** The environment variable that names the SQLite file; it is not read for network databases. */
     public static final String SQLITE_PATH_ENVIRONMENT = "GATEWAY_SQLITE_PATH";
 
+    /** Environment variable that names the database type of the checkpoint store; it overrides the gateway type. */
+    public static final String CHECKPOINT_TYPE_ENVIRONMENT = "CHECKPOINT_DB_TYPE";
+
+    /** Environment variable naming the PostgreSQL schema of the checkpoint store. */
+    public static final String CHECKPOINT_SCHEMA_ENVIRONMENT = "GATEWAY_PG_SCHEMA";
+
+    /** Database name the checkpoint store uses when the deployment names none. */
+    public static final String DEFAULT_DATABASE_NAME = "openjiuwen_gateway";
+
     private static final int DEFAULT_MYSQL_PORT = 3306;
     private static final int DEFAULT_POSTGRESQL_PORT = 5432;
 
@@ -96,6 +106,38 @@ public record GatewayDbSettings(String type, String host, int port, String user,
     }
 
     /**
+     * Reads the settings of the checkpoint store. They follow the gateway settings, with the three variables
+     * Python's enterprise checkpointer reads on its own: {@code CHECKPOINT_DB_TYPE} overrides the database type,
+     * {@code GATEWAY_PG_SCHEMA} overrides the PostgreSQL schema, and the database name defaults to
+     * {@link #DEFAULT_DATABASE_NAME}.
+     *
+     * @param environment environment lookup, never null
+     * @return the settings
+     */
+    public static GatewayDbSettings forCheckpoints(Function<String, String> environment) {
+        String checkpointType = text(environment.apply(CHECKPOINT_TYPE_ENVIRONMENT));
+        if (checkpointType.isEmpty()) {
+            checkpointType = text(environment.apply(TYPE_ENVIRONMENT));
+        }
+        String resolvedType = checkpointType;
+        Function<String, String> checkpointEnvironment = name -> {
+            if (TYPE_ENVIRONMENT.equals(name)) {
+                return resolvedType;
+            }
+            if (NAME_ENVIRONMENT.equals(name)) {
+                String nameValue = text(environment.apply(NAME_ENVIRONMENT));
+                return nameValue.isEmpty() ? DEFAULT_DATABASE_NAME : nameValue;
+            }
+            if (SCHEMA_ENVIRONMENT.equals(name)) {
+                String checkpointSchema = text(environment.apply(CHECKPOINT_SCHEMA_ENVIRONMENT));
+                return checkpointSchema.isEmpty() ? environment.apply(SCHEMA_ENVIRONMENT) : checkpointSchema;
+            }
+            return environment.apply(name);
+        };
+        return fromEnvironment(checkpointEnvironment);
+    }
+
+    /**
      * A Lite path must be absolute and must not select an in-memory/private database.
      *
      * @return whether the settings name a usable database
@@ -134,6 +176,22 @@ public record GatewayDbSettings(String type, String host, int port, String user,
         }
         return "GatewayDbSettings[type=" + type + ", host=" + host + ", port=" + port + ", name=" + name
                 + ", schema=" + schema + "]";
+    }
+
+    /**
+     * Reports whether the deployment names a database with any of its variables, whichever type it is.
+     *
+     * @param environment environment lookup, never null
+     * @return whether any database variable is set
+     */
+    public static boolean namesDatabase(Function<String, String> environment) {
+        for (String name : List.of(TYPE_ENVIRONMENT, CHECKPOINT_TYPE_ENVIRONMENT, HOST_ENVIRONMENT,
+                NAME_ENVIRONMENT, SQLITE_PATH_ENVIRONMENT)) {
+            if (!text(environment.apply(name)).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static Path absoluteSqlitePath(String raw) {

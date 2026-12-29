@@ -5,6 +5,7 @@
 package com.openjiuwen.service.server.skill.generate;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.openjiuwen.service.adapters.agentcore.harness.file.FileDownloadTokens;
 import com.openjiuwen.service.e2a.bridge.E2ARequestContext;
@@ -215,7 +216,12 @@ class KnowledgeSkillMethodsTest {
         Path secret = Files.writeString(home.resolve("secret.txt"), "key");
         Path inTemporary = Files.writeString(temporary.resolve("other.txt"), "key");
         Path upload = Files.createDirectories(temporary.resolve("jiuwenswarm_skill_upload_x1"));
-        Files.createSymbolicLink(upload.resolve("link.md"), secret);
+        try {
+            Files.createSymbolicLink(upload.resolve("link.md"), secret);
+        } catch (IOException | UnsupportedOperationException unsupported) {
+            assumeTrue(false, "symbolic links are not available: " + unsupported.getMessage());
+            return;
+        }
 
         for (String path : List.of(secret.toString(), home.resolve("absent.txt").toString(), inTemporary.toString(),
                 upload + "/../other.txt", upload.resolve("link.md").toString(), "relative.md", "a\0b")) {

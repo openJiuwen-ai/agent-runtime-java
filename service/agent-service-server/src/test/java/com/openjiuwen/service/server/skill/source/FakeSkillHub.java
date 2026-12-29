@@ -69,7 +69,9 @@ final class FakeSkillHub implements AutoCloseable {
     static byte[] zip(String path, String text) {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
-            zip.putNextEntry(new ZipEntry(path));
+            ZipEntry entry = new ZipEntry(path);
+            entry.setTime(0L);
+            zip.putNextEntry(entry);
             zip.write(text.getBytes(StandardCharsets.UTF_8));
             zip.closeEntry();
         } catch (IOException error) {

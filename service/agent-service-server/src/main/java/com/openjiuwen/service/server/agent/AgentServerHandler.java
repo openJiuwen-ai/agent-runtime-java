@@ -4,16 +4,20 @@
 
 package com.openjiuwen.service.server.agent;
 
+import com.openjiuwen.runtime.cron.CronJobMethodDispatcher;
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.AgentPool;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseAgentOptions;
-import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseIdentityStore;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseCapabilityException;
-import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseWorkspace;
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseIdentityStore;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseRequestScope;
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseSkillAuthorization;
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseWorkspace;
 import com.openjiuwen.service.adapters.agentcore.harness.event.HarnessChunkEventMapper;
 import com.openjiuwen.service.adapters.agentcore.harness.event.HarnessContextWindowResolver;
 import com.openjiuwen.service.adapters.agentcore.harness.event.HarnessTokenEstimator;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.RuntimePromptContext;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.RuntimePromptContextRegistry;
+import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermissionRail;
 import com.openjiuwen.service.adapters.common.llm.LlmModelCatalog;
 import com.openjiuwen.service.e2a.bridge.ChunkEventMapper;
 import com.openjiuwen.service.e2a.bridge.E2ARequestContext;
@@ -23,6 +27,7 @@ import com.openjiuwen.service.e2a.bridge.HandlerResult;
 import com.openjiuwen.service.e2a.bridge.ResponseChannel;
 import com.openjiuwen.service.e2a.wire.E2AConstants;
 import com.openjiuwen.service.e2a.wire.E2AResponse;
+import com.openjiuwen.service.heartbeat.HeartbeatJobMethodHandler;
 import com.openjiuwen.service.server.extension.TurnEquipment;
 import com.openjiuwen.service.server.session.FileProjectStore;
 import com.openjiuwen.service.server.session.FileSessionStore;
@@ -30,12 +35,12 @@ import com.openjiuwen.service.server.session.HistoryCursor;
 import com.openjiuwen.service.server.session.HistoryCursorPage;
 import com.openjiuwen.service.server.session.HistoryPage;
 import com.openjiuwen.service.server.session.HistoryRecord;
+import com.openjiuwen.service.server.session.ProjectMetadata;
 import com.openjiuwen.service.server.session.ProjectStore;
 import com.openjiuwen.service.server.session.SessionCreateRequest;
 import com.openjiuwen.service.server.session.SessionCreateResult;
 import com.openjiuwen.service.server.session.SessionMetadata;
 import com.openjiuwen.service.server.session.SessionPage;
-import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermissionRail;
 import com.openjiuwen.service.server.session.SessionPaths;
 import com.openjiuwen.service.server.session.SessionStore;
 import com.openjiuwen.service.server.session.WorkMode;
@@ -49,13 +54,16 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
@@ -144,12 +152,17 @@ public final class AgentServerHandler implements E2ARequestHandler {
     /** The enterprise configuration source; {@code EMPTY} for the personal edition and unwired tests. */
     private final EnterpriseAgentOptions enterpriseOptions;
     private final EnterpriseWorkspace workspace;
+    private final AgentPool agentPool;
 
     /** Handler of the thirteen permission configuration RPCs; {@code null} leaves them at {@code METHOD_NOT_FOUND}. */
     private final PermissionRequestHandler permissionHandler;
 
     /** Skills and MCP servers; {@code null} leaves them out of the turns and their RPCs unanswered. */
     private final AgentServerExtensions extensions;
+
+    /** Optional scheduled-task dispatchers wired by the instance; may be {@code null}. */
+    private final CronJobMethodDispatcher cronDispatcher;
+    private final HeartbeatJobMethodHandler heartbeatHandler;
 
     /**
      * Creates the handler.
@@ -239,7 +252,38 @@ public final class AgentServerHandler implements E2ARequestHandler {
             Consumer<String> sessionResourcesReleaser, EnterpriseAgentOptions enterpriseOptions,
             EnterpriseWorkspace workspace) {
         this(store, models, routing, orchestrator, commandRuntimes, workspaceRoot, agentHome, projects,
-                configHandler, sessionResourcesReleaser, enterpriseOptions, workspace, null, null);
+                configHandler, sessionResourcesReleaser, enterpriseOptions, workspace,
+                null, null, null, null, null);
+    }
+
+    /**
+     * Creates the handler with the enterprise configuration source and the pool that lends the agents. All
+     * other parameters are those of the twelve-argument constructor that takes a
+     * {@code sessionResourcesReleaser}.
+     *
+     * @param store session storage of the personal edition
+     * @param models the reader of config.yaml
+     * @param routing the process-wide handler that cancels or clears a conversation
+     * @param orchestrator the orchestrator that runs the turns
+     * @param commandRuntimes the registry of the command runtimes
+     * @param workspaceRoot the root directory of the workspace
+     * @param agentHome the home directory of the agent
+     * @param projects project registry of the personal edition, may be {@code null}
+     * @param configHandler handler of the five configuration RPCs, may be {@code null}
+     * @param sessionResourcesReleaser called with the session identifier when a session is deleted; {@code null}
+     *                                when the runtime has nothing to drop
+     * @param enterpriseOptions the enterprise configuration source, {@code EMPTY} for the personal edition
+     * @param workspace the workspace interface, may be {@code null} for the personal edition
+     * @param agentPool the pool that lends agents, which clears what a deleted session left in them;
+     *                  {@code null} when the runtime keeps no agents
+     */
+    public AgentServerHandler(SessionStore store, YamlModelConfigReader models, RoutingAgentHandler routing,
+            ServeOrchestrator orchestrator, CommandRuntimeRegistry commandRuntimes, Path workspaceRoot,
+            Path agentHome, ProjectStore projects, ConfigRequestHandler configHandler,
+            Consumer<String> sessionResourcesReleaser, EnterpriseAgentOptions enterpriseOptions,
+            EnterpriseWorkspace workspace, AgentPool agentPool) {
+        this(store, models, routing, orchestrator, commandRuntimes, workspaceRoot, agentHome, projects,
+                configHandler, sessionResourcesReleaser, enterpriseOptions, workspace, null, null, agentPool);
     }
 
     /**
@@ -271,6 +315,54 @@ public final class AgentServerHandler implements E2ARequestHandler {
             Consumer<String> sessionResourcesReleaser, EnterpriseAgentOptions enterpriseOptions,
             EnterpriseWorkspace workspace, PermissionRequestHandler permissionHandler,
             AgentServerExtensions extensions) {
+        this(store, models, routing, orchestrator, commandRuntimes, workspaceRoot, agentHome, projects,
+                configHandler, sessionResourcesReleaser, enterpriseOptions, workspace, permissionHandler,
+                extensions, null);
+    }
+
+    public AgentServerHandler(SessionStore store, YamlModelConfigReader models, RoutingAgentHandler routing,
+            ServeOrchestrator orchestrator, CommandRuntimeRegistry commandRuntimes, Path workspaceRoot,
+            Path agentHome, ProjectStore projects, ConfigRequestHandler configHandler,
+            Consumer<String> sessionResourcesReleaser, EnterpriseAgentOptions enterpriseOptions,
+            EnterpriseWorkspace workspace, PermissionRequestHandler permissionHandler,
+            AgentServerExtensions extensions, AgentPool agentPool) {
+        this(store, models, routing, orchestrator, commandRuntimes, workspaceRoot, agentHome, projects,
+                configHandler, sessionResourcesReleaser, enterpriseOptions, workspace, permissionHandler,
+                extensions, agentPool, null, null);
+    }
+
+    /**
+     * Creates the handler with every optional part: the enterprise configuration source, the pool that lends
+     * the agents, and the handlers of the permission configuration, skill and MCP RPCs. All other
+     * parameters are those of the twelve-argument constructor that takes a {@code sessionResourcesReleaser}.
+     *
+     * @param store session storage of the personal edition
+     * @param models the reader of config.yaml
+     * @param routing the process-wide handler that cancels or clears a conversation
+     * @param orchestrator the orchestrator that runs the turns
+     * @param commandRuntimes the registry of the command runtimes
+     * @param workspaceRoot the root directory of the workspace
+     * @param agentHome the home directory of the agent
+     * @param projects project registry of the personal edition, may be {@code null}
+     * @param configHandler handler of the five configuration RPCs, may be {@code null}
+     * @param sessionResourcesReleaser called with the session identifier when a session is deleted; {@code null}
+     *                                when the runtime has nothing to drop
+     * @param enterpriseOptions the enterprise configuration source, {@code EMPTY} for the personal edition
+     * @param workspace the workspace interface, may be {@code null} for the personal edition
+     * @param permissionHandler handler of the permission configuration RPCs, may be {@code null}
+     * @param extensions skills and MCP servers, may be {@code null}
+     * @param agentPool the pool that lends agents, which clears what a deleted session left in them;
+     *                  {@code null} when the runtime keeps no agents
+     * @param cronDispatcher dispatcher of {@code cron.job.*}, may be {@code null}
+     * @param heartbeatHandler handler of {@code heartbeat.*}, may be {@code null}
+     */
+    public AgentServerHandler(SessionStore store, YamlModelConfigReader models, RoutingAgentHandler routing,
+            ServeOrchestrator orchestrator, CommandRuntimeRegistry commandRuntimes, Path workspaceRoot,
+            Path agentHome, ProjectStore projects, ConfigRequestHandler configHandler,
+            Consumer<String> sessionResourcesReleaser, EnterpriseAgentOptions enterpriseOptions,
+            EnterpriseWorkspace workspace, PermissionRequestHandler permissionHandler,
+            AgentServerExtensions extensions, AgentPool agentPool,
+            CronJobMethodDispatcher cronDispatcher, HeartbeatJobMethodHandler heartbeatHandler) {
         this.personalStore = store;
         this.models = models;
         this.routing = routing;
@@ -283,22 +375,66 @@ public final class AgentServerHandler implements E2ARequestHandler {
         this.workspace = workspace;
         this.permissionHandler = permissionHandler;
         this.extensions = extensions;
+        this.agentPool = agentPool;
+        this.cronDispatcher = cronDispatcher;
+        this.heartbeatHandler = heartbeatHandler;
         this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
         this.agentHome = agentHome.toAbsolutePath().normalize();
     }
 
     /**
-     * A turn that waits for the user's answer to an approval question.
+     * Creates the handler that also answers the scheduled-task RPCs.
      *
-     * <p>It is removed when an answer arrives, before the resumed turn connects its servers. An answer is
-     * therefore used up even when a server cannot be connected: that turn fails, the tool call is lost and the user
-     * has to ask again.
-     *
-     * @param interaction the question
-     * @param mcpNames MCP servers the turn started with; the resumed turn needs the same ones, because the tool that
-     *                 waits for the approval may belong to one of them
+     * @param store session storage of the personal edition
+     * @param models the reader of config.yaml
+     * @param routing the process-wide handler that cancels or clears a conversation
+     * @param orchestrator the orchestrator that runs the turns
+     * @param commandRuntimes the registry of the command runtimes
+     * @param workspaceRoot the root directory of the workspace
+     * @param agentHome the home directory of the agent
+     * @param projects project registry of the personal edition, may be {@code null}
+     * @param configHandler handler of the configuration RPCs, may be {@code null}
+     * @param cronDispatcher dispatcher of {@code cron.job.*}, may be {@code null}
+     * @param heartbeatHandler handler of {@code heartbeat.*}, may be {@code null}
      */
-    private record PausedTurn(PendingInteraction interaction, List<String> mcpNames) {
+    public AgentServerHandler(SessionStore store, YamlModelConfigReader models, RoutingAgentHandler routing,
+            ServeOrchestrator orchestrator, CommandRuntimeRegistry commandRuntimes, Path workspaceRoot,
+            Path agentHome, ProjectStore projects, ConfigRequestHandler configHandler,
+            CronJobMethodDispatcher cronDispatcher, HeartbeatJobMethodHandler heartbeatHandler) {
+        this(store, models, routing, orchestrator, commandRuntimes, workspaceRoot, agentHome, projects,
+                configHandler, null, EnterpriseAgentOptions.EMPTY, null, null, null, null,
+                cronDispatcher, heartbeatHandler);
+    }
+
+    /**
+     * Creates the handler that answers the skill/MCP and scheduled-task RPCs without a permission handler.
+     *
+     * @param store session storage of the personal edition
+     * @param models the reader of config.yaml
+     * @param routing the process-wide handler that cancels or clears a conversation
+     * @param orchestrator the orchestrator that runs the turns
+     * @param commandRuntimes the registry of the command runtimes
+     * @param workspaceRoot the root directory of the workspace
+     * @param agentHome the home directory of the agent
+     * @param projects project registry of the personal edition, may be {@code null}
+     * @param configHandler handler of the configuration RPCs, may be {@code null}
+     * @param sessionResourcesReleaser called with the session identifier when a session is deleted; {@code null}
+     *                                 when the runtime has nothing to drop
+     * @param enterpriseOptions the enterprise configuration source, {@code EMPTY} for the personal edition
+     * @param workspace the workspace interface the {@code workspace.*} methods run on, may be {@code null}
+     * @param extensions skills and MCP servers, may be {@code null}
+     * @param cronDispatcher dispatcher of {@code cron.job.*}, may be {@code null}
+     * @param heartbeatHandler handler of {@code heartbeat.*}, may be {@code null}
+     */
+    public AgentServerHandler(SessionStore store, YamlModelConfigReader models, RoutingAgentHandler routing,
+            ServeOrchestrator orchestrator, CommandRuntimeRegistry commandRuntimes, Path workspaceRoot,
+            Path agentHome, ProjectStore projects, ConfigRequestHandler configHandler,
+            Consumer<String> sessionResourcesReleaser, EnterpriseAgentOptions enterpriseOptions,
+            EnterpriseWorkspace workspace, AgentServerExtensions extensions,
+            CronJobMethodDispatcher cronDispatcher, HeartbeatJobMethodHandler heartbeatHandler) {
+        this(store, models, routing, orchestrator, commandRuntimes, workspaceRoot, agentHome, projects,
+                configHandler, sessionResourcesReleaser, enterpriseOptions, workspace, null,
+                extensions, null, cronDispatcher, heartbeatHandler);
     }
 
     /**
@@ -343,13 +479,19 @@ public final class AgentServerHandler implements E2ARequestHandler {
         Path tenantAgentRoot = paths.projectsFile().getParent();
         FileProjectStore projects = new FileProjectStore(paths.projectsFile(),
                 tenantAgentRoot.resolve("workspace"));
+        // Every request of the tenant records the Agent identity it names, as the Python request binding does;
+        // a chat request used to be the only path that wrote it.
+        EnterpriseIdentityStore.persist(tenantAgentRoot, request.metadata().get("agent_identity"));
         return new RequestStores(sessions, projects, tenantAgentRoot);
     }
 
     @Override
     public HandlerResult createSession(E2ARequestContext request) {
         String mode = normalizedMode(text(request.params().get("mode"), MODE_AGENT));
-        String workMode = text(request.params().get("work_mode"), "work");
+        String rawWorkMode = text(request.params().get("work_mode"), "");
+        String requestedProjectId = text(request.params().get("project_id"), "");
+        String workMode = rawWorkMode.isBlank()
+                ? defaultWorkModeForProject(request, requestedProjectId) : rawWorkMode;
         if (!MODE_AGENT.equals(mode) || !WORK_MODES.contains(workMode)) {
             return HandlerResult.fail(E2AConstants.CODE_MODE_NOT_IMPLEMENTED,
                     "Only agent sessions with work or code mode are supported");
@@ -391,6 +533,36 @@ public final class AgentServerHandler implements E2ARequestHandler {
     }
 
     /**
+     * Session-level work mode derivation used when {@code work_mode} is omitted: the default code project
+     * implies code work, and a stored project contributes its own work mode; everything else stays work.
+     *
+     * @param request the request that creates the session
+     * @param projectId the requested project identifier, empty when absent
+     * @return the derived work mode
+     */
+    private String defaultWorkModeForProject(E2ARequestContext request, String projectId) {
+        if (WorkMode.DEFAULT_PROJECT_ID_CODE.equals(projectId)) {
+            return "code";
+        }
+        if (projectId.isEmpty() || WorkMode.DEFAULT_PROJECT_ID_WORK.equals(projectId)) {
+            return "work";
+        }
+        try {
+            ProjectStore registry = storesOf(request).projects();
+            if (registry != null) {
+                Optional<ProjectMetadata> stored = registry.get(projectId);
+                if (stored.isPresent() && !stored.get().workMode().isBlank()) {
+                    return stored.get().workMode();
+                }
+            }
+        } catch (com.openjiuwen.service.server.session.ProjectStoreException | IllegalStateException
+                | IllegalArgumentException ignored) {
+            // An invalid or missing project is rejected by the binding step with its own code.
+        }
+        return "work";
+    }
+
+    /**
      * Writes the session once the model has been resolved from either the enterprise templates or config.yaml.
      *
      * @param request the request that creates the session
@@ -405,16 +577,17 @@ public final class AgentServerHandler implements E2ARequestHandler {
         SessionCreateRequest createRequest;
         RequestStores stores = storesOf(request);
         try {
+            String cronId = text(request.params().get("cron_id"), "");
             createRequest = new SessionCreateRequest(createToken, request.channel(), requester(request),
                     text(request.params().get("title"), ""), mode, workMode, resolvedModel,
                     text(request.params().get("project_id"), ""),
-                    text(request.params().get("project_dir"), ""));
+                    text(request.params().get("project_dir"), ""), cronId);
             // The binding rules of design section 5.13 run before the session is written: they decide which
             // project the session belongs to and whether the request may proceed at all.
             ProjectBinding binding = bindProject(createRequest, stores.projects());
             createRequest = new SessionCreateRequest(createRequest.createToken(), createRequest.channelId(),
                     createRequest.userId(), createRequest.title(), createRequest.mode(), createRequest.workMode(),
-                    createRequest.model(), binding.projectId(), binding.projectDir());
+                    createRequest.model(), binding.projectId(), binding.projectDir(), cronId);
         } catch (IllegalArgumentException invalid) {
             return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, invalid.getMessage());
         } catch (BindFailure refused) {
@@ -427,6 +600,11 @@ public final class AgentServerHandler implements E2ARequestHandler {
             return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, invalid.getMessage());
         }
         Map<String, Object> payload = new LinkedHashMap<>(result.metadata().toMap());
+        // Python session.create exposes both snake_case metadata and camelCase summary keys.
+        payload.put("sessionId", result.metadata().sessionId());
+        payload.put("projectId", result.metadata().projectId());
+        payload.put("projectDir", result.metadata().projectDir());
+        payload.put("workMode", result.metadata().workMode());
         payload.put("created", result.isCreated());
         return HandlerResult.ok(payload);
     }
@@ -540,6 +718,91 @@ public final class AgentServerHandler implements E2ARequestHandler {
                 "Session not found: " + request.sessionId()));
     }
 
+    /**
+     * Lets the process forget a session that was deleted: what the session is running stops first, the agent and
+     * the foreground commands it started, then every agent that served it drops what the session left behind.
+     *
+     * @param sessionId the session
+     */
+    private void releaseSessionRuntime(String sessionId) {
+        try {
+            stopAgent(sessionId);
+            routing.clearSession(sessionId);
+            if (agentPool != null) {
+                agentPool.cleanupSessionRuntime(sessionId);
+            }
+        } catch (RuntimeException error) {
+            log.warn("Session runtime of {} was not fully released: {}", sessionId, error.toString());
+        }
+    }
+
+    /**
+     * Resolves the directory that holds the sessions of the tenant of the request.
+     *
+     * @param request the request whose tenant sessions directory is resolved
+     * @return the directory of the tenant's sessions
+     */
+    private Path sessionsRootOf(E2ARequestContext request) {
+        E2ARequestContext.TenantIdentity identity = request.tenantIdentity();
+        if (identity == null) {
+            return SessionPaths.personal(agentHome).sessionsRoot();
+        }
+        return SessionPaths.enterprise(agentHome,
+                TenantKey.of(identity.groupId(), identity.botId(), identity.userId())).sessionsRoot();
+    }
+
+    @Override
+    public HandlerResult pinSession(E2ARequestContext request) {
+        Optional<SessionMetadata> current = authorizedSession(request);
+        if (current.isEmpty()) {
+            return HandlerResult.fail(E2AConstants.CODE_SESSION_NOT_FOUND,
+                    "Session not found: " + request.sessionId());
+        }
+        Object rawPinned = request.params().get("pinned");
+        if (!(rawPinned instanceof Boolean isPinned)) {
+            return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, "pinned must be boolean");
+        }
+        SessionMetadata target = current.get();
+        if (isPinned && !"web".equals(target.channelId())
+                && (target.cronId() == null || target.cronId().isBlank())) {
+            return HandlerResult.fail(E2AConstants.CODE_FORBIDDEN,
+                    "cron execution session without cron_id cannot be pinned");
+        }
+        SessionStore sessions = storesOf(request).sessions();
+        List<SessionMetadata> pinnedSessions = new ArrayList<>();
+        for (SessionMetadata candidate : sessions.list(200, 0).sessions()) {
+            if (candidate.isPinned() && !candidate.sessionId().equals(target.sessionId())) {
+                pinnedSessions.add(candidate);
+            }
+        }
+        pinnedSessions.sort(Comparator.comparingInt(SessionMetadata::pinOrder)
+                .thenComparing(SessionMetadata::sessionId));
+        int newOrder = 0;
+        if (isPinned) {
+            List<SessionMetadata> ordered = new ArrayList<>(pinnedSessions);
+            ordered.add(0, target);
+            for (int i = 0; i < ordered.size(); i++) {
+                SessionMetadata candidate = ordered.get(i);
+                if (candidate.sessionId().equals(target.sessionId())) {
+                    newOrder = i + 1;
+                } else {
+                    sessions.updatePin(candidate.sessionId(), true, i + 1);
+                }
+            }
+            sessions.updatePin(target.sessionId(), true, newOrder);
+        } else {
+            sessions.updatePin(target.sessionId(), false, 0);
+            for (int i = 0; i < pinnedSessions.size(); i++) {
+                sessions.updatePin(pinnedSessions.get(i).sessionId(), true, i + 1);
+            }
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("session_id", target.sessionId());
+        payload.put("pinned", isPinned);
+        payload.put("pin_order", newOrder);
+        return HandlerResult.ok(payload);
+    }
+
     @Override
     public HandlerResult deleteSession(E2ARequestContext request) {
         return authorizedSession(request).map(metadata -> {
@@ -549,6 +812,9 @@ public final class AgentServerHandler implements E2ARequestHandler {
             releaseSessionResources(metadata.sessionId());
             storesOf(request).sessions().delete(metadata.sessionId());
             pausedTurns.remove(metadata.sessionId());
+            releaseSessionRuntime(metadata.sessionId());
+            // The session goes for good: its skill approvals are tombstoned, so a late answer cannot revive them.
+            EnterpriseSkillAuthorization.clearDeleted(metadata.sessionId(), sessionsRootOf(request), agentHome);
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("session_id", metadata.sessionId());
             return HandlerResult.ok(payload);
@@ -755,6 +1021,22 @@ public final class AgentServerHandler implements E2ARequestHandler {
         boolean isCancelled = stopAgent(sessionId);
         pausedTurns.remove(sessionId);
         String intent = interruptIntent(request.params().get("intent"));
+        if (!"supplement".equals(intent)) {
+            // A cancelled task releases the temporary permissions its skills were granted.
+            EnterpriseSkillAuthorization.revoke(sessionId, "task_cancelled", sessionsRootOf(request), agentHome);
+        }
+        return HandlerResult.ok(interruptPayload(sessionId, intent, isCancelled));
+    }
+
+    /**
+     * Builds the answer of an interrupt request.
+     *
+     * @param sessionId the session whose execution was interrupted
+     * @param intent the intent of the interrupt, {@code cancel} or {@code supplement}
+     * @param isCancelled whether an execution was being built or running for the session
+     * @return the payload of the interrupt answer
+     */
+    private static Map<String, Object> interruptPayload(String sessionId, String intent, boolean isCancelled) {
         // The gateway decides whether an interrupt succeeded from the event type alone, and reads accepted
         // when it closes the request; an answer without either is reported to the user as a failed stop.
         Map<String, Object> payload = new LinkedHashMap<>();
@@ -766,7 +1048,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         // Nothing in flight is a normal outcome: the request may have finished or be waiting for an approval.
         payload.put("cancelled", isCancelled);
         payload.put("session_id", sessionId);
-        return HandlerResult.ok(payload);
+        return payload;
     }
 
     /**
@@ -1022,6 +1304,11 @@ public final class AgentServerHandler implements E2ARequestHandler {
     @Override
     public HandlerResult listProjectSessions(E2ARequestContext request) {
         return viaProject(request, project -> project.listProjectSessions(request));
+    }
+
+    @Override
+    public HandlerResult listProjectCronSessions(E2ARequestContext request) {
+        return viaProject(request, project -> project.listProjectCronSessions(request));
     }
 
     @Override
@@ -1410,9 +1697,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         }
         // The tenant workspace is bound for the whole turn: the tools the agent runs on this thread confine to
         // the tenant's directories, and the binding is restored before the thread serves the next request.
-        // The identity the request named is noted in the tenant workspace; a failure to note it only logs.
         Path agentRoot = turn.stores().agentRoot();
-        EnterpriseIdentityStore.persist(agentRoot, serve.getMetadata().get("agent_identity"));
         String agentId = "";
         if (serve.getMetadata().get("agent_identity") instanceof Map<?, ?> identity
                 && identity.get("agent_id") instanceof String text) {
@@ -1558,8 +1843,15 @@ public final class AgentServerHandler implements E2ARequestHandler {
         }
         // The agent of this turn is assembled from the profile recorded at this moment, which is why the profile
         // cannot change while a turn runs. Only the name travels to the assembly, never an agent-core type.
-        metadata.put(SessionMetadata.PermissionSelection.KEY, session.permissionSelection() == null
-                ? SessionMetadata.PermissionSelection.PROFILE_DEFAULT : session.permissionSelection().profile());
+        // Scheduled runs are unattended: Python resolves cron execution sessions outside the interactive
+        // permission flow, so tools must not wait for a human approval that can never arrive.
+        boolean isCronSession = (session.cronId() != null && !session.cronId().isBlank())
+                || (session.sessionId() != null && session.sessionId().startsWith("cron-"));
+        metadata.put(SessionMetadata.PermissionSelection.KEY, isCronSession
+                ? SessionMetadata.PermissionSelection.PROFILE_FULL_ACCESS
+                : session.permissionSelection() == null
+                        ? SessionMetadata.PermissionSelection.PROFILE_DEFAULT
+                        : session.permissionSelection().profile());
         request.setMetadata(metadata);
     }
 
@@ -1595,8 +1887,10 @@ public final class AgentServerHandler implements E2ARequestHandler {
         String language;
         E2ARequestContext.TenantIdentity tenant = request.tenantIdentity();
         if (tenant != null && workspace != null) {
-            // The enterprise edition answers in the language of the user preference chain.
-            language = workspace.preferredLanguage(tenantKeyOf(request), tenant.userId());
+            // The enterprise edition answers in the explicit turn language when the request names one, and
+            // otherwise in the language of the user preference chain.
+            language = workspace.preferredLanguage(tenantKeyOf(request), tenant.userId(),
+                    params.get("preferred_response_language"), params.get("content"));
         } else {
             language = text(params.get("preferred_response_language"), text(params.get("language"), DEFAULT_LANGUAGE));
         }
@@ -1777,6 +2071,432 @@ public final class AgentServerHandler implements E2ARequestHandler {
             log.warn("approval answer names no action, the call is rejected: {}", values);
         }
         return HarnessPermissionRail.REJECT;
+    }
+
+    /**
+     * Resolves a scheduled task's project binding against this server's project registry, mirroring Python
+     * {@code project_queries.resolve_cron_binding}: explicit default ids map to their work mode; a real project
+     * id must exist and be visible and contributes its stored work mode; without one, a visible project whose
+     * directory matches {@code project_dir} is used, and otherwise the default project of the requested work
+     * mode is returned.
+     *
+     * @param request the request carrying optional {@code work_mode}, {@code project_id} and {@code project_dir}
+     * @return the resolved {@code project_id} and {@code work_mode}
+     */
+    @Override
+    public HandlerResult resolveCronProjectBinding(E2ARequestContext request) {
+        Map<String, Object> params = request.params();
+        Optional<String> inputMode = resolveCronInputMode(params, channel(request));
+        if (inputMode.isEmpty()) {
+            return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST,
+                    "invalid work_mode: " + params.get("work_mode"));
+        }
+        String rawProjectId = text(params.get("project_id"), "").trim();
+        RequestStores stores = storesOf(request);
+        if (WorkMode.DEFAULT_PROJECT_ID_WORK.equals(rawProjectId)
+                || WorkMode.DEFAULT_PROJECT_ID_CODE.equals(rawProjectId)) {
+            return cronBinding(rawProjectId, defaultModeOf(rawProjectId));
+        }
+        if (!rawProjectId.isEmpty()) {
+            return resolveCronBindingById(stores, rawProjectId);
+        }
+        String projectDir = text(params.get("project_dir"), "").trim();
+        if (!projectDir.isEmpty()) {
+            return resolveCronBindingByDirectory(stores, projectDir, inputMode.get());
+        }
+        String defaultId = WorkMode.resolveDefaultProjectId(inputMode.get());
+        return cronBinding(defaultId, defaultModeOf(defaultId));
+    }
+
+    private static Optional<String> resolveCronInputMode(Map<String, Object> params, String channelId) {
+        Object rawMode = params.get("work_mode");
+        if (rawMode == null || (rawMode instanceof String modeText && modeText.isBlank())) {
+            return Optional.of("tui".equalsIgnoreCase(channelId)
+                    ? WorkMode.DEFAULT_TUI_WORK_MODE : WorkMode.DEFAULT_WEB_WORK_MODE);
+        }
+        String inputMode = String.valueOf(rawMode).trim().toLowerCase(Locale.ROOT);
+        return WorkMode.SUPPORTED_WORK_MODES.contains(inputMode) ? Optional.of(inputMode) : Optional.empty();
+    }
+
+    private static HandlerResult resolveCronBindingById(RequestStores stores, String rawProjectId) {
+        if (stores.projects() == null) {
+            return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST,
+                    "project_id requires a project registry, which is not configured");
+        }
+        // Python get_project_by_id scans the registry and answers not-found for an unknown or
+        // malformed id alike, so a malformed id is NOT_FOUND here too, not BAD_REQUEST.
+        Optional<ProjectMetadata> found = findProject(stores.projects(), rawProjectId);
+        if (found.isEmpty()) {
+            return HandlerResult.fail(E2AConstants.CODE_NOT_FOUND, "project not found: " + rawProjectId);
+        }
+        ProjectMetadata project = found.get();
+        if (project.isHidden()) {
+            return HandlerResult.fail(E2AConstants.CODE_NOT_FOUND, "project is hidden: " + rawProjectId);
+        }
+        if (!WorkMode.SUPPORTED_WORK_MODES.contains(project.workMode())) {
+            return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST,
+                    "cron is not supported for work_mode: " + project.workMode());
+        }
+        return cronBinding(project.projectId(), project.workMode());
+    }
+
+    private static Optional<ProjectMetadata> findProject(ProjectStore registry, String projectId) {
+        for (ProjectMetadata candidate : registry.list(true)) {
+            if (candidate.projectId().equals(projectId)) {
+                return Optional.of(candidate);
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static HandlerResult resolveCronBindingByDirectory(RequestStores stores, String projectDir,
+            String inputMode) {
+        Path requestedDir;
+        try {
+            Path parsed = Path.of(projectDir);
+            if (!parsed.isAbsolute()) {
+                return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST,
+                        "project_dir must be an absolute path: " + projectDir);
+            }
+            requestedDir = parsed.toAbsolutePath().normalize();
+        } catch (java.nio.file.InvalidPathException invalid) {
+            return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, "invalid project_dir: " + projectDir);
+        }
+        String defaultId = WorkMode.resolveDefaultProjectId(inputMode);
+        if (stores.projects() == null) {
+            return cronBinding(defaultId, defaultModeOf(defaultId));
+        }
+        Optional<ProjectMetadata> matched = findProjectByDirectory(stores.projects(), requestedDir, inputMode);
+        if (matched.isPresent()) {
+            ProjectMetadata project = matched.get();
+            if (!WorkMode.SUPPORTED_WORK_MODES.contains(project.workMode())) {
+                return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST,
+                        "cron is not supported for work_mode: " + project.workMode());
+            }
+            return cronBinding(project.projectId(), project.workMode());
+        }
+        return cronBinding(defaultId, defaultModeOf(defaultId));
+    }
+
+    private static Optional<ProjectMetadata> findProjectByDirectory(ProjectStore registry, Path requestedDir,
+            String inputMode) {
+        for (ProjectMetadata project : registry.list(false)) {
+            if (project.projectDir().isEmpty() || !project.workMode().equals(inputMode)) {
+                continue;
+            }
+            try {
+                if (Path.of(project.projectDir()).toAbsolutePath().normalize().equals(requestedDir)) {
+                    return Optional.of(project);
+                }
+            } catch (java.nio.file.InvalidPathException ignored) {
+                // A malformed directory of another project does not match the requested one.
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static String defaultModeOf(String projectId) {
+        return WorkMode.DEFAULT_PROJECT_ID_CODE.equals(projectId)
+                ? WorkMode.DEFAULT_TUI_WORK_MODE : WorkMode.DEFAULT_WEB_WORK_MODE;
+    }
+
+    private static HandlerResult cronBinding(String projectId, String workMode) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("project_id", projectId);
+        result.put("work_mode", workMode);
+        return HandlerResult.ok(result);
+    }
+
+    /**
+     * Returns the public Zen model rows; this AgentServer has no Zen catalog, so the list is empty.
+     *
+     * @param request the request, which carries no business parameters
+     * @return {@code models}, always empty
+     */
+    @Override
+    public HandlerResult zenEntries(E2ARequestContext request) {
+        return HandlerResult.ok(Map.of("models", List.of()));
+    }
+
+    /**
+     * Deletes the persisted execution sessions whose metadata names {@code cron_id}, mirroring Python
+     * {@code cron.sessions.delete}. Sessions that are processing are reported as {@code SESSION_BUSY}.
+     *
+     * @param request carrying {@code cron_id}
+     * @return the deletion counts and per-session results
+     */
+    @Override
+    public HandlerResult deleteCronSessions(E2ARequestContext request) {
+        String cronId = text(request.params().get("cron_id"), "").trim();
+        if (cronId.isEmpty()) {
+            return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, "cron_id is required");
+        }
+        RequestStores stores = storesOf(request);
+        List<SessionMetadata> matching = findCronSessions(stores.sessions(), cronId);
+        List<Map<String, Object>> results = new ArrayList<>();
+        int succeeded = 0;
+        int failed = 0;
+        for (SessionMetadata metadata : matching) {
+            Map<String, Object> item = deleteCronSession(stores.sessions(), metadata);
+            if (Boolean.TRUE.equals(item.get("ok"))) {
+                succeeded++;
+            } else {
+                failed++;
+            }
+            results.add(item);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("cron_id", cronId);
+        result.put("succeeded_count", succeeded);
+        result.put("failed_count", failed);
+        result.put("results", results);
+        return HandlerResult.ok(result);
+    }
+
+    private static List<SessionMetadata> findCronSessions(SessionStore sessions, String cronId) {
+        List<SessionMetadata> matching = new ArrayList<>();
+        int offset = 0;
+        int pageSize = 200;
+        while (true) {
+            SessionPage page = sessions.list(pageSize, offset);
+            List<SessionMetadata> items = page.sessions();
+            for (SessionMetadata metadata : items) {
+                if (cronId.equals(metadata.cronId())) {
+                    matching.add(metadata);
+                }
+            }
+            offset += items.size();
+            if (items.isEmpty() || offset >= page.total()) {
+                break;
+            }
+        }
+        return matching;
+    }
+
+    private Map<String, Object> deleteCronSession(SessionStore sessions, SessionMetadata metadata) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("session_id", metadata.sessionId());
+        boolean isOk = false;
+        try {
+            if (metadata.isProcessing()) {
+                // Python delete accepts a running cron session and stops its runtime;
+                // interrupt the turn and wait briefly for it to unwind before removal.
+                routing.interrupt(metadata.sessionId());
+                commandRuntimes.cancelActive(metadata.sessionId());
+                pausedTurns.remove(metadata.sessionId());
+                waitForIdle(sessions, metadata.sessionId(), 5000L);
+            }
+            if (sessions.delete(metadata.sessionId())) {
+                isOk = true;
+            } else {
+                item.put("code", E2AConstants.CODE_NOT_FOUND);
+                item.put("error", "session not found: " + metadata.sessionId());
+            }
+        } catch (IllegalStateException | IllegalArgumentException | UnsupportedOperationException deleteError) {
+            item.put("code", "DELETE_FAILED");
+            item.put("error", deleteError.getMessage() == null ? "delete failed" : deleteError.getMessage());
+        }
+        item.put("ok", isOk);
+        return item;
+    }
+
+    private static void waitForIdle(SessionStore sessions, String sessionId, long timeoutMillis) {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+        while (System.nanoTime() < deadline) {
+            Optional<SessionMetadata> current = sessions.get(sessionId);
+            if (current.isEmpty() || !current.get().isProcessing()) {
+                return;
+            }
+            try {
+                TimeUnit.MILLISECONDS.sleep(50L);
+            } catch (InterruptedException interrupted) {
+                log.debug("waitForIdle interrupted sessionId={}", sessionId);
+                return;
+            }
+        }
+    }
+
+    /**
+     * Appends a platform-written assistant record to a session's history, mirroring Python
+     * {@code history.append_record} for the cron failure note. A repeated {@code request_id} for the same
+     * role is ignored, and a session without a title takes {@code title} when the request names one.
+     *
+     * @param request carrying {@code session_id}, {@code content}, optional {@code role}, {@code event_type},
+     *                {@code request_id}, {@code channel_id}, {@code title} and {@code timestamp}
+     * @return the acknowledgement with the session identifier
+     */
+    @Override
+    public HandlerResult appendHistoryRecord(E2ARequestContext request) {
+        Map<String, Object> params = request.params();
+        String sessionId = request.sessionId();
+        if (sessionId == null || sessionId.isBlank()) {
+            sessionId = text(params.get("session_id"), "");
+        }
+        if (sessionId.isBlank()) {
+            return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, "session_id is required");
+        }
+        RequestStores stores = storesOf(request);
+        Optional<SessionMetadata> found = ownedSession(stores.sessions(), sessionId, request);
+        if (found.isEmpty()) {
+            return HandlerResult.fail(E2AConstants.CODE_SESSION_NOT_FOUND, "Session not found: " + sessionId);
+        }
+        String content = text(params.get("content"), "");
+        if (content.isEmpty()) {
+            return HandlerResult.fail(E2AConstants.CODE_BAD_REQUEST, "content is required");
+        }
+        appendPlatformRecord(stores.sessions(), sessionId, request, content);
+        if (found.get().title().isEmpty()) {
+            String title = text(params.get("title"), "");
+            if (!title.isEmpty()) {
+                stores.sessions().rename(sessionId, title);
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("ok", true);
+        result.put("session_id", sessionId);
+        return HandlerResult.ok(result);
+    }
+
+    private static Optional<SessionMetadata> ownedSession(SessionStore sessions, String sessionId,
+            E2ARequestContext request) {
+        try {
+            return sessions.get(sessionId).filter(value -> ownedBy(value, requester(request)));
+        } catch (IllegalArgumentException malformed) {
+            return Optional.empty();
+        }
+    }
+
+    private static void appendPlatformRecord(SessionStore sessions, String sessionId,
+            E2ARequestContext request, String content) {
+        Map<String, Object> params = request.params();
+        String role = text(params.get("role"), "assistant");
+        String requestId = text(params.get("request_id"), request.requestId() == null ? "" : request.requestId());
+        // Python keys idempotency on "history.append_record:{request_id}:{role}", separate from the
+        // chat turn's own assistant record of the same request, so the id carries the source too.
+        String recordId = requestId + ":history.append_record:" + role;
+        boolean isDuplicate = sessions.recentHistory(sessionId, 50).stream()
+                .anyMatch(record -> recordId.equals(record.id()));
+        if (isDuplicate) {
+            return;
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("stream_id", requestId);
+        payload.put("sequence", 0);
+        if (Boolean.TRUE.equals(params.get("cron_failure_record"))) {
+            payload.put("cron_failure_record", true);
+            payload.put("error", content);
+        }
+        String mode = text(params.get("mode"), "");
+        if (!mode.isEmpty()) {
+            payload.put("mode", mode);
+        }
+        String channelId = text(params.get("channel_id"), channel(request));
+        String eventType = text(params.get("event_type"), "chat.final");
+        String status = "chat.error".equals(eventType) ? "error" : "complete";
+        double timestamp = params.get("timestamp") instanceof Number number ? number.doubleValue() : now();
+        HistoryRecord record = new HistoryRecord(recordId, role, requestId, channelId, timestamp,
+                content, eventType, status, "", 0.0D, payload);
+        sessions.appendHistory(sessionId, record);
+    }
+
+    @Override
+    public HandlerResult handleScheduled(E2ARequestContext request) {
+        String method = request.method() == null ? "" : request.method();
+        Map<String, Object> params = new LinkedHashMap<>(request.params());
+        if (method.startsWith("cron.job.")) {
+            if (cronDispatcher == null) {
+                return HandlerResult.fail(E2AConstants.CODE_INTERNAL_ERROR, "cron not available");
+            }
+            E2ARequestContext.TenantIdentity identity = request.tenantIdentity();
+            if (identity != null) {
+                putIfBlank(params, "group_id", identity.groupId());
+                putIfBlank(params, "bot_id", identity.botId());
+                putIfBlank(params, "user_id", identity.userId());
+            }
+            Map<String, Object> body = cronDispatcher.handle(method, params,
+                    request.sessionId() == null ? "" : request.sessionId(), requester(request));
+            return scheduledResult(body);
+        }
+        if ("heartbeat.job".equals(method)) {
+            if (heartbeatHandler == null) {
+                return HandlerResult.fail("SERVICE_UNAVAILABLE", "heartbeat not available");
+            }
+            // The Gateway heartbeat controller sends one action envelope:
+            // {@code {action, data}} under {@code heartbeat.job}, as Python AgentServer does.
+            return heartbeatActionResult(heartbeatHandler, params, request.sessionId());
+        }
+        if (method.startsWith("heartbeat.job.")) {
+            if (heartbeatHandler == null) {
+                return HandlerResult.fail("SERVICE_UNAVAILABLE", "heartbeat not available");
+            }
+            Map<String, Object> body = heartbeatHandler.handle(method, params, request.sessionId(), false);
+            return scheduledResult(body);
+        }
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + method);
+    }
+
+    private static HandlerResult heartbeatActionResult(HeartbeatJobMethodHandler heartbeatHandler,
+            Map<String, Object> params, String accessSessionId) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        if (params.get("data") instanceof Map<?, ?> raw) {
+            for (Map.Entry<?, ?> entry : raw.entrySet()) {
+                if (entry.getKey() != null) {
+                    data.put(String.valueOf(entry.getKey()), entry.getValue());
+                }
+            }
+        }
+        // The action envelope names the job job_id, while the dotted handler reads id.
+        if (!data.containsKey("id") && data.get("job_id") != null) {
+            data.put("id", data.get("job_id"));
+        }
+        String action = text(params.get("action"), "").trim();
+        Map<String, Object> body = heartbeatHandler.handle("heartbeat.job." + action, data,
+                accessSessionId, false);
+        if (Boolean.TRUE.equals(body.get("ok"))) {
+            Map<String, Object> result = new LinkedHashMap<>();
+            Object payload = body.get("payload");
+            if (payload instanceof Map<?, ?> map) {
+                result.put("result", map);
+            } else {
+                result.put("result", Map.of());
+            }
+            return HandlerResult.ok(result);
+        }
+        Object code = body.get("code");
+        Object error = body.get("error");
+        return HandlerResult.fail(code == null ? E2AConstants.CODE_INTERNAL_ERROR : String.valueOf(code),
+                error == null ? "heartbeat operation failed" : String.valueOf(error));
+    }
+
+    private static void putIfBlank(Map<String, Object> params, String key, String value) {
+        Object current = params.get(key);
+        if ((current == null || String.valueOf(current).isBlank()) && value != null && !value.isBlank()) {
+            params.put(key, value);
+        }
+    }
+
+    private static HandlerResult scheduledResult(Map<String, Object> body) {
+        if (Boolean.TRUE.equals(body.get("ok"))) {
+            Object payload = body.get("payload");
+            Map<String, Object> result = payload instanceof Map<?, ?> map
+                    ? copyStringMap(map) : new LinkedHashMap<>();
+            return HandlerResult.ok(result);
+        }
+        Object code = body.get("code");
+        Object error = body.get("error");
+        return HandlerResult.fail(code == null ? E2AConstants.CODE_INTERNAL_ERROR : String.valueOf(code),
+                error == null ? "request failed" : String.valueOf(error));
+    }
+
+    private static Map<String, Object> copyStringMap(Map<?, ?> map) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            if (entry.getKey() != null) {
+                result.put(String.valueOf(entry.getKey()), entry.getValue());
+            }
+        }
+        return result;
     }
 
     private static boolean isApprovalAnswer(E2ARequestContext request) {
@@ -2123,6 +2843,20 @@ public final class AgentServerHandler implements E2ARequestHandler {
      *                       config.yaml, which keeps the agent's default request time
      */
     private record ModelSelection(ModelProfile profile, SessionMetadata metadata, Duration requestTimeout) {
+    }
+
+    /**
+     * A turn that waits for the user's answer to an approval question.
+     *
+     * <p>It is removed when an answer arrives, before the resumed turn connects its servers. An answer is therefore
+     * used up even when a server cannot be connected: that turn fails, the tool call is lost and the user has to ask
+     * again.
+     *
+     * @param interaction the question
+     * @param mcpNames MCP servers the turn started with; the resumed turn needs the same ones, because the tool that
+     *                 waits for the approval may belong to one of them
+     */
+    private record PausedTurn(PendingInteraction interaction, List<String> mcpNames) {
     }
 
     /**

@@ -272,6 +272,21 @@ class E2AHttpControllerBindingTest {
         assertThat(recorder.context.get().method()).isEqualTo("project.get_sessions");
         assertThat(recorder.context.get().params()).containsEntry("project_id", "p1");
 
+        mvc.perform(get(PREFIX + "/projects/p1/cron-sessions").param("cron_id", "job-1")
+                .param("limit", "10").param("offset", "0")).andExpect(status().isOk());
+        assertThat(recorder.context.get().method()).isEqualTo("project.get_cron_sessions");
+        assertThat(recorder.context.get().params()).containsEntry("project_id", "p1")
+                .containsEntry("cron_id", "job-1").containsEntry("limit", "10").containsEntry("offset", "0");
+
+        mvc.perform(post(PREFIX + "/projects/actions/resolve-cron-binding").contentType("application/json")
+                .content("{\"work_mode\":\"work\"}")).andExpect(status().isOk());
+        assertThat(recorder.context.get().method()).isEqualTo("project.cron.resolve_binding");
+        assertThat(recorder.context.get().params()).containsEntry("work_mode", "work");
+
+        mvc.perform(delete(PREFIX + "/cron/job-1/sessions")).andExpect(status().isOk());
+        assertThat(recorder.context.get().method()).isEqualTo("cron.sessions.delete");
+        assertThat(recorder.context.get().params()).containsEntry("cron_id", "job-1");
+
         mvc.perform(patch(PREFIX + "/projects/p1").contentType("application/json").content("{\"name\":\"n\"}"))
                 .andExpect(status().isOk());
         assertThat(recorder.context.get().method()).isEqualTo("project.rename");
@@ -478,6 +493,11 @@ class E2AHttpControllerBindingTest {
         }
 
         @Override
+        public HandlerResult listProjectCronSessions(E2ARequestContext request) {
+            return record(request);
+        }
+
+        @Override
         public HandlerResult listPinnedSessions(E2ARequestContext request) {
             return record(request);
         }
@@ -504,6 +524,16 @@ class E2AHttpControllerBindingTest {
 
         @Override
         public HandlerResult restoreProject(E2ARequestContext request) {
+            return record(request);
+        }
+
+        @Override
+        public HandlerResult resolveCronProjectBinding(E2ARequestContext request) {
+            return record(request);
+        }
+
+        @Override
+        public HandlerResult deleteCronSessions(E2ARequestContext request) {
             return record(request);
         }
 

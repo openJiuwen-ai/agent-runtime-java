@@ -15,6 +15,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BooleanSupplier;
@@ -287,6 +288,36 @@ public final class RoutingAgentHandler implements AgentHandler {
         }
         log.info("Interrupted the agent of conversation {}", conversationId);
         return true;
+    }
+
+    /**
+     * Interrupts every execution that is running, except those of the excluded sessions. The process closing
+     * is the event that cancels everything at once.
+     *
+     * @param reason why the work is cancelled
+     * @param excludeSessionIds sessions whose execution must keep running, {@code null} for none
+     * @return how many executions were interrupted
+     */
+    public int cancelAllInflightWork(String reason, Set<String> excludeSessionIds) {
+        Set<String> excluded = excludeSessionIds == null ? Set.of() : Set.copyOf(excludeSessionIds);
+        int cancelled = 0;
+        for (Map.Entry<String, Thread> entry : runners.entrySet()) {
+            if (!excluded.contains(entry.getKey())) {
+                entry.getValue().interrupt();
+                cancelled++;
+            }
+        }
+        if (cancelled > 0) {
+            log.info("Cancelled {} execution(s): {}", cancelled, reason);
+        }
+        return cancelled;
+    }
+
+    /**
+     * Cancels every execution before the process closes; the pool then releases the agents.
+     */
+    public void close() {
+        cancelAllInflightWork("[runtime close] ", null);
     }
 
     private AgentHandler require(ServeRequest request) {

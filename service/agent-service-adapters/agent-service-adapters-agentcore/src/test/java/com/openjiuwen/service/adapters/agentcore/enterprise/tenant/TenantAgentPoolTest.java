@@ -47,16 +47,16 @@ class TenantAgentPoolTest {
     }
 
     @Test
-    void aBusyAgentLendsAFreshOneThatIsReleasedAfterwards() {
+    void aBusyAgentIsLentToAConcurrentRequestOfTheSameSlot() {
         TenantAgentPool pool = pool(10, Duration.ofSeconds(600));
         AgentPool.Lease<String> first = pool.acquire("t1", "s1", "v", () -> "agent-1", this::dispose);
         AgentPool.Lease<String> concurrent = pool.acquire("t1", "s1", "v", () -> "agent-2", this::dispose);
 
-        // One agent serves one request at a time: the second request runs on its own agent.
-        assertThat(concurrent.isPooled()).isFalse();
-        assertThat(concurrent.agent()).isEqualTo("agent-2");
+        // As in Python: the same agent serves concurrent requests of its slot.
+        assertThat(concurrent.isPooled()).isTrue();
+        assertThat(concurrent.agent()).isEqualTo("agent-1");
         pool.release(concurrent, this::dispose);
-        assertThat(disposed).containsExactly("agent-2");
+        assertThat(disposed).isEmpty();
         assertThat(pool.agents("t1")).isEqualTo(1);
 
         pool.release(first, this::dispose);
@@ -197,14 +197,34 @@ class TenantAgentPoolTest {
                 pool.release(lease.get(10, TimeUnit.SECONDS), this::dispose);
             }
 
-            assertThat(pooled).isEqualTo(1);
+            assertThat(pooled).as("every request borrows the one agent").isEqualTo(8);
+            assertThat(creations).hasValue(1);
             assertThat(pool.agents("t1")).isEqualTo(1);
         } finally {
             executor.shutdownNow();
         }
-        // Every request ran on an agent; the seven that could not wait built their own.
-        assertThat(creations).hasValue(8);
-        assertThat(disposed).hasSize(7);
+        // Every request borrowed the one agent that was built.
+        assertThat(creations).hasValue(1);
+        assertThat(disposed).isEmpty();
+    }
+
+    @Test
+    void eachTenantIsServedByItsOwnAgentManagerAndEvictionClosesIt() {
+        TenantAgentPool pool = pool(1, Duration.ofSeconds(600));
+        pool.release(pool.acquire("t1", "s1", "v", () -> "agent-t1", this::dispose), this::dispose);
+
+        AgentManager t1 = pool.peekAgentManager("t1");
+        assertThat(t1.tenantKey()).isEqualTo("t1");
+        assertThat(pool.peekAgentManager("t1")).isSameAs(t1);
+        assertThat(pool.managers()).containsExactly(t1);
+        assertThat(t1.agents()).isEqualTo(1);
+
+        // The newcomer evicts t1's manager, which releases its agents and refuses later requests.
+        pool.release(pool.acquire("t2", "s1", "v", () -> "agent-t2", this::dispose), this::dispose);
+        assertThat(pool.peekAgentManager("t2")).isNotSameAs(t1);
+        assertThat(disposed).containsExactly("agent-t1");
+        assertThatThrownBy(() -> t1.acquire("s1", "v", () -> "agent-x", this::dispose))
+                .isInstanceOf(IllegalStateException.class);
     }
 
     @Test

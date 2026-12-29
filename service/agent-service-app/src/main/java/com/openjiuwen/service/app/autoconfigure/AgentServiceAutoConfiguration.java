@@ -33,7 +33,7 @@ import com.openjiuwen.service.spec.spi.ServeOrchestrator;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
@@ -61,7 +61,7 @@ public class AgentServiceAutoConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean(AgentHandler.class)
-    @ConditionalOnProperty(prefix = "openjiuwen.service", name = "agent-id", havingValue = "", matchIfMissing = true)
+    @ConditionalOnExpression("'${openjiuwen.service.agent-id:}'.trim().isEmpty()")
     public AgentHandlerHolder agentHandlerHolder() {
         return new AgentHandlerHolder();
     }

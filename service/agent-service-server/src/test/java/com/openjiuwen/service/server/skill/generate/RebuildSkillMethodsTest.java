@@ -680,7 +680,7 @@ class RebuildSkillMethodsTest {
         Map<String, String> files = new TreeMap<>();
         try (Stream<Path> paths = Files.walk(directory)) {
             for (Path path : paths.filter(Files::isRegularFile).toList()) {
-                String name = directory.relativize(path).toString();
+                String name = directory.relativize(path).toString().replace('\\', '/');
                 if (!name.startsWith(".archive")) {
                     files.put(name, Files.readString(path));
                 }

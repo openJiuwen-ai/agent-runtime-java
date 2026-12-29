@@ -13,16 +13,21 @@ import ch.qos.logback.classic.Logger;
 
 import org.slf4j.LoggerFactory;
 
+import java.util.Optional;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+
 /**
- * Applies the gateway's logging configuration to this process when it starts (design 6.4; port of the
- * Python logging policy reload).
+ * Applies the harness log level the gateway database carries, when the process starts.
  *
- * <p>The management plane writes the level of the Agent process into the {@code logging_config} row of the
- * gateway database. At startup the process reads that row and applies its {@code harness} column to the root
- * logger, so the level the console set survives a Pod rebuild. A personal edition applies nothing, and a
- * failed read or an unknown level keeps the level the configuration already has.
+ * <p>Python reads the {@code logging_config} row once, when a pod starts, and applies the level of the
+ * {@code harness} column to its own process. A changed level reaches a pod through its rebuild, not through a
+ * reload, so this applier reads the row once as well.</p>
  *
- * @since 2026-12-23
+ * <p>A row without a valid {@code harness} level, and a read that fails, leave the level the process is
+ * configured with.</p>
+ *
+ * @since 2026-12-25
  */
 public final class EnterpriseLoggingApplier {
     private static final org.slf4j.Logger LOG = LoggerFactory.getLogger(EnterpriseLoggingApplier.class);
@@ -31,7 +36,7 @@ public final class EnterpriseLoggingApplier {
     private final GatewayAccess gateway;
 
     /**
-     * Creates the applier.
+     * Creates an applier that reads the level once, when the context assembles.
      *
      * @param edition the edition the process runs
      * @param gateway the gateway database access
@@ -45,16 +50,48 @@ public final class EnterpriseLoggingApplier {
      * Reads the logging configuration and applies it; called once, when the context assembles.
      */
     public void applyNow() {
+        apply();
+    }
+
+    private boolean apply() {
         if (!edition.isEnterprise()) {
-            return;
+            return false;
         }
+        FutureTask<Boolean> read = new FutureTask<>(this::applyFromGateway);
+        read.run();
         try {
-            String level = EnterpriseLogging.harnessLevel(gateway.findLoggingConfigs());
-            ((Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME)).setLevel(Level.toLevel(level));
-            LOG.info("AgentServer log level applied from the gateway: {}", level);
-        } catch (RuntimeException error) {
-            LOG.warn("AgentServer keeps its configured log level: reading the gateway logging configuration "
-                    + "failed: {}", error.getMessage());
+            return Boolean.TRUE.equals(read.get());
+        } catch (ExecutionException failure) {
+            Throwable cause = failure.getCause();
+            if (cause instanceof Error error) {
+                throw error;
+            }
+            LOG.warn("AgentServer keeps its log level: reading the gateway logging configuration failed: {}",
+                    cause.getMessage());
+            return false;
+        } catch (InterruptedException interrupted) {
+            LOG.warn("AgentServer keeps its log level: reading the gateway logging configuration failed: {}",
+                    interrupted.getMessage());
+            return false;
         }
+    }
+
+    private boolean applyFromGateway() {
+        Optional<String> level = EnterpriseLogging.explicitHarnessLevel(gateway.findLoggingConfigs());
+        if (level.isEmpty()) {
+            // No row names a level: the configured level stays, as an empty column does in Python.
+            LOG.debug("AgentServer keeps its configured log level: the gateway names none");
+            return false;
+        }
+        Object logger = LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
+        if (!(logger instanceof Logger root)) {
+            throw new IllegalStateException("Root logger is not a Logback logger");
+        }
+        Level target = Level.toLevel(level.get());
+        if (root.getLevel() != target) {
+            root.setLevel(target);
+            LOG.info("AgentServer log level applied from the gateway: {}", target);
+        }
+        return true;
     }
 }

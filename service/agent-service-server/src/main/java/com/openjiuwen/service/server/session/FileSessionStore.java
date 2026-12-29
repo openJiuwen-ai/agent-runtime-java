@@ -22,6 +22,7 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -31,7 +32,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.locks.ReentrantLock;
@@ -53,6 +53,9 @@ import java.util.regex.Pattern;
  * @since 2026-12-18
  */
 public final class FileSessionStore implements SessionStore {
+    private static final SecureRandom SESSION_RANDOM = new SecureRandom();
+    private static final int SESSION_RANDOM_BYTES = 6;
+
     private static final Pattern SESSION_ID = Pattern.compile("^[A-Za-z0-9_](?:[A-Za-z0-9_.-]{0,78}[A-Za-z0-9_])?$");
     private static final int MAX_CREATE_TOKEN_LENGTH = 512;
     private static final int MAX_PAGE_SIZE = 200;
@@ -117,6 +120,28 @@ public final class FileSessionStore implements SessionStore {
     }
 
     /**
+     * Allocates a session id in the Python-compatible shape {@code <channel>_<millis hex>_<12 hex>}.
+     *
+     * @param channelId channel identifier used as the sanitized id prefix
+     * @return a new unique session identifier
+     */
+    private static String newSessionId(String channelId) {
+        String raw = channelId == null ? "" : channelId.trim();
+        StringBuilder prefix = new StringBuilder();
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (Character.isLetterOrDigit(c) || c == '_' || c == '-') {
+                prefix.append(c);
+            }
+        }
+        String channel = prefix.length() == 0 ? "default" : prefix.toString();
+        byte[] random = new byte[SESSION_RANDOM_BYTES];
+        SESSION_RANDOM.nextBytes(random);
+        return channel + "_" + Long.toHexString(System.currentTimeMillis()) + "_"
+                + HexFormat.of().formatHex(random);
+    }
+
+    /**
      * Returns the canonical session root.
      *
      * @return the canonical session root
@@ -137,7 +162,7 @@ public final class FileSessionStore implements SessionStore {
                 sessionId = String.valueOf(tokenData.getOrDefault("session_id", "")).strip();
                 validateSessionId(sessionId);
             } else {
-                sessionId = "session-" + UUID.randomUUID();
+                sessionId = newSessionId(request.channelId());
                 writeAtomic(mapping, Map.of("session_id", sessionId));
             }
             String finalSessionId = sessionId;
@@ -245,6 +270,16 @@ public final class FileSessionStore implements SessionStore {
         validateSessionId(sessionId);
         return withSessionLock(sessionId, () -> readMetadata(sessionId).map(metadata -> {
             SessionMetadata updated = metadata.withSessionEquipment(equipment);
+            writeAtomic(resolveSessionDirectory(sessionId, false).resolve(METADATA_FILE), updated.toMap());
+            return updated;
+        }));
+    }
+
+    @Override
+    public Optional<SessionMetadata> updatePin(String sessionId, boolean isPinned, int pinOrder) {
+        validateSessionId(sessionId);
+        return withSessionLock(sessionId, () -> readMetadata(sessionId).map(metadata -> {
+            SessionMetadata updated = metadata.withPinned(isPinned, pinOrder);
             writeAtomic(resolveSessionDirectory(sessionId, false).resolve(METADATA_FILE), updated.toMap());
             return updated;
         }));

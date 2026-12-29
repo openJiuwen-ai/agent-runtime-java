@@ -26,7 +26,7 @@ apiconfig.json
 # Local copies of *.example.yml templates used for local verification (never commit)
 **/*.local.yml
 config/deploy.properties
-runtime/
+/runtime/
 
 .idea/
 .vscode/
