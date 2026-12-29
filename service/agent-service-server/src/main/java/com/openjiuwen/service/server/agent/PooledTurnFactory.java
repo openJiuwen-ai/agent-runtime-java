@@ -149,11 +149,11 @@ public final class PooledTurnFactory implements RoutingAgentHandler.EquippedFact
      * sent, and the agent with the key the Python kernel caches a web agent under. The swarm_ee test framework
      * reads both lines, so their wording is a contract.
      *
-     * <p>The lines live in this factory, not in the pool, because the layering differs from the Python kernel.
-     * There an {@code AgentManager} is created per tenant; it holds the request and creates the web agent, so
-     * it logs both. This kernel has no such class: the {@link AgentPool} lends agents per tenant slot and knows
-     * nothing of a request, while this factory holds the request and runs exactly once per agent actually built.
-     * A line written by the caller of {@link #build} could not tell a creation from a reuse.
+     * <p>The lines live in this factory, not in the {@code AgentManager}, because the manager keeps agents per
+     * tenant slot and knows nothing of the request: the IDs the gateway sent and the cache key are fields of the
+     * request, and only this factory holds it. Its build callback runs exactly once per agent actually built, as
+     * the Python manager creates its web agent once per cache key; a line written by the caller of
+     * {@link #build} could not tell a creation from a reuse.
      *
      * @param request the request the agent was built for
      */
