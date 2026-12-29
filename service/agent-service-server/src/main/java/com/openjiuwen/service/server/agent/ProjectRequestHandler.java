@@ -495,7 +495,6 @@ public final class ProjectRequestHandler {
     }
 
     private static String optionalText(Object value) {
-        String normalized = text(value).toLowerCase(Locale.ROOT);
-        return normalized;
+        return text(value).toLowerCase(Locale.ROOT);
     }
 }

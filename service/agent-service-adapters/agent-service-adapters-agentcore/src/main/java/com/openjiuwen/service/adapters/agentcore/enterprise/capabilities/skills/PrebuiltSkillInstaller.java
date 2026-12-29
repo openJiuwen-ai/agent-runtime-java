@@ -462,7 +462,7 @@ public final class PrebuiltSkillInstaller {
             }
         }
         try (Stream<Path> walk = Files.walk(staging, 3)) {
-            return walk.filter(path -> path.getFileName().toString().equals("SKILL.md"))
+            return walk.filter(path -> "SKILL.md".equals(path.getFileName().toString()))
                     .filter(Files::isRegularFile).map(Path::getParent).findFirst().orElse(null);
         }
     }
@@ -492,7 +492,7 @@ public final class PrebuiltSkillInstaller {
     }
 
     private static boolean safeName(String name) {
-        return !name.isEmpty() && !name.equals(".") && !name.equals("..") && name.length() <= 128
+        return !name.isEmpty() && !".".equals(name) && !"..".equals(name) && name.length() <= 128
                 && name.matches("[A-Za-z0-9._-]+");
     }
 

@@ -250,7 +250,7 @@ final class SkillPackageReader {
                 OutputStream sink = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW,
                         StandardOpenOption.WRITE)) {
             byte[] buffer = new byte[BUFFER_BYTES];
-            long size = 0;
+            long size = 0L;
             for (int count = source.read(buffer); count >= 0; count = source.read(buffer)) {
                 size += count;
                 inflated.addInflated(entry.path(), size, count);

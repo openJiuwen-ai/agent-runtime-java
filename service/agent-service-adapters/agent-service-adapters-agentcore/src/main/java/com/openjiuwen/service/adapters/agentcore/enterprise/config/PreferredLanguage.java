@@ -50,10 +50,10 @@ public final class PreferredLanguage {
             return null;
         }
         String compact = value.replace('-', '_');
-        if (value.equals("zh") || value.equals("cn") || compact.equals("zh_cn") || compact.equals("zh_cn")) {
+        if ("zh".equals(value) || "cn".equals(value) || "zh_cn".equals(compact) || "zh_cn".equals(compact)) {
             return "zh";
         }
-        if (value.equals("en") || compact.equals("en_us")) {
+        if ("en".equals(value) || "en_us".equals(compact)) {
             return "en";
         }
         return null;

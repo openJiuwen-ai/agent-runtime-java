@@ -15,7 +15,6 @@ import com.openjiuwen.service.server.session.ProjectMetadata;
 import com.openjiuwen.service.server.session.ProjectStore;
 import com.openjiuwen.service.server.session.SessionCreateRequest;
 import com.openjiuwen.service.server.session.SessionStore;
-import com.openjiuwen.service.server.session.WorkMode;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

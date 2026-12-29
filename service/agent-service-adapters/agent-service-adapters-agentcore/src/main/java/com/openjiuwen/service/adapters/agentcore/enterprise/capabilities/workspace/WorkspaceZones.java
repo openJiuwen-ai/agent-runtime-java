@@ -107,7 +107,7 @@ public final class WorkspaceZones {
      */
     public static String normalizeRelativePath(String relativePath) {
         String raw = relativePath == null ? "" : relativePath.strip().replace('\\', '/');
-        if (raw.isEmpty() || raw.equals(".") || raw.equals("./")) {
+        if (raw.isEmpty() || ".".equals(raw) || "./".equals(raw)) {
             return "";
         }
         if (raw.indexOf('\0') >= 0) {
@@ -121,10 +121,10 @@ public final class WorkspaceZones {
         }
         List<String> parts = new ArrayList<>();
         for (String part : raw.split("/")) {
-            if (part.isEmpty() || part.equals(".")) {
+            if (part.isEmpty() || ".".equals(part)) {
                 continue;
             }
-            if (part.equals("..")) {
+            if ("..".equals(part)) {
                 throw new IllegalArgumentException("path_traversal");
             }
             parts.add(part);
@@ -146,7 +146,7 @@ public final class WorkspaceZones {
         }
         String name = path.substring(path.lastIndexOf('/') + 1);
         String parent = path.lastIndexOf('/') < 0 ? "" : path.substring(0, path.lastIndexOf('/'));
-        if (ROLE_MD_NAMES.contains(name) && parent.equals("agent/workspace")) {
+        if (ROLE_MD_NAMES.contains(name) && "agent/workspace".equals(parent)) {
             return Zone.ROLE_MD;
         }
         // The chat uploads of a session are artifacts and can be deleted; the rest of the session
@@ -157,7 +157,7 @@ public final class WorkspaceZones {
         Zone best = null;
         int bestLength = -1;
         for (Map.Entry<String, Zone> rule : PREFIX_RULES) {
-            String prefix = rule.getKey().equals("agent/sessions/")
+            String prefix = "agent/sessions/".equals(rule.getKey())
                     ? "agent/" + sessionsDirectory + "/" : rule.getKey();
             if (path.equals(prefix.substring(0, prefix.length() - 1)) || path.startsWith(prefix)) {
                 if (prefix.length() > bestLength) {
@@ -187,11 +187,11 @@ public final class WorkspaceZones {
      */
     private boolean isSessionChatUploads(String path) {
         String[] parts = path.split("/");
-        if (parts.length < 4 || !parts[0].equals("agent") || !parts[1].equals(sessionsDirectory)
-                || !parts[3].equals("uploads")) {
+        if (parts.length < 4 || !"agent".equals(parts[0]) || !parts[1].equals(sessionsDirectory)
+                || !"uploads".equals(parts[3])) {
             return false;
         }
         String sessionId = parts[2];
-        return !sessionId.isEmpty() && !sessionId.equals(".") && !sessionId.equals("..");
+        return !sessionId.isEmpty() && !".".equals(sessionId) && !"..".equals(sessionId);
     }
 }

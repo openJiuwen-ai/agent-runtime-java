@@ -73,7 +73,7 @@ final class FreeSearchFallback {
             checkCancelled();
             Attempt attempt = attempt(engine, query, Math.max(1, Math.min(limit, 20)), environment, fetcher);
             attempts.add(Map.of("engine", engine, "status", attempt.code(), "http_status", attempt.httpStatus()));
-            if (attempt.code().equals("OK")) {
+            if ("OK".equals(attempt.code())) {
                 Map<String, Object> result = ToolSupport.success(attempt.text());
                 result.put("engine", engine);
                 result.put("attempts", List.copyOf(attempts));
@@ -92,10 +92,10 @@ final class FreeSearchFallback {
             WebHttpResponse response = fetcher.fetch("GET", target(engine, query, environment));
             checkCancelled();
             String code = responseCode(response);
-            if (!code.equals("OK")) {
+            if (!"OK".equals(code)) {
                 return new Attempt(code, response.statusCode(), "");
             }
-            String text = engine.equals(JINA) ? parseJina(response.text(), limit)
+            String text = JINA.equals(engine) ? parseJina(response.text(), limit)
                     : parseCore(engine, query, limit, response);
             return new Attempt(text.isEmpty() ? "SEARCH_NO_USABLE_RESULTS" : "OK", response.statusCode(), text);
         } catch (IOException error) {
@@ -109,11 +109,11 @@ final class FreeSearchFallback {
 
     private static String target(String engine, String query, Map<String, String> environment) {
         String encoded = URLEncoder.encode(query, StandardCharsets.UTF_8);
-        if (engine.equals(JINA)) {
+        if (JINA.equals(engine)) {
             // Fixed upstream target: a configured DDG override must not turn Reader into an arbitrary URL proxy.
             return "https://r.jina.ai/http://duckduckgo.com/html/?q=" + encoded;
         }
-        if (engine.equals(BING)) {
+        if (BING.equals(engine)) {
             return "https://www.bing.com/search?q=" + encoded;
         }
         String base = environment.getOrDefault("FREE_SEARCH_DDG_URL", "https://html.duckduckgo.com/html/").strip();
@@ -144,8 +144,8 @@ final class FreeSearchFallback {
     }
 
     private static String parseCore(String engine, String query, int limit, WebHttpResponse response) {
-        Map<String, String> flags = Map.of("FREE_SEARCH_DDG_ENABLED", Boolean.toString(engine.equals(DDG)),
-                "FREE_SEARCH_BING_ENABLED", Boolean.toString(engine.equals(BING)));
+        Map<String, String> flags = Map.of("FREE_SEARCH_DDG_ENABLED", Boolean.toString(DDG.equals(engine)),
+                "FREE_SEARCH_BING_ENABLED", Boolean.toString(BING.equals(engine)));
         String result = new WebFreeSearchTool((method, url) -> response, flags, "cn").invoke(query, limit);
         return result.startsWith("[ERROR]") ? "" : result;
     }

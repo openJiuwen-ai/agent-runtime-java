@@ -6,7 +6,6 @@ package com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.expert
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -99,7 +98,7 @@ public final class HubPackageDownloader {
             throw new HubClient.HubException("Hub download_url is not a valid URL");
         }
         String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
-        if (!scheme.equals("http") && !scheme.equals("https")) {
+        if (!"http".equals(scheme) && !"https".equals(scheme)) {
             throw new HubClient.HubException("Hub download_url must use HTTP or HTTPS");
         }
         String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
@@ -124,7 +123,7 @@ public final class HubPackageDownloader {
             return false;
         }
         for (int index = 0; index < hostParts.length; index++) {
-            if (!ruleParts[index].equals("*") && !ruleParts[index].equals(hostParts[index])) {
+            if (!"*".equals(ruleParts[index]) && !ruleParts[index].equals(hostParts[index])) {
                 return false;
             }
         }
@@ -147,7 +146,7 @@ public final class HubPackageDownloader {
             Files.write(temporary, archive, StandardOpenOption.TRUNCATE_EXISTING);
             try (ZipFile zip = new ZipFile(temporary.toFile())) {
                 Set<String> seen = new HashSet<>();
-                long total = 0;
+                long total = 0L;
                 int count = 0;
                 var entries = zip.entries();
                 while (entries.hasMoreElements()) {
@@ -197,10 +196,10 @@ public final class HubPackageDownloader {
         String[] parts = name.split("/");
         int depth = 0;
         for (String part : parts) {
-            if (part.isEmpty() || part.equals(".")) {
+            if (part.isEmpty() || ".".equals(part)) {
                 continue;
             }
-            if (part.equals("..")) {
+            if ("..".equals(part)) {
                 throw new HubClient.HubException("Hub package has an unsafe entry path");
             }
             depth++;
@@ -214,7 +213,7 @@ public final class HubPackageDownloader {
     }
 
     private static long copyBounded(InputStream input, Path target) throws IOException {
-        long size = 0;
+        long size = 0L;
         byte[] buffer = new byte[8192];
         try (var output = Files.newOutputStream(target)) {
             int read;

@@ -56,7 +56,7 @@ public class E2AWireHandler extends TextWebSocketHandler {
     private static final String GATEWAY_METHOD = "command.mcp";
 
     /** Grace period for pool shutdown, in seconds. */
-    private static final long SHUTDOWN_AWAIT_SECONDS = 2;
+    private static final long SHUTDOWN_AWAIT_SECONDS = 2L;
     private static final Logger log = LoggerFactory.getLogger(E2AWireHandler.class);
 
     private final E2ADispatcher dispatcher;

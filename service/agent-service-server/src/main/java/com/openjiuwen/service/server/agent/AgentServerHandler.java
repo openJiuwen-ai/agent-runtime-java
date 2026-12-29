@@ -105,28 +105,6 @@ public final class AgentServerHandler implements E2ARequestHandler {
             SessionMetadata.PermissionSelection.PROFILE_FULL_ACCESS);
     private static final Logger log = LoggerFactory.getLogger(AgentServerHandler.class);
 
-    /**
-     * The storage of one request: a session store and, when wired, a project registry built on the paths the
-     * request's identity resolves to (design D11, section 5.15). Built fresh per request and dropped after it,
-     * so the process never holds a directory handle across requests (invariant I16).
-     *
-     * @param sessions session storage rooted at the request's directory
-     * @param projects project registry rooted at the request's directory, null when not wired
-     * @param agentRoot the agent root of the request: the data root of the personal edition, the tenant root
-     *                  of the enterprise edition
-     */
-    private record RequestStores(SessionStore sessions, ProjectStore projects, Path agentRoot) {
-        /**
-         * Returns a project handler over this request's registry and session storage, {@code null} without a registry.
-         *
-         * @return a project handler over this request's registry and session storage, {@code null} without a registry
-         */
-        ProjectRequestHandler projectHandler() {
-            return projects == null ? null
-                    : new ProjectRequestHandler(projects, sessions, agentRoot);
-        }
-    }
-
     private final YamlModelConfigReader models;
     private final RoutingAgentHandler routing;
     private final ServeOrchestrator orchestrator;
@@ -1570,11 +1548,11 @@ public final class AgentServerHandler implements E2ARequestHandler {
         if (configured == null || configured.isBlank()) {
             // The default project directory lies under the workspace of the tenant the request belongs to;
             // the personal edition has no tenant and keeps the personal workspace under the agent home.
-            Path workspaceRoot = request != null && request.tenantIdentity() != null
+            Path tenantWorkspace = request != null && request.tenantIdentity() != null
                     ? SessionPaths.enterprise(agentHome, TenantKey.of(request.tenantIdentity().groupId(),
                             request.tenantIdentity().botId(), request.tenantIdentity().userId())).workspaceRoot()
                     : agentHome.resolve("workspace");
-            return workspaceRoot.resolve("projects").resolve(sessionId).toString();
+            return tenantWorkspace.resolve("projects").resolve(sessionId).toString();
         }
         return Path.of(configured.strip()).toAbsolutePath().normalize().toString();
     }
@@ -2078,6 +2056,28 @@ public final class AgentServerHandler implements E2ARequestHandler {
         } catch (RuntimeException error) {
             log.warn("agent template request failed: {}", error.getMessage());
             return HandlerResult.fail(E2AConstants.CODE_AGENT_EXECUTION_ERROR, error.getMessage());
+        }
+    }
+
+    /**
+     * The storage of one request: a session store and, when wired, a project registry built on the paths the
+     * request's identity resolves to (design D11, section 5.15). Built fresh per request and dropped after it,
+     * so the process never holds a directory handle across requests (invariant I16).
+     *
+     * @param sessions session storage rooted at the request's directory
+     * @param projects project registry rooted at the request's directory, null when not wired
+     * @param agentRoot the agent root of the request: the data root of the personal edition, the tenant root
+     *                  of the enterprise edition
+     */
+    private record RequestStores(SessionStore sessions, ProjectStore projects, Path agentRoot) {
+        /**
+         * Returns a project handler over this request's registry and session storage, {@code null} without a registry.
+         *
+         * @return a project handler over this request's registry and session storage, {@code null} without a registry
+         */
+        ProjectRequestHandler projectHandler() {
+            return projects == null ? null
+                    : new ProjectRequestHandler(projects, sessions, agentRoot);
         }
     }
 
