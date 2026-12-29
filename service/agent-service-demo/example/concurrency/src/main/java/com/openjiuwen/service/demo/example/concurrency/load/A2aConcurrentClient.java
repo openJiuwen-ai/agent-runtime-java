@@ -4,6 +4,7 @@
 
 package com.openjiuwen.service.demo.example.concurrency.load;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.net.URI;
@@ -11,6 +12,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -103,13 +105,39 @@ public final class A2aConcurrentClient {
                 return A2aResult.failure(latencyMs, "HTTP " + response.statusCode() + ": " + response.body());
             }
             String payload = isStreaming ? aggregateSse(response.body()) : response.body();
-            if (payload.contains("\"error\"")) {
+            if (hasRpcError(response.body(), isStreaming)) {
                 return A2aResult.failure(latencyMs, abbreviate(payload));
             }
             return A2aResult.success(latencyMs, payload);
         } catch (Exception ex) {
             return A2aResult.failure(elapsedMs(started), ex.getClass().getSimpleName() + ": " + ex.getMessage());
         }
+    }
+
+    private static boolean hasRpcError(String body, boolean isStreaming) throws JsonProcessingException {
+        // A streaming request may receive a plain JSON-RPC error before the first SSE event.
+        if (!isStreaming || body.stripLeading().startsWith("{")) {
+            return MAPPER.readTree(body).hasNonNull("error");
+        }
+        StringBuilder data = new StringBuilder();
+        Iterator<String> lines = body.lines().iterator();
+        while (lines.hasNext()) {
+            String line = lines.next();
+            if (line.isEmpty()) {
+                if (eventHasError(data)) {
+                    return true;
+                }
+                data.setLength(0);
+            } else if (line.startsWith("data:")) {
+                data.append(line.substring("data:".length())).append('\n');
+            }
+        }
+        return eventHasError(data);
+    }
+
+    private static boolean eventHasError(StringBuilder data) throws JsonProcessingException {
+        String json = data.toString().strip();
+        return !json.isEmpty() && !"[DONE]".equals(json) && MAPPER.readTree(json).hasNonNull("error");
     }
 
     private static String aggregateSse(String body) {
