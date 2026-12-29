@@ -36,7 +36,9 @@ import java.util.function.Supplier;
  * the limit and an invalid one falls back to the default, as in Python.
  *
  * <p>An agent serves one request at a time. Concurrent first requests of one tenant create the agent once:
- * the creation runs under a lock of the tenant, and the cache is read again inside it.
+ * the creation runs under a lock of the tenant, and the cache is read again inside it. Every creation writes
+ * a creation line with the tenant key, as the Python {@code TenantAgentPool} does, so that both kernels are
+ * read the same way; the wording differs because this pool has no per-tenant manager.
  *
  * @since 2026-12-23
  */
@@ -156,6 +158,14 @@ public final class TenantAgentPool implements AgentPool {
                 }
             }
             // The agent is built outside the monitor: building takes time and must not block other tenants.
+            // The creation line is read by the swarm_ee test framework and by the log readers of both kernels.
+            // The layering differs: the Python TenantAgentPool creates one AgentManager per tenant and logs
+            // "creating AgentManager"; this pool keeps agents per tenant slot and builds them through the
+            // factory, so it names what it creates. The framework accepts both wordings for the same fact.
+            // Python prints its is_enterprise() here; this pool exists in the enterprise edition only
+            // (AgentPool.of hands the personal edition PER_REQUEST), so the value is always the literal True,
+            // capitalized the way Python prints a bool because readers match the text.
+            LOG.info("[TenantAgentPool] creating tenant agent tenant_key={} enterprise=True", tenantKey);
             T agent = factory.get();
             List<Instance> discarded = new ArrayList<>();
             boolean isPooled;
