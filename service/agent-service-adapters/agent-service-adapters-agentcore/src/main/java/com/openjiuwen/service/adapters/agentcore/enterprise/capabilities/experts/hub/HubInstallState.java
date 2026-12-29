@@ -21,7 +21,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.TimeUnit;
 
 /**
  * The provenance ledger of the packages installed from the Hub (port of the Python
@@ -40,7 +39,7 @@ public final class HubInstallState {
     public static final String DEFAULT_SOURCE_ID = "openjiuwen-hub";
 
     private static final ObjectMapper JSON = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
-    private static final long LOCK_TIMEOUT_MILLIS = 5_000;
+    private static final long LOCK_TIMEOUT_MILLIS = 5_000L;
 
     private final Path kindRoot;
 

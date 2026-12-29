@@ -72,7 +72,7 @@ public class MultimodalImageRail extends DeepAgentRail {
             // ModelContext. The stripImageContentBlocks path below handles the
             // disabled case. When agent-core-java adds a context-window mutator
             // hook, enable the injection here.
-            LOG.debug("[MultimodalImageRail] image multimodal enabled — injection path stubbed");
+            LOG.debug("[MultimodalImageRail] image multimodal enabled - injection path stubbed");
             return;
         }
 

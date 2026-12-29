@@ -336,7 +336,7 @@ public final class WorkspaceService {
         }
         try {
             List<Path> files = new ArrayList<>();
-            long total = 0;
+            long total = 0L;
             try (Stream<Path> stream = Files.walk(target)) {
                 for (Path path : (Iterable<Path>) stream::iterator) {
                     // A symbolic link is left out: following it could pack a file from outside the profile.
@@ -379,7 +379,7 @@ public final class WorkspaceService {
         if (!Files.isDirectory(tenantRoot)) {
             return 0;
         }
-        long total = 0;
+        long total = 0L;
         try (Stream<Path> stream = Files.walk(tenantRoot)) {
             for (Path path : (Iterable<Path>) stream::iterator) {
                 if (Files.isSymbolicLink(path) || !Files.isRegularFile(path)) {
@@ -511,15 +511,15 @@ public final class WorkspaceService {
     /**
      * Checks that the deletion stays within its limits and returns the bytes it frees.
      *
-     * @param isDirectory the directory the deletion starts at
+     * @param directory the directory the deletion starts at
      * @return the bytes the deletion frees
      * @throws IOException when the directory cannot be walked
      * @throws WorkspaceException {@code BAD_REQUEST} with {@code delete_too_deep} or {@code delete_too_many} when a
      *         limit is exceeded
      */
     private long assertDeleteBudget(Path directory) throws IOException {
-        long freed = 0;
-        long count = 0;
+        long freed = 0L;
+        long count = 0L;
         // The walk reaches one level past the depth limit, which is enough to see a directory too deep.
         try (Stream<Path> stream = Files.walk(directory, maxDeleteDepth + 1)) {
             for (Path path : (Iterable<Path>) stream::iterator) {
@@ -547,7 +547,7 @@ public final class WorkspaceService {
     /**
      * Removes a directory tree from the leaves up, without following a symbolic link.
      *
-     * @param isDirectory the directory to remove
+     * @param directory the directory to remove
      * @throws IOException when a file or directory cannot be removed
      */
     private static void removeTree(Path directory) throws IOException {

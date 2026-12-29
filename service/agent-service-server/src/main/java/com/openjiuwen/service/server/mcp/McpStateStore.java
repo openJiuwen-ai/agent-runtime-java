@@ -192,10 +192,9 @@ final class McpStateStore {
      * @param root the state that holds the records
      * @return the live map of records, so that a change to it is a change to the root
      */
+    @SuppressWarnings("unchecked") // load() accepts nothing but an object here.
     private static Map<String, Object> serversOf(Map<String, Object> root) {
-        @SuppressWarnings("unchecked") // load() accepts nothing but an object here.
-        Map<String, Object> servers = (Map<String, Object>) root.get(SERVERS);
-        return servers;
+        return (Map<String, Object>) root.get(SERVERS);
     }
 
     private void write(Map<String, Object> root) {

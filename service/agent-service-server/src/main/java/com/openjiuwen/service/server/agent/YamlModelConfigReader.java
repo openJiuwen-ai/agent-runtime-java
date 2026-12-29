@@ -421,8 +421,8 @@ public final class YamlModelConfigReader {
         }
         try {
             String host = URI.create(value).getHost();
-            return host != null && (host.equals("example.com") || host.equals("example.org")
-                    || host.equals("example.net") || host.endsWith(".example.com")
+            return host != null && ("example.com".equals(host) || "example.org".equals(host)
+                    || "example.net".equals(host) || host.endsWith(".example.com")
                     || host.endsWith(".example.org") || host.endsWith(".example.net"));
         } catch (IllegalArgumentException malformed) {
             return false;

@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
  * @since 2026-12-23
  */
 class HistoryCursorTest {
-    // sha256("session-abc123" + NUL)
+    // STREAM is sha256("session-abc123" followed by the NUL byte).
     private static final String STREAM = "a1a91bd88951a3bb52cb9b4a4362fda6cbf80f62102548b8ef41a65bd27af971";
 
     @Test
@@ -71,7 +71,8 @@ class HistoryCursorTest {
         // The same fields under a version this server does not speak.
         String futureVersion = new String(java.util.Base64.getUrlEncoder().withoutPadding().encode((
                 "{\"dev\":0,\"end\":1234,\"ino\":1700000000000,\"pos\":567,\"stream\":\"" + STREAM
-                        + "\",\"v\":2}").getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
+                        + "\",\"v\":2}").getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                java.nio.charset.StandardCharsets.UTF_8);
         assertThatThrownBy(() -> HistoryCursor.decode(futureVersion, STREAM))
                 .isInstanceOf(HistoryCursor.InvalidHistoryCursorException.class)
                 .hasMessageContaining("version");

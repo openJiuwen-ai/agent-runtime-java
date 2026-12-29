@@ -86,13 +86,13 @@ public final class EnterpriseConfigAppliers {
         String apiKey = text(row.get("api_key"));
         if (apiKey.startsWith(EXEC_PREFIX)) {
             LOG.warn("[enterprise] model template " + label(templateId, templateName)
-                    + " api_key looks like an exec: reference; references only support config.yaml — "
+                    + " api_key looks like an exec: reference; references only support config.yaml - "
                     + "treating it as empty");
             apiKey = "";
         }
         if (apiKey.isEmpty()) {
             LOG.warn("[enterprise] model template " + label(templateId, templateName)
-                    + " has no usable api_key; the model catalog requires one — skipping the template");
+                    + " has no usable api_key; the model catalog requires one - skipping the template");
             return Optional.empty();
         }
         String provider = text(row.get("model_provider"));
@@ -104,7 +104,7 @@ public final class EnterpriseConfigAppliers {
             definition = new ModelDefinition(provider, apiKey, text(row.get("api_base")), modelName, isVerifySsl);
         } catch (IllegalArgumentException error) {
             LOG.warn("[enterprise] model template " + label(templateId, templateName)
-                    + " cannot become a model definition — skipping the template: " + error.getMessage());
+                    + " cannot become a model definition - skipping the template: " + error.getMessage());
             return Optional.empty();
         }
         return Optional.of(new ModelEntry(templateId, templateName, templateName,
