@@ -59,6 +59,7 @@ import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.ConcurrentModificationException;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -66,10 +67,23 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Default {@link AgentHandler} for OpenJiuwen agent-core-java, delegating to
@@ -128,6 +142,16 @@ public class JiuwenCoreAgentHandler implements AgentHandler {
 
     private static final List<String> ERROR_CONTENT_KEYS = List.of("error", "message");
 
+    private static final long DEFAULT_STREAM_DRAIN_TIMEOUT_MS = 30_000L;
+
+    private static final long DEFAULT_PENDING_RELEASE_RETRY_DELAY_MS = 60_000L;
+
+    private static final long DEFAULT_SESSION_RELEASE_WAIT_TIMEOUT_MS = 30_000L;
+
+    private static final ThreadPoolExecutor STREAM_DRAIN_EXECUTOR = createStreamDrainExecutor();
+
+    private static final ThreadPoolExecutor PENDING_RELEASE_EXECUTOR = createPendingReleaseExecutor();
+
     private final Object agent;
 
     private final MiddlewareAdapterRegistrar middlewareAdapterRegistrar;
@@ -143,6 +167,19 @@ public class JiuwenCoreAgentHandler implements AgentHandler {
     private final String instanceScope;
 
     private volatile boolean isModelsRegistered;
+
+    /** Tracks in-flight handler calls per session so a runtime release waits for the last one. */
+    private final ConcurrentHashMap<String, AtomicInteger> activeSessionRequests = new ConcurrentHashMap<>();
+
+    /** Release-in-progress markers so new requests for the same session wait outside map locks. */
+    private final ConcurrentHashMap<String, Object> releasingSessions = new ConcurrentHashMap<>();
+
+    /**
+     * Sessions whose background stream ended abnormally before a safe release point. They are
+     * skipped by automatic releases during a bounded grace period, then released by a delayed
+     * retry; explicit {@link #clearSession(String)} clears them immediately.
+     */
+    private final Set<String> pendingReleaseSessions = ConcurrentHashMap.newKeySet();
 
     /**
      * Creates a handler with the given agent and default middleware/external registrars.
@@ -516,7 +553,198 @@ public class JiuwenCoreAgentHandler implements AgentHandler {
         log.info("Releasing AgentCore session for conversation_id={}", conversationId);
         PauseRequestRegistry.clearPauseRequest(conversationId);
         Runner.release(conversationId).toCompletableFuture().join();
-        contextEngine(resolveAgent()).ifPresent(engine -> engine.clearContext(null, conversationId));
+        contextEngine(executionAgent()).ifPresent(engine -> engine.clearContext(null, conversationId));
+        pendingReleaseSessions.remove(conversationId);
+    }
+
+    /**
+     * Marks one handler call as in flight for the session so a concurrent call cannot have its
+     * pooled runtime state cleared by another call's completion.
+     *
+     * @param sessionId resolved session identifier
+     */
+    private void beginSessionRequest(String sessionId) {
+        if (sessionId == null) {
+            return;
+        }
+        activeSessionRequests.compute(sessionId, (key, count) -> {
+            if (count == null) {
+                return new AtomicInteger(1);
+            }
+            count.incrementAndGet();
+            return count;
+        });
+        try {
+            awaitSessionRelease(sessionId);
+        } catch (InterruptedException ex) {
+            Thread.interrupted();
+            endSessionRequest(sessionId, false);
+            log.warn("Interrupted while waiting for AgentCore session release: session_id={}", sessionId, ex);
+            throw new IllegalStateException(
+                    "Interrupted while waiting for session release: session_id=" + sessionId, ex);
+        } catch (IllegalStateException ex) {
+            endSessionRequest(sessionId, false);
+            throw ex;
+        }
+    }
+
+    private void awaitSessionRelease(String sessionId) throws InterruptedException {
+        Object marker = releasingSessions.get(sessionId);
+        if (marker == null) {
+            return;
+        }
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(sessionReleaseWaitTimeoutMs());
+        synchronized (marker) {
+            while (releasingSessions.get(sessionId) == marker) {
+                long remainingNanos = deadline - System.nanoTime();
+                if (remainingNanos <= 0) {
+                    log.warn("Timed out waiting for AgentCore session release: session_id={}", sessionId);
+                    throw new IllegalStateException(
+                            "Timed out waiting for AgentCore session release: session_id=" + sessionId);
+                }
+                TimeUnit.NANOSECONDS.timedWait(marker, remainingNanos);
+            }
+        }
+    }
+
+    /**
+     * Returns the maximum time a new request waits for an in-progress runtime release of the same
+     * session.
+     *
+     * @return session release wait timeout in milliseconds
+     */
+    protected long sessionReleaseWaitTimeoutMs() {
+        return DEFAULT_SESSION_RELEASE_WAIT_TIMEOUT_MS;
+    }
+
+    /**
+     * Releases the request-scoped session runtime once the last in-flight handler call for the
+     * session completes, without touching the checkpointer store so multi-turn sessions stay
+     * resumable.
+     *
+     * @param sessionId resolved session identifier
+     * @param shouldReleaseRuntime whether the caller consumed the request to a safe release point
+     */
+    private void endSessionRequest(String sessionId, boolean shouldReleaseRuntime) {
+        if (sessionId == null) {
+            return;
+        }
+        AtomicReference<Object> releaseMarker = new AtomicReference<>();
+        activeSessionRequests.computeIfPresent(sessionId, (key, count) -> {
+            if (count.decrementAndGet() > 0) {
+                return count;
+            }
+            if (shouldReleaseRuntime && !pendingReleaseSessions.contains(key)) {
+                Object marker = new Object();
+                if (releasingSessions.putIfAbsent(key, marker) == null) {
+                    releaseMarker.set(marker);
+                }
+            }
+            return null;
+        });
+        Object marker = releaseMarker.get();
+        if (marker != null) {
+            releaseSessionRuntimeWithMarker(sessionId, marker);
+        }
+    }
+
+    private void releaseSessionRuntimeWithMarker(String sessionId, Object marker) {
+        try {
+            releaseSessionRuntime(sessionId);
+        } finally {
+            releasingSessions.remove(sessionId, marker);
+            synchronized (marker) {
+                marker.notifyAll();
+            }
+        }
+    }
+
+    private void markPendingRelease(String sessionId) {
+        if (sessionId == null || !pendingReleaseSessions.add(sessionId)) {
+            return;
+        }
+        log.warn("AgentCore session marked pending release after abnormal stream termination: session_id={}",
+                sessionId);
+        long retryDelayMs = pendingReleaseRetryDelayMs();
+        CompletableFuture.delayedExecutor(retryDelayMs, TimeUnit.MILLISECONDS, PENDING_RELEASE_EXECUTOR)
+                .execute(() -> releasePendingSession(sessionId));
+    }
+
+    private void releasePendingSession(String sessionId) {
+        pendingReleaseSessions.remove(sessionId);
+        AtomicReference<Object> releaseMarker = new AtomicReference<>();
+        activeSessionRequests.compute(sessionId, (key, count) -> {
+            if (count != null && count.get() > 0) {
+                return count;
+            }
+            Object marker = new Object();
+            if (releasingSessions.putIfAbsent(key, marker) == null) {
+                releaseMarker.set(marker);
+            }
+            return null;
+        });
+        Object marker = releaseMarker.get();
+        if (marker != null) {
+            releaseSessionRuntimeWithMarker(sessionId, marker);
+        }
+    }
+
+    /**
+     * Returns the grace period before a session marked pending is released automatically.
+     *
+     * @return pending release retry delay in milliseconds
+     */
+    protected long pendingReleaseRetryDelayMs() {
+        return DEFAULT_PENDING_RELEASE_RETRY_DELAY_MS;
+    }
+
+    /**
+     * Releases the request-scoped session runtime once the last in-flight handler call for the
+     * session completes, without touching the checkpointer store so multi-turn sessions stay
+     * resumable.
+     *
+     * @param sessionId resolved session identifier
+     */
+    private void endSessionRequest(String sessionId) {
+        endSessionRequest(sessionId, true);
+    }
+
+    /**
+     * Drops the in-memory per-session runtime state retained by ReActAgent's context engine and
+     * affinity window after a request completes. Checkpointed conversation state is preserved.
+     *
+     * <p>Other agent implementations keep their legacy in-memory conversation state because they
+     * do not persist it through the checkpointer; clearing it on every request would lose history.
+     * Legacy {@code BaseAgent}/{@code ControllerAgent} implementations continue to be cleared
+     * only through explicit {@link #clearSession(String)}.</p>
+     *
+     * @param sessionId resolved session identifier
+     */
+    private void releaseSessionRuntime(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return;
+        }
+        FutureTask<Void> releaseTask = new FutureTask<>(() -> {
+            Object resolved = executionAgent();
+            Object releaseTarget = resolved instanceof DeepAgent deepAgent ? deepAgent.reactAgent() : resolved;
+            if (releaseTarget instanceof ReActAgent reactAgent) {
+                reactAgent.releaseSessionRuntime(sessionId);
+            }
+            return null;
+        });
+        releaseTask.run();
+        try {
+            releaseTask.get();
+        } catch (ExecutionException ex) {
+            Throwable cause = ex.getCause();
+            if (cause instanceof Error error) {
+                throw error;
+            }
+            log.warn("Failed to release AgentCore session runtime for session_id={}", sessionId, cause);
+        } catch (InterruptedException ex) {
+            Thread.interrupted();
+            log.warn("Interrupted while releasing AgentCore session runtime for session_id={}", sessionId, ex);
+        }
     }
 
     /**
@@ -557,24 +785,82 @@ public class JiuwenCoreAgentHandler implements AgentHandler {
         if (sessionId == null || sessionId.isBlank()) {
             throw new IllegalStateException("Cannot resume a blank session id");
         }
-        StepCheckpointRecoveryService recovery = new StepCheckpointRecoveryService(
-                CheckpointerFactory.getCheckpointer(), null);
-        StepCheckpointRecoveryService.RecoveryAction action = recovery.resumePaused(sessionId);
-        if (action.type() != StepCheckpointRecoveryService.RecoveryActionType.RESUMED_EXPLICITLY) {
-            throw new IllegalStateException("Resume rejected for session_id " + sessionId + ": " + action.detail());
-        }
-        log.info("Paused session resumed from boundary {}: session_id={}, seq={}",
-                action.cursor(), sessionId, action.cursor() == null ? null : action.cursor().getSeq());
+        beginSessionRequest(sessionId);
         try {
-            continueFromBoundary(sessionId);
-        } catch (RuntimeException exception) {
-            if (!restorePausedEvidence(sessionId)) {
-                exception.addSuppressed(new IllegalStateException(
-                        "Paused evidence not restored for session_id " + sessionId
-                                + "; the continuation already advanced past a step boundary"));
+            StepCheckpointRecoveryService recovery = new StepCheckpointRecoveryService(
+                    CheckpointerFactory.getCheckpointer(), null);
+            StepCheckpointRecoveryService.RecoveryAction action = recovery.resumePaused(sessionId);
+            if (action.type() != StepCheckpointRecoveryService.RecoveryActionType.RESUMED_EXPLICITLY) {
+                throw new IllegalStateException("Resume rejected for session_id " + sessionId + ": "
+                        + action.detail());
             }
-            throw exception;
+            log.info("Paused session resumed from boundary {}: session_id={}, seq={}",
+                    action.cursor(), sessionId, action.cursor() == null ? null : action.cursor().getSeq());
+            FutureTask<Void> continuation = new FutureTask<>(() -> {
+                continueFromBoundary(sessionId);
+                return null;
+            });
+            continuation.run();
+            try {
+                continuation.get();
+            } catch (ExecutionException ex) {
+                Throwable cause = ex.getCause();
+                restorePausedEvidenceAfterFailure(cause, sessionId);
+                rethrowContinuationFailure(cause, sessionId);
+            } catch (InterruptedException ex) {
+                Thread.interrupted();
+                restorePausedEvidenceAfterFailure(ex, sessionId);
+                throw new IllegalStateException(
+                        "Resume continuation was interrupted for session_id " + sessionId, ex);
+            }
+        } finally {
+            endSessionRequest(sessionId);
         }
+    }
+
+    private void restorePausedEvidenceAfterFailure(Throwable failure, String sessionId) {
+        if (!restorePausedEvidence(sessionId)) {
+            failure.addSuppressed(new IllegalStateException(
+                    "Paused evidence not restored for session_id " + sessionId
+                            + "; the continuation already advanced past a step boundary"));
+        }
+    }
+
+    private static void rethrowContinuationFailure(Throwable cause, String sessionId) {
+        if (cause instanceof Error error) {
+            throw error;
+        }
+        if (cause instanceof BaseError baseError) {
+            throw baseError;
+        }
+        if (cause instanceof AgentExecutionException executionFailure) {
+            throw executionFailure;
+        }
+        if (cause instanceof IllegalStateException stateFailure) {
+            throw stateFailure;
+        }
+        if (cause instanceof IllegalArgumentException argumentFailure) {
+            throw argumentFailure;
+        }
+        if (cause instanceof UnsupportedOperationException unsupportedFailure) {
+            throw unsupportedFailure;
+        }
+        if (cause instanceof NullPointerException nullFailure) {
+            throw nullFailure;
+        }
+        if (cause instanceof ClassCastException castFailure) {
+            throw castFailure;
+        }
+        if (cause instanceof CompletionException completionFailure) {
+            throw completionFailure;
+        }
+        if (cause instanceof ConcurrentModificationException concurrentFailure) {
+            throw concurrentFailure;
+        }
+        if (cause instanceof SecurityException securityFailure) {
+            throw securityFailure;
+        }
+        throw new IllegalStateException("Resume continuation failed for session_id " + sessionId, cause);
     }
 
     /**
@@ -741,46 +1027,56 @@ public class JiuwenCoreAgentHandler implements AgentHandler {
         if (sessionId == null || sessionId.isBlank()) {
             throw new IllegalStateException("Cannot compact a blank session id");
         }
-        Map<String, Object> effectiveOptions = options == null ? Map.of() : options;
-        Map<String, Object> kwargs = new LinkedHashMap<>(effectiveOptions);
-        kwargs.remove("context_id");
-        kwargs.remove("processor_types");
-        kwargs.putIfAbsent("compression_trigger", "manual");
-
-        // Restore the checkpointed session state before compressing so the
-        // processors operate on the persisted conversation, then persist the
-        // compacted state through the same checkpoint save path.
-        AgentSession session = compactRunnerSession(sessionId);
-        ContextEngine engine = contextEngine(resolveAgent())
-                .orElseThrow(() -> new IllegalStateException(
-                        "Session context engine is unavailable for session_id " + sessionId));
-        String contextId = effectiveOptions.get("context_id") instanceof String value && !value.isBlank()
-                ? value : null;
-        List<String> processorTypes = effectiveOptions.get("processor_types") instanceof List<?> list
-                ? list.stream().filter(Objects::nonNull).map(String::valueOf).toList()
-                : null;
-        Object rawResult;
+        beginSessionRequest(sessionId);
         try {
-            rawResult = engine.compressContext(contextId, session, sessionId, processorTypes, kwargs);
-            engine.saveContexts(session);
-            session.commit();
-        } catch (RuntimeException exception) {
-            throw new IllegalStateException("Session compaction failed for session_id " + sessionId
-                    + ": " + exception.getMessage(), exception);
+            Map<String, Object> effectiveOptions = options == null ? Map.of() : options;
+            Map<String, Object> kwargs = new LinkedHashMap<>(effectiveOptions);
+            kwargs.remove("context_id");
+            kwargs.remove("processor_types");
+            kwargs.putIfAbsent("compression_trigger", "manual");
+
+            // Restore the checkpointed session state before compressing so the
+            // processors operate on the persisted conversation, then persist the
+            // compacted state through the same checkpoint save path.
+            AgentSession session = compactRunnerSession(sessionId);
+            Object resolvedAgent = executionAgent();
+            ContextEngine engine = contextEngine(resolvedAgent)
+                    .orElseThrow(() -> new IllegalStateException(
+                            "Session context engine is unavailable for session_id " + sessionId));
+            restoreContextForCompaction(resolvedAgent, session);
+            String contextId = effectiveOptions.get("context_id") instanceof String value && !value.isBlank()
+                    ? value : null;
+            List<String> processorTypes = effectiveOptions.get("processor_types") instanceof List<?> list
+                    ? list.stream().filter(Objects::nonNull).map(String::valueOf).toList()
+                    : null;
+            Object rawResult;
+            try {
+                rawResult = engine.compressContext(contextId, session, sessionId, processorTypes, kwargs);
+                engine.saveContexts(session);
+                session.commit();
+            } catch (BaseError | AgentExecutionException | IllegalStateException
+                    | IllegalArgumentException | UnsupportedOperationException | NullPointerException
+                    | ClassCastException | CompletionException | ConcurrentModificationException
+                    | SecurityException exception) {
+                throw new IllegalStateException("Session compaction failed for session_id " + sessionId
+                        + ": " + exception.getMessage(), exception);
+            } finally {
+                LoggingUtils.setSessionId();
+            }
+            String result = rawResult instanceof Map<?, ?> map && map.get("result") != null
+                    ? String.valueOf(map.get("result"))
+                    : String.valueOf(rawResult);
+            log.info("Session compaction finished: session_id={}, result={}", sessionId, result);
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("session_id", sessionId);
+            body.put("result", result);
+            if (rawResult instanceof Map<?, ?> map && map.get("state") != null) {
+                body.put("state", map.get("state"));
+            }
+            return body;
         } finally {
-            LoggingUtils.setSessionId();
+            endSessionRequest(sessionId);
         }
-        String result = rawResult instanceof Map<?, ?> map && map.get("result") != null
-                ? String.valueOf(map.get("result"))
-                : String.valueOf(rawResult);
-        log.info("Session compaction finished: session_id={}, result={}", sessionId, result);
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("session_id", sessionId);
-        body.put("result", result);
-        if (rawResult instanceof Map<?, ?> map && map.get("state") != null) {
-            body.put("state", map.get("state"));
-        }
-        return body;
     }
 
     /**
@@ -804,9 +1100,24 @@ public class JiuwenCoreAgentHandler implements AgentHandler {
         request.setStream(false);
         Object card = resolveSessionCard();
         AgentSession session = AgentSession.createAgentSession(sessionId, sessionEnvs(request), card);
-        session.preRun(Map.of("inputs", Map.of()));
+        session.preRun(Map.of("inputs", buildInputs(request)));
         session.markPreRunDone();
         return session;
+    }
+
+    /**
+     * Rebuilds the pooled model context for an idle ReAct/Deep session from its checkpointed
+     * state before compaction. The per-request release clears the pool, while compact is only
+     * valid on idle sessions whose previous request has already completed.
+     *
+     * @param resolvedAgent resolved Core agent
+     * @param session restored idle session
+     */
+    private static void restoreContextForCompaction(Object resolvedAgent, AgentSession session) {
+        Object target = resolvedAgent instanceof DeepAgent deepAgent ? deepAgent.reactAgent() : resolvedAgent;
+        if (target instanceof ReActAgent reactAgent) {
+            reactAgent.initContext(session);
+        }
     }
 
     private Object resolveAgent() {
@@ -815,6 +1126,21 @@ public class JiuwenCoreAgentHandler implements AgentHandler {
         }
         Object resolved = Runner.resourceMgr().getAgent(agentId).toCompletableFuture().join();
         return resolved != null ? resolved : agentId;
+    }
+
+    /**
+     * Returns the agent instance actually used for the current request's runtime lifecycle
+     * (abort, release and request-scoped session decisions).
+     *
+     * <p>Subclasses overriding {@link #executeAgent(Map, Object)} or
+     * {@link #executeAgentStreaming(Map, Object, List)} to swap in a per-task agent instance
+     * must override this hook to return that same instance; otherwise cleanup targets the
+     * configured agent instead of the executed one.</p>
+     *
+     * @return the executed Core agent instance
+     */
+    protected Object executionAgent() {
+        return resolveAgent();
     }
 
     private static Optional<ContextEngine> contextEngine(Object resolvedAgent) {
@@ -843,44 +1169,132 @@ public class JiuwenCoreAgentHandler implements AgentHandler {
         String query = request.lastUserQuery();
         log.info("JiuwenCoreAgentHandler streamQuery convId={} textLen={} msgCount={}", convId,
                 query != null ? query.length() : 0, request.getMessages() != null ? request.getMessages().size() : 0);
-        boolean[] isTerminal = {false};
+        String sessionId = resolveSessionId(request);
+        beginSessionRequest(sessionId);
+        boolean[] releaseOnExit = {true};
         try {
-            List<Map<String, Object>> interrupts = new ArrayList<>();
-            Object session = runnerSession(request);
-            forwardStream(request, observer, session, interrupts);
-            finishStream(observer, session, interrupts, convId, () -> isTerminal[0] = true);
-        } catch (CancellationException ex) {
-            if (!isTerminal[0]) {
-                isTerminal[0] = true;
-                observer.onComplete();
-            }
-        } catch (Exception ex) {
-            if (isTerminal[0]) {
-                return;
-            }
-            isTerminal[0] = true;
-            RuntimeException failure = ex instanceof RuntimeException runtimeException
-                    ? structuredFailure(runtimeException)
-                    : structuredFailure(new RuntimeException(ex));
+            boolean[] isTerminal = {false};
             try {
-                observer.onNext(new QueryChunk(QueryChunk.TYPE_ERROR, errorEvent(failure)));
-            } finally {
-                observer.onError(failure);
+                List<Map<String, Object>> interrupts = new ArrayList<>();
+                Object session = runnerSession(request);
+                forwardStream(request, observer, session, interrupts, releaseOnExit);
+                finishStream(observer, session, interrupts, convId, () -> isTerminal[0] = true);
+            } catch (CancellationException ex) {
+                if (!isTerminal[0]) {
+                    isTerminal[0] = true;
+                    observer.onComplete();
+                }
+            } catch (Exception ex) {
+                if (isTerminal[0]) {
+                    return;
+                }
+                isTerminal[0] = true;
+                RuntimeException failure = ex instanceof RuntimeException runtimeException
+                        ? structuredFailure(runtimeException)
+                        : structuredFailure(new RuntimeException(ex));
+                try {
+                    observer.onNext(new QueryChunk(QueryChunk.TYPE_ERROR, errorEvent(failure)));
+                } finally {
+                    observer.onError(failure);
+                }
             }
+        } finally {
+            endSessionRequest(sessionId, releaseOnExit[0]);
         }
     }
 
     private void forwardStream(ServeRequest request, QueryStreamObserver observer, Object session,
-            List<Map<String, Object>> interrupts) {
+            List<Map<String, Object>> interrupts, boolean[] releaseOnExit) {
+        String sessionId = resolveSessionId(request);
         Iterator<Object> source = executeAgentStreaming(buildExecutionInputs(request), session,
                 List.of(StreamMode.OUTPUT));
-        while (!observer.isCancelled() && source.hasNext()) {
-            if (Thread.currentThread().isInterrupted() || observer.isCancelled()) {
-                return;
+        boolean shouldDrainForRelease = isRuntimeReleaseAgent();
+        boolean[] isExhausted = {false};
+        try {
+            while (true) {
+                if (observer.isCancelled() || Thread.currentThread().isInterrupted()) {
+                    isExhausted[0] = drainCancelledStream(sessionId, session, source, shouldDrainForRelease);
+                    return;
+                }
+                if (!source.hasNext()) {
+                    isExhausted[0] = true;
+                    return;
+                }
+                Object normalized = normalizeChunk(source.next());
+                if (QueryChunk.TYPE_ERROR.equals(mapToQueryChunkType(normalized))) {
+                    throwStreamFailureAfterDrain(source, normalized, shouldDrainForRelease, isExhausted);
+                }
+                try {
+                    forwardChunk(normalized, observer, interrupts);
+                } catch (BaseError | AgentExecutionException | IllegalStateException
+                        | IllegalArgumentException | UnsupportedOperationException | NullPointerException
+                        | ClassCastException | CompletionException | ConcurrentModificationException
+                        | SecurityException observerFailure) {
+                    if (shouldDrainForRelease) {
+                        abortRunningAgent(sessionId, session);
+                        try {
+                            isExhausted[0] = drainSource(source);
+                        } catch (IllegalStateException drainFailure) {
+                            observerFailure.addSuppressed(drainFailure);
+                        }
+                    }
+                    throw observerFailure;
+                }
             }
-            Object normalized = normalizeChunk(source.next());
-            forwardChunk(normalized, observer, interrupts);
+        } finally {
+            if (!isExhausted[0]) {
+                closeQuietly(source);
+                if (shouldDrainForRelease) {
+                    markPendingRelease(sessionId);
+                    releaseOnExit[0] = false;
+                }
+            }
         }
+    }
+
+    private boolean drainCancelledStream(String sessionId, Object session, Iterator<Object> source,
+            boolean shouldDrainForRelease) {
+        if (!shouldDrainForRelease) {
+            closeQuietly(source);
+            return true;
+        }
+        abortRunningAgent(sessionId, session);
+        try {
+            return drainSource(source);
+        } catch (IllegalStateException drainFailure) {
+            log.warn("Failed to drain cancelled AgentCore stream for session_id={}", sessionId, drainFailure);
+            return false;
+        }
+    }
+
+    private void throwStreamFailureAfterDrain(Iterator<Object> source, Object normalized,
+            boolean shouldDrainForRelease, boolean[] isExhausted) {
+        Throwable suppressedFailure = null;
+        if (shouldDrainForRelease) {
+            try {
+                isExhausted[0] = drainSource(source);
+            } catch (IllegalStateException drainFailure) {
+                suppressedFailure = drainFailure;
+            }
+        }
+        throwStructuredStreamFailure(normalized, suppressedFailure);
+    }
+
+    private static void throwStructuredStreamFailure(Object normalized, Throwable suppressedFailure) {
+        Optional<AgentFailureDescriptor> descriptor = extractFailureDescriptor(normalized);
+        if (descriptor.isEmpty()) {
+            IllegalStateException failure = new IllegalStateException(streamErrorMessage(normalized));
+            if (suppressedFailure != null) {
+                failure.addSuppressed(suppressedFailure);
+            }
+            throw failure;
+        }
+        AgentExecutionException failure = new AgentExecutionException(
+                streamErrorMessage(normalized), descriptor.get(), null);
+        if (suppressedFailure != null) {
+            failure.addSuppressed(suppressedFailure);
+        }
+        throw failure;
     }
 
     private void forwardChunk(Object normalized, QueryStreamObserver observer,
@@ -893,6 +1307,123 @@ public class JiuwenCoreAgentHandler implements AgentHandler {
             interrupts.add(copyStringMap(map));
         } else {
             observer.onNext(new QueryChunk(chunkType, normalized));
+        }
+    }
+
+    private static ThreadPoolExecutor createStreamDrainExecutor() {
+        AtomicInteger threadIndex = new AtomicInteger();
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(2, 4, 60L, TimeUnit.SECONDS,
+                new SynchronousQueue<>(), runnable -> {
+                    Thread thread = new Thread(runnable,
+                            "agentcore-stream-drain-" + threadIndex.incrementAndGet());
+                    thread.setDaemon(true);
+                    thread.setUncaughtExceptionHandler((source, error) ->
+                            log.warn("Unhandled exception in AgentCore stream drain thread", error));
+                    return thread;
+                }, new ThreadPoolExecutor.AbortPolicy());
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
+    }
+
+    private static ThreadPoolExecutor createPendingReleaseExecutor() {
+        AtomicInteger threadIndex = new AtomicInteger();
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(4, 4, 60L, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(), runnable -> {
+                    Thread thread = new Thread(runnable,
+                            "agentcore-pending-release-" + threadIndex.incrementAndGet());
+                    thread.setDaemon(true);
+                    thread.setUncaughtExceptionHandler((source, error) ->
+                            log.warn("Unhandled exception in AgentCore pending release thread", error));
+                    return thread;
+                }, new ThreadPoolExecutor.AbortPolicy());
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
+    }
+
+    private boolean drainSource(Iterator<Object> source) {
+        // Clear the flag so the drain can run; G.CON.10 forbids restoring it via the interrupt API.
+        Thread.interrupted();
+        Future<Boolean> drainTask;
+        try {
+            drainTask = STREAM_DRAIN_EXECUTOR.submit(() -> {
+                while (source.hasNext()) {
+                    source.next();
+                }
+                return Boolean.TRUE;
+            });
+        } catch (RejectedExecutionException ex) {
+            log.warn("AgentCore stream drain executor is saturated", ex);
+            return false;
+        }
+        long timeoutMs = streamDrainTimeoutMs();
+        try {
+            return drainTask.get(timeoutMs, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException ex) {
+            drainTask.cancel(true);
+            log.warn("AgentCore stream drain timed out after {} ms", timeoutMs);
+            return false;
+        } catch (InterruptedException ex) {
+            drainTask.cancel(true);
+            log.warn("AgentCore stream drain was interrupted after {} ms", timeoutMs);
+            return false;
+        } catch (ExecutionException ex) {
+            Throwable cause = ex.getCause();
+            if (cause instanceof Error error) {
+                throw error;
+            }
+            throw new IllegalStateException("AgentCore stream drain failed", cause);
+        }
+    }
+
+    /**
+     * Returns the maximum time to wait for a cancelled or abnormal Core stream to drain.
+     *
+     * @return positive drain timeout in milliseconds
+     */
+    protected long streamDrainTimeoutMs() {
+        return DEFAULT_STREAM_DRAIN_TIMEOUT_MS;
+    }
+
+    private boolean isRuntimeReleaseAgent() {
+        try {
+            Object resolved = executionAgent();
+            Object target = resolved instanceof DeepAgent deepAgent ? deepAgent.reactAgent() : resolved;
+            return target instanceof ReActAgent;
+        } catch (BaseError | AgentExecutionException | IllegalStateException
+                | IllegalArgumentException | UnsupportedOperationException | NullPointerException
+                | ClassCastException | CompletionException | ConcurrentModificationException
+                | SecurityException ex) {
+            log.debug("Failed to resolve AgentCore release target", ex);
+            return false;
+        }
+    }
+
+    private void abortRunningAgent(String sessionId, Object session) {
+        try {
+            Object resolved = executionAgent();
+            if (resolved instanceof DeepAgent deepAgent) {
+                deepAgent.requestAbort(sessionId);
+                return;
+            }
+            if (resolved instanceof ReActAgent && session instanceof AgentSessionApi apiSession) {
+                ReActAgent.requestCancel(apiSession);
+            }
+        } catch (BaseError | AgentExecutionException | IllegalStateException
+                | IllegalArgumentException | UnsupportedOperationException | NullPointerException
+                | ClassCastException | CompletionException | ConcurrentModificationException
+                | SecurityException ex) {
+            log.debug("Failed to abort AgentCore stream for session_id={}", sessionId, ex);
+        }
+    }
+
+    private static void closeQuietly(Iterator<Object> source) {
+        if (!(source instanceof AutoCloseable closeable)) {
+            return;
+        }
+        try {
+            AutoCloseable.class.getMethod("close").invoke(closeable);
+        } catch (ReflectiveOperationException | SecurityException ex) {
+            log.debug("Failed to close AgentCore stream after early termination", ex);
         }
     }
 
@@ -922,55 +1453,76 @@ public class JiuwenCoreAgentHandler implements AgentHandler {
 
     @Override
     public QueryResponse query(ServeRequest request) {
-        FutureTask<QueryResponse> execution = new FutureTask<>(() -> {
-            if (supportsInvoke(agent)) {
-                Object session = runnerSession(request);
-                Object rawResult = executeAgent(buildExecutionInputs(request), session);
-                QueryResponse response = toQueryResponse(rawResult, request.getConversationId());
-                if (!isInterruptResponse(response) && !Thread.currentThread().isInterrupted()) {
-                    response.setMetadata(responseMetadata(session));
-                }
-                return response;
-            }
-            return queryViaStreaming(request);
-        });
-        // Run inline to preserve the caller's thread context and interruption state.
-        execution.run();
+        String sessionId = resolveSessionId(request);
+        beginSessionRequest(sessionId);
+        boolean[] releaseOnExit = {true};
         try {
-            return execution.get();
-        } catch (ExecutionException failure) {
-            Throwable cause = failure.getCause();
-            if (cause instanceof Error error) {
-                throw error;
+            FutureTask<QueryResponse> execution = new FutureTask<>(() -> {
+                if (supportsInvoke(agent)) {
+                    Object session = runnerSession(request);
+                    Object rawResult = executeAgent(buildExecutionInputs(request), session);
+                    QueryResponse response = toQueryResponse(rawResult, request.getConversationId());
+                    if (!isInterruptResponse(response) && !Thread.currentThread().isInterrupted()) {
+                        response.setMetadata(responseMetadata(session));
+                    }
+                    return response;
+                }
+                return queryViaStreaming(request, releaseOnExit);
+            });
+            // Run inline to preserve the caller's thread context and interruption state.
+            execution.run();
+            try {
+                return execution.get();
+            } catch (ExecutionException failure) {
+                Throwable cause = failure.getCause();
+                if (cause instanceof Error error) {
+                    throw error;
+                }
+                if (cause instanceof RuntimeException runtimeFailure) {
+                    throw structuredFailure(runtimeFailure);
+                }
+                throw new IllegalStateException("Unexpected checked query failure", cause);
+            } catch (InterruptedException failure) {
+                // Inline execution is already complete, so get() cannot wait or consume an interrupt.
+                throw new IllegalStateException("Completed query execution was interrupted", failure);
             }
-            if (cause instanceof RuntimeException runtimeFailure) {
-                throw structuredFailure(runtimeFailure);
-            }
-            throw new IllegalStateException("Unexpected checked query failure", cause);
-        } catch (InterruptedException failure) {
-            // Inline execution is already complete, so get() cannot wait or consume an interrupt.
-            throw new IllegalStateException("Completed query execution was interrupted", failure);
+        } finally {
+            endSessionRequest(sessionId, releaseOnExit[0]);
         }
     }
 
-    private QueryResponse queryViaStreaming(ServeRequest request) {
+    private QueryResponse queryViaStreaming(ServeRequest request, boolean[] releaseOnExit) {
         StringBuilder content = new StringBuilder();
         Object lastPayload = null;
         List<Map<String, Object>> interrupts = new ArrayList<>();
         List<StreamMode> streamModes = List.of(StreamMode.OUTPUT);
+        String sessionId = resolveSessionId(request);
         Object session = runnerSession(request);
         Iterator<Object> source = executeAgentStreaming(buildExecutionInputs(request), session,
                 streamModes);
-        while (source.hasNext()) {
-            Object payload = normalizeChunk(source.next());
-            if (QueryChunk.TYPE_ERROR.equals(mapToQueryChunkType(payload))) {
-                throw toStructuredStreamException(payload);
+        boolean shouldDrainForRelease = isRuntimeReleaseAgent();
+        boolean[] isExhausted = {false};
+        try {
+            while (source.hasNext()) {
+                Object payload = normalizeChunk(source.next());
+                if (QueryChunk.TYPE_ERROR.equals(mapToQueryChunkType(payload))) {
+                    throwStreamFailureAfterDrain(source, payload, shouldDrainForRelease, isExhausted);
+                }
+                lastPayload = payload;
+                if (isCoreInteraction(payload) && payload instanceof Map<?, ?> map) {
+                    interrupts.add(copyStringMap(map));
+                } else {
+                    appendContent(payload, content);
+                }
             }
-            lastPayload = payload;
-            if (isCoreInteraction(payload) && payload instanceof Map<?, ?> map) {
-                interrupts.add(copyStringMap(map));
-            } else {
-                appendContent(payload, content);
+            isExhausted[0] = true;
+        } finally {
+            if (!isExhausted[0]) {
+                closeQuietly(source);
+                if (shouldDrainForRelease) {
+                    markPendingRelease(sessionId);
+                    releaseOnExit[0] = false;
+                }
             }
         }
         if (!interrupts.isEmpty()) {
@@ -1131,7 +1683,7 @@ public class JiuwenCoreAgentHandler implements AgentHandler {
      */
     protected static Map<String, Object> buildInputs(ServeRequest request) {
         Map<String, Object> inputs = new LinkedHashMap<>();
-        inputs.put(INPUT_CONVERSATION_ID, request.getConversationId());
+        inputs.put(INPUT_CONVERSATION_ID, resolveSessionId(request));
         inputs.put(INPUT_MESSAGES, request.getMessages());
         inputs.put(INPUT_USER_ID, request.getUserId());
         inputs.put(INPUT_SPACE_ID, request.getSpaceId());
@@ -1289,12 +1841,12 @@ public class JiuwenCoreAgentHandler implements AgentHandler {
      */
     protected Object runnerSession(ServeRequest request) {
         String sessionId = resolveSessionId(request);
-        if (hasAgentCard(agent) && !useRequestScopedSession(request)) {
+        if (hasAgentCard(agent) && !useRequestScopedSession(request) && !requiresRequestScopedSession()) {
             return sessionId;
         }
         Object card = resolveSessionCard();
         AgentSessionApi session = AgentSession.createAgentSession(sessionId, sessionEnvs(request), card);
-        session.preRun(Map.of("inputs", Map.of()));
+        session.preRun(Map.of("inputs", buildInputs(request)));
         session.markPreRunDone();
         return session;
     }
@@ -1302,15 +1854,30 @@ public class JiuwenCoreAgentHandler implements AgentHandler {
     /**
      * Whether this handler should build an {@link AgentSessionApi} even for card-backed agents.
      *
-     * <p>The default keeps legacy Core behavior: card-backed agents receive a string session id and
-     * let Runner create its own {@link AgentSessionApi}. Subclasses may opt in when request-scoped
-     * envs must be visible to Core tools.
+     * <p>The default keeps legacy Core behavior for generic agents: card-backed agents receive a
+     * string session id and let Runner create its own {@link AgentSessionApi}. Subclasses may opt
+     * in when request-scoped envs must be visible to Core tools. ReActAgent/DeepAgent always get a
+     * request-scoped session through {@link #requiresRequestScopedSession()} so cancellation and
+     * runtime release can address the actual Core session.</p>
      *
      * @param request the serve request
      * @return {@code true} to force an explicit request-scoped session
      */
     protected boolean useRequestScopedSession(ServeRequest request) {
         return false;
+    }
+
+    private boolean requiresRequestScopedSession() {
+        try {
+            Object resolved = executionAgent();
+            return resolved instanceof ReActAgent || resolved instanceof DeepAgent;
+        } catch (BaseError | AgentExecutionException | IllegalStateException
+                | IllegalArgumentException | UnsupportedOperationException | NullPointerException
+                | ClassCastException | CompletionException | ConcurrentModificationException
+                | SecurityException ex) {
+            log.debug("Failed to resolve AgentCore agent for request-scoped session", ex);
+            return false;
+        }
     }
 
     private static String resolveSessionId(ServeRequest request) {

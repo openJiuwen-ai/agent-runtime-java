@@ -19,7 +19,9 @@ import static org.mockito.Mockito.when;
 import com.openjiuwen.core.common.exception.BaseError;
 import com.openjiuwen.core.common.exception.StatusCode;
 import com.openjiuwen.core.context.ContextEngine;
+import com.openjiuwen.core.context.ModelContext;
 import com.openjiuwen.core.controller.schema.ControllerOutput;
+import com.openjiuwen.core.foundation.llm.schema.UserMessage;
 import com.openjiuwen.core.multitenant.TenantContext;
 import com.openjiuwen.core.multitenant.TenantContextHolder;
 import com.openjiuwen.core.runner.Runner;
@@ -46,6 +48,7 @@ import com.openjiuwen.core.singleagent.interrupt.InterruptRequest;
 import com.openjiuwen.core.singleagent.interrupt.ToolCallInterruptRequest;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
 import com.openjiuwen.core.workflow.WorkflowOutput;
+import com.openjiuwen.harness.deep_agent.DeepAgent;
 import com.openjiuwen.harness.deep_agent.SessionBusyException;
 import com.openjiuwen.service.adapters.agentcore.external.ExternalSvcAdapterRegistrar;
 import com.openjiuwen.service.spec.dto.AgentFailureDescriptor;
@@ -59,14 +62,23 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 /**
  * JiuwenCoreAgentHandlerTest
@@ -1187,6 +1199,618 @@ class JiuwenCoreAgentHandlerTest {
     }
 
     @Test
+    void requestCompletionReleasesPooledSessionContext() {
+        ReActAgent agent = new ReActAgent(AgentCard.builder().id("c-repro-release-agent")
+                .name("c-repro-release-agent").description("repro").build());
+        ContextEngine contextEngine = agent.getContextEngine();
+        JiuwenCoreAgentHandler handler = new JiuwenCoreAgentHandler(agent) {
+            @Override
+            protected boolean useRequestScopedSession(ServeRequest request) {
+                return true;
+            }
+
+            @Override
+            protected Object executeAgent(Map<String, Object> inputs, Object session) {
+                contextEngine.createContext(null, session);
+                return Map.of("output", "ok");
+            }
+
+            @Override
+            protected Iterator<Object> executeAgentStreaming(Map<String, Object> inputs, Object session,
+                    List<StreamMode> streamModes) {
+                contextEngine.createContext(null, session);
+                return List.<Object>of(new OutputSchema("llm_output", 0, Map.of("content", "ok"))).iterator();
+            }
+        };
+
+        String querySession = "c-repro-query-release";
+        handler.query(request(querySession, "hello"));
+        assertThat(contextEngine.getContexts(querySession))
+                .as("query request must not retain pooled session context")
+                .isEmpty();
+
+        String streamSession = "c-repro-stream-release";
+        handler.streamQuery(request(streamSession, "hello"), collectingObserver(new ArrayList<>()));
+        assertThat(contextEngine.getContexts(streamSession))
+                .as("stream request must not retain pooled session context")
+                .isEmpty();
+    }
+
+    @Test
+    void concurrentSameSessionRequestReleasesOnlyAfterLastCompletes() throws Exception {
+        ReActAgent agent = new ReActAgent(AgentCard.builder().id("c-repro-concurrent-agent")
+                .name("c-repro-concurrent-agent").description("repro").build());
+        ContextEngine contextEngine = agent.getContextEngine();
+        CountDownLatch firstEntered = new CountDownLatch(1);
+        CountDownLatch allowFirstToFinish = new CountDownLatch(1);
+        AtomicInteger invocations = new AtomicInteger();
+        JiuwenCoreAgentHandler handler = new JiuwenCoreAgentHandler(agent) {
+            @Override
+            protected boolean useRequestScopedSession(ServeRequest request) {
+                return true;
+            }
+
+            @Override
+            protected Object executeAgent(Map<String, Object> inputs, Object session) {
+                contextEngine.createContext(null, session);
+                if (invocations.incrementAndGet() == 1) {
+                    firstEntered.countDown();
+                    try {
+                        if (!allowFirstToFinish.await(5, TimeUnit.SECONDS)) {
+                            throw new IllegalStateException("timed out waiting to finish first request");
+                        }
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException("interrupted while holding first request", ex);
+                    }
+                }
+                return Map.of("output", "ok");
+            }
+        };
+
+        String sessionId = "c-repro-concurrent-session";
+        ExecutorService pool = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(2), runnable -> new Thread(runnable, "issue178-query-test"));
+        try {
+            Future<QueryResponse> first = pool.submit(() -> handler.query(request(sessionId, "first")));
+            assertThat(firstEntered.await(5, TimeUnit.SECONDS)).isTrue();
+            Future<QueryResponse> second = pool.submit(() -> handler.query(request(sessionId, "second")));
+            second.get(5, TimeUnit.SECONDS);
+            assertThat(contextEngine.getContexts(sessionId))
+                    .as("in-flight request context must survive another request completion")
+                    .isNotEmpty();
+            allowFirstToFinish.countDown();
+            first.get(5, TimeUnit.SECONDS);
+            assertThat(contextEngine.getContexts(sessionId))
+                    .as("last request completion must release pooled context")
+                    .isEmpty();
+        } finally {
+            allowFirstToFinish.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void streamCancellationDrainsSourceBeforeReleasingContext() {
+        ReActAgent agent = new ReActAgent(AgentCard.builder().id("c-cancel-source-agent")
+                .name("c-cancel-source-agent").description("repro").build());
+        ContextEngine contextEngine = agent.getContextEngine();
+        AtomicInteger consumed = new AtomicInteger();
+        String sessionId = "c-cancel-source";
+        JiuwenCoreAgentHandler handler = new JiuwenCoreAgentHandler(agent) {
+            @Override
+            protected boolean useRequestScopedSession(ServeRequest request) {
+                return true;
+            }
+
+            @Override
+            protected Iterator<Object> executeAgentStreaming(Map<String, Object> inputs, Object session,
+                    List<StreamMode> streamModes) {
+                contextEngine.createContext(null, session);
+                return new Iterator<>() {
+                    private int index;
+
+                    @Override
+                    public boolean hasNext() {
+                        return index < 2;
+                    }
+
+                    @Override
+                    public Object next() {
+                        int current = index++;
+                        consumed.incrementAndGet();
+                        return new OutputSchema("llm_output", current, Map.of("content", "chunk" + current));
+                    }
+                };
+            }
+        };
+        List<QueryChunk> chunks = new ArrayList<>();
+        AtomicBoolean cancelled = new AtomicBoolean();
+        QueryStreamObserver observer = new QueryStreamObserver() {
+            @Override
+            public void onNext(QueryChunk chunk) {
+                chunks.add(chunk);
+                cancelled.set(true);
+            }
+
+            @Override
+            public void onError(Throwable error) {
+            }
+
+            @Override
+            public void onComplete() {
+            }
+
+            @Override
+            public boolean isCancelled() {
+                return cancelled.get();
+            }
+        };
+
+        handler.streamQuery(request(sessionId, "hello"), observer);
+
+        assertThat(chunks).hasSize(1);
+        assertThat(consumed).hasValue(2);
+        assertThat(contextEngine.getContexts(sessionId))
+                .as("cancelled stream must drain to worker completion before releasing context")
+                .isEmpty();
+    }
+
+    @Test
+    void streamCancellationAbortsDeepAgentTaskLoop() {
+        DeepAgent deepAgent = mock(DeepAgent.class);
+        when(deepAgent.reactAgent()).thenReturn(mock(ReActAgent.class));
+        String sessionId = "c-cancel-deep-agent";
+        JiuwenCoreAgentHandler handler = new JiuwenCoreAgentHandler(deepAgent) {
+            @Override
+            protected Iterator<Object> executeAgentStreaming(Map<String, Object> inputs, Object session,
+                    List<StreamMode> streamModes) {
+                return List.<Object>of(
+                        new OutputSchema("llm_output", 0, Map.of("content", "first")),
+                        new OutputSchema("llm_output", 1, Map.of("content", "tail"))).iterator();
+            }
+        };
+        AtomicBoolean cancelled = new AtomicBoolean();
+        QueryStreamObserver observer = new QueryStreamObserver() {
+            @Override
+            public void onNext(QueryChunk chunk) {
+                cancelled.set(true);
+            }
+
+            @Override
+            public void onError(Throwable error) {
+            }
+
+            @Override
+            public void onComplete() {
+            }
+
+            @Override
+            public boolean isCancelled() {
+                return cancelled.get();
+            }
+        };
+
+        handler.streamQuery(request(sessionId, "hello"), observer);
+
+        verify(deepAgent).requestAbort(sessionId);
+    }
+
+    @Test
+    void interruptedStreamClearsInterruptFlagDuringDrain() {
+        ReActAgent agent = new ReActAgent(AgentCard.builder().id("c-interrupt-drain-agent")
+                .name("c-interrupt-drain-agent").description("repro").build());
+        ContextEngine contextEngine = agent.getContextEngine();
+        AtomicInteger consumed = new AtomicInteger();
+        String sessionId = "c-interrupt-drain";
+        JiuwenCoreAgentHandler handler = new JiuwenCoreAgentHandler(agent) {
+            @Override
+            protected Iterator<Object> executeAgentStreaming(Map<String, Object> inputs, Object session,
+                    List<StreamMode> streamModes) {
+                contextEngine.createContext(null, session);
+                return new Iterator<>() {
+                    private int index;
+
+                    @Override
+                    public boolean hasNext() {
+                        if (Thread.currentThread().isInterrupted()) {
+                            throw new IllegalStateException("interrupted during drain");
+                        }
+                        return index < 2;
+                    }
+
+                    @Override
+                    public Object next() {
+                        int current = index++;
+                        consumed.incrementAndGet();
+                        return new OutputSchema("llm_output", current, Map.of("content", "chunk" + current));
+                    }
+                };
+            }
+        };
+        List<QueryChunk> chunks = new ArrayList<>();
+        AtomicBoolean interruptedOnce = new AtomicBoolean();
+        QueryStreamObserver observer = new QueryStreamObserver() {
+            @Override
+            public void onNext(QueryChunk chunk) {
+                chunks.add(chunk);
+                if (interruptedOnce.compareAndSet(false, true)) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+
+            @Override
+            public void onError(Throwable error) {
+            }
+
+            @Override
+            public void onComplete() {
+            }
+        };
+
+        try {
+            handler.streamQuery(request(sessionId, "hello"), observer);
+
+            assertThat(chunks).hasSize(1);
+            assertThat(consumed).hasValue(2);
+            assertThat(contextEngine.getContexts(sessionId)).isEmpty();
+            assertThat(Thread.currentThread().isInterrupted()).isFalse();
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    void requestCompletionReleasesExecutionAgentOverride() {
+        ReActAgent configured = new ReActAgent(AgentCard.builder().id("c-configured-agent")
+                .name("c-configured-agent").description("repro").build());
+        ReActAgent actual = new ReActAgent(AgentCard.builder().id("c-actual-agent")
+                .name("c-actual-agent").description("repro").build());
+        ContextEngine actualEngine = actual.getContextEngine();
+        JiuwenCoreAgentHandler handler = new JiuwenCoreAgentHandler(configured) {
+            @Override
+            protected Object executeAgent(Map<String, Object> inputs, Object session) {
+                actualEngine.createContext(null, session);
+                return Map.of("output", "ok");
+            }
+
+            @Override
+            protected Object executionAgent() {
+                return actual;
+            }
+        };
+
+        String sessionId = "c-execution-agent-override";
+        handler.query(request(sessionId, "hello"));
+
+        assertThat(actualEngine.getContexts(sessionId))
+                .as("release must target the executed agent, not the configured one")
+                .isEmpty();
+    }
+
+    @Test
+    void reactAgentForcesRequestScopedSessionEvenWhenSubclassDisablesHook() {
+        ReActAgent agent = new ReActAgent(AgentCard.builder().id("c-forced-scoped-agent")
+                .name("c-forced-scoped-agent").description("repro").build());
+        JiuwenCoreAgentHandler handler = new JiuwenCoreAgentHandler(agent) {
+            @Override
+            protected boolean useRequestScopedSession(ServeRequest request) {
+                return false;
+            }
+        };
+
+        assertThat(handler.runnerSession(request("c-forced-scoped", "hello")))
+                .isInstanceOf(AgentSessionApi.class);
+    }
+
+    @Test
+    void streamErrorDrainsSourceBeforeReleasingContext() {
+        ReActAgent agent = new ReActAgent(AgentCard.builder().id("c-error-drain-agent")
+                .name("c-error-drain-agent").description("repro").build());
+        ContextEngine contextEngine = agent.getContextEngine();
+        AtomicInteger consumed = new AtomicInteger();
+        String sessionId = "c-error-drain";
+        JiuwenCoreAgentHandler handler = new JiuwenCoreAgentHandler(agent) {
+            @Override
+            protected boolean useRequestScopedSession(ServeRequest request) {
+                return true;
+            }
+
+            @Override
+            protected Iterator<Object> executeAgentStreaming(Map<String, Object> inputs, Object session,
+                    List<StreamMode> streamModes) {
+                contextEngine.createContext(null, session);
+                return new Iterator<>() {
+                    private int index;
+
+                    @Override
+                    public boolean hasNext() {
+                        return index < 2;
+                    }
+
+                    @Override
+                    public Object next() {
+                        int current = index++;
+                        consumed.incrementAndGet();
+                        if (current == 0) {
+                            return new OutputSchema("error", 0,
+                                    Map.of("output", "boom", "result_type", "error"));
+                        }
+                        return new OutputSchema("llm_output", 1, Map.of("content", "tail"));
+                    }
+                };
+            }
+        };
+        List<Throwable> errors = new ArrayList<>();
+        QueryStreamObserver observer = new QueryStreamObserver() {
+            @Override
+            public void onNext(QueryChunk chunk) {
+            }
+
+            @Override
+            public void onError(Throwable error) {
+                errors.add(error);
+            }
+
+            @Override
+            public void onComplete() {
+            }
+        };
+
+        handler.streamQuery(request(sessionId, "hello"), observer);
+
+        assertThat(errors).isNotEmpty();
+        assertThat(consumed).hasValue(2);
+        assertThat(contextEngine.getContexts(sessionId)).isEmpty();
+    }
+
+    @Test
+    void drainTimeoutReleasesSessionAfterGracePeriodWithoutBlockingRequest() throws Exception {
+        ReActAgent agent = new ReActAgent(AgentCard.builder().id("c-drain-timeout-agent")
+                .name("c-drain-timeout-agent").description("repro").build());
+        ContextEngine contextEngine = agent.getContextEngine();
+        CountDownLatch drainStarted = new CountDownLatch(1);
+        CountDownLatch allowDrain = new CountDownLatch(1);
+        AtomicInteger streamCalls = new AtomicInteger();
+        String sessionId = "c-drain-timeout";
+        JiuwenCoreAgentHandler handler = new JiuwenCoreAgentHandler(agent) {
+            @Override
+            protected long streamDrainTimeoutMs() {
+                return 100L;
+            }
+
+            @Override
+            protected long pendingReleaseRetryDelayMs() {
+                return 1000L;
+            }
+
+            @Override
+            protected Object executeAgent(Map<String, Object> inputs, Object session) {
+                contextEngine.createContext(null, session);
+                return Map.of("output", "ok");
+            }
+
+            @Override
+            protected Iterator<Object> executeAgentStreaming(Map<String, Object> inputs, Object session,
+                    List<StreamMode> streamModes) {
+                contextEngine.createContext(null, session);
+                if (streamCalls.incrementAndGet() > 1) {
+                    return List.<Object>of(new OutputSchema("llm_output", 0, Map.of("content", "ok")))
+                            .iterator();
+                }
+                return new Iterator<>() {
+                    private int index;
+
+                    @Override
+                    public boolean hasNext() {
+                        if (index == 0) {
+                            return true;
+                        }
+                        drainStarted.countDown();
+                        try {
+                            allowDrain.await(5, TimeUnit.SECONDS);
+                            return false;
+                        } catch (InterruptedException ex) {
+                            Thread.currentThread().interrupt();
+                            return false;
+                        }
+                    }
+
+                    @Override
+                    public Object next() {
+                        index = 1;
+                        return new OutputSchema("llm_output", 0, Map.of("content", "first"));
+                    }
+                };
+            }
+        };
+        AtomicBoolean cancelled = new AtomicBoolean();
+        QueryStreamObserver observer = new QueryStreamObserver() {
+            @Override
+            public void onNext(QueryChunk chunk) {
+                cancelled.set(true);
+            }
+
+            @Override
+            public void onError(Throwable error) {
+            }
+
+            @Override
+            public void onComplete() {
+            }
+
+            @Override
+            public boolean isCancelled() {
+                return cancelled.get();
+            }
+        };
+
+        try {
+            long startNanos = System.nanoTime();
+            handler.streamQuery(request(sessionId, "hello"), observer);
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+
+            assertThat(elapsedMs).isLessThan(2000L);
+            assertThat(drainStarted.await(1, TimeUnit.SECONDS)).isTrue();
+            assertThat(contextEngine.getContexts(sessionId))
+                    .as("timed-out drain must keep the runtime during the pending grace period")
+                    .isNotEmpty();
+            awaitCondition(() -> contextEngine.getContexts(sessionId).isEmpty(), 5000L);
+            assertThat(contextEngine.getContexts(sessionId))
+                    .as("pending release must not leave the context pool entry forever")
+                    .isEmpty();
+
+            handler.query(request(sessionId, "after-timeout"));
+            assertThat(contextEngine.getContexts(sessionId))
+                    .as("subsequent request must release after a timed-out drain")
+                    .isEmpty();
+        } finally {
+            allowDrain.countDown();
+        }
+    }
+
+    @Test
+    void drainFailureReleasesSessionAfterGracePeriod() throws InterruptedException {
+        ReActAgent agent = new ReActAgent(AgentCard.builder().id("c-drain-failure-agent")
+                .name("c-drain-failure-agent").description("repro").build());
+        ContextEngine contextEngine = agent.getContextEngine();
+        AtomicInteger streamCalls = new AtomicInteger();
+        JiuwenCoreAgentHandler handler = new JiuwenCoreAgentHandler(agent) {
+            @Override
+            protected long pendingReleaseRetryDelayMs() {
+                return 1000L;
+            }
+
+            @Override
+            protected Object executeAgent(Map<String, Object> inputs, Object session) {
+                contextEngine.createContext(null, session);
+                return Map.of("output", "ok");
+            }
+
+            @Override
+            protected Iterator<Object> executeAgentStreaming(Map<String, Object> inputs, Object session,
+                    List<StreamMode> streamModes) {
+                contextEngine.createContext(null, session);
+                if (streamCalls.incrementAndGet() > 1) {
+                    return List.<Object>of(new OutputSchema("llm_output", 0, Map.of("content", "ok")))
+                            .iterator();
+                }
+                return new Iterator<>() {
+                    private int index;
+
+                    @Override
+                    public boolean hasNext() {
+                        if (index == 0) {
+                            return true;
+                        }
+                        throw new IllegalStateException("stream drain failed");
+                    }
+
+                    @Override
+                    public Object next() {
+                        index = 1;
+                        return new OutputSchema("llm_output", 0, Map.of("content", "first"));
+                    }
+                };
+            }
+        };
+
+        String sessionId = "c-drain-failure-pending";
+        AtomicBoolean cancelled = new AtomicBoolean();
+        QueryStreamObserver observer = new QueryStreamObserver() {
+            @Override
+            public void onNext(QueryChunk chunk) {
+                cancelled.set(true);
+            }
+
+            @Override
+            public void onError(Throwable error) {
+            }
+
+            @Override
+            public void onComplete() {
+            }
+
+            @Override
+            public boolean isCancelled() {
+                return cancelled.get();
+            }
+        };
+        handler.streamQuery(request(sessionId, "first"), observer);
+        assertThat(contextEngine.getContexts(sessionId))
+                .as("drain failure must keep context pending instead of racing a release")
+                .isNotEmpty();
+
+        awaitCondition(() -> contextEngine.getContexts(sessionId).isEmpty(), 5000L);
+        assertThat(contextEngine.getContexts(sessionId))
+                .as("pending release must not leave the context pool entry forever")
+                .isEmpty();
+
+        handler.query(request(sessionId, "after-drain-failure"));
+        assertThat(contextEngine.getContexts(sessionId))
+                .as("subsequent request must release after a failed drain")
+                .isEmpty();
+    }
+
+    @Test
+    void blankConversationIdUsesAndReleasesDefaultSessionContext() {
+        ReActAgent agent = new ReActAgent(AgentCard.builder().id("c-blank-release-agent")
+                .name("c-blank-release-agent").description("repro").build());
+        ContextEngine contextEngine = agent.getContextEngine();
+        JiuwenCoreAgentHandler handler = new JiuwenCoreAgentHandler(agent) {
+            @Override
+            protected Object executeAgent(Map<String, Object> inputs, Object session) {
+                AgentSession agentSession = AgentSession.createAgentSession(
+                        String.valueOf(inputs.get("conversation_id")), Map.of(), null);
+                contextEngine.createContext(null, agentSession);
+                return Map.of("output", "ok");
+            }
+        };
+
+        ServeRequest blankRequest = request("placeholder", "hello");
+        blankRequest.setConversationId("");
+        handler.query(blankRequest);
+        assertThat(contextEngine.getContexts("default_session")).isEmpty();
+        assertThat(contextEngine.getContexts("")).isEmpty();
+        assertThat(contextEngine.getContexts("null")).isEmpty();
+
+        ServeRequest nullRequest = request("placeholder", "hello");
+        nullRequest.setConversationId(null);
+        handler.query(nullRequest);
+        assertThat(contextEngine.getContexts("default_session")).isEmpty();
+        assertThat(contextEngine.getContexts("null")).isEmpty();
+    }
+
+    @Test
+    void requestCompletionKeepsLegacyBaseAgentContext() {
+        ContextEngine contextEngine = mock(ContextEngine.class);
+        com.openjiuwen.core.singleagent.legacy.agent.BaseAgent legacyAgent =
+                mock(com.openjiuwen.core.singleagent.legacy.agent.BaseAgent.class);
+        when(legacyAgent.getContextEngine()).thenReturn(contextEngine);
+        JiuwenCoreAgentHandler handler = new JiuwenCoreAgentHandler(legacyAgent) {
+            @Override
+            protected boolean useRequestScopedSession(ServeRequest request) {
+                return true;
+            }
+
+            @Override
+            protected Object executeAgent(Map<String, Object> inputs, Object session) {
+                return Map.of("output", "ok");
+            }
+
+            @Override
+            protected Iterator<Object> executeAgentStreaming(Map<String, Object> inputs, Object session,
+                    List<StreamMode> streamModes) {
+                return List.<Object>of(new OutputSchema("llm_output", 0, Map.of("content", "ok"))).iterator();
+            }
+        };
+
+        handler.query(request("c-legacy-context", "hello"));
+
+        verify(contextEngine, org.mockito.Mockito.never()).clearContext(any(), any());
+    }
+
+    @Test
     void resumeSessionContinuesFromPersistedBoundary() {
         InMemoryCheckpointer checkpointer = new InMemoryCheckpointer();
         CheckpointerFactory.setDefaultCheckpointer(checkpointer);
@@ -1215,6 +1839,36 @@ class JiuwenCoreAgentHandlerTest {
             assertThatThrownBy(() -> handler.resumeSession(sessionId))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("Resume rejected");
+        } finally {
+            CheckpointerFactory.setDefaultCheckpointer(null);
+            TenantContextHolder.clearCurrentTenant();
+        }
+    }
+
+    @Test
+    void resumeSessionRoutesNonWhitelistedFailureThroughPausedEvidenceRestore() {
+        InMemoryCheckpointer checkpointer = new InMemoryCheckpointer();
+        CheckpointerFactory.setDefaultCheckpointer(checkpointer);
+        String sessionId = "c-resume-unexpected-failure";
+        seedPausedCursor(checkpointer, sessionId, 6L, "TOOL_CALL", "search");
+        JiuwenCoreAgentHandler handler = new JiuwenCoreAgentHandler(new ResumeCapturingAgent()) {
+            @Override
+            protected void continueFromBoundary(String id) {
+                throw new UncheckedIOException("unexpected continuation failure",
+                        new IOException("simulated"));
+            }
+        };
+
+        try {
+            assertThatThrownBy(() -> handler.resumeSession(sessionId))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Resume continuation failed")
+                    .hasCauseInstanceOf(UncheckedIOException.class)
+                    .satisfies(failure -> {
+                        assertThat(failure.getCause().getSuppressed()).isNotEmpty();
+                        assertThat(failure.getCause().getSuppressed()[0].getMessage())
+                                .contains("Paused evidence not restored");
+                    });
         } finally {
             CheckpointerFactory.setDefaultCheckpointer(null);
             TenantContextHolder.clearCurrentTenant();
@@ -1385,6 +2039,52 @@ class JiuwenCoreAgentHandlerTest {
                 .hasMessageContaining("Session compaction failed")
                 .hasMessageContaining("cannot find context");
         verify(contextEngine, org.mockito.Mockito.never()).saveContexts(any());
+    }
+
+    @Test
+    void compactSessionRestoresReleasedReActAgentContextFromCheckpoint() {
+        CheckpointerFactory.setDefaultCheckpointer(new InMemoryCheckpointer());
+        String sessionId = "c-compact-after-release";
+        AtomicReference<ModelContext> restoredContext = new AtomicReference<>();
+        ReActAgent agent = new ReActAgent(AgentCard.builder().id("c-compact-real-agent")
+                .name("c-compact-real-agent").description("compact").build()) {
+            @Override
+            public ModelContext initContext(AgentSessionApi session) {
+                ModelContext context = super.initContext(session);
+                restoredContext.set(context);
+                return context;
+            }
+        };
+        ContextEngine contextEngine = agent.getContextEngine();
+        JiuwenCoreAgentHandler handler = new JiuwenCoreAgentHandler(agent) {
+            @Override
+            protected Object executeAgent(Map<String, Object> inputs, Object session) {
+                var context = contextEngine.createContext(null, session);
+                context.addMessages(new UserMessage("history before compaction")).toCompletableFuture().join();
+                contextEngine.saveContexts(session);
+                if (session instanceof AgentSession agentSession) {
+                    agentSession.commit();
+                }
+                return Map.of("output", "ok");
+            }
+        };
+
+        try {
+            handler.query(request(sessionId, "hello"));
+            assertThat(contextEngine.getContexts(sessionId)).isEmpty();
+
+            Map<String, Object> result = handler.compactSession(sessionId, null);
+
+            assertThat(result).containsEntry("session_id", sessionId);
+            assertThat(result).containsEntry("result", "noop");
+            assertThat(restoredContext.get()).isNotNull();
+            assertThat(restoredContext.get().getMessages(null, true))
+                    .extracting(message -> message.getContentAsString())
+                    .contains("history before compaction");
+            assertThat(contextEngine.getContexts(sessionId)).isEmpty();
+        } finally {
+            CheckpointerFactory.setDefaultCheckpointer(null);
+        }
     }
 
     /**
@@ -1849,6 +2549,13 @@ class JiuwenCoreAgentHandlerTest {
         @Override
         public void registerToRunner() {
             registerToRunnerCalls++;
+        }
+    }
+
+    private static void awaitCondition(BooleanSupplier condition, long timeoutMs) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        while (!condition.getAsBoolean() && System.nanoTime() < deadline) {
+            Thread.sleep(20L);
         }
     }
 }
