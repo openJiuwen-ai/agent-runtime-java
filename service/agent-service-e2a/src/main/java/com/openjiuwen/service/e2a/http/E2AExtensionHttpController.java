@@ -78,7 +78,7 @@ public class E2AExtensionHttpController {
 
     private static final String SOURCES_PROVIDERS = "sources-providers";
 
-    private static final String[] BOOLEAN_QUERY_KEYS = {"with_installed", "refresh_marketplaces"};
+    private static final String[] BOOLEAN_QUERY_KEYS = {"with_installed", "refresh_marketplaces", "refresh", "desc"};
 
     /** Parameters of the markets and sources that are numbers, objects or lists; the gateway writes them as JSON. */
     private static final String[] JSON_QUERY_KEYS = {"limit", "page", "page_size", "min_stars", "threshold", "filter",
@@ -139,11 +139,7 @@ public class E2AExtensionHttpController {
     @GetMapping("/skills")
     public ResponseEntity<Map<String, Object>> listSkills(@RequestParam Map<String, String> query,
             @RequestHeader HttpHeaders headers) {
-        Map<String, Object> params = new LinkedHashMap<>(query);
-        for (String key : BOOLEAN_QUERY_KEYS) {
-            params.computeIfPresent(key, (ignored, value) -> parseBoolean(String.valueOf(value)));
-        }
-        return answer("skills.list", params, headers);
+        return answer("skills.list", withBooleans(query), headers);
     }
 
     /**
@@ -171,7 +167,7 @@ public class E2AExtensionHttpController {
         "/skills/sources", "/skills/sources/search", "/skills/updates"})
     public ResponseEntity<Map<String, Object>> readMarket(HttpServletRequest request,
             @RequestParam Map<String, String> query, @RequestHeader HttpHeaders headers) {
-        Map<String, Object> params = new LinkedHashMap<>(query);
+        Map<String, Object> params = withBooleans(query);
         for (String key : JSON_QUERY_KEYS) {
             params.computeIfPresent(key, (ignored, value) -> parseJson(String.valueOf(value)));
         }
@@ -360,6 +356,20 @@ public class E2AExtensionHttpController {
             params.putAll(rest);
         }
         params.put(NAME, name);
+        return params;
+    }
+
+    /**
+     * Give the boolean parameters of a query the type they have over WebSocket.
+     *
+     * @param query request parameters
+     * @return a copy with parsed booleans
+     */
+    private static Map<String, Object> withBooleans(Map<String, String> query) {
+        Map<String, Object> params = new LinkedHashMap<>(query);
+        for (String key : BOOLEAN_QUERY_KEYS) {
+            params.computeIfPresent(key, (ignored, value) -> parseBoolean(String.valueOf(value)));
+        }
         return params;
     }
 

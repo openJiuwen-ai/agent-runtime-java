@@ -16,6 +16,7 @@ import com.openjiuwen.service.e2a.bridge.FamilyHandler;
 import com.openjiuwen.service.e2a.bridge.HandlerResult;
 import com.openjiuwen.service.e2a.dispatch.E2ADispatcher;
 import com.openjiuwen.service.e2a.wire.E2AConstants;
+import com.openjiuwen.service.e2a.wire.E2AEnvelope;
 import com.openjiuwen.service.e2a.wire.E2AJson;
 
 import org.junit.jupiter.api.Test;
@@ -143,6 +144,27 @@ class E2AExtensionHttpControllerTest {
         // A search for a number stays a text: only parameters that are numbers over WebSocket are converted.
         assertThat(handler.last().request().params()).containsOnly(Map.entry("session_id", "s1"),
                 Map.entry("q", "42"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true, true", "True, true", "1, true", "false, false", "FALSE, false", "0, false"})
+    void get_marketBooleanQuery_matchesWebSocketParams(String text, boolean isExpected) throws Exception {
+        Map<String, Object> params = Map.of("q", "pdf", "cache_mode", "prefer_cache", "refresh", isExpected, "desc",
+                isExpected);
+        E2AEnvelope envelope = new E2AEnvelope(null, "r1", null, "web", "u1", "skills.teamskillshub.search", params,
+                false, null, null, null, null);
+
+        call(get(PREFIX + "/skills/teamskillshub/search").param("q", "pdf").param("cache_mode", "prefer_cache")
+                .param("refresh", text).param("desc", text));
+
+        assertThat(handler.last().request().params()).isEqualTo(E2ARequestContext.fromEnvelope(envelope).params());
+    }
+
+    @Test
+    void get_marketBooleanQueryThatIsNoBoolean_isLeftToTheHandler() throws Exception {
+        call(get(PREFIX + "/skills/teamskillshub/search").param("refresh", "maybe"));
+
+        assertThat(handler.last().request().params()).containsOnly(Map.entry("refresh", "maybe"));
     }
 
     @Test
