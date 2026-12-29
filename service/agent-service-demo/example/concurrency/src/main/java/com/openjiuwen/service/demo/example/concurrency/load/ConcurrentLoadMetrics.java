@@ -129,11 +129,19 @@ public final class ConcurrentLoadMetrics {
      * @return latency in milliseconds
      */
     public long percentileMs(double percentile) {
-        if (latenciesMs.isEmpty()) {
-            return 0L;
-        }
+        return percentileMs(sortedLatencies(), percentile);
+    }
+
+    private List<Long> sortedLatencies() {
         List<Long> sorted = new ArrayList<>(latenciesMs);
         sorted.sort(Long::compareTo);
+        return sorted;
+    }
+
+    private static long percentileMs(List<Long> sorted, double percentile) {
+        if (sorted.isEmpty()) {
+            return 0L;
+        }
         int index = (int) Math.ceil(percentile * sorted.size()) - 1;
         index = Math.max(0, Math.min(index, sorted.size() - 1));
         return sorted.get(index);
@@ -145,9 +153,10 @@ public final class ConcurrentLoadMetrics {
      * @return formatted metrics summary
      */
     public String summary() {
+        List<Long> sorted = sortedLatencies();
         return String.format(Locale.ROOT,
             "total=%d success=%d failure=%d successRate=%.2f%% duration=%.2fs qps=%.2f p50=%dms p95=%dms p99=%dms",
             total(), successCount.get(), failureCount.get(), successRate() * 100.0D, durationSeconds(), qps(),
-            percentileMs(0.50D), percentileMs(0.95D), percentileMs(0.99D));
+            percentileMs(sorted, 0.50D), percentileMs(sorted, 0.95D), percentileMs(sorted, 0.99D));
     }
 }

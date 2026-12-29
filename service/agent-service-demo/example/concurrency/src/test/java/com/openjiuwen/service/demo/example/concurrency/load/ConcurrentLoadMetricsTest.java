@@ -30,4 +30,22 @@ class ConcurrentLoadMetricsTest {
         assertThat(metrics.percentileMs(0.50D)).isEqualTo(200L);
         assertThat(metrics.summary()).contains("successRate=66.67%");
     }
+
+    @Test
+    void emptySummaryUsesZeroLatencies() {
+        assertThat(new ConcurrentLoadMetrics().summary()).endsWith("p50=0ms p95=0ms p99=0ms");
+    }
+
+    @Test
+    void summaryUsesNearestRanksAndIncludesNewSamples() {
+        ConcurrentLoadMetrics metrics = new ConcurrentLoadMetrics();
+        for (int latency = 100; latency > 0; latency--) {
+            metrics.recordSuccess(latency);
+        }
+
+        assertThat(metrics.summary()).endsWith("p50=50ms p95=95ms p99=99ms");
+        metrics.recordFailure(101);
+        assertThat(metrics.summary()).endsWith("p50=51ms p95=96ms p99=100ms");
+        assertThat(metrics.percentileMs(0.95D)).isEqualTo(96L);
+    }
 }
