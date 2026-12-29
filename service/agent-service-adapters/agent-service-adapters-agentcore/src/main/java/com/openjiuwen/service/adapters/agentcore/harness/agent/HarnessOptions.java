@@ -8,6 +8,8 @@ import com.fasterxml.jackson.core.type.TypeReference;
 
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
 import com.openjiuwen.harness.security.skillauthorization.SkillGrantStore;
+import com.openjiuwen.service.adapters.agentcore.harness.cron.HarnessCronBackend;
+import com.openjiuwen.service.adapters.agentcore.harness.cron.HarnessCronContext;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpLease;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessJson;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.ManagedCommandRuntime;
@@ -53,6 +55,8 @@ public final class HarnessOptions {
     private final Integer skillStaleInvokeLimit;
     private final Boolean isProgressiveToolEnabled;
     private final Boolean isKvCacheAffinityEnabled;
+    private final HarnessCronBackend cronBackend;
+    private final HarnessCronContext cronContext;
 
     private HarnessOptions(Builder builder) {
         this.additionalRails = List.copyOf(builder.additionalRails);
@@ -74,6 +78,8 @@ public final class HarnessOptions {
         this.skillStaleInvokeLimit = builder.skillStaleInvokeLimit;
         this.isProgressiveToolEnabled = builder.isProgressiveToolEnabled;
         this.isKvCacheAffinityEnabled = builder.isKvCacheAffinityEnabled;
+        this.cronBackend = builder.cronBackend;
+        this.cronContext = builder.cronContext;
     }
 
     /**
@@ -307,6 +313,27 @@ public final class HarnessOptions {
     }
 
     /**
+     * Returns the backend that manages scheduled tasks for this agent, or {@code null} when the agent has no
+     * cron tools.
+     *
+     * @return the cron backend, or {@code null}
+     * @since 2026-12-24
+     */
+    public HarnessCronBackend cronBackend() {
+        return cronBackend;
+    }
+
+    /**
+     * Returns the request context the cron tools run in.
+     *
+     * @return the cron context, or {@code null} when {@link #cronBackend()} is {@code null}
+     * @since 2026-12-24
+     */
+    public HarnessCronContext cronContext() {
+        return cronContext;
+    }
+
+    /**
      * Builder for {@link HarnessOptions}.
      *
      * @since 0.1.0
@@ -331,8 +358,24 @@ public final class HarnessOptions {
         private Integer skillStaleInvokeLimit;
         private Boolean isProgressiveToolEnabled;
         private Boolean isKvCacheAffinityEnabled;
+        private HarnessCronBackend cronBackend;
+        private HarnessCronContext cronContext;
 
         private Builder() {
+        }
+
+        /**
+         * Enables the cron tools backed by the given scheduled-task backend.
+         *
+         * @param backend the cron backend, or {@code null} to leave cron tools out
+         * @param context request context of this agent's chat turn
+         * @return this builder
+         * @since 2026-12-24
+         */
+        public Builder cronTools(HarnessCronBackend backend, HarnessCronContext context) {
+            this.cronBackend = backend;
+            this.cronContext = context;
+            return this;
         }
 
         /**

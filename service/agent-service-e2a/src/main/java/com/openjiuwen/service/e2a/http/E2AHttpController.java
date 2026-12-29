@@ -13,6 +13,7 @@ import jakarta.servlet.http.HttpServletRequest;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -464,6 +465,20 @@ public class E2AHttpController {
     }
 
     /**
+     * Resolve a cron job's project binding.
+     *
+     * @param body binding query, carrying {@code work_mode}, {@code project_id} or {@code project_dir}
+     * @param headers the request headers; the correlation, user, group, bot and channel ids are read from them
+     * @return the resolved project binding
+     */
+    @PostMapping("/projects/actions/resolve-cron-binding")
+    public ResponseEntity<Map<String, Object>> resolveCronProjectBinding(
+        @RequestBody(required = false) Map<String, Object> body,
+        @RequestHeader HttpHeaders headers) {
+        return unary("project.cron.resolve_binding", orEmpty(body), null, headers, false);
+    }
+
+    /**
      * Read the metadata of a project.
      *
      * @param projectId project id
@@ -509,6 +524,52 @@ public class E2AHttpController {
         params.put(PROJECT_ID, projectId);
         return unary("project.get_sessions", params, null, requestId, userId, channelId,
                 identity(groupId, botId, userId), false);
+    }
+
+    /**
+     * List the cron execution sessions of a project.
+     *
+     * @param projectId project id
+     * @param cronId optional cron job id filter
+     * @param limit optional page size
+     * @param offset optional page offset
+     * @param headers the request headers; the correlation, user, group, bot and channel ids are read from them
+     * @return the cron execution sessions of the project
+     */
+    @GetMapping("/projects/{project_id}/cron-sessions")
+    public ResponseEntity<Map<String, Object>> listProjectCronSessions(@PathVariable(PROJECT_ID) String projectId,
+        @RequestParam(value = "cron_id", required = false) String cronId,
+        @RequestParam(value = "limit", required = false) String limit,
+        @RequestParam(value = "offset", required = false) String offset,
+        @RequestHeader HttpHeaders headers) {
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put(PROJECT_ID, projectId);
+        if (cronId != null) {
+            params.put("cron_id", cronId);
+        }
+        if (limit != null) {
+            params.put("limit", limit);
+        }
+        if (offset != null) {
+            params.put("offset", offset);
+        }
+        return unary("project.get_cron_sessions", params, null, headers, false);
+    }
+
+    /**
+     * Delete the execution sessions of a cron job.
+     *
+     * @param cronId cron job id whose execution sessions are deleted
+     * @param headers the request headers; the correlation, user, group, bot and channel ids are read from them
+     * @return the per-session deletion results
+     */
+    @DeleteMapping("/cron/{cron_id}/sessions")
+    public ResponseEntity<Map<String, Object>> deleteCronSessions(
+        @PathVariable("cron_id") String cronId,
+        @RequestHeader HttpHeaders headers) {
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("cron_id", cronId);
+        return unary("cron.sessions.delete", params, null, headers, false);
     }
 
     /**
@@ -1018,6 +1079,23 @@ public class E2AHttpController {
         }
     }
 
+    /**
+     * Dispatches a unary call whose correlation, user, channel and identity headers are read from the request
+     * headers, so an endpoint needs one header parameter instead of five.
+     *
+     * @param method the E2A method tag
+     * @param body the request parameters, may be {@code null}
+     * @param sessionId session id from the path, may be {@code null}
+     * @param headers the request headers that carry the correlation, user, channel and identity ids
+     * @param shouldCollectRecords whether the handler's records are collected
+     * @return the answer of the handler
+     */
+    private ResponseEntity<Map<String, Object>> unary(String method, Map<String, Object> body, String sessionId,
+            HttpHeaders headers, boolean shouldCollectRecords) {
+        return unary(method, body, sessionId, header(headers, "X-Request-Id"), header(headers, "X-User-Id"),
+                header(headers, "X-Channel-Id"), identity(headers), shouldCollectRecords);
+    }
+
     private ResponseEntity<Map<String, Object>> unary(String method, Map<String, Object> body, String sessionId,
             String requestId, String userId, String channelId, E2ARequestContext.TenantIdentity identity,
             boolean shouldCollectRecords) {
@@ -1159,6 +1237,18 @@ public class E2AHttpController {
     }
 
     /**
+     * Returns the header value, {@code null} when the headers are {@code null} or the header is absent or blank.
+     *
+     * @param headers the request headers, may be {@code null}
+     * @param name the name of the header
+     * @return the header value, {@code null} when absent or blank
+     */
+    private static String header(HttpHeaders headers, String name) {
+        String value = headers == null ? null : headers.getFirst(name);
+        return value == null || value.isBlank() ? null : value;
+    }
+
+    /**
      * Puts a non-null, non-blank value under the key; blank strings and absent values contribute nothing.
      *
      * @param target the map that receives the value
@@ -1204,6 +1294,16 @@ public class E2AHttpController {
      */
     private static E2ARequestContext.TenantIdentity identity(String groupId, String botId, String userId) {
         return new E2ARequestContext.TenantIdentity(groupId, botId, userId);
+    }
+
+    /**
+     * Collects the identity headers of one request in their raw form.
+     *
+     * @param headers the request headers
+     * @return the raw identity triple
+     */
+    private static E2ARequestContext.TenantIdentity identity(HttpHeaders headers) {
+        return identity(header(headers, "X-Group-Id"), header(headers, "X-Bot-Id"), header(headers, "X-User-Id"));
     }
 
     private static String text(Object value) {

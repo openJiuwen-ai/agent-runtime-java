@@ -22,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * Network tools with timeout, response-size and SSRF guardrails.
@@ -32,6 +33,10 @@ import java.util.Map;
  */
 public final class WebToolProvider implements HarnessToolProvider {
     private static final int MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+    private static final Pattern SCRIPT_STYLE = Pattern.compile(
+            "<(script|style)[^>]*>.*?</\\1>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern TAGS = Pattern.compile("<[^>]+>");
+    private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
     @Override
     public String id() {
@@ -111,12 +116,31 @@ public final class WebToolProvider implements HarnessToolProvider {
                 if (bytes.length > MAX_RESPONSE_BYTES) {
                     throw new IllegalArgumentException("web response exceeds 2 MiB");
                 }
-                return new WebHttpResponse(status, new String(bytes, StandardCharsets.UTF_8));
+                String contentType = connection.getContentType();
+                return new WebHttpResponse(status,
+                        normalizeText(new String(bytes, StandardCharsets.UTF_8), contentType));
             } finally {
                 connection.disconnect();
             }
         }
         throw new IllegalArgumentException("too many web redirects");
+    }
+
+    /**
+     * Mirrors Python's webpage text normalization: HTML scripts/styles and tags are removed and
+     * whitespace collapsed, so tool results and persisted history stay bounded like the Python tool.
+     *
+     * @param raw raw response body text, may be null
+     * @param contentType response content type, may be null
+     * @return normalized text
+     */
+    static String normalizeText(String raw, String contentType) {
+        String text = raw == null ? "" : raw;
+        if (contentType != null && contentType.toLowerCase(Locale.ROOT).contains("html")) {
+            text = SCRIPT_STYLE.matcher(text).replaceAll(" ");
+            text = TAGS.matcher(text).replaceAll(" ");
+        }
+        return WHITESPACE.matcher(text).replaceAll(" ").trim();
     }
 
     private static int timeout(Map<String, String> environment, String key, int fallback) {

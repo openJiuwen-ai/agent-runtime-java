@@ -36,7 +36,7 @@ import java.util.Map;
  * @param isProcessing whether a chat request is running
  * @param isPinned reserved
  * @param pinOrder reserved
- * @param cronId reserved
+ * @param cronId id of the scheduled task that owns the session, empty for ordinary sessions
  * @param teamName reserved
  * @param teamTemplateId reserved
  * @param permissionSelection permission profile chosen for the session, or {@code null} before the first
@@ -253,7 +253,23 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         double epoch = now.toEpochMilli() / 1000.0D;
         return new SessionMetadata(sessionId, request.channelId(), request.userId(), request.title(),
                 request.mode(), request.workMode(), request.model(), request.projectId(), request.projectDir(),
-                "active", 0, now.toString(), now.toString(), epoch, epoch, false, false, 0, "", "", "", null, 0L);
+                "active", 0, now.toString(), now.toString(), epoch, epoch, false, false, 0, request.cronId(), "", "",
+                null, 0L);
+    }
+
+    /**
+     * Copy with a changed pin state; pinning never touches last-message timestamps.
+     *
+     * @param isValue whether the session is pinned
+     * @param order position among pinned sessions, 0 when unpinned
+     * @return the copy
+     */
+    public SessionMetadata withPinned(boolean isValue, int order) {
+        Instant now = Instant.now();
+        return new SessionMetadata(sessionId, channelId, userId, title, mode, workMode, model, projectId,
+                projectDir, status, messageCount, createdAt, now.toString(), lastMessageAt, lastUserMessageAt,
+                isProcessing, isValue, isValue ? Math.max(1, order) : 0, cronId, teamName, teamTemplateId,
+                permissionSelection, runtimeStateRevision, sessionEquipment);
     }
 
     /**
@@ -375,8 +391,8 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         out.put("project_dir", projectDir);
         out.put("status", status);
         out.put("message_count", messageCount);
-        out.put("created_at", createdAt);
-        out.put("updated_at", updatedAt);
+        out.put("created_at", epochSeconds(createdAt));
+        out.put("updated_at", epochSeconds(updatedAt));
         out.put("last_message_at", lastMessageAt);
         out.put("last_user_message_at", lastUserMessageAt);
         out.put("is_processing", isProcessing);
@@ -461,6 +477,23 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
 
     private static boolean bool(Object value) {
         return value instanceof Boolean isParsed ? isParsed : Boolean.parseBoolean(string(value));
+    }
+
+    private static double epochSeconds(String value) {
+        if (value == null || value.isBlank()) {
+            return 0D;
+        }
+        String text = value.strip();
+        try {
+            return Double.parseDouble(text);
+        } catch (NumberFormatException ignored) {
+            // ISO 8601 timestamps from older Java metadata files.
+        }
+        try {
+            return Instant.parse(text).toEpochMilli() / 1000.0D;
+        } catch (RuntimeException ignored) {
+            return 0D;
+        }
     }
 
     private static double instantEpoch(String value) {

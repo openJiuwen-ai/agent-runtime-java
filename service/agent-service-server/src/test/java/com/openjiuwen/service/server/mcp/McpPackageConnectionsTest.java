@@ -7,6 +7,7 @@ package com.openjiuwen.service.server.mcp;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -253,7 +254,12 @@ class McpPackageConnectionsTest {
     void connect_skillsCannotBeCopied_isNotConnected() throws IOException {
         Path root = McpPackageFixture.write(fixture.paths, "mcp_hub", "trip",
                 "\"integration\":{\"type\":\"skill-only\"},\"skills\":[{\"dir\":\"s\"}]", "s/SKILL.md", "x");
-        Files.createSymbolicLink(root.resolve("s/secrets"), dataRoot);
+        try {
+            Files.createSymbolicLink(root.resolve("s/secrets"), dataRoot);
+        } catch (IOException | UnsupportedOperationException unsupported) {
+            assumeTrue(false, "symbolic links are not available: " + unsupported.getMessage());
+            return;
+        }
 
         assertThat(fixture.call("mcp.connect", Map.of("name", "trip")).getCode()).isEqualTo("MCP_INTERNAL");
 

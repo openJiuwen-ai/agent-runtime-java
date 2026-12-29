@@ -6,6 +6,7 @@ package com.openjiuwen.service.server.mcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -61,6 +62,8 @@ class McpPackagesTest {
         Path root = PackageFiles.manifest(directory.resolve("pack"), Map.of("integration",
                 Map.of("type", "skill-only"), "skills", List.of(Map.of("dir", "skills"))));
         Path closed = Files.createDirectories(root.resolve("skills/closed"));
+        assumeTrue(Files.getFileStore(closed).supportsFileAttributeView("posix"),
+                "POSIX permissions are required");
         Files.setPosixFilePermissions(closed, Set.of());
         try {
             assertThat(McpPackages.read(root, "hub").skillDirectories()).isEmpty();
@@ -87,7 +90,12 @@ class McpPackagesTest {
         Path root = Files.createDirectories(directory.resolve("pack"));
         Files.writeString(directory.resolve("secret.json"), "{\"mcpServers\":{\"a\":{\"url\":\"u\"}}}");
         Files.writeString(root.resolve("two.json"), "{\"mcpServers\":{\"a\":{\"url\":\"u\"},\"b\":{\"url\":\"u\"}}}");
-        Files.createSymbolicLink(root.resolve("link.json"), directory.resolve("secret.json"));
+        try {
+            Files.createSymbolicLink(root.resolve("link.json"), directory.resolve("secret.json"));
+        } catch (IOException | UnsupportedOperationException unsupported) {
+            assumeTrue(false, "symbolic links are not available: " + unsupported.getMessage());
+            return;
+        }
 
         assertRefused(root, Map.of("package_type", "plugin"), "package_type must equal mcp");
         assertRefused(root, Map.of("integration", Map.of("type", "x")), "integration.type must be");

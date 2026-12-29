@@ -21,6 +21,8 @@
     </parent>
 
     <modules>
+        <module>common/runtime-scheduler-common</module>
+        <module>manager/gateway-cron</module>
         <module>service</module>
     </modules>
 
@@ -60,6 +62,7 @@
         <lombok.version>1.18.32</lombok.version>
         <log4j2.version>2.26.1</log4j2.version>
         <kotlin.version>2.4.10</kotlin.version>
+        <cron-utils.version>9.2.1</cron-utils.version>
 
     </properties>
 
@@ -104,6 +107,26 @@
             </dependency>
 
             <!-- ② Service leaf modules（${revision} 是 CI-friendly，flatten 会展开为字面值） -->
+            <dependency>
+                <groupId>com.openjiuwen</groupId>
+                <artifactId>runtime-scheduler-common</artifactId>
+                <version>${revision}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.openjiuwen</groupId>
+                <artifactId>gateway-cron</artifactId>
+                <version>${revision}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.openjiuwen</groupId>
+                <artifactId>agent-service-heartbeat</artifactId>
+                <version>${revision}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.cronutils</groupId>
+                <artifactId>cron-utils</artifactId>
+                <version>${cron-utils.version}</version>
+            </dependency>
             <dependency>
                 <groupId>com.openjiuwen</groupId>
                 <artifactId>agent-service-spec</artifactId>
