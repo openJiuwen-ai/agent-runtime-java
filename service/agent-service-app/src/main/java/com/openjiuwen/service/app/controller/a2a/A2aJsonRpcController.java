@@ -345,88 +345,105 @@ public class A2aJsonRpcController {
 
     private ResponseEntity<SseEmitter> streamToSse(Flow.Publisher<StreamingEventKind> publisher, Object requestId) {
         SseEmitter emitter = new SseEmitter(0L);
-        AtomicBoolean disconnected = new AtomicBoolean();
-        AtomicReference<Flow.Subscription> active = new AtomicReference<>();
-        Runnable cancel = () -> {
-            disconnected.set(true);
-            Flow.Subscription subscription = active.getAndSet(null);
-            if (subscription != null) {
-                subscription.cancel();
-            }
-        };
-        emitter.onCompletion(cancel);
-        emitter.onError(error -> cancel.run());
+        SseSubscriber subscriber = new SseSubscriber(emitter, requestId);
+        emitter.onCompletion(subscriber::cancel);
+        emitter.onError(error -> subscriber.cancel());
         emitter.onTimeout(() -> {
-            cancel.run();
+            subscriber.cancel();
             emitter.complete();
         });
-        CompletableFuture.runAsync(() -> publisher.subscribe(new Flow.Subscriber<>() {
-            /**
-             * Called when the subscription is established.
-             *
-             * @param s the flow subscription
-             */
-            public void onSubscribe(Flow.Subscription s) {
-                active.set(s);
-                // The servlet can finish before the asynchronous subscribe call returns.
-                if (disconnected.get()) {
-                    cancel.run();
-                    return;
-                }
-                s.request(1);
-            }
-
-            /**
-             * Called when a new streaming event is received.
-             *
-             * @param e the streaming event
-             */
-            public void onNext(StreamingEventKind e) {
-                try {
-                    String data = A2aJsonRpcProtocol.resultEnvelope(requestId, serializeA2aJson(e));
-                    emitter.send(SseEmitter.event().name("jsonrpc").data(data));
-                    Flow.Subscription subscription = active.get();
-                    if (subscription != null) {
-                        subscription.request(1);
-                    }
-                } catch (org.a2aproject.sdk.jsonrpc.common.json.JsonProcessingException | java.io.IOException
-                        | RuntimeException ex) {
-                    log.error("A2A SSE event delivery failed requestId={}", requestId, ex);
-                    cancel.run();
-                    emitter.completeWithError(ex);
-                }
-            }
-
-            /**
-             * Called when the stream encounters an error.
-             *
-             * @param t the error
-             */
-            public void onError(Throwable t) {
-                log.error("A2A SSE publisher failed requestId={}", requestId, t);
-                active.set(null);
-                emitter.completeWithError(t);
-            }
-
-            /**
-             * Called when the stream completes normally.
-             */
-            public void onComplete() {
-                active.set(null);
-                emitter.complete();
-            }
-        }), SSE_EXECUTOR).whenComplete((ignored, failure) -> {
+        CompletableFuture<Void> task = CompletableFuture.runAsync(() -> publisher.subscribe(subscriber), SSE_EXECUTOR);
+        task.whenComplete((ignored, failure) -> {
             if (failure != null) {
                 log.error("A2A SSE subscription failed requestId={}", requestId, failure);
                 // subscribe() may throw synchronously (e.g. executor rejection) before the
                 // subscriber's onError is wired; without this the emitter never completes
                 // and the SSE connection hangs until the client times out. Complete on an
                 // already-completed emitter is a no-op, so this is safe on all paths.
-                cancel.run();
+                subscriber.cancel();
                 emitter.completeWithError(failure);
             }
         });
         return ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM).body(emitter);
+    }
+
+    private static final class SseSubscriber implements Flow.Subscriber<StreamingEventKind> {
+        private final SseEmitter emitter;
+        private final Object requestId;
+        private final AtomicBoolean disconnected = new AtomicBoolean();
+        private final AtomicReference<Flow.Subscription> active = new AtomicReference<>();
+
+        private SseSubscriber(SseEmitter emitter, Object requestId) {
+            this.emitter = emitter;
+            this.requestId = requestId;
+        }
+
+        private void cancel() {
+            disconnected.set(true);
+            Flow.Subscription subscription = active.getAndSet(null);
+            if (subscription != null) {
+                subscription.cancel();
+            }
+        }
+
+        /**
+         * Called when the subscription is established.
+         *
+         * @param s the flow subscription
+         */
+        @Override
+        public void onSubscribe(Flow.Subscription s) {
+            active.set(s);
+            // The servlet can finish before the asynchronous subscribe call returns.
+            if (disconnected.get()) {
+                cancel();
+                return;
+            }
+            s.request(1);
+        }
+
+        /**
+         * Called when a new streaming event is received.
+         *
+         * @param e the streaming event
+         */
+        @Override
+        public void onNext(StreamingEventKind e) {
+            try {
+                String data = A2aJsonRpcProtocol.resultEnvelope(requestId, serializeA2aJson(e));
+                emitter.send(SseEmitter.event().name("jsonrpc").data(data));
+                Flow.Subscription subscription = active.get();
+                if (subscription != null) {
+                    subscription.request(1);
+                }
+            } catch (org.a2aproject.sdk.jsonrpc.common.json.JsonProcessingException | java.io.IOException
+                    | RuntimeException ex) {
+                log.error("A2A SSE event delivery failed requestId={}", requestId, ex);
+                cancel();
+                emitter.completeWithError(ex);
+            }
+        }
+
+        /**
+         * Called when the stream encounters an error.
+         *
+         * @param t the error
+         */
+        @Override
+        public void onError(Throwable t) {
+            log.error("A2A SSE publisher failed requestId={}", requestId, t);
+            active.set(null);
+            emitter.completeWithError(t);
+        }
+
+        /**
+         * Called when the stream completes normally.
+         */
+        @Override
+        public void onComplete() {
+            active.set(null);
+            emitter.complete();
+        }
     }
 
     private ResponseEntity<?> handleGetTask(JsonObject request, Object id, ServerCallContext ctx,
