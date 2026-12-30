@@ -5,9 +5,10 @@ SSH_USER=root
 SSH_PASS=
 
 # namespace，多套环境相互隔离
-NS=dev-a
+# 先去服务器执行 kubectl get pods -A -o wide 查重
+NS=
 
-# 部署根目录；官方部署工具会复制到 $REMOTE_DIR/jiuwenswarm-ee
+# 部署根目录；管理员执行 bash dev.sh tool up 时把官方部署工具复制到 $REMOTE_DIR/jiuwenswarm-ee
 REMOTE_DIR=/opt/huawei/easyLink
 # 源码存放根目录（留空则 = $REMOTE_DIR/code；源码落 <CODE_ROOT>/<ns>/）
 # CODE_ROOT=/data/code
@@ -23,8 +24,14 @@ CORE_SRC=D:\..\agent-core
 JAVA_CORE_SRC=D:\..\agent-core-java
 JAVA_RUNTIME_SRC=D:\..\agent-runtime-java
 
-# 并发路数（1~16，默认 2；用于多仓同步及 jar/全量源码分片并发；并发 SSH 过多可能被服务端 reset，公网按单流限速时可调大）
+# 并发路数（1~16，默认 2；用于多仓同步及 jar/全量源码分片并发；多用户同服务器同时同步时叠加容易触发服务端 SSH reset，保持 2 或更低）
 # PARALLEL=2
+
+# 本 NS 固定 NodePort（多用户同服务器不同 NS 时务必各自固定不同端口，避免自动分配竞态；留空则自动分配并复用）
+# 例：dev-a 用 30003/30004
+# kubectl get svc -A -o wide | grep web-nodeport 查看已使用端口
+WEB_NODE_PORT=
+MANAGER_WEB_NODE_PORT=
 
 # Java AgentServer jar 文件名（可选）
 # 留空时自动按 JAVA_RUNTIME_SRC/pom.xml 的 <revision> 推导 agent-service-server-<revision>.jar，
