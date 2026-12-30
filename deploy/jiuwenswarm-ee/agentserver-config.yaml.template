@@ -1,0 +1,26 @@
+# Java AgentServer 模型兜底配置模板（不含密钥，可随部署包分发）
+#
+# 部署时复制为 config/<ns>/agentserver-config.yaml，并替换以下占位符：
+#   <<MODEL_NAME>>  模型别名/模型名，如 GLM-5.4（与管理面 model_template 对齐）
+#   <<API_BASE>>    OpenAI 兼容接口地址，如 https://<host>/v1
+#   <<API_KEY>>     真实 API Key（仅落目标服务器，勿提交到代码仓库）
+#
+# 挂载链路：
+#   jiuwenswarm-ee/templates/agentserver.template.json 中 java-model-config 卷
+#   hostPath type=File 指向 $REMOTE_DIR/config/<ns>/agentserver-config.yaml
+#   → 动态 Java Pod 内 ${JAVA_DATA_DIR}/config/config.yaml
+# full 模式下 Gateway 通过 runtime HTTP/SSE 下发身份三元组，Java 侧优先查企业库
+# gateway_<ns>.model_template；本文件仅在无身份/企业库未就绪时作为兜底基线。
+models:
+  defaults:
+    - alias: <<MODEL_NAME>>
+      is_default: true
+      model_client_config:
+        api_base: <<API_BASE>>
+        api_key: <<API_KEY>>
+        model_name: <<MODEL_NAME>>
+        client_provider: OpenAI
+        timeout: 360
+        verify_ssl: false
+      model_config_obj:
+        temperature: 0.95

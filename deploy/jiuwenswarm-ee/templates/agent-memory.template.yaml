@@ -1,0 +1,88 @@
+# One writer per product namespace. Kubernetes retains its claim on scale-down/deletion.
+apiVersion: v1
+kind: Service
+metadata:
+  name: jiuwenswarm-agent-memory
+  namespace: "<<NAMESPACE>>"
+spec:
+  selector:
+    app: jiuwenswarm-agent-memory
+  ports:
+    - name: http
+      port: 8137
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: jiuwenswarm-agent-memory
+  namespace: "<<NAMESPACE>>"
+spec:
+  serviceName: jiuwenswarm-agent-memory
+  replicas: 1
+  selector:
+    matchLabels:
+      app: jiuwenswarm-agent-memory
+  template:
+    metadata:
+      labels:
+        app: jiuwenswarm-agent-memory
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: agent-memory
+          image: "<<AGENT_MEMORY_IMAGE>>"
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: JIUWEN_MEMORY_ISSUE_TENANT_KEYS
+              value: "true"
+          ports:
+            - name: http
+              containerPort: 8137
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+            timeoutSeconds: 5
+          volumeMounts:
+            - name: agent-memory-data
+              mountPath: /app/agent-memory/data
+            - name: agent-memory-keys
+              mountPath: /run/memory-keys
+            - name: agent-memory-config
+              mountPath: /tmp/agent-memory-config.yml
+              readOnly: true
+      volumes:
+        - name: agent-memory-config
+          hostPath:
+            path: /tmp/agent-memory-config.yml
+            type: FileOrCreate
+  volumeClaimTemplates:
+    - metadata:
+        name: agent-memory-data
+      spec:
+        storageClassName: <<DATA_STORAGE_CLASS>>
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: "<<AGENT_MEMORY_STORAGE_SIZE>>"
+    - metadata:
+        name: agent-memory-keys
+      spec:
+        storageClassName: <<DATA_STORAGE_CLASS>>
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 16Mi

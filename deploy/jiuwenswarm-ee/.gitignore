@@ -1,0 +1,7 @@
+# 根目录忽略 .env.*，此处放行部署配置
+!.env.custom
+
+# 本机私密配置与临时 SSH_ASKPASS
+dev.conf
+.askpass.*
+.dev-build-cache/
