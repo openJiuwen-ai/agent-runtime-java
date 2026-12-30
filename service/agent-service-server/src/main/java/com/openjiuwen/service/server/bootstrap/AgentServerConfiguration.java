@@ -65,6 +65,7 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.env.Environment;
 
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
@@ -424,6 +425,7 @@ public class AgentServerConfiguration {
      * @param enterpriseOptions the enterprise configuration source, absent for the personal edition
      * @param pool the pool that lends agents to requests
      * @param workspace the workspace interface, which installs prebuilt skills and checks the write quota
+     * @param environment the Spring environment, which carries the external sandbox switch
      * @return the routing handler
      */
     @Bean
@@ -431,14 +433,26 @@ public class AgentServerConfiguration {
     public RoutingAgentHandler routingAgentHandler(PooledCoreRunnerLifecycle lifecycle, CommandRuntimeRegistry runtimes,
             McpConnections connections, AgentServerProperties properties,
             ObjectProvider<EnterpriseAgentOptions> enterpriseOptions, AgentPool pool, EnterpriseWorkspace workspace,
-            PermissionLayers permissionLayers) {
+            PermissionLayers permissionLayers, Environment environment) {
         EnterpriseAgentOptions enterprise = enterpriseOptions.getIfAvailable(() -> EnterpriseAgentOptions.EMPTY);
         return new RoutingAgentHandler(new PooledTurnFactory(pool, new EquippedAgentFactory(connections::acquire,
-                runtimes, properties.resolveDataDirectory().resolve("workspace"),
+                runtimes, properties.resolveDataDirectory().resolve("workspace"), externalSandboxEnabled(environment),
                 (options, request, agentWorkspace) -> applyInstance(options, request, agentWorkspace, enterprise,
                         workspace, permissionLayers),
                 (profile, agentWorkspace, options) ->
                         HarnessAgentFactory.buildHandler(toDefinition(profile), agentWorkspace, options, lifecycle))));
+    }
+
+    /**
+     * Reads whether an external sandbox service is connected to this deployment. The property is the one the
+     * sandbox client factory of the adapter is created on, so the two agree: while it is set, the command tools
+     * of the adapter stay out of the agent and its {@code bash} tool is the one the model reaches.
+     *
+     * @param environment the Spring environment
+     * @return whether the property {@code openjiuwen.service.external.sandbox.enabled} is {@code true}
+     */
+    private static boolean externalSandboxEnabled(Environment environment) {
+        return environment.getProperty("openjiuwen.service.external.sandbox.enabled", Boolean.class, false);
     }
 
     /**

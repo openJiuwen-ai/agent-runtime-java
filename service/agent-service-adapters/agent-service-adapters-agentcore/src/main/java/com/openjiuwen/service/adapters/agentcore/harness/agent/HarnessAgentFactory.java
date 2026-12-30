@@ -19,6 +19,7 @@ import com.openjiuwen.harness.rails.security.SecurityRail;
 import com.openjiuwen.harness.rails.skills.SkillUseRail;
 import com.openjiuwen.harness.rails.SysOperationRail;
 import com.openjiuwen.harness.schema.config.DeepAgentConfig;
+import com.openjiuwen.harness.security.HostGuard;
 import com.openjiuwen.harness.workspace.Workspace;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.HarnessPromptTemplates;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.ResponsePromptRail;
@@ -42,6 +43,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Builds the {@link DeepAgent} the AgentServer runs.
@@ -90,9 +92,15 @@ public final class HarnessAgentFactory {
         Objects.requireNonNull(options, "options");
         Path resolvedWorkspace = workspace(workspaceRoot);
         HarnessToolContext toolContext = new HarnessToolContext(resolvedWorkspace);
-        ManagedCommandRuntime commandRuntime = resolveCommandRuntime(options, resolvedWorkspace);
-        if (commandRuntime != null) {
-            toolContext = toolContext.withCommandRuntime(commandRuntime);
+
+        // While an external sandbox service is connected, the command tools of this module stay out of the
+        // agent: the bash tool of agent-core runs the command through the sandbox, and it reaches the model
+        // only when no tool of this module holds the name first.
+        if (!options.isExternalSandboxEnabled()) {
+            ManagedCommandRuntime commandRuntime = resolveCommandRuntime(options, resolvedWorkspace);
+            if (commandRuntime != null) {
+                toolContext = toolContext.withCommandRuntime(commandRuntime);
+            }
         }
         List<Object> tools = new ArrayList<>(HarnessToolRegistry.defaults().build(toolContext));
         return buildWithPrompt(HARNESS_AGENT_ID, DEFAULT_NAME, "Harness Deep agent", model, resolvedWorkspace,
@@ -337,12 +345,14 @@ public final class HarnessAgentFactory {
     private static HarnessPermissionRail permissionRail(Path workspaceRoot, HarnessOptions options) {
         Function<String, Map<String, Object>> policyFactory = options.permissionPolicyFactory();
         if (policyFactory != null) {
-            return new HarnessPermissionRail(policyFactory, workspaceRoot, options.permissionDecisionSink());
+            return new HarnessPermissionRail(policyFactory, workspaceRoot, options.permissionDecisionSink(),
+                    guardOf(options));
         }
         boolean isEnabled = options.isPermissionPolicyEnabled();
         Map<String, Object> policyBody = options.permissionPolicyBody();
         if (isEnabled && policyBody == null) {
-            return new HarnessPermissionRail(workspaceRoot);
+            return new HarnessPermissionRail(HarnessPermissionRail.builtInPermissions(), workspaceRoot,
+                    guardOf(options));
         }
         if (policyBody != null && !(policyBody.get("enabled") instanceof Boolean)) {
             // A body without a boolean enabled leaves the engine off, the way Python's
@@ -356,7 +366,19 @@ public final class HarnessAgentFactory {
         if (!isEnabled) {
             policy.put("enabled", false);
         }
-        return new HarnessPermissionRail(policy, workspaceRoot);
+        return new HarnessPermissionRail(policy, workspaceRoot, guardOf(options));
+    }
+
+    /**
+     * Gives the host process guard the options name, or {@code null} when the agent uses the guard of the
+     * process it runs in.
+     *
+     * @param options the options carrying the guard factory
+     * @return the guard, {@code null} for the one of the current process
+     */
+    private static HostGuard guardOf(HarnessOptions options) {
+        Supplier<HostGuard> factory = options.hostGuardFactory();
+        return factory == null ? null : factory.get();
     }
 
     private static Path workspace(Path workspaceRoot) {

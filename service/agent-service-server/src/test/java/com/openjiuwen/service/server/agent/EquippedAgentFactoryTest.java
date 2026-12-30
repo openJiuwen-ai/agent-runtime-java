@@ -78,6 +78,7 @@ class EquippedAgentFactoryTest {
                 home.resolve("managed").toString(), home.resolve("legacy").toString());
         assertThat(options.disabledSkills()).containsExactly("pdf");
         assertThat(options.commandRuntime()).isSameAs(created.get(0));
+        assertThat(options.isExternalSandboxEnabled()).isFalse();
         assertThat(options.isPermissionPolicyEnabled()).isTrue();
         // agent-core shares servers configured this way between all agents.
         assertThat(options.mcps()).isEmpty();
@@ -120,6 +121,35 @@ class EquippedAgentFactoryTest {
         factory().build(profile(), TurnEquipment.NONE, request("default")).stop();
 
         assertThat(steps).containsExactly("runtime", "build", "stop");
+    }
+
+    @Test
+    void build_externalSandboxConnected_borrowsNoRuntimeAndPassesTheSwitchToTheAgent() {
+        // The adapter leaves its command tools out while the switch is on, so a borrowed runtime would have
+        // no user; the registry is not asked at all.
+        runtimeFailure = new IllegalStateException("must not be asked");
+
+        AgentHandler agent = factory(true).build(profile(), equipment(), request("default"));
+
+        assertThat(options.isExternalSandboxEnabled()).isTrue();
+        assertThat(options.commandRuntime()).isNull();
+        assertThat(options.commandRuntimeFactory()).isNull();
+        assertThat(options.isPermissionPolicyEnabled()).isTrue();
+        agent.stop();
+
+        assertThat(steps).containsExactly("lease tenant-a [amap]", "build", "stop", "lease closed");
+        assertThat(created).isEmpty();
+    }
+
+    @Test
+    void build_externalSandboxConnected_andTheAgentFails_releasesTheLeaseOnce() {
+        buildFailure = new IllegalStateException("bad model");
+
+        assertThatThrownBy(() -> factory(true).build(profile(), equipment(), request("default")))
+                .isSameAs(buildFailure);
+
+        assertThat(steps).containsExactly("lease tenant-a [amap]", "build", "lease closed");
+        assertThat(created).isEmpty();
     }
 
     @Test
@@ -168,11 +198,15 @@ class EquippedAgentFactoryTest {
     }
 
     private EquippedAgentFactory factory() {
+        return factory(false);
+    }
+
+    private EquippedAgentFactory factory(boolean externalSandboxEnabled) {
         return new EquippedAgentFactory((scope, servers) -> {
             steps.add("lease " + scope + " " + servers.stream().map(McpServerSpec::name).toList());
             throwIfSet(leaseFailure);
             return new RecordingLease();
-        }, runtimes, home.resolve("fallback"), instanceOptions, (profile, workspace, built) -> {
+        }, runtimes, home.resolve("fallback"), externalSandboxEnabled, instanceOptions, (profile, workspace, built) -> {
             steps.add("build");
             options = built;
             throwIfSet(buildFailure);

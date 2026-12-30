@@ -6,6 +6,7 @@ package com.openjiuwen.service.adapters.agentcore.harness.agent;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
+import com.openjiuwen.harness.security.HostGuard;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpLease;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessJson;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.ManagedCommandRuntime;
@@ -19,6 +20,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Options applied on top of the built-in defaults when {@link HarnessAgentFactory} builds an agent.
@@ -41,6 +43,7 @@ public final class HarnessOptions {
     private final Duration timeout;
     private final ManagedCommandRuntime commandRuntime;
     private final Function<Path, ManagedCommandRuntime> commandRuntimeFactory;
+    private final boolean externalSandboxEnabled;
     private final boolean permissionPolicyEnabled;
     private final List<String> disabledSkills;
     private final McpLease mcpLease;
@@ -48,6 +51,7 @@ public final class HarnessOptions {
     private final Function<String, Map<String, Object>> permissionPolicyFactory;
     private final String agentGuardMode;
     private final Consumer<RememberedPermission> permissionDecisionSink;
+    private final Supplier<HostGuard> hostGuardFactory;
 
     private HarnessOptions(Builder builder) {
         this.additionalRails = List.copyOf(builder.additionalRails);
@@ -58,6 +62,7 @@ public final class HarnessOptions {
         this.timeout = builder.timeout;
         this.commandRuntime = builder.commandRuntime;
         this.commandRuntimeFactory = builder.commandRuntimeFactory;
+        this.externalSandboxEnabled = builder.externalSandboxEnabled;
         this.permissionPolicyEnabled = builder.permissionPolicyEnabled;
         this.disabledSkills = List.copyOf(builder.disabledSkills);
         this.mcpLease = builder.mcpLease;
@@ -65,6 +70,7 @@ public final class HarnessOptions {
         this.permissionPolicyFactory = builder.permissionPolicyFactory;
         this.agentGuardMode = builder.agentGuardMode;
         this.permissionDecisionSink = builder.permissionDecisionSink;
+        this.hostGuardFactory = builder.hostGuardFactory;
     }
 
     /**
@@ -194,6 +200,22 @@ public final class HarnessOptions {
     }
 
     /**
+     * Reports whether an external sandbox service is connected to the deployment. The command runtime of this
+     * module is the protection in use while no sandbox service is connected. While one is connected the
+     * {@code bash} tool is the one of agent-core, which runs the command through the sandbox, so the command
+     * tools of this module stay out of the agent and leave the tool name to it. A command runtime set through
+     * {@link Builder#commandRuntime(ManagedCommandRuntime)} or
+     * {@link Builder#commandRuntimeFactory(Function)} is then not registered with the agent either. The
+     * default is {@code false}.
+     *
+     * @return whether an external sandbox service is connected
+     * @since 2026-12-29
+     */
+    public boolean isExternalSandboxEnabled() {
+        return externalSandboxEnabled;
+    }
+
+    /**
      * Reports whether the permission engine of the built agent is enabled. When it is disabled, the permission
      * rail lets every tool call through without asking the user. The default is {@code true}, which applies the
      * built-in permission policy.
@@ -256,6 +278,20 @@ public final class HarnessOptions {
     }
 
     /**
+     * Gives the factory of the host process guard, or {@code null} when the agent uses the guard of the process
+     * it runs in. The guard refuses a command that would terminate the process the agent runs in or one it
+     * started; see {@link HostGuard}. A deployment that runs the agent inside another process, or that starts
+     * processes outside the tree of the agent, hands a factory that gives a guard built around its own process
+     * set.
+     *
+     * @return the factory of the host process guard, {@code null} for the guard of the current process
+     * @since 2026-12-29
+     */
+    public Supplier<HostGuard> hostGuardFactory() {
+        return hostGuardFactory;
+    }
+
+    /**
      * Builder for {@link HarnessOptions}.
      *
      * @since 0.1.0
@@ -269,6 +305,7 @@ public final class HarnessOptions {
         private Duration timeout = DEFAULT_TIMEOUT;
         private ManagedCommandRuntime commandRuntime;
         private Function<Path, ManagedCommandRuntime> commandRuntimeFactory;
+        private boolean externalSandboxEnabled;
         private boolean permissionPolicyEnabled = true;
         private final List<String> disabledSkills = new ArrayList<>();
         private McpLease mcpLease = McpLease.none();
@@ -276,6 +313,7 @@ public final class HarnessOptions {
         private Function<String, Map<String, Object>> permissionPolicyFactory;
         private String agentGuardMode = HarnessAgentGuardMode.fromEnvironment();
         private Consumer<RememberedPermission> permissionDecisionSink;
+        private Supplier<HostGuard> hostGuardFactory;
 
         private Builder() {
         }
@@ -405,6 +443,22 @@ public final class HarnessOptions {
             return this;
         }
 
+        /**
+         * Sets whether an external sandbox service is connected to the deployment. While one is connected the
+         * command tools of this module stay out of the agent, so that the {@code bash} tool of agent-core is
+         * the one the model reaches; see {@link HarnessOptions#isExternalSandboxEnabled()}. This method does
+         * not connect a sandbox: it only decides whether the tool name is left free. The default is
+         * {@code false}.
+         *
+         * @param enabled whether an external sandbox service is connected
+         * @return this builder
+         * @since 2026-12-29
+         */
+        public Builder externalSandboxEnabled(boolean enabled) {
+            this.externalSandboxEnabled = enabled;
+            return this;
+        }
+
     /**
      * Sets whether the permission engine of the built agent is enabled. When it is disabled, every tool call
      * runs without asking the user. The default is {@code true}.
@@ -476,6 +530,20 @@ public final class HarnessOptions {
      */
     public Builder permissionDecisionSink(Consumer<RememberedPermission> sink) {
         this.permissionDecisionSink = sink;
+        return this;
+    }
+
+    /**
+     * Sets the factory of the host process guard; see {@link HarnessOptions#hostGuardFactory()}. The factory is
+     * asked once, when the permission engine of an agent is rebuilt, so it should give a guard around a process
+     * set the deployment keeps current.
+     *
+     * @param factory gives the host process guard; {@code null} for the guard of the current process
+     * @return this builder
+     * @since 2026-12-29
+     */
+    public Builder hostGuardFactory(Supplier<HostGuard> factory) {
+        this.hostGuardFactory = factory;
         return this;
     }
 

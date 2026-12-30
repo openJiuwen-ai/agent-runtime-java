@@ -69,6 +69,7 @@ public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedF
     private final LeaseSource leases;
     private final CommandRuntimeRegistry runtimes;
     private final Path fallbackWorkspace;
+    private final boolean externalSandboxEnabled;
     private final InstanceOptions instanceOptions;
     private final AgentBuilder builder;
 
@@ -78,14 +79,19 @@ public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedF
      * @param leases source of the MCP servers; not asked for a turn without servers
      * @param runtimes owner of the command runtimes
      * @param fallbackWorkspace the directory an agent works in when its request names none
+     * @param externalSandboxEnabled whether an external sandbox service is connected to this deployment; while
+     *                              one is, no command runtime is borrowed and the command tools of the adapter
+     *                              stay out of the agent, so that its {@code bash} tool is the one the model
+     *                              reaches
      * @param instanceOptions adds the options of the instance a request names
      * @param builder builds the agent
      */
     public EquippedAgentFactory(LeaseSource leases, CommandRuntimeRegistry runtimes, Path fallbackWorkspace,
-            InstanceOptions instanceOptions, AgentBuilder builder) {
+            boolean externalSandboxEnabled, InstanceOptions instanceOptions, AgentBuilder builder) {
         this.leases = leases;
         this.runtimes = runtimes;
         this.fallbackWorkspace = fallbackWorkspace;
+        this.externalSandboxEnabled = externalSandboxEnabled;
         this.instanceOptions = instanceOptions;
         this.builder = builder;
     }
@@ -108,17 +114,23 @@ public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedF
 
     private AgentHandler buildWithRuntime(ModelProfile profile, TurnEquipment equipment, ServeRequest request,
             Path workspace, McpLease lease) {
-        ManagedCommandRuntime runtime = runtimes.acquire(workspace);
+        // While an external sandbox service is connected, no command runtime is borrowed: the adapter leaves
+        // its command tools out, so nothing would use the runtime, and a runtime that is borrowed must be
+        // released by the handler. The handler still releases the workspace, which finds no runtime.
+        ManagedCommandRuntime runtime = externalSandboxEnabled ? null : runtimes.acquire(workspace);
         AgentHandler agent = null;
         try {
             HarnessOptions.Builder options = HarnessOptions.builder()
-                    .commandRuntime(runtime)
+                    .externalSandboxEnabled(externalSandboxEnabled)
                     .disableSkills(equipment.disabledSkills())
                     .mcpLease(lease)
                     // The permission engine asks before a restricted tool runs unless the session chose
                     // full access; the E2A handler writes the choice of the session into the request.
                     .permissionPolicy(!SessionMetadata.PermissionSelection.PROFILE_FULL_ACCESS
                             .equals(permissionProfileOf(request)));
+            if (runtime != null) {
+                options.commandRuntime(runtime);
+            }
             equipment.skillDirectories().forEach(directory -> options.addSkillDirectory(directory.toString()));
             instanceOptions.apply(options, request, workspace);
             agent = builder.build(profile, workspace, options.build());

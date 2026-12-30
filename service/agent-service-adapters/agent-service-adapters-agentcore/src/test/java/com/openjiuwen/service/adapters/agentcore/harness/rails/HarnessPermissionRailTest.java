@@ -7,8 +7,9 @@ package com.openjiuwen.service.adapters.agentcore.harness.rails;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessOptions;
-import com.openjiuwen.service.adapters.agentcore.harness.tools.CommandGuard;
 import com.openjiuwen.core.foundation.llm.schema.ToolCall;
+import com.openjiuwen.harness.security.DeletionCountGuard;
+import com.openjiuwen.harness.security.HostGuard;
 import com.openjiuwen.core.singleagent.interrupt.InterruptConstants;
 import com.openjiuwen.core.singleagent.interrupt.ToolInterruptException;
 import com.openjiuwen.core.singleagent.rail.AgentCallback;
@@ -18,9 +19,13 @@ import com.openjiuwen.core.singleagent.rail.ToolCallInputs;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -219,12 +224,67 @@ class HarnessPermissionRailTest {
     }
 
     @Test
-    void anUnreadableWrappedCommandIsRejectedWithoutAsking() {
+    void anUnreadableWrappedCommandIsRejectedWhileThePolicyIsOn() {
+        // The wrapping cannot be read, so what it holds is unknown. It is not a hard refusal: the structure guard,
+        // a component of the engine, refuses it, so the refusal holds only while the policy is on.
         HarnessPermissionRail rail = new HarnessPermissionRail(root);
+        for (String command : List.of("bash -c \"sudo id", "echo $(sudo id", "powershell -enc @@@not-base64@@@")) {
+            AgentCallbackContext ctx = context("bash", Map.of("command", command));
+            fire(rail, ctx);
+            assertTrue(Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool")), command);
+            assertEquals("Permission denied for tool: bash", error(ctx).get("message"), command);
+        }
+    }
+
+    @Test
+    void anUnreadableWrappedCommandIsLetThroughWhileThePolicyIsOff() {
+        // The structure guard is asked by the engine, which is not consulted while the policy is off; the
+        // outer text names no hard refusal, so nothing stops the call.
+        HarnessPermissionRail rail = disabledPolicyRail();
         AgentCallbackContext ctx = context("bash", Map.of("command", "bash -c \"sudo id"));
-        rail.getCallbacks().get(AgentCallbackEvent.BEFORE_TOOL_CALL).handle(ctx).toCompletableFuture().join();
-        assertTrue(Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool")));
-        assertTrue(String.valueOf(error(ctx).get("message")).startsWith(CommandGuard.REASON_PREFIX));
+        fire(rail, ctx);
+        assertFalse(Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool")));
+        assertNull(toolResult(ctx));
+    }
+
+    @Test
+    void aShellFormThatHidesACommandIsRejectedWhileThePolicyIsOn() {
+        // The forms that hide a command from a static read are refused by the structure guard through the engine,
+        // whatever the tool rule says and whatever the nested command is.
+        HarnessPermissionRail rail = new HarnessPermissionRail(root);
+        for (String command : List.of("iex (Get-Content x)", "powershell -c \"iex (Get-Content x)\"",
+                "[scriptblock]::Create('x')", "& $script", "bash -c \"powershell -c Get-Date\"",
+                "echo `date`", "git commit -m \"fix: $(whoami) typo\"")) {
+            AgentCallbackContext ctx = context("bash", Map.of("command", command));
+            fire(rail, ctx);
+            assertTrue(Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool")), command);
+            assertEquals("Permission denied for tool: bash", error(ctx).get("message"), command);
+        }
+    }
+
+    @Test
+    void aShellFormThatHidesACommandIsLetThroughWhileThePolicyIsOff() {
+        HarnessPermissionRail rail = disabledPolicyRail();
+        for (String command : List.of("iex (Get-Content x)", "echo `date`")) {
+            AgentCallbackContext ctx = context("bash", Map.of("command", command));
+            fire(rail, ctx);
+            assertFalse(Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool")), command);
+            assertNull(toolResult(ctx), command);
+        }
+    }
+
+    @Test
+    void aCommandThatOnlyCarriesTheWordOfAFormIsNotRejectedByTheGuards() {
+        // The form is matched in command position by both guards, so a search for the word or a commit message that
+        // mentions it is refused by neither. The built-in rule of the engine still asks about the word wherever it
+        // appears, which is why the call pauses; the pause is not a refusal.
+        HarnessPermissionRail rail = new HarnessPermissionRail(root);
+        for (String command : List.of("grep iex .", "git commit -m \"mentioning iex in a message\"")) {
+            AgentCallbackContext ctx = context("bash", Map.of("command", command));
+            ToolInterruptException interrupt = interruptThrownBy(rail, ctx);
+            assertFalse(Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool")), command);
+            assertEquals("Permission approval required for tool: bash", interrupt.getRequest().getMessage(), command);
+        }
     }
 
     @Test
@@ -461,6 +521,150 @@ class HarnessPermissionRailTest {
 
         assertTrue(Boolean.TRUE.equals(resumed.getExtra().get("_skip_tool")));
         assertNull(resumed.getExtra().get(HarnessPermissionRail.REMEMBER_KEY));
+    }
+
+    @Test
+    void batchDeletionAsksEvenWhenThePolicyAllowsTheTool() throws IOException {
+        // The guard is asked by the engine whatever the policy says about the tool, so an allowed tool still pauses
+        // when the call would remove many entries.
+        Map<String, Object> allowing = allowingBash();
+        HarnessPermissionRail rail = new HarnessPermissionRail(allowing, root);
+        AgentCallbackContext ctx = context("bash", Map.of("command", removalOfManyEntries()));
+
+        ToolInterruptException interrupt = interruptThrownBy(rail, ctx);
+
+        assertEquals("Permission approval required for tool: bash", interrupt.getRequest().getMessage());
+
+        // The policy allows the removal through its override and the rule of the guard follows the rule of the policy.
+        assertEquals("tiered_policy:approval_overrides:approval_overrides[test_recursive_removal]|"
+                + DeletionCountGuard.RULE, interruptContext(interrupt.getRequest()).get("matched_rule"));
+    }
+
+    @Test
+    void batchDeletionBelowTheThresholdIsAllowedWhenThePolicyAllowsTheTool() throws IOException {
+        Map<String, Object> allowing = allowingBash();
+        HarnessPermissionRail rail = new HarnessPermissionRail(allowing, root);
+        AgentCallbackContext ctx = context("bash", Map.of("command", "rm -rf " + manyEntries(3)));
+
+        fire(rail, ctx);
+
+        assertFalse(Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool")));
+    }
+
+    @Test
+    void batchDeletionIsNotCountedWhenThePolicyIsOff() throws IOException {
+        // The policy is read first. When it is off no call is stopped, so the guard is not reached.
+        Map<String, Object> off = allowingBash();
+        off.put("enabled", false);
+        HarnessPermissionRail rail = new HarnessPermissionRail(off, root);
+        AgentCallbackContext ctx = context("bash", Map.of("command", removalOfManyEntries()));
+
+        fire(rail, ctx);
+
+        assertFalse(Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool")));
+    }
+
+    @Test
+    void batchDeletionIsNotCountedWhenTheThresholdIsZero() throws IOException {
+        // The threshold comes from the config the engine was built with, so a threshold of zero turns the guard off.
+        Map<String, Object> allowing = allowingBash();
+        Map<String, Object> softDelete = new LinkedHashMap<>();
+        softDelete.put(DeletionCountGuard.CONFIG_THRESHOLD, 0);
+        allowing.put(DeletionCountGuard.CONFIG_SECTION, softDelete);
+        HarnessPermissionRail rail = new HarnessPermissionRail(allowing, root);
+        AgentCallbackContext ctx = context("bash", Map.of("command", removalOfManyEntries()));
+
+        fire(rail, ctx);
+
+        assertFalse(Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool")));
+    }
+
+    @Test
+    void aKillOfTheAgentProcessIsRejectedWhileThePolicyIsOn() {
+        // The host guard is a component of the engine, so an allowed tool is still refused when the call would
+        // terminate the process the agent runs in. The guard is given the set here so the test does not depend
+        // on the process it runs in.
+        Map<String, Object> allowing = allowingBash();
+        HarnessPermissionRail rail = new HarnessPermissionRail(allowing, root,
+                new HostGuard(() -> Set.of(4242L), () -> "java"));
+        AgentCallbackContext ctx = context("bash", Map.of("command", "kill 4242"));
+
+        fire(rail, ctx);
+
+        assertTrue(Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool")));
+        assertEquals("PERMISSION_DENIED", error(ctx).get("code"));
+    }
+
+    @Test
+    void aKillOfTheAgentProcessIsNotRefusedWhileThePolicyIsOff() {
+        // The policy is read first. When it is off no call is stopped, so the guard is not reached, as in the
+        // reference implementation.
+        Map<String, Object> off = allowingBash();
+        off.put("enabled", false);
+        HarnessPermissionRail rail = new HarnessPermissionRail(off, root,
+                new HostGuard(() -> Set.of(4242L), () -> "java"));
+        AgentCallbackContext ctx = context("bash", Map.of("command", "kill 4242"));
+
+        fire(rail, ctx);
+
+        assertFalse(Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool")));
+    }
+
+    @Test
+    void aKillOfAnotherProcessIsLeftToThePolicy() {
+        // The guard says nothing about a process outside its set, so the call gets the decision of the policy
+        // alone: the built-in policy asks for every shell call, and the rule of the guard is not among the rules.
+        Map<String, Object> allowing = allowingBash();
+        HarnessPermissionRail rail = new HarnessPermissionRail(allowing, root,
+                new HostGuard(() -> Set.of(4242L), () -> "java"));
+        AgentCallbackContext ctx = context("bash", Map.of("command", "kill 99999"));
+
+        ToolInterruptException interrupt = interruptThrownBy(rail, ctx);
+
+        assertFalse(String.valueOf(interruptContext(interrupt.getRequest()).get("matched_rule"))
+                .contains(HostGuard.RULE));
+    }
+
+    @Test
+    void theGuardOfTheProcessTheRailRunsInProtectsThatProcess() {
+        // Without a guard given, the rail builds the one of its own process.
+        Map<String, Object> allowing = allowingBash();
+        HarnessPermissionRail rail = new HarnessPermissionRail(allowing, root);
+        AgentCallbackContext ctx = context("bash", Map.of("command", "kill " + ProcessHandle.current().pid()));
+
+        fire(rail, ctx);
+
+        assertTrue(Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool")));
+        assertEquals("PERMISSION_DENIED", error(ctx).get("code"));
+    }
+
+    private Map<String, Object> allowingBash() {
+        // The built-in rule for a recursive removal is asked for before the tool rule is read, and it cannot be
+        // removed from the config because it is loaded from the classpath. An approval override is the form a kept
+        // answer takes, and it is honoured ahead of that rule, so the policy allows the removal and a pause can
+        // only come from the guard.
+        Map<String, Object> permissions = new LinkedHashMap<>(HarnessPermissionRail.builtInPermissions());
+        Map<String, Object> override = new LinkedHashMap<>();
+        override.put("id", "test_recursive_removal");
+        override.put("tools", List.of("bash"));
+        override.put("match_type", "command");
+        override.put("pattern", "re:rm\\s+-rf\\s+");
+        override.put("action", "allow");
+        permissions.put("approval_overrides", List.of(override));
+        return permissions;
+    }
+
+    private String removalOfManyEntries() throws IOException {
+        return "rm -rf " + manyEntries(DeletionCountGuard.DEFAULT_THRESHOLD + 1);
+    }
+
+    private String manyEntries(int count) throws IOException {
+        Path dir = root.resolve("entries");
+        Files.createDirectories(dir);
+        for (int i = 0; i < count; i++) {
+            Files.createFile(dir.resolve("entry-" + i + ".txt"));
+        }
+        return dir.toString();
     }
 
     private AgentCallbackContext resumedWith(String action) {

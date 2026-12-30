@@ -78,12 +78,20 @@ class CommandToolProviderTest {
     }
 
     @Test
-    void commandThatCannotBeReadIsRejectedByTheRuntime() throws IOException {
-        ManagedCommandRuntime runtime = new ManagedCommandRuntime(root, Map.of(), Clock.systemUTC(),
-                fakeBubblewrap());
-        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+    void commandThatCannotBeReadIsNotRefusedByTheRuntime() throws IOException {
+        // The runtime asks the hard refusal alone. A wrapping that cannot be read is not a hard refusal: it is
+        // refused by the structure guard, which the permission engine asks only while the policy is on. So the
+        // runtime lets the command past its guard and goes on to start the process. The stand-in for bubblewrap
+        // names an interpreter that does not exist, so the start fails on every host, and the failure shows that
+        // the command had passed the guard. The writable paths are valid, so a refusal raised before the start
+        // would be the guard's, and there is none.
+        Path unusable = root.resolve("unusable-bwrap");
+        Files.writeString(unusable, "#!/no/such/interpreter\n");
+        assertTrue(unusable.toFile().setExecutable(true));
+        ManagedCommandRuntime runtime = new ManagedCommandRuntime(root, Map.of(), Clock.systemUTC(), unusable);
+        IllegalStateException error = assertThrows(IllegalStateException.class,
                 () -> runtime.execute("s", "echo \"$(ls", null, 1_024, List.of()));
-        assertEquals(CommandGuard.REASON_PREFIX + "a wrapping form could not be read", error.getMessage());
+        assertEquals("sandboxed command could not start", error.getMessage());
     }
 
     @Test

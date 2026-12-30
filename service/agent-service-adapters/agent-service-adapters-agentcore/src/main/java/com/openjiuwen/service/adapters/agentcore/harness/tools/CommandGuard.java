@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.tools;
@@ -8,7 +8,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
-import java.util.Locale;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -21,33 +20,61 @@ import java.util.regex.Pattern;
  * text only, so {@code bash -c "sudo id"} was never refused. This guard extracts the commands nested in a shell
  * call and hands each one, and the outer command, to the refusal.
  *
- * <p>Extraction is done by a scanner of quotes and parentheses, not by a parse tree. A command that uses a
- * wrapping form and cannot be read -- an unbalanced quote, nesting past {@link #MAX_NESTING}, a payload that does
- * not decode -- is refused with a reason that names the form. A payload built at run time, such as a variable that
- * holds a command, cannot be extracted by any static check; the policy decides those.
+ * <p>The guard is asked before the permission policy is read, so its refusal holds when the policy is off. Only
+ * the refusal of the classifier is applied here: it names commands that cannot succeed in the sandbox and have
+ * no legitimate use. The forms that merely hide a command from a static read -- the PowerShell forms and the
+ * POSIX substitutions -- are judged by {@link CommandStructureGuard}, which the permission engine asks only when
+ * the policy is on, as in the reference implementation.
+ *
+ * <p>Extraction is done by a scanner of quotes and parentheses, not by a parse tree. A payload built at run time,
+ * such as a variable that holds a command, cannot be extracted by any static check; the policy decides those.
+ *
+ * @since 2026-12-28
  */
 public final class CommandGuard {
-    /** Nested commands a call may hold at most; a call beyond it is refused as unreadable. */
+    /**
+     * Nested commands a call may hold at most; a call beyond it is refused as unreadable.
+     */
     public static final int MAX_NESTED_COMMANDS = 64;
 
-    /** Levels of nesting the guard reads at most; a command beyond it is refused as unreadable. */
+    /**
+     * Levels of nesting the guard reads at most; a command beyond it is refused as unreadable.
+     */
     public static final int MAX_NESTING = 8;
 
-    /** Prefix of the reason of a refusal raised by this guard, so a caller can tell it from the classifier. */
+    /**
+     * Prefix of the reason of a refusal raised by this guard, so a caller can tell it from the classifier.
+     */
     public static final String REASON_PREFIX = "command cannot be read: ";
 
-    private static final Pattern SHELL_C_OPTION = Pattern.compile(
-            "(?i)(?:^|[;&|\\s(])(?:\\S*/)?(?:bash|sh|zsh|dash|ksh)(?:\\.exe)?\\s+-[a-zA-Z]*c[a-zA-Z]*\\s*");
+    private static final Pattern SHELL_NAME = Pattern.compile(
+            "(?i)(?:^|[;&|\\s(])(?:\\S*/)?(?:bash|sh|zsh|dash|ksh)(?:\\.exe)?(?:\\s|$)");
     private static final Pattern ENCODED_COMMAND = Pattern.compile(
             "(?i)\\b(?:powershell|pwsh)(?:\\.exe)?\\b[^\\n]*?-(?:enc|encodedcommand)\\b[\\s\"']*(\\S*)");
-    private static final Pattern INVOKE_EXPRESSION = Pattern.compile("(?i)\\b(?:invoke-expression|iex)\\b");
+    /**
+     * {@code Invoke-Expression} in command position: at the start of a line or after {@code ;}, a line break,
+     * {@code |} or {@code &}. A command that only carries the word as an argument, such as {@code grep iex .},
+     * is not matched, as in the reference implementation.
+     */
+    private static final Pattern INVOKE_EXPRESSION = Pattern.compile(
+            "(?i)(?:^|[;\\n|&])\\s*(?:invoke-expression|iex)\\b");
+    /**
+     * {@code Invoke-Expression} inside a script passed to a PowerShell entry point, such as
+     * {@code powershell -c "iex ..."}: the payload is about to run, although it does not sit in command position.
+     */
+    private static final Pattern NESTED_INVOKE_EXPRESSION = Pattern.compile(
+            "(?i)\\b(?:powershell|pwsh)(?:\\.exe)?\\b[^\\n]*-(?:c|command)\\s+[\"'][^\"']*"
+                    + "\\b(?:invoke-expression|iex)\\b");
     private static final Pattern SCRIPTBLOCK_CREATE = Pattern.compile("(?i)\\[scriptblock\\]::create\\b");
     /**
-     * The PowerShell call operator: {@code &} followed by a quoted script path or a script block. Bash uses a
-     * trailing {@code &} to run a command in the background, which does not match, because what follows it is
-     * neither a quote nor a brace.
+     * The PowerShell call operator {@code &} followed by what a static read cannot see through: a script block
+     * or an expression in parentheses, such as {@code & {Get-Date}}, or a variable that holds the command, such
+     * as {@code & $script}. It is matched at the start of a line or after {@code ;}, as in the reference
+     * implementation. A quoted script path, such as {@code & "./script.ps1"}, is not matched: the path is there
+     * to be read. Bash uses a trailing {@code &} to run a command in the background, which does not match either,
+     * because what follows it is neither a parenthesis nor a dollar sign.
      */
-    private static final Pattern DYNAMIC_CALL = Pattern.compile("(?i)(?:^|[;&|\\s(\"'])\\s*&\\s*[\"'{]");
+    private static final Pattern DYNAMIC_CALL = Pattern.compile("(?:^|[;\\n])\\s*&\\s*(?:\\(|\\$)");
     private static final Pattern BASH_WITH_POWERSHELL_PAYLOAD = Pattern.compile(
             "(?i)\\bbash\\s+-c\\s+[\"']?\\s*(?:powershell|pwsh)(?:\\.exe)?\\b");
 
@@ -58,8 +85,8 @@ public final class CommandGuard {
      * Returns the reason a shell call is refused, or an empty string when this guard has nothing against it.
      *
      * <p>The outer command and every command nested in it are each handed to {@link CommandRiskClassifier}. A
-     * refusal raised here starts with {@link #REASON_PREFIX}; a refusal of the classifier keeps its own text, so
-     * the rail shows the model the rule that was hit.
+     * command whose wrapping cannot be read is not refused here: the nested commands that could be read are
+     * judged, and the unreadable form itself is left to {@link CommandStructureGuard}.
      *
      * @param command the {@code command} argument of the tool call; {@code null} counts as empty
      * @return the reason of the refusal, or an empty string when the call is not refused by this guard
@@ -86,13 +113,11 @@ public final class CommandGuard {
         if (outer != null && !outer.isEmpty()) {
             return outer;
         }
-        String ported = portedRefusal(text);
-        if (!ported.isEmpty()) {
-            return ported;
-        }
         List<String> expanded = expand(text);
         if (expanded == null) {
-            return REASON_PREFIX + "a wrapping form could not be read";
+            // The wrapping cannot be read, so the nested commands are unknown; the classifier judges the outer
+            // text alone, and the unreadable form is refused by CommandStructureGuard when the policy is on.
+            return "";
         }
         // The first entry is the outer text, which was judged above; the rest are the nested commands.
         for (String nested : expanded.subList(1, expanded.size())) {
@@ -114,7 +139,7 @@ public final class CommandGuard {
      * @param command the command text; {@code null} counts as empty
      * @return the commands to judge, or {@code null} when a wrapping form could not be read
      */
-    public static List<String> expand(String command) {
+    static List<String> expand(String command) {
         if (command == null || command.isBlank()) {
             return List.of();
         }
@@ -129,8 +154,9 @@ public final class CommandGuard {
      * @param command the command text
      * @return the reason of the refusal, or an empty string
      */
-    private static String portedRefusal(String command) {
-        if (INVOKE_EXPRESSION.matcher(command).find()) {
+    static String portedRefusal(String command) {
+        if (INVOKE_EXPRESSION.matcher(command).find()
+                || NESTED_INVOKE_EXPRESSION.matcher(command).find()) {
             return "Invoke-Expression is disabled";
         }
         if (SCRIPTBLOCK_CREATE.matcher(command).find()) {
@@ -181,18 +207,104 @@ public final class CommandGuard {
      */
     private static List<String> nestedPayloads(String command) {
         List<String> payloads = new ArrayList<>();
-        Matcher shellC = SHELL_C_OPTION.matcher(command);
-        while (shellC.find()) {
-            String payload = quotedOrBareToken(command, shellC.end());
-            if (payload == null) {
-                return null;
+        Matcher shell = SHELL_NAME.matcher(command);
+        while (shell.find()) {
+            int payloadAt = commandOptionEnd(command, shell.end());
+            if (payloadAt >= 0) {
+                String payload = quotedOrBareToken(command, payloadAt);
+                if (payload == null) {
+                    return null;
+                }
+                payloads.add(payload);
             }
-            payloads.add(payload);
         }
         if (!substitutionPayloads(command, payloads) || !encodedPayloads(command, payloads)) {
             return null;
         }
         return payloads;
+    }
+
+    /**
+     * Reads the options that follow a shell name, as the shell reads them, and returns where the command of its
+     * {@code -c} option starts. A short option that takes a value -- {@code -o} and {@code -O}, and the same two with
+     * a leading {@code +} -- takes the next word as its value; so do {@code --rcfile} and {@code --init-file}. The
+     * other short options take no value and may be written together after one dash, such as {@code -eu}, so
+     * {@code -c} is found wherever it stands in the group. A long option ends at {@code =} or at the next space.
+     *
+     * @param command the command text
+     * @param from the index just after the shell name
+     * @return the index of the first character of the command, or {@code -1} when the shell reads its commands
+     *         from a file or from the standard input rather than from an option
+     */
+    private static int commandOptionEnd(String command, int from) {
+        int index = from;
+        while (true) {
+            index = skipWhitespace(command, index);
+            if (index >= command.length()) {
+                return -1;
+            }
+            String word = wordEndingAt(command, index);
+            if (word.equals("--")) {
+                return -1;
+            }
+            if (word.equals("-c") || word.equals("--command")) {
+                return index + word.length();
+            }
+            if (word.equals("-o") || word.equals("-O") || word.equals("+o") || word.equals("+O")) {
+                index = index + word.length();
+                index = skipWhitespace(command, index);
+                index = index + wordEndingAt(command, index).length();
+                continue;
+            }
+            if (word.startsWith("--")) {
+                String name = word.length() > 2 ? word.substring(2) : "";
+                int equals = name.indexOf('=');
+                String optionName = equals < 0 ? name : name.substring(0, equals);
+                if (equals < 0 && (optionName.equals("rcfile") || optionName.equals("init-file"))) {
+                    index = index + word.length();
+                    index = skipWhitespace(command, index);
+                    index = index + wordEndingAt(command, index).length();
+                } else {
+                    index = index + word.length();
+                }
+                continue;
+            }
+            if (word.startsWith("-") && word.length() > 1) {
+                String group = word.substring(1);
+                int commandAt = group.indexOf('c');
+                if (commandAt >= 0) {
+                    // What follows the c in the same word is the start of the command, as in {@code -c'ls'}.
+                    return index + 1 + commandAt + 1;
+                }
+                index = index + word.length();
+                // When a group of short options ends with o or O, the next word is the value of that option,
+                // as in {@code -euo pipefail}; it is not an option and not a command.
+                char last = word.charAt(word.length() - 1);
+                if (last == 'o' || last == 'O') {
+                    index = skipWhitespace(command, index);
+                    index = index + wordEndingAt(command, index).length();
+                }
+                continue;
+            }
+            // A word that is not an option is the script file the shell runs, or a value; the commands of this
+            // call are in that file, not in a -c option.
+            return -1;
+        }
+    }
+
+    private static int skipWhitespace(String command, int index) {
+        while (index < command.length() && Character.isWhitespace(command.charAt(index))) {
+            index++;
+        }
+        return index;
+    }
+
+    private static String wordEndingAt(String command, int from) {
+        int end = from;
+        while (end < command.length() && !Character.isWhitespace(command.charAt(end))) {
+            end++;
+        }
+        return command.substring(from, end);
     }
 
     /**

@@ -15,7 +15,11 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.openjiuwen.core.foundation.tool.Tool;
 import com.openjiuwen.core.foundation.tool.ToolCard;
+import com.openjiuwen.core.foundation.llm.schema.ToolCall;
 import com.openjiuwen.core.runner.Runner;
+import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
+import com.openjiuwen.core.singleagent.rail.AgentCallbackEvent;
+import com.openjiuwen.core.singleagent.rail.ToolCallInputs;
 import com.openjiuwen.harness.deep_agent.DeepAgent;
 import com.openjiuwen.harness.rails.DeepAgentRail;
 import com.openjiuwen.harness.rails.SysOperationRail;
@@ -24,6 +28,7 @@ import com.openjiuwen.harness.rails.security.AgentGuardConfig;
 import com.openjiuwen.harness.rails.security.AgentGuardRail;
 import com.openjiuwen.harness.rails.security.DefenseMode;
 import com.openjiuwen.harness.rails.security.SecurityRail;
+import com.openjiuwen.harness.security.HostGuard;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpLease;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpUnavailableException;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.ResponsePromptRail;
@@ -41,6 +46,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Builds real agents through {@link HarnessAgentFactory} and inspects what was wired.
@@ -111,6 +117,40 @@ class HarnessAgentFactoryTest {
             if (created[0] != null) {
                 created[0].close();
             }
+        }
+    }
+
+    @Test
+    void anExternalSandboxLeavesTheCommandToolsOutEvenWithARuntimeFactory() {
+        // The switch only decides who holds the tool names: with a sandbox service connected the agent must
+        // not register the command tools of this module, whatever runtime was offered.
+        List<Path> seen = new ArrayList<>();
+        HarnessOptions options = HarnessOptions.builder()
+                .commandRuntimeFactory(directory -> {
+                    seen.add(directory);
+                    return new ManagedCommandRuntime(directory, Map.of());
+                })
+                .externalSandboxEnabled(true).build();
+
+        try (DeepAgent agent = HarnessAgentFactory.build(MODEL, workspace, options)) {
+            List<String> names = agent.getTools().keySet().stream().toList();
+            assertFalse(names.contains("bash"), "tools: " + names);
+            assertFalse(names.contains("process_status"), "tools: " + names);
+            assertFalse(names.contains("process_stop"), "tools: " + names);
+        }
+        assertTrue(seen.isEmpty(), "the factory was asked: " + seen);
+    }
+
+    @Test
+    void anExternalSandboxLeavesTheCommandToolsOutEvenWithAFixedRuntime() {
+        // A fixed runtime offered next to the switch is not registered either, and is left to its owner.
+        ManagedCommandRuntime runtime = new ManagedCommandRuntime(workspace, Map.of());
+        try (DeepAgent agent = HarnessAgentFactory.build(MODEL, workspace, HarnessOptions.builder()
+                .commandRuntime(runtime).externalSandboxEnabled(true).build())) {
+            List<String> names = agent.getTools().keySet().stream().toList();
+            assertFalse(names.contains("bash"), "tools: " + names);
+        } finally {
+            runtime.close();
         }
     }
 
@@ -304,6 +344,33 @@ class HarnessAgentFactoryTest {
                     .map(HarnessPermissionRail.class::cast).findFirst().orElseThrow();
             assertTrue(rail.getTools().contains("a_restricted_tool"), "intercepted: " + rail.getTools());
             assertTrue(rail.getTools().contains("bash"), "intercepted: " + rail.getTools());
+        }
+    }
+
+    @Test
+    void aHostGuardFactoryOfTheOptionsIsGivenToThePermissionRail() {
+        // The guard is asked for once when the agent is built, and the rail asks it on every shell call.
+        boolean[] asked = {false};
+        HarnessOptions options = HarnessOptions.builder()
+                .permissionPolicyFactory(sessionId -> Map.of("enabled", true, "tools", Map.of("bash", "allow")))
+                .hostGuardFactory(() -> {
+                    asked[0] = true;
+                    return new HostGuard(() -> Set.of(4242L), () -> "java");
+                })
+                .build();
+        try (DeepAgent agent = HarnessAgentFactory.build(MODEL, workspace, options)) {
+            HarnessPermissionRail rail = agent.getRails().stream().filter(HarnessPermissionRail.class::isInstance)
+                    .map(HarnessPermissionRail.class::cast).findFirst().orElseThrow();
+
+            assertTrue(asked[0], "the factory was not asked");
+            ToolCall call = new ToolCall("call-1", "function", "bash", "{\"command\":\"kill 4242\"}", 0);
+            ToolCallInputs inputs = new ToolCallInputs();
+            inputs.setToolCall(call);
+            inputs.setToolName("bash");
+            inputs.setToolArgs(Map.of("command", "kill 4242"));
+            AgentCallbackContext refused = AgentCallbackContext.builder().inputs(inputs).build();
+            rail.getCallbacks().get(AgentCallbackEvent.BEFORE_TOOL_CALL).handle(refused).toCompletableFuture().join();
+            assertTrue(Boolean.TRUE.equals(refused.getExtra().get("_skip_tool")), "the guard was not asked");
         }
     }
 
