@@ -6,6 +6,7 @@ package com.openjiuwen.service.server.mcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.openjiuwen.service.adapters.agentcore.harness.hub.ArtifactDownloads;
 import com.openjiuwen.service.adapters.agentcore.harness.hub.HubFailure;
@@ -363,6 +364,8 @@ class McpMarketTest {
 
     @Test
     void importLocal_directoryAndArchive_areCopiedAndRegistered() throws IOException {
+        assumeTrue(Files.getFileStore(root).supportsFileAttributeView("posix"),
+                "POSIX permissions are required");
         Path source = PackageFiles.stdio(root.resolve("outside/own"));
         Files.setPosixFilePermissions(Files.writeString(source.resolve("run.sh"), ""),
                 PosixFilePermissions.fromString("rwxr-xr-x"));
@@ -388,8 +391,14 @@ class McpMarketTest {
     @Test
     void importLocal_unusablePath_isRefused() throws IOException {
         Path source = PackageFiles.stdio(root.resolve("linked"));
-        Files.createSymbolicLink(source.resolve("passwd"), Path.of("/etc/hosts"));
-        Path link = Files.createSymbolicLink(root.resolve("alias"), source);
+        Path link;
+        try {
+            Files.createSymbolicLink(source.resolve("passwd"), Path.of("/etc/hosts"));
+            link = Files.createSymbolicLink(root.resolve("alias"), source);
+        } catch (IOException | UnsupportedOperationException unsupported) {
+            assumeTrue(false, "symbolic links are not available: " + unsupported.getMessage());
+            return;
+        }
         Files.createDirectories(root.resolve("empty"));
 
         assertThat(failure("mcp.import_local", Map.of())).contains("path is required");

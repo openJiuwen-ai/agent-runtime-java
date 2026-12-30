@@ -6,6 +6,7 @@ package com.openjiuwen.service.server.mcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -120,12 +121,12 @@ class McpCredentialStoreTest {
     void save_severalProcessesAtOnce_shareOneKey() throws Exception {
         // Given: the lock belongs to one spelling of the directory, so stores behind links act like other processes.
         int processes = 12;
+        Path shared = Files.createDirectory(directory.resolve("shared"));
         CountDownLatch start = new CountDownLatch(1);
         List<FutureTask<String>> saves = new ArrayList<>();
-        Path shared = Files.createDirectory(directory.resolve("shared"));
         for (int i = 0; i < processes; i++) {
             McpCredentialStore store = new McpCredentialStore(
-                    Files.createSymbolicLink(directory.resolve("link-" + i), shared));
+                    link(directory.resolve("link-" + i), shared));
             String server = "server-" + i;
             FutureTask<String> save = new FutureTask<>(() -> {
                 start.await();
@@ -199,6 +200,39 @@ class McpCredentialStoreTest {
                 .isInstanceOf(McpStorageException.class)
                 .hasMessageNotContaining(SECRET)
                 .hasMessageNotContaining(directory.toString());
+    }
+
+    /**
+     * Makes a directory reachable under a name of its own, so that a store behind it spells the directory
+     * differently, as another process would. A process without the privilege to create symbolic links uses a
+     * junction on Windows, and has nothing to test with elsewhere.
+     *
+     * @param link the name under which the directory is reached
+     * @param target the directory that is reached
+     * @return the link that was created
+     * @throws IOException when the link cannot be created
+     * @throws InterruptedException when the thread is interrupted while it waits for {@code mklink}
+     */
+    private static Path link(Path link, Path target) throws IOException, InterruptedException {
+        try {
+            return Files.createSymbolicLink(link, target);
+        } catch (UnsupportedOperationException | IOException noSymbolicLink) {
+            if (!isWindows()) {
+                assumeTrue(false, "symbolic links are not available: " + noSymbolicLink.getMessage());
+                // Not reached: the assumption above ends the test.
+                throw noSymbolicLink;
+            }
+            Process mklink = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toString(), target.toString())
+                    .redirectErrorStream(true).start();
+            String output = new String(mklink.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            int exit = mklink.waitFor();
+            assumeTrue(exit == 0 && Files.isDirectory(link), "mklink failed: " + output);
+            return link;
+        }
+    }
+
+    private static boolean isWindows() {
+        return System.getProperty("os.name", "").toLowerCase().startsWith("windows");
     }
 
     private List<Path> files() throws IOException {

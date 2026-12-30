@@ -121,6 +121,7 @@ public final class E2ADispatcher {
                 case "session.list" -> unary(channel, request, handler.listSessions(request));
                 case "session.get_metadata" -> unary(channel, request, handler.getSession(request));
                 case "session.rename" -> unary(channel, request, handler.renameSession(request));
+                case "session.pin" -> unary(channel, request, handler.pinSession(request));
                 case "session.delete" -> unary(channel, request, handler.deleteSession(request));
                 case "history.get" -> history(channel, request);
                 case "chat.interrupt" -> interrupt(request, channel);
@@ -137,6 +138,7 @@ public final class E2ADispatcher {
                 case "project.list" -> unary(channel, request, handler.listProjects(request));
                 case "project.info" -> unary(channel, request, handler.getProject(request));
                 case "project.get_sessions" -> unary(channel, request, handler.listProjectSessions(request));
+                case "project.get_cron_sessions" -> unary(channel, request, handler.listProjectCronSessions(request));
                 case "project.pinned_sessions" -> unary(channel, request, handler.listPinnedSessions(request));
                 case "project.create" -> unary(channel, request, handler.createProject(request));
                 case "project.rename" -> unary(channel, request, handler.renameProject(request));
@@ -159,6 +161,11 @@ public final class E2ADispatcher {
                         handler.deleteApprovalOverride(request));
                 case "permissions.policy.get" -> unary(channel, request, handler.getPermissionPolicy(request));
                 case "permissions.policy.set" -> unary(channel, request, handler.setPermissionPolicy(request));
+                case "project.cron.resolve_binding" -> unary(channel, request,
+                        handler.resolveCronProjectBinding(request));
+                case "models.zen_entries" -> unary(channel, request, handler.zenEntries(request));
+                case "cron.sessions.delete" -> unary(channel, request, handler.deleteCronSessions(request));
+                case "history.append_record" -> unary(channel, request, handler.appendHistoryRecord(request));
                 case "workspace.tree" -> unary(channel, request, handler.workspaceTree(request));
                 case "agent_templates.list" -> unary(channel, request, handler.listAgentTemplates(request));
                 case "agent_templates.show" -> unary(channel, request, handler.showAgentTemplate(request));
@@ -192,13 +199,24 @@ public final class E2ADispatcher {
                         "mcp.install", "mcp.import_local", "mcp.sources.providers", "mcp.wait_auth",
                         "mcp.oauth.start", "command.mcp" ->
                         unary(channel, request, handler.mcp(request));
-                default -> fail(channel, request, E2AConstants.CODE_METHOD_NOT_FOUND,
-                        "Method is not implemented: " + method);
+                default -> {
+                    if (isScheduledMethod(method)) {
+                        unary(channel, request, handler.handleScheduled(request));
+                    } else {
+                        fail(channel, request, E2AConstants.CODE_METHOD_NOT_FOUND,
+                                "unknown method: " + method);
+                    }
+                }
             }
         } catch (RuntimeException error) {
             log.warn("request failed, method={} request_id={}", method, request.requestId(), error);
             fail(channel, request, E2AConstants.CODE_AGENT_EXECUTION_ERROR, error.getMessage());
         }
+    }
+
+    private static boolean isScheduledMethod(String method) {
+        return method.startsWith("cron.job.") || "heartbeat.job".equals(method)
+                || method.startsWith("heartbeat.job.");
     }
 
     private void unary(ResponseChannel channel, E2ARequestContext request, HandlerResult result) {

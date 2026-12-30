@@ -895,7 +895,7 @@ class SkillRequestHandlerTest {
 
         assertThat(ok("skills.versions.list", "name", "s")).isEqualTo(mapOf("success", true, "name", "s",
                 "default_version", null, "versions", List.of()));
-        assertThat(ok("plugin_packages.list")).isEqualTo(Map.of("items", List.of()));
+        assertThat(ok("plugin_packages.list")).isEqualTo(Map.of("packages", List.of()));
         assertThat(fail("skills.install").getCode()).isEqualTo("METHOD_NOT_FOUND");
     }
 

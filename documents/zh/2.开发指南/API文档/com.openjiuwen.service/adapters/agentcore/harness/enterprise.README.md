@@ -13,6 +13,18 @@
 
 具体环境变量、SQLite 连接参数和类型转换见 [enterprise.config.store](../enterprise/config/store.README.md)。
 
+## 会话检查点
+
+`EnterpriseConfiguration` 在启动时决定会话检查点的存放位置（`EnterpriseCheckpointStore`）：
+
+- 个人版：检查点留在本进程。
+- 企业版，网关库可用：检查点写入网关库的 `kv_store` 表，与 Python Pod 共享会话状态。检查点使用自己的连接池，见 [enterprise.config.store](../enterprise/config/store.README.md)。
+- 企业版，指明了数据库但不可用，例如指定了 MySQL 却没有 `GATEWAY_DB_HOST`：启动失败。
+- 企业版，部署模式为 `active-standby` 或 `distributed`（`openjiuwen.agent-server.deployment-mode`）但没有配置数据库：启动失败，避免某个 Pod 悄悄改用本地存储而丢失其他 Pod 的会话。
+- 企业版，完全没有配置数据库，例如 Lite 模式或不连接网关的启动方式：检查点留在本进程，并记录一条警告。
+
+`checkpointer.type` 留空时由以上规则决定；显式配置 `in_memory` 或 `redis` 时以配置为准，见 [enterprise.config.store](../enterprise/config/store.README.md)。
+
 ## 源码路径
 
 `service/agent-service-adapters/agent-service-adapters-agentcore/src/main/java/com/openjiuwen/service/adapters/agentcore/harness/enterprise/`

@@ -54,4 +54,18 @@ class PreferredLanguageTest {
         assertThat(PreferredLanguage.resolve(false, gateway, "user-1", "en")).isEqualTo("en-US");
         assertThat(PreferredLanguage.resolve(false, gateway, "user-1", "zh-CN")).isEqualTo("zh-CN");
     }
+
+    @Test
+    void anExplicitTurnLanguageMapsToThePromptLanguage() {
+        assertThat(PreferredLanguage.promptNameOf("zh")).isEqualTo("zh-CN");
+        assertThat(PreferredLanguage.promptNameOf("en_US")).isEqualTo("en-US");
+        assertThat(PreferredLanguage.promptNameOf("auto")).isNull();
+    }
+
+    @Test
+    void theTurnLanguageIsDetectedFromTheInstruction() {
+        assertThat(PreferredLanguage.detectPromptName("请帮我总结")).isEqualTo("zh-CN");
+        assertThat(PreferredLanguage.detectPromptName("summarize this")).isNull();
+        assertThat(PreferredLanguage.detectPromptName("")).isNull();
+    }
 }

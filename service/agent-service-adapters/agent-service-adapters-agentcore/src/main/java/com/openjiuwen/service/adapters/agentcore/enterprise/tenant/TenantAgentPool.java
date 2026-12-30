@@ -12,39 +12,37 @@ import org.slf4j.LoggerFactory;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
- * The agent pool of the enterprise edition: one agent per slot for each tenant (design D5; port of the Python
- * {@code TenantAgentPool}).
+ * The agent pool of the enterprise edition: one {@link AgentManager} per tenant, each keeping the agents of
+ * its slots (design D5; port of the Python {@code TenantAgentPool} and of the per-tenant {@code AgentManager}
+ * cache it owns).
  *
  * <p>Tenants are kept least recently used first. A tenant that was not served for longer than the idle time
- * is evicted, and so is the least recently used tenant when a new one arrives at capacity; an eviction
- * releases every agent of the tenant. A tenant that is serving a request is never evicted, and a pinned
- * tenant never expires and takes no capacity. Both limits come from the environment variables
- * {@code AGENT_POOL_MAX_SIZE} and {@code AGENT_POOL_TTL} (seconds); an empty or non-positive value removes
- * the limit and an invalid one falls back to the default, as in Python.
+ * is evicted, and so is the least recently used tenant when a new one arrives at capacity; an eviction calls
+ * {@link AgentManager#cleanup()}, which releases every agent of the tenant. A tenant that is serving a
+ * request is never evicted, and a pinned tenant never expires and takes no capacity. Both limits come from
+ * the environment variables {@code AGENT_POOL_MAX_SIZE} and {@code AGENT_POOL_TTL} (seconds); an empty or
+ * non-positive value removes the limit and an invalid one falls back to the default, as in Python.
  *
- * <p>An agent serves one request at a time. Concurrent first requests of one tenant create the agent once:
- * the creation runs under a lock of the tenant, and the cache is read again inside it.
+ * <p>Inside a manager one agent serves every request of its slot, concurrent requests included. The first
+ * request of a slot creates the agent under a lock of the slot, and the manager cache is read again inside
+ * it, so concurrent first requests create the agent once.
  *
  * @since 2026-12-23
  */
 public final class TenantAgentPool implements AgentPool {
-    /** Default number of tenants whose agents are kept. */
+    /** Default number of tenants whose managers are kept. */
     public static final int DEFAULT_MAX_SIZE = 100;
 
-    /** Default time a tenant goes unserved before its agents are released. */
+    /** Default time a tenant goes unserved before its manager is released. */
     public static final Duration DEFAULT_TTL = Duration.ofSeconds(600);
 
     /** Environment variable that overrides the number of tenants. */
@@ -62,14 +60,13 @@ public final class TenantAgentPool implements AgentPool {
 
     /** The kept tenants, least recently used first. Guarded by the monitor of this pool. */
     private final Map<String, Tenant> tenants = new LinkedHashMap<>(16, 0.75F, true);
-    private final ConcurrentMap<String, ReentrantLock> locks = new ConcurrentHashMap<>();
     private boolean isClosed;
 
     /**
      * Creates a pool with explicit limits.
      *
-     * @param maxSize tenants whose agents are kept, {@code null} for no limit
-     * @param ttl time a tenant goes unserved before its agents are released, {@code null} for no limit
+     * @param maxSize tenants whose managers are kept, {@code null} for no limit
+     * @param ttl time a tenant goes unserved before its manager is released, {@code null} for no limit
      * @param pinnedTenantKeys tenants that never expire and take no capacity
      * @param clock the time the idle check reads
      */
@@ -78,34 +75,6 @@ public final class TenantAgentPool implements AgentPool {
         this.ttl = ttl == null || ttl.isNegative() ? null : ttl;
         this.pinnedTenantKeys = Set.copyOf(pinnedTenantKeys);
         this.clock = Objects.requireNonNull(clock, "clock is required");
-    }
-
-    /** One agent of a tenant slot, with what it was built for. */
-    private static final class Instance {
-        private final Object agent;
-        private final Object variant;
-        private final Disposer<Object> disposer;
-        private boolean isBusy;
-
-        private Instance(Object agent, Object variant, Disposer<Object> disposer) {
-            this.agent = agent;
-            this.variant = variant;
-            this.disposer = disposer;
-        }
-    }
-
-    /** The agents of one tenant. */
-    private static final class Tenant {
-        private final Map<String, Instance> slots = new HashMap<>();
-        private long lastAccessMillis;
-
-        private boolean serving() {
-            return slots.values().stream().anyMatch(instance -> instance.isBusy);
-        }
-
-        private void touch(long now) {
-            lastAccessMillis = now;
-        }
     }
 
     /**
@@ -123,6 +92,37 @@ public final class TenantAgentPool implements AgentPool {
                 Clock.systemUTC());
     }
 
+    /** The manager of one tenant and the time it was last served. */
+    private static final class Tenant {
+        private final AgentManager manager;
+        private long lastAccessMillis;
+
+        private Tenant(AgentManager manager, long lastAccessMillis) {
+            this.manager = manager;
+            this.lastAccessMillis = lastAccessMillis;
+        }
+
+        private boolean serving() {
+            return manager.hasActive();
+        }
+
+        private void touch(long now) {
+            lastAccessMillis = now;
+        }
+    }
+
+    /**
+     * Lends an agent of one tenant and slot, creating the manager and agent when needed.
+     *
+     * @param tenantKey the tenant of the request
+     * @param slot the slot inside the tenant
+     * @param variant what the agent is built for
+     * @param factory builds an agent when none can be reused
+     * @param disposer releases an agent the pool discards, and one that is not pooled
+     * @param <T> the agent type
+     * @return the lease of the agent
+     * @throws IllegalStateException when the pool is closed
+     */
     @Override
     public <T> Lease<T> acquire(String tenantKey, String slot, Object variant, Supplier<? extends T> factory,
             Disposer<T> disposer) {
@@ -131,162 +131,219 @@ public final class TenantAgentPool implements AgentPool {
         Objects.requireNonNull(variant, "variant is required");
         Objects.requireNonNull(factory, "factory is required");
         Objects.requireNonNull(disposer, "disposer is required");
-        evictIdle();
-        // Fast path: an idle agent of the same variant is lent without taking the creation lock, so a
-        // cache hit never waits for another request of the tenant that is building an agent.
+        List<AgentManager> evicted = new ArrayList<>();
+        evictIdle(evicted);
+        AgentManager manager;
         synchronized (this) {
             ensureOpen();
-            Instance idle = idleInstance(tenants.get(tenantKey), slot);
-            if (idle != null && idle.variant.equals(variant)) {
-                idle.isBusy = true;
-                return new Lease<>(tenantKey, slot, cast(idle.agent), true);
-            }
+            manager = ensureTenantLocked(tenantKey, evicted);
         }
-        // The creation runs under a per-slot lock: concurrent first requests of one slot create once.
-        String lockKey = tenantKey + "\n" + slot;
-        ReentrantLock lock = locks.computeIfAbsent(lockKey, ignored -> new ReentrantLock());
-        lock.lock();
-        try {
-            synchronized (this) {
-                ensureOpen();
-                Instance idle = idleInstance(tenants.get(tenantKey), slot);
-                if (idle != null && idle.variant.equals(variant)) {
-                    idle.isBusy = true;
-                    return new Lease<>(tenantKey, slot, cast(idle.agent), true);
-                }
-            }
-            // The agent is built outside the monitor: building takes time and must not block other tenants.
+        cleanup(evicted);
+        if (manager == null) {
+            // Every place is taken by a tenant that cannot go: the newcomer gets an agent of its own.
             T agent = factory.get();
-            List<Instance> discarded = new ArrayList<>();
-            boolean isPooled;
-            synchronized (this) {
-                ensureOpen();
-                Tenant tenant = tenants.get(tenantKey);
-                if (tenant == null) {
-                    if (!admit(tenantKey, discarded)) {
-                        return new Lease<>(tenantKey, slot, agent, false);
-                    }
-                    tenant = new Tenant();
-                    tenants.put(tenantKey, tenant);
-                }
-                tenant.touch(clock.millis());
-                Instance previous = tenant.slots.get(slot);
-                // The agent of the slot that serves another request stays; this request runs on its own.
-                isPooled = previous == null || !previous.isBusy;
-                if (isPooled) {
-                    if (previous != null) {
-                        discarded.add(previous);
-                    }
-                    Instance instance = new Instance(agent, variant, cast(disposer));
-                    instance.isBusy = true;
-                    tenant.slots.put(slot, instance);
-                }
-            }
-            release(discarded);
-            return new Lease<>(tenantKey, slot, agent, isPooled);
-        } finally {
-            lock.unlock();
-            dropStaleLock(lockKey, tenantKey);
+            return new Lease<>(tenantKey, slot, agent, false);
         }
+        Lease<T> lease = manager.acquire(slot, variant, factory, disposer);
+        synchronized (this) {
+            Tenant tenant = tenants.get(tenantKey);
+            if (tenant != null && tenant.manager == manager) {
+                tenant.touch(clock.millis());
+            }
+        }
+        return lease;
     }
 
+    /**
+     * Takes a lent agent back, releasing it when the lease is not pooled.
+     *
+     * @param lease the lease returned by {@link #acquire}
+     * @param disposer releases an agent that is not pooled
+     * @param <T> the agent type
+     */
     @Override
     public <T> void release(Lease<T> lease, Disposer<T> disposer) {
         if (!lease.isPooled()) {
             disposer.dispose(lease.agent());
             return;
         }
+        Tenant tenant;
         synchronized (this) {
-            Tenant tenant = tenants.get(lease.tenantKey());
-            Instance instance = tenant == null ? null : tenant.slots.get(lease.slot());
-            if (instance != null && instance.agent == lease.agent()) {
-                instance.isBusy = false;
-                tenant.touch(clock.millis());
+            tenant = tenants.get(lease.tenantKey());
+            if (tenant == null) {
+                // The manager was released with the whole pool; cleanup() already disposed its agents.
+                return;
             }
-            // An instance that is gone was released by close(), together with the whole pool.
+            tenant.touch(clock.millis());
         }
+        tenant.manager.release(lease, disposer);
     }
 
     /**
-     * Returns the number of tenants whose agents are kept.
+     * Returns the manager kept for a tenant without creating one.
      *
-     * @return the number of tenants whose agents are kept
+     * @param tenantKey the tenant key
+     * @return the manager kept for the tenant, or {@code null} when none is kept
+     * @throws IllegalStateException when the pool is closed
+     */
+    public synchronized AgentManager peekAgentManager(String tenantKey) {
+        ensureOpen();
+        Tenant tenant = tenants.get(tenantKey);
+        AgentManager manager = null;
+        if (tenant != null) {
+            manager = tenant.manager;
+        }
+        return manager;
+    }
+
+    /**
+     * Renews the idle time of a tenant, when the manager it was lent is still the one kept.
+     *
+     * @param tenantKey the tenant key
+     * @param manager the manager that was lent
+     * @return whether the tenant was renewed
+     * @throws IllegalStateException when the pool is closed
+     */
+    public synchronized boolean touchManagerIfSame(String tenantKey, AgentManager manager) {
+        ensureOpen();
+        Tenant tenant = tenants.get(tenantKey);
+        if (tenant == null || tenant.manager != manager) {
+            return false;
+        }
+        tenant.touch(clock.millis());
+        return true;
+    }
+
+    /**
+     * Clears the runtime of a session in every kept manager: no request names the tenant of the session.
+     *
+     * @param sessionId the session
+     * @return whether at least one agent handled the session
+     * @throws IllegalStateException when a manager failed to clear the session; the other managers are still
+     *         asked
+     */
+    @Override
+    public boolean cleanupSessionRuntime(String sessionId) {
+        IllegalStateException first = null;
+        boolean isCleaned = false;
+        for (AgentManager manager : managers()) {
+            try {
+                isCleaned |= manager.cleanupSessionRuntime(sessionId);
+            } catch (IllegalStateException error) {
+                if (first == null) {
+                    first = error;
+                }
+            }
+        }
+        if (first != null) {
+            throw new IllegalStateException("Session runtime cleanup failed for some tenants: session="
+                    + sessionId, first);
+        }
+        return isCleaned;
+    }
+
+    /**
+     * Returns a snapshot of the managers currently kept.
+     *
+     * @return the managers currently kept, in no particular order
+     */
+    public synchronized List<AgentManager> managers() {
+        return tenants.values().stream().map(tenant -> tenant.manager).toList();
+    }
+
+    /**
+     * Returns the number of tenants whose managers are kept.
+     *
+     * @return the number of kept tenants
      */
     public synchronized int tenants() {
         return tenants.size();
     }
 
     /**
-     * Returns the number of agents kept for the tenant.
+     * Returns the number of agents kept for one tenant.
      *
      * @param tenantKey the tenant key
      * @return the number of agents kept for the tenant
      */
     public synchronized int agents(String tenantKey) {
         Tenant tenant = tenants.get(tenantKey);
-        return tenant == null ? 0 : tenant.slots.size();
+        return tenant == null ? 0 : tenant.manager.agents();
     }
 
+    /**
+     * Closes the pool: releases every kept manager and refuses later requests.
+     */
     @Override
     public void close() {
-        List<Instance> kept = new ArrayList<>();
+        List<AgentManager> kept = new ArrayList<>();
         synchronized (this) {
             if (isClosed) {
                 return;
             }
             isClosed = true;
-            tenants.values().forEach(tenant -> kept.addAll(tenant.slots.values()));
+            tenants.values().forEach(tenant -> kept.add(tenant.manager));
             tenants.clear();
-            locks.clear();
         }
-        release(kept);
+        cleanup(kept);
     }
 
     /**
-     * The agent of a tenant slot that was returned, when there is one.
+     * Returns the admitted manager of a tenant, creating it when absent.
      *
-     * @param tenant the tenant of the slot
-     * @param slot the slot name
-     * @return the agent of the slot that was returned, {@code null} when there is none
+     * @param tenantKey the tenant key
+     * @param evicted receives the managers evicted to make room
+     * @return the manager, or {@code null} when every place is taken by a tenant that cannot go
      */
-    private static Instance idleInstance(Tenant tenant, String slot) {
-        if (tenant == null) {
-            return null;
+    private AgentManager ensureTenantLocked(String tenantKey, List<AgentManager> evicted) {
+        AgentManager manager = null;
+        Tenant existing = tenants.get(tenantKey);
+        if (existing != null) {
+            existing.touch(clock.millis());
+            manager = existing.manager;
         }
-        Instance instance = tenant.slots.get(slot);
-        return instance != null && !instance.isBusy ? instance : null;
+        if (existing == null && admit(tenantKey, evicted)) {
+            manager = new AgentManager(tenantKey);
+            tenants.put(tenantKey, new Tenant(manager, clock.millis()));
+            LOG.info("[TenantAgentPool] AgentManager created: tenant_key={}", tenantKey);
+        }
+        return manager;
     }
 
     /**
      * Makes room for a tenant that is not kept yet by evicting the least recently used tenants that may go.
      *
-     * @param tenantKey the key of the tenant that is to be kept
-     * @param discarded receives the agents of the evicted tenants
-     * @return whether the tenant can be kept; {@code false} when every place is taken by tenants that cannot go
+     * @param tenantKey the tenant to admit
+     * @param evicted receives the managers of the evicted tenants
+     * @return whether the tenant can be kept; false when every place is taken by tenants that cannot go
      */
-    private boolean admit(String tenantKey, List<Instance> discarded) {
+    private boolean admit(String tenantKey, List<AgentManager> evicted) {
         if (maxSize == null || pinnedTenantKeys.contains(tenantKey)) {
             return true;
         }
         Map.Entry<String, Tenant> victim = leastRecentlyUsedEvictable();
         while (unpinnedTenants() >= maxSize && victim != null) {
             tenants.remove(victim.getKey());
-            discarded.addAll(victim.getValue().slots.values());
-            LOG.info("[TenantAgentPool] tenant evicted to make room: tenant_key={}", victim.getKey());
+            evicted.add(victim.getValue().manager);
+            LOG.info("[TenantAgentPool] AgentManager evicted to make room: tenant_key={}", victim.getKey());
             victim = leastRecentlyUsedEvictable();
         }
         return unpinnedTenants() < maxSize;
     }
 
     /**
-     * Releases the agents of the tenants that went unserved for longer than the idle time.
+     * Removes the managers of the tenants that went unserved for longer than the idle time.
+     *
+     * @param evicted receives the managers of the evicted tenants
      */
-    private void evictIdle() {
+    private void evictIdle(List<AgentManager> evicted) {
         if (ttl == null) {
             return;
         }
-        List<Instance> discarded = new ArrayList<>();
         synchronized (this) {
+            if (isClosed) {
+                return;
+            }
             long idleSince = clock.millis() - ttl.toMillis();
             // A copy of the keys: tenants cannot be removed while the map is iterated.
             for (String tenantKey : new ArrayList<>(tenants.keySet())) {
@@ -294,65 +351,61 @@ public final class TenantAgentPool implements AgentPool {
                 if (!pinnedTenantKeys.contains(tenantKey) && !tenant.serving()
                         && tenant.lastAccessMillis < idleSince) {
                     tenants.remove(tenantKey);
-                    discarded.addAll(tenant.slots.values());
-                    LOG.info("[TenantAgentPool] tenant evicted after {}s without a request: tenant_key={}",
+                    evicted.add(tenant.manager);
+                    LOG.info("[TenantAgentPool] AgentManager evicted after {}s without a request: tenant_key={}",
                             ttl.toSeconds(), tenantKey);
                 }
             }
         }
-        release(discarded);
     }
 
     /**
-     * Returns the least recently used tenant that may be evicted, or {@code null} when there is none.
+     * Returns the least recently used tenant that may be evicted.
      *
-     * @return the least recently used tenant that may be evicted, or {@code null} when there is none
+     * @return the evictable tenant, or {@code null} when there is none
      */
     private Map.Entry<String, Tenant> leastRecentlyUsedEvictable() {
+        Map.Entry<String, Tenant> victim = null;
         for (Map.Entry<String, Tenant> entry : tenants.entrySet()) {
             if (!pinnedTenantKeys.contains(entry.getKey()) && !entry.getValue().serving()) {
-                return entry;
+                victim = entry;
+                break;
             }
         }
-        return null;
+        return victim;
     }
 
+    /**
+     * Counts the kept tenants that are not pinned.
+     *
+     * @return the number of tenants that take capacity
+     */
     private int unpinnedTenants() {
         return (int) tenants.keySet().stream().filter(key -> !pinnedTenantKeys.contains(key)).count();
     }
 
     /**
-     * Forgets the lock of a tenant that is not kept, when no request holds or waits for it.
+     * Refuses later requests once the pool is closed.
      *
-     * @param lockKey the key of the lock that may be forgotten
-     * @param tenantKey the key of the tenant that is no longer kept
+     * @throws IllegalStateException when the pool is closed
      */
-    private void dropStaleLock(String lockKey, String tenantKey) {
-        synchronized (this) {
-            if (!tenants.containsKey(tenantKey)) {
-                locks.computeIfPresent(lockKey,
-                        (key, lock) -> lock.isLocked() || lock.hasQueuedThreads() ? lock : null);
-            }
-        }
-    }
-
     private void ensureOpen() {
         if (isClosed) {
             throw new IllegalStateException("agent pool is closed");
         }
     }
 
-    @SuppressWarnings("unchecked")
-    private static <T> T cast(Object value) {
-        return (T) value;
-    }
-
-    private static void release(List<Instance> instances) {
-        for (Instance instance : instances) {
+    /**
+     * Releases the given managers and logs any manager that fails to release.
+     *
+     * @param managers the managers to release
+     */
+    private static void cleanup(List<AgentManager> managers) {
+        for (AgentManager manager : managers) {
             try {
-                instance.disposer.dispose(instance.agent);
-            } catch (RuntimeException error) {
-                LOG.warn("[TenantAgentPool] releasing an evicted agent failed: {}", error.getMessage());
+                manager.cleanup();
+            } catch (IllegalStateException error) {
+                LOG.warn("[TenantAgentPool] releasing an evicted AgentManager failed: {}", error.getMessage());
             }
         }
     }
@@ -361,25 +414,33 @@ public final class TenantAgentPool implements AgentPool {
      * Reads a limit from the environment: absent is the default, empty or non-positive removes the limit, and
      * an invalid value is the default.
      *
-     * @param environment the environment the limit is read from
-     * @param name the name of the limit
-     * @param fallback the value used when the limit is unset or invalid
-     * @return the limit, {@code null} when the limit is removed
+     * @param environment the environment variables
+     * @param name the name of the variable
+     * @param fallback the value used when the variable is absent or invalid
+     * @return the limit, or {@code null} when the limit is removed
      */
     private static Integer limit(Function<String, String> environment, String name, int fallback) {
         String raw = environment.apply(name);
+        Integer resolved = fallback;
         if (raw == null) {
-            return fallback;
+            return resolved;
         }
-        if (raw.strip().isEmpty()) {
-            return null;
+        String stripped = raw.strip();
+        if (stripped.isEmpty()) {
+            resolved = null;
+        } else {
+            try {
+                int value = Integer.parseInt(stripped);
+                if (value <= 0) {
+                    resolved = null;
+                } else {
+                    resolved = value;
+                }
+            } catch (NumberFormatException error) {
+                LOG.warn("[TenantAgentPool] invalid {}={}, fallback to {}", name, raw, fallback);
+                resolved = fallback;
+            }
         }
-        try {
-            int value = Integer.parseInt(raw.strip());
-            return value <= 0 ? null : value;
-        } catch (NumberFormatException error) {
-            LOG.warn("[TenantAgentPool] invalid {}={}, fallback to {}", name, raw, fallback);
-            return fallback;
-        }
+        return resolved;
     }
 }

@@ -6,6 +6,7 @@ package com.openjiuwen.service.server.agent;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.AgentPool;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseAgentOptions;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseIdentityStore;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterprisePaths;
@@ -15,7 +16,12 @@ import com.openjiuwen.service.e2a.bridge.HandlerResult;
 import com.openjiuwen.service.e2a.bridge.ResponseChannel;
 import com.openjiuwen.service.e2a.wire.E2AConstants;
 import com.openjiuwen.service.e2a.wire.E2AResponse;
+import com.openjiuwen.service.heartbeat.HeartbeatJobMethodHandler;
+import com.openjiuwen.service.server.session.FileProjectStore;
 import com.openjiuwen.service.server.session.FileSessionStore;
+import com.openjiuwen.service.server.session.HistoryRecord;
+import com.openjiuwen.service.server.session.ProjectMetadata;
+import com.openjiuwen.service.server.session.ProjectStore;
 import com.openjiuwen.service.server.session.SessionCreateRequest;
 import com.openjiuwen.service.server.session.SessionMetadata;
 import com.openjiuwen.service.server.session.SessionPaths;
@@ -41,6 +47,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 /**
  * Covers the business rules of the request handler (requirement R3): parameter checks and error codes of the
@@ -289,6 +296,52 @@ class AgentServerHandlerTest {
         assertThat(result.getResult().get("session_id")).isEqualTo(sessionId);
         assertThat(store.get(sessionId)).isEmpty();
         assertThat(sessions(handler.listSessions(request("session.list")))).isEmpty();
+    }
+
+    @Test
+    void deleteSessionReleasesWhatTheSessionLeftInTheAgents() {
+        List<String> released = new ArrayList<>();
+        String sessionId = createSession("t1");
+
+        HandlerResult result = enterpriseHandler(EnterpriseAgentOptions.EMPTY, failingPool(released))
+                .deleteSession(request("session.delete", "session_id", sessionId));
+
+        assertThat(result.getResult().get("session_id")).as("the session is deleted whatever the agents did")
+                .isEqualTo(sessionId);
+        assertThat(released).containsExactly(sessionId);
+        assertThat(store.get(sessionId)).isEmpty();
+    }
+
+    /**
+     * A pool that keeps no agent but answers the session cleanup, which fails as an agent can.
+     *
+     * @param asked the session ids the pool was asked to clean up
+     * @return the pool
+     */
+    private AgentPool failingPool(List<String> asked) {
+        return new AgentPool() {
+            @Override
+            public <T> Lease<T> acquire(String tenantKey, String slot, Object variant,
+                    Supplier<? extends T> factory, Disposer<T> disposer) {
+                return new Lease<>(tenantKey, slot, factory.get(), false);
+            }
+
+            @Override
+            public <T> void release(Lease<T> lease, Disposer<T> disposer) {
+                disposer.dispose(lease.agent());
+            }
+
+            @Override
+            public boolean cleanupSessionRuntime(String sessionId) {
+                asked.add(sessionId);
+                throw new IllegalStateException("adapter busy");
+            }
+
+            @Override
+            public void close() {
+                // Nothing is kept.
+            }
+        };
     }
 
     @Test
@@ -668,8 +721,13 @@ class AgentServerHandlerTest {
     }
 
     private AgentServerHandler enterpriseHandler(EnterpriseAgentOptions options) {
+        return enterpriseHandler(options, null);
+    }
+
+    private AgentServerHandler enterpriseHandler(EnterpriseAgentOptions options, AgentPool agentPool) {
         return new AgentServerHandler(store, models, routing, orchestrator, commandRuntimes,
-                home.resolve("workspace"), home, null, new ConfigRequestHandler(models), null, options, null);
+                home.resolve("workspace"), home, null, new ConfigRequestHandler(models), null, options, null,
+                agentPool);
     }
 
     private static EnterpriseAgentOptions templateModel(Duration timeout) {
@@ -1179,6 +1237,170 @@ class AgentServerHandlerTest {
         handler.chat(request("chat.send", "session_id", sessionId, "query", "hello"), new RecordingChannel());
 
         assertThat(orchestrator.requests.get(0).getMetadata().get("permission_selection")).isEqualTo("default");
+    }
+
+    // --- cron project binding / session cleanup / history append -----------------------------
+
+    @Test
+    void resolveCronProjectBinding_defaultsAndExplicitDefaults() {
+        HandlerResult work = handler.resolveCronProjectBinding(request("project.cron.resolve_binding"));
+        HandlerResult code = handler.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "work_mode", "code"));
+        HandlerResult explicitCode = handler.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "project_id", "default_code"));
+        HandlerResult invalid = handler.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "work_mode", "chat"));
+
+        assertThat(work.isSuccess()).isTrue();
+        assertThat(work.getResult()).containsEntry("project_id", "default")
+                .containsEntry("work_mode", "work");
+        assertThat(code.getResult()).containsEntry("project_id", "default_code")
+                .containsEntry("work_mode", "code");
+        assertThat(explicitCode.getResult()).containsEntry("project_id", "default_code")
+                .containsEntry("work_mode", "code");
+        assertThat(invalid.getCode()).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+    }
+
+    @Test
+    void resolveCronBinding_realProjectWorkModeHiddenUnknown() throws IOException {
+        ProjectStore projects = new FileProjectStore(home.resolve("projects.json"), home.resolve("workspace"));
+        Path projectDir = home.resolve("code-a").toAbsolutePath().normalize();
+        Files.createDirectories(projectDir);
+        ProjectMetadata created = projects.createOrRestore("code-a", projectDir.toString(), "code").project();
+        AgentServerHandler withProjects = new AgentServerHandler(store, models, routing, orchestrator,
+                commandRuntimes, home.resolve("workspace"), home, projects);
+        String projectId = created.projectId();
+        assertThat(created.projectId()).isNotBlank();
+
+        HandlerResult byId = withProjects.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "project_id", projectId));
+        assertThat(byId.getResult()).containsEntry("project_id", projectId).containsEntry("work_mode", "code");
+
+        HandlerResult byDir = withProjects.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "project_dir", projectDir.toString(),
+                        "work_mode", "code"));
+        assertThat(byDir.getResult()).containsEntry("project_id", projectId).containsEntry("work_mode", "code");
+
+        HandlerResult byDirOtherMode = withProjects.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "project_dir", projectDir.toString()));
+        assertThat(byDirOtherMode.getResult()).containsEntry("project_id", "default")
+                .containsEntry("work_mode", "work");
+
+        HandlerResult unknown = withProjects.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "project_id", "missing"));
+        assertThat(unknown.getCode()).isEqualTo(E2AConstants.CODE_NOT_FOUND);
+
+        HandlerResult relative = withProjects.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "project_dir", "relative/dir"));
+        assertThat(relative.getCode()).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+
+        HandlerResult unmatched = withProjects.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "project_dir", home.resolve("nowhere").toString(),
+                        "work_mode", "code"));
+        assertThat(unmatched.getResult()).containsEntry("project_id", "default_code")
+                .containsEntry("work_mode", "code");
+
+        projects.hide(projectId);
+        HandlerResult hidden = withProjects.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "project_id", projectId));
+        assertThat(hidden.getCode()).isEqualTo(E2AConstants.CODE_NOT_FOUND);
+        assertThat(hidden.getMessage()).contains("project is hidden");
+    }
+
+    @Test
+    void zenEntries_returnsEmptyModels() {
+        HandlerResult result = handler.zenEntries(request("models.zen_entries"));
+
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(result.getResult()).containsEntry("models", List.of());
+    }
+
+    @Test
+    void deleteCronSessions_deletesJobSessionsIncludingProcessing() {
+        String owned = sessionId(handler.createSession(request("session.create", "create_token", "t1",
+                "cron_id", "job-1")));
+        String other = sessionId(handler.createSession(request("session.create", "create_token", "t2",
+                "cron_id", "job-2")));
+        String busy = sessionId(handler.createSession(request("session.create", "create_token", "t3",
+                "cron_id", "job-1")));
+        store.markProcessing(busy, true);
+
+        HandlerResult first = handler.deleteCronSessions(request("cron.sessions.delete", "cron_id", "job-1"));
+        HandlerResult second = handler.deleteCronSessions(request("cron.sessions.delete", "cron_id", "job-1"));
+        HandlerResult missing = handler.deleteCronSessions(request("cron.sessions.delete"));
+
+        assertThat(first.isSuccess()).isTrue();
+        assertThat(first.getResult()).containsEntry("succeeded_count", 2).containsEntry("failed_count", 0);
+        assertThat(store.get(owned)).isEmpty();
+        assertThat(store.get(other)).isPresent();
+        assertThat(store.get(busy)).isEmpty();
+        assertThat(second.getResult()).containsEntry("succeeded_count", 0).containsEntry("failed_count", 0);
+        assertThat(missing.getCode()).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+    }
+
+    @Test
+    void heartbeatEnvelope_dispatchesToDottedHandler() {
+        java.util.concurrent.atomic.AtomicReference<String> seenMethod =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<Map<String, Object>> seenParams =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<String> seenSession =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        HeartbeatJobMethodHandler stub = new HeartbeatJobMethodHandler(null) {
+            @Override
+            public Map<String, Object> handle(String method, Map<String, Object> params, String accessSessionId,
+                    boolean isAllowAllVisible) {
+                seenMethod.set(method);
+                seenParams.set(new LinkedHashMap<>(params));
+                seenSession.set(accessSessionId);
+                return Map.of("ok", true, "payload", Map.of("jobs", List.of(Map.of("id", "j-1"))));
+            }
+        };
+        AgentServerHandler withHeartbeat = new AgentServerHandler(store, models, routing, orchestrator,
+                commandRuntimes, home.resolve("workspace"), home, null, null, null, stub);
+
+        HandlerResult result = withHeartbeat.handleScheduled(request("heartbeat.job",
+                "action", "list", "data", Map.of("job_id", "j-1"), "session_id", "sess-1"));
+
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(seenMethod.get()).isEqualTo("heartbeat.job.list");
+        assertThat(seenParams.get()).containsEntry("id", "j-1").containsEntry("job_id", "j-1");
+        assertThat(seenSession.get()).isEqualTo("sess-1");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> payload = (Map<String, Object>) result.getResult().get("result");
+        assertThat(payload).containsEntry("jobs", List.of(Map.of("id", "j-1")));
+    }
+
+    @Test
+    void appendHistoryRecord_appendsOnceAndBackfillsTitle() {
+        String sessionId = sessionId(handler.createSession(request("session.create", "create_token", "t1")));
+
+        HandlerResult first = handler.appendHistoryRecord(request("history.append_record",
+                "session_id", sessionId, "request_id", "cron-run-1", "channel_id", "web", "role", "assistant",
+                "event_type", "chat.error", "content", "[cron] 任务执行失败", "title", "我的定时任务"));
+        HandlerResult repeat = handler.appendHistoryRecord(request("history.append_record",
+                "session_id", sessionId, "request_id", "cron-run-1", "channel_id", "web", "role", "assistant",
+                "event_type", "chat.error", "content", "[cron] 任务执行失败", "title", "我的定时任务"));
+        HandlerResult missingContent = handler.appendHistoryRecord(request("history.append_record",
+                "session_id", sessionId, "request_id", "cron-run-2"));
+        HandlerResult unknownSession = handler.appendHistoryRecord(request("history.append_record",
+                "session_id", "session-missing", "request_id", "cron-run-3", "content", "x"));
+
+        assertThat(first.isSuccess()).isTrue();
+        assertThat(repeat.isSuccess()).isTrue();
+        List<HistoryRecord> assistant = store.recentHistory(sessionId, 10).stream()
+                .filter(record -> "assistant".equals(record.role())).toList();
+        assertThat(assistant).hasSize(1);
+        assertThat(assistant.get(0).content()).isEqualTo("[cron] 任务执行失败");
+        assertThat(assistant.get(0).eventType()).isEqualTo("chat.error");
+        assertThat(store.get(sessionId).orElseThrow().title()).isEqualTo("我的定时任务");
+        assertThat(missingContent.getCode()).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+        assertThat(unknownSession.getCode()).isEqualTo(E2AConstants.CODE_SESSION_NOT_FOUND);
+    }
+
+    private static String sessionId(HandlerResult result) {
+        assertThat(result.isSuccess()).isTrue();
+        return String.valueOf(result.getResult().get("session_id"));
     }
 
     // --- helpers --------------------------------------------------------------------------------

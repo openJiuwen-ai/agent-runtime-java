@@ -156,6 +156,19 @@ public interface SessionStore {
     }
 
     /**
+     * Updates the pin state of a session.
+     *
+     * @param sessionId session identifier
+     * @param isPinned whether the session is pinned
+     * @param pinOrder position among pinned sessions, 0 when unpinned
+     * @return the metadata after the write, or an empty optional when the session does not exist
+     * @since 2026-12-25
+     */
+    default Optional<SessionMetadata> updatePin(String sessionId, boolean isPinned, int pinOrder) {
+        throw new UnsupportedOperationException("session pin is not supported by this store");
+    }
+
+    /**
      * Replaces the recorded equipment of a session.
      *
      * @param sessionId session identifier
