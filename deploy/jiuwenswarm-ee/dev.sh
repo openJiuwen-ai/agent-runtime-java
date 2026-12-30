@@ -34,6 +34,8 @@ SEED_MODEL_ID="${SEED_MODEL_ID:-}"
 SEED_MODEL_NAME="${SEED_MODEL_NAME:-}"
 SEED_ADMIN_USER="${SEED_ADMIN_USER:-}"
 SEED_ADMIN_PASSWORD="${SEED_ADMIN_PASSWORD:-}"
+WEB_NODE_PORT="${WEB_NODE_PORT:-}"                 # 留空则自动分配；多 NS 同服务器建议各 NS 固定不同端口
+MANAGER_WEB_NODE_PORT="${MANAGER_WEB_NODE_PORT:-}"
 
 FORCE=0
 FORCE_BUILD=0
@@ -42,6 +44,7 @@ DRY_RUN=0
 UPDATE_ONLY=""
 ONLY_SET=0
 SEED_SET=0
+TOOL_CMD=""
 ASKPASS_FILE=""
 UH=""
 AUTH_PREFIX=()
@@ -54,9 +57,11 @@ die()  { echo -e "\033[1;31m[ERROR] $*\033[0m" >&2; exit 1; }
 
 usage() {
   cat <<'EOF'
-用法: bash dev.sh [up|down|status] [--ip IP] [-p '<密码>'] [--ns NS] [选项]
+用法: bash dev.sh [up|down|status|tool up] [--ip IP] [-p '<密码>'] [--ns NS] [选项]
 
-  up       打包(dist/jar) → 同步代码 → 启动/刷新 namespace（默认）
+  up       打包(dist/jar) → 同步代码 → 渲染配置并启动/刷新 namespace（默认，开发自完成）
+           默认范围 python,jar,dist,env；不上传部署工具
+  tool up        管理员统一上传官方部署工具（服务端 flock 串行）
   down     停止 namespace
   status   查看 Pod / NodePort
   --ip/-p  服务器 IP 与 SSH 密码（必需；连接失败立即报错）
@@ -64,11 +69,12 @@ usage() {
   --remote-dir  服务器部署根目录，默认 /opt/huawei/easyLink
                 官方工具复制到 $REMOTE_DIR/jiuwenswarm-ee
   --code-root   服务器源码根目录，默认 $REMOTE_DIR/code（源码落 <CODE_ROOT>/<ns>/）
-  --only <范围> 仅更新指定内容：python、jar、dist、deploy；逗号分隔或重复使用
-                如 --only python,dist；默认 all（等价于 python,jar,dist,deploy）
+  --only <范围> 仅更新指定内容：python、jar、dist、env；逗号分隔或重复使用
+                如 --only python,dist；默认 all（等价于 python,jar,dist,env）
+                env = 本 NS 配置渲染 + 官方 deploy.sh up/manager up/up runtime；deploy 为其兼容别名
   -j, --parallel <N>  源码仓同步并发数（1~16，默认 2；多仓同时流式同步）
   --skip-build  跳过所选范围内的本地 npm / Maven 构建
-  --seed        完整部署或 --only deploy 后播种：实例 + 模型 + Agent/运行时模板 + 授权
+  --seed        含 env 范围的 up 后播种：实例 + 模型 + Agent/运行时模板 + 授权
   --seed-api-base <地址>  播种模型 API 地址（如 https://host/v1）
   --seed-api-key <key>    播种模型真实 key（也可用 SEED_API_KEY 环境变量，不回显）
   --seed-model-id <ID>    模型 ID，默认 GLM-5.4
@@ -76,6 +82,8 @@ usage() {
   --force-build 强制重新执行所选范围内的 npm/Maven 构建
   --dry-run     仅打印远端命令
 
+首次部署顺序：管理员 tool up（一次）→ 开发 dev.sh up（本 NS 全流程自行完成）。
+多用户同服务器时须在各自 dev.conf 固定不同的 WEB_NODE_PORT / MANAGER_WEB_NODE_PORT。
 前置：服务器须已有 K8s、业务镜像及 jiuwenswarm-java21-jre:local（含 JDK 21）；
       Java 源码需 agent-core-java + agent-runtime-java 两仓（默认同级推导，可在 dev.conf 指定）；
       启用播种时，首次自动用播种模型参数生成 config/<ns>/agentserver-config.yaml。
@@ -95,7 +103,7 @@ load_conf() {
     k="$(echo "$k" | tr -d '[:space:]')"
     v="$(echo "$v" | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'\$//" | tr -d '\r')"
     case "$k" in
-      SERVER_IP|SSH_USER|SSH_PASS|NS|REMOTE_DIR|CODE_ROOT|SWARM_SRC|GATEWAY_SRC|RUNTIME_SRC|CORE_SRC|JAVA_CORE_SRC|JAVA_RUNTIME_SRC|MAVEN_CMD|PARALLEL|JAVA_BASE_IMAGE|AGENTSERVER_IMAGE|JAVA_JAR_NAME|SEED|SEED_API_BASE|SEED_API_KEY|SEED_MODEL_ID|SEED_MODEL_NAME|SEED_ADMIN_USER|SEED_ADMIN_PASSWORD)
+      SERVER_IP|SSH_USER|SSH_PASS|NS|REMOTE_DIR|CODE_ROOT|SWARM_SRC|GATEWAY_SRC|RUNTIME_SRC|CORE_SRC|JAVA_CORE_SRC|JAVA_RUNTIME_SRC|MAVEN_CMD|PARALLEL|JAVA_BASE_IMAGE|AGENTSERVER_IMAGE|JAVA_JAR_NAME|SEED|SEED_API_BASE|SEED_API_KEY|SEED_MODEL_ID|SEED_MODEL_NAME|SEED_ADMIN_USER|SEED_ADMIN_PASSWORD|WEB_NODE_PORT|MANAGER_WEB_NODE_PORT)
         # 已显式设置的环境变量优先；否则采用 dev.conf。
         [ -n "${!k:-}" ] || printf -v "$k" '%s' "$v" ;;
     esac
@@ -122,23 +130,26 @@ apply_defaults() {
   : "${SEED_ADMIN_PASSWORD:=admin}"
 }
 
-want_update() { # <python|jar|dist|deploy>
+want_update() { # <python|jar|dist|env>
   case ",$UPDATE_ONLY," in *",$1,"*) return 0 ;; *) return 1 ;; esac
 }
 
-add_update_only() { # 逗号分隔；all 表示完整范围，可重复追加
+add_update_only() { # 逗号分隔；all 表示完整范围，可重复追加；deploy 兼容映射到 env
   local list="$1" item
   local -a items
   list="$(printf '%s' "$list" | tr -d '[:space:]')"
-  [ -n "$list" ] || die "--only 需要值：python、jar、dist、deploy 或 all"
+  [ -n "$list" ] || die "--only 需要值：python、jar、dist、env 或 all"
   IFS=',' read -r -a items <<< "$list"
   for item in "${items[@]}"; do
     case "$item" in
-      python|jar|dist|deploy)
+      deploy) item=env ;;
+    esac
+    case "$item" in
+      python|jar|dist|env)
         want_update "$item" || UPDATE_ONLY="${UPDATE_ONLY:+$UPDATE_ONLY,}$item" ;;
       all)
-        UPDATE_ONLY="python,jar,dist,deploy" ;;
-      *) die "未知 --only 范围: ${item:-空值}（可选 python、jar、dist、deploy、all）" ;;
+        UPDATE_ONLY="python,jar,dist,env" ;;
+      *) die "未知 --only 范围: ${item:-空值}（可选 python、jar、dist、env、all）" ;;
     esac
   done
 }
@@ -169,13 +180,15 @@ parse_args() {
       --dry-run)       DRY_RUN=1; shift ;;
       -h|--help)       usage; exit 0 ;;
       up|down|status)  CMD="$1"; shift ;;
+      tool)            CMD="tool"; TOOL_CMD="${2:?tool 需要 up}"; shift 2 ;;
       *)               die "未知参数: $1" ;;
     esac
   done
+  [ "$TOOL_CMD" = "" ] || [ "$TOOL_CMD" = up ] || die "未知 tool 子命令: $TOOL_CMD（仅支持 up；K8s 部署由开发 dev.sh up 自行完成）"
   [ "$ONLY_SET" = 1 ] && [ "$CMD" != up ] && die "--only 仅用于 up"
   [ "$FORCE_BUILD" = 1 ] && [ "$CMD" != up ] && die "--force-build 仅用于 up"
   [ "$FORCE_BUILD" = 1 ] && [ "$SKIP_BUILD" = 1 ] && die "--force-build 与 --skip-build 不能同时使用"
-  [ "$ONLY_SET" = 1 ] || UPDATE_ONLY="python,jar,dist,deploy"
+  [ "$ONLY_SET" = 1 ] || UPDATE_ONLY="python,jar,dist,env"
   [ -n "$UPDATE_ONLY" ] || die "--only 至少需要一个有效范围"
   [[ "$NS" =~ ^[a-zA-Z0-9_-]+$ ]] || die "namespace 不合法: $NS"
   case "$PARALLEL" in ''|*[!0-9]*) die "并发数须为 1~16 的整数: $PARALLEL" ;; esac
@@ -222,6 +235,11 @@ rssh() { # <远端命令>
 rssh_pipe() { [ "$DRY_RUN" = 1 ] && { echo "[dry-run] ssh $UH '$1'"; return 0; }; "${AUTH_PREFIX[@]}" ssh $SSH_OPTS "$UH" "$1"; }
 # 官方 deploy.sh 支持 DEPLOY_CONF_DIR 重定向渲染产物目录；每个 namespace 独立一份，避免共享 conf 串环境
 rdep() { rssh "cd '$DEPLOY_DIR' && DEPLOY_CONF_DIR='${REMOTE_CONF_DIR:-$DEPLOY_DIR/conf}' $*" || die "远端执行失败：$*"; }
+# 共享部署工具目录的写入/执行统一走服务端 flock 互斥锁，避免多用户并发互相覆盖
+rtool() { # <远端在工具锁内的命令>
+  local cmd="$*"
+  rssh "flock -x '$TOOL_LOCK' bash -c $(sh_quote "$cmd")"
+}
 sh_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 
 # 把本地文件分块流式写到 stdout（供管道交给 ssh），同时在 stderr 显示百分比进度条。
@@ -553,13 +571,13 @@ sync_tool() {
   local tmp="/tmp/dev-tool-$$.tgz" size
   ( cd "$ROOT" && tar -czf "$tmp" --exclude='dev.sh' --exclude='dev.conf' --exclude='dev.conf.example' \
       --exclude='README.md' --exclude='.gitignore' --exclude='.askpass.*' --exclude='__pycache__' \
-      --exclude='.dev-build-cache' --exclude='conf' . ) \
+      --exclude='.dev-build-cache' --exclude='conf' --exclude='.env.custom' . ) \
     || { rm -f "$tmp"; die "打包部署工具失败"; }
   size="$(wc -c < "$tmp" | tr -d '[:space:]')"
-  progress_stream "$tmp" "部署工具" "$size" | rssh_pipe "tar -xzf - -C '$DEPLOY_DIR'" \
+  progress_stream "$tmp" "部署工具" "$size" | rssh_pipe "flock -x '$TOOL_LOCK' tar -xzf - -C '$DEPLOY_DIR'" \
     || { rm -f "$tmp"; die "复制部署工具失败"; }
   rm -f "$tmp"
-  rssh "cd '$DEPLOY_DIR' && find . -type f -name '*.sh' -exec chmod a+x {} + \
+  rtool "cd '$DEPLOY_DIR' && find . -type f -name '*.sh' -exec chmod a+x {} + \
         && find . -type f \( -name '*.sh' -o -name '*.template' -o -name '*.yaml' -o -name '*.py' \) -exec sed -i 's/\r\$//' {} +" || true
   ok "部署工具已就位：$UH:$DEPLOY_DIR"
 }
@@ -648,7 +666,7 @@ render_env() {
   local src="$ROOT/.env.custom" tmp="/tmp/dev-env-$$.custom" img="${AGENTSERVER_IMAGE:-$JAVA_BASE_IMAGE}" jar_name
   [ -f "$src" ] || die "缺少 $src"
   jar_name="$(java_jar_name)"
-  [ "$DRY_RUN" = 1 ] && { echo "[dry-run] 生成远端配置 $ENV_FILE（REMOTE_DIR=$REMOTE_DIR CODE_BASE=$CODE_BASE AGENTSERVER_IMAGE=$img JAVA_JAR_NAME=$jar_name）"; return 0; }
+  [ "$DRY_RUN" = 1 ] && { echo "[dry-run] 生成远端配置 $ENV_FILE（REMOTE_DIR=$REMOTE_DIR CODE_BASE=$CODE_BASE AGENTSERVER_IMAGE=$img JAVA_JAR_NAME=$jar_name WEB_NODE_PORT=${WEB_NODE_PORT:-auto} MANAGER_WEB_NODE_PORT=${MANAGER_WEB_NODE_PORT:-auto}）"; return 0; }
   sed -e "s|^NAMESPACE=.*|NAMESPACE=$NS|" \
       -e "s|^#[[:space:]]*NAMESPACE=.*|NAMESPACE=$NS|" \
       -e "s|^MODE=.*|MODE=dev|" \
@@ -660,9 +678,13 @@ render_env() {
       -e "s|^IS_MOUNT_WEB_CODE=.*|IS_MOUNT_WEB_CODE=true|" \
       -e "s|^IS_MOUNT_MANAGER_WEB_CODE=.*|IS_MOUNT_MANAGER_WEB_CODE=true|" \
       -e '/^REMOTE_DIR=/d' -e '/^CODE_BASE=/d' -e '/^JAVA_JAR_NAME=/d' \
+      -e '/^WEB_NODE_PORT=/d' -e '/^MANAGER_WEB_NODE_PORT=/d' \
       "$src" > "$tmp"
   # 供官方模板 <<REMOTE_DIR>> / <<CODE_BASE>> / <<JAVA_JAR_NAME>> 占位符替换
   printf 'REMOTE_DIR="%s"\nCODE_BASE="%s"\nJAVA_JAR_NAME="%s"\n' "$REMOTE_DIR" "$CODE_BASE" "$jar_name" >> "$tmp"
+  # 多 NS 同服务器时各 NS 固定不同端口，避免自动分配竞态；留空则由官方 deploy.sh 自动选择
+  [ -z "$WEB_NODE_PORT" ] || printf 'WEB_NODE_PORT="%s"\n' "$WEB_NODE_PORT" >> "$tmp"
+  [ -z "$MANAGER_WEB_NODE_PORT" ] || printf 'MANAGER_WEB_NODE_PORT="%s"\n' "$MANAGER_WEB_NODE_PORT" >> "$tmp"
   rssh_pipe "cat > '$ENV_FILE'" < "$tmp" || { rm -f "$tmp"; die "写入远端配置失败"; }
   rm -f "$tmp"
   ok "远端配置已生成：$ENV_FILE"
@@ -741,9 +763,14 @@ restart_dynamic_java() {
 sync_runtime_config() {
   [ "$DRY_RUN" = 1 ] && { echo "[dry-run] config_sync $NS"; return 0; }
   local conf_file="${REMOTE_CONF_DIR:-$DEPLOY_DIR/conf}/agentserver.json"
+  # 首次部署时 NS 尚未拉起、模板未渲染，跳过下发而不中断源码上传流程
+  if ! rssh "[ -s '$conf_file' ] && kubectl -n '$NS' get pod -l app=jiuwenswarm-agent-runtime -o name >/dev/null 2>&1 && echo OK" 2>/dev/null | grep -qx OK; then
+    warn "config_sync 跳过：$NS 尚未完成部署（请先执行 bash dev.sh up --only env）"
+    return 0
+  fi
   local check_py='import json,sys; p,ns,base=sys.argv[1],sys.argv[2],sys.argv[3]; d=json.load(open(p)); ts=d.get("rawdata",{}).get("templates",[]); assert ts, "no templates"; assert ts[0].get("namespace")==ns, "namespace mismatch: %s != %s" % (ts[0].get("namespace"), ns); paths=[(v.get("hostPath") or {}).get("path","") for v in ts[0].get("volumes",[])]; assert any(x.startswith(base) for x in paths), "hostPath not under %s" % base'
   rssh "python3 -c '$check_py' '$conf_file' '$NS' '$CODE_BASE'" \
-    || die "config_sync 中止：$conf_file 不属于 $NS（请先执行 bash dev.sh up --only deploy 重新渲染）"
+    || die "config_sync 中止：$conf_file 不属于 $NS（请先执行 bash dev.sh up --only env 重新渲染）"
   rssh "cd '$DEPLOY_DIR' && \
         { [ ! -f '$CODE_BASE/SHA256SUMS.txt' ] || (cd '$CODE_BASE' && sha256sum -c SHA256SUMS.txt); } && \
         [ -s '$conf_file' ] && \
@@ -764,11 +791,11 @@ except urllib.error.HTTPError as e:
   ok "config_sync 已下发：$NS（$conf_file）"
 }
 
-# 管理面播种：实例、模型、Agent/运行时模板与全部用户组织授权（幂等）
+# 管理面播种：实例、模型、Agent/运行时模板、用户组织授权与集群配置版本下发（幂等）
 run_seed() {
   [ "$SEED" = 1 ] || return 0
   [ "$DRY_RUN" = 1 ] && { echo "[dry-run] 播种 $NS（模型 $SEED_MODEL_NAME/$SEED_MODEL_ID，API key 不回显）"; return 0; }
-  log "播种 namespace=$NS（实例/模型/Agent/运行时模板/用户组织授权）"
+  log "播种 namespace=$NS（实例/模型/Agent/运行时模板/用户组织授权/集群配置下发）"
   local base model_id model_name admin_user admin_pass
   base="$(sh_quote "$SEED_API_BASE")"
   model_id="$(sh_quote "$SEED_MODEL_ID")"
@@ -791,7 +818,19 @@ run_seed() {
 
 # ---------- 命令 ----------
 
+# 管理员统一操作：上传官方部署工具；与开发侧 deploy.sh 共用同一把服务端 flock，避免脚本被覆盖时读到半截
+cmd_tool() {
+  [ "$TOOL_CMD" = up ] || die "用法: bash dev.sh tool up"
+  log "统一更新部署工具 -> $UH:$DEPLOY_DIR（服务端 flock 串行）"
+  sync_tool
+  ok "部署工具更新完成"
+}
+
 cmd_up() {
+  if [ "$DRY_RUN" != 1 ]; then
+    rssh "[ -x '$DEPLOY_DIR/deploy.sh' ] && echo OK" 2>/dev/null | grep -qx OK \
+      || die "部署工具未就位，请先由管理员执行 bash dev.sh tool up"
+  fi
   log "namespace=$NS -> $UH:$CODE_BASE"
   log "部署工具目录=$DEPLOY_DIR"
   log "渲染产物目录=$REMOTE_CONF_DIR"
@@ -807,15 +846,14 @@ cmd_up() {
   fi
   rssh "mkdir -p '$STATE'" || die "创建远端状态目录失败"
 
-  # 2. 部署工具与环境配置只属于 deploy 范围。部分更新面向已部署的 namespace。
-  if want_update deploy; then
-    sync_tool
+  # 2. 开发侧渲染本 NS 配置；仅工具包上传由管理员 tool up 统一完成。
+  if want_update env; then
     check_java_image
     render_env
     render_java_config
   elif [ "$DRY_RUN" != 1 ]; then
     rssh "kubectl -n '$NS' get deploy jiuwenswarm-agent-runtime >/dev/null 2>&1 && echo OK" 2>/dev/null \
-      | grep -qx OK || die "namespace $NS 尚未完整部署；首次部署请使用默认 up 或 --only all"
+      | grep -qx OK || die "namespace $NS 尚未完整部署；首次部署请先执行 bash dev.sh up（或 --only env）"
   fi
 
   # 3. 按范围流式增量同步（多仓并发），收集实际变化的固定组件。
@@ -848,23 +886,24 @@ cmd_up() {
     [ "$rc" -eq 3 ] && jar_updated=1
   fi
 
-  # 4. deploy 范围执行完整资源应用；其他范围只重启实际变化的源码组件。
-  if want_update deploy; then
-    rdep "DEPLOY_ENV_FILE='$ENV_FILE' ./deploy.sh -n '$NS' up" || die "启动 namespace 失败（up）"
-    rdep "DEPLOY_ENV_FILE='$ENV_FILE' ./deploy.sh -n '$NS' manager up" || die "启动管理面失败（manager up）"
+  # 4. 源码与 jar 落盘后再执行官方 deploy.sh，首次部署的 hostPath 前置校验才能通过；
+  #    共用服务端 .tool.lock，避免与管理员 tool up 工具上传交叉。
+  if want_update env; then
+    rtool "cd '$DEPLOY_DIR' && DEPLOY_CONF_DIR='$REMOTE_CONF_DIR' DEPLOY_ENV_FILE='$ENV_FILE' ./deploy.sh -n '$NS' up" \
+      || die "启动 namespace 失败（up）"
+    rtool "cd '$DEPLOY_DIR' && DEPLOY_CONF_DIR='$REMOTE_CONF_DIR' DEPLOY_ENV_FILE='$ENV_FILE' ./deploy.sh -n '$NS' manager up" \
+      || die "启动管理面失败（manager up）"
+    rtool "cd '$DEPLOY_DIR' && DEPLOY_CONF_DIR='$REMOTE_CONF_DIR' DEPLOY_ENV_FILE='$ENV_FILE' ./deploy.sh -n '$NS' up runtime" \
+      || warn "默认运行时模板导入失败，可在管理面手工导入 $REMOTE_CONF_DIR/agentserver.json"
   fi
   local uniq
   uniq="$(echo $changed_comps | tr ' ' '\n' | LC_ALL=C sort -u | tr '\n' ' ')"
   [ -n "$(echo "$uniq" | tr -d '[:space:]')" ] && restart_comps $uniq
-  if want_update deploy || want_update jar; then sync_runtime_config; fi
+  if want_update env || want_update jar; then sync_runtime_config; fi
   [ "$jar_updated" -eq 1 ] && restart_dynamic_java
 
-  # 默认运行时模板导入和播种只在完整部署或 deploy 范围执行。
-  if want_update deploy; then
-    rdep "DEPLOY_ENV_FILE='$ENV_FILE' ./deploy.sh -n '$NS' up runtime" \
-      || warn "默认运行时模板导入失败，可在管理面手工导入 $REMOTE_CONF_DIR/agentserver.json"
-    run_seed
-  fi
+  # 播种只在含 env 范围的 up 执行（各 NS 使用自己的 dev.conf 播种参数）。
+  if want_update env; then run_seed; fi
   ok "namespace=$NS 更新完成（范围：$UPDATE_ONLY）"
   cmd_status
 }
@@ -884,9 +923,11 @@ main() {
   CODE_BASE="${CODE_ROOT:-$REMOTE_DIR/code}/$NS"
   STATE="$REMOTE_DIR/.sync_state/$NS"
   ENV_FILE="$REMOTE_DIR/.env.$NS"
+  TOOL_LOCK="$REMOTE_DIR/.tool.lock"
   setup_ssh
   case "$CMD" in
     up)     cmd_up ;;
+    tool)   cmd_tool ;;
     down)   rdep "DEPLOY_ENV_FILE='$ENV_FILE' ./deploy.sh -n '$NS' down" ;;
     status) cmd_status ;;
   esac
