@@ -59,7 +59,7 @@ final class SourceInstaller {
             Path content = Files.createDirectory(directory.resolve("content"));
             try {
                 Path skill = SkillPackages.unpack(download.file(), content);
-                SkillManifest manifest = SkillPackages.readManifest(skill);
+                SkillManifest manifest = SkillPackages.readPublishedManifest(skill);
                 return store.exclusively(() -> commit(request, download, skill, manifest));
             } catch (SkillPackageException error) {
                 String message = "skills.errors.uploadMissingSkillMd".equals(error.detailKey())

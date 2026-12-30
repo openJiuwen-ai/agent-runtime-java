@@ -57,6 +57,26 @@ final class SkillFrontMatter {
         Map<String, Object> values = yaml(sections.front());
         String name = required(values, NAME, "invalidMetadataName");
         String description = required(values, DESCRIPTION, "invalidMetadataDescription");
+        return manifest(name, description, values, sections);
+    }
+
+    /**
+     * Parses the text of a {@code SKILL.md} that need not describe the skill.
+     *
+     * @param text the file content
+     * @return the manifest, with an empty description when the front matter has none
+     * @throws SkillPackageException when the front matter is missing or invalid otherwise
+     */
+    static SkillManifest parsePublished(String text) {
+        Sections sections = split(text);
+        Map<String, Object> values = yaml(sections.front());
+        String name = required(values, NAME, "invalidMetadataName");
+        String description = values.get(DESCRIPTION) instanceof String value ? value.strip() : "";
+        return manifest(name, description, values, sections);
+    }
+
+    private static SkillManifest manifest(String name, String description, Map<String, Object> values,
+            Sections sections) {
         SkillPackages.validateName(name);
         return new SkillManifest(name, description, Collections.unmodifiableMap(values), sections.body());
     }

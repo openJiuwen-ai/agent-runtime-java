@@ -26,6 +26,7 @@ import com.openjiuwen.service.adapters.agentcore.harness.hub.HubAccess;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpConnections;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpLease;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpServerSpec;
+import com.openjiuwen.service.adapters.agentcore.harness.rails.ExtensionConfigDebugRail;
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermissionRail;
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessQuotaRail;
 import com.openjiuwen.service.adapters.common.llm.LlmModelCatalog;
@@ -791,6 +792,10 @@ public class AgentServerConfiguration {
             // the task loop switch and the limit after which an active skill expires. The remaining react keys
             // and the execution guard have no Java harness config item yet and stay loaded but unapplied.
             source.react(botId).ifPresent(react -> applyReact(options, react));
+            options.extensionConfig(() -> source.extensionConfig(botId));
+            if (ExtensionConfigDebugRail.isEnabled(System::getenv)) {
+                options.addRail(new ExtensionConfigDebugRail());
+            }
             applyAdvancedSwitches(options, source, botId);
             if (tenantKey != null && !tenantKey.isBlank() && source.hasConfig(botId)) {
                 workspace.syncPrebuiltSkills(tenantKey, source.skillPrebuilt(botId),

@@ -168,7 +168,7 @@ public final class HarnessAgentFactory {
     public static AgentHandler buildHandler(ModelDefinition model, Path workspaceRoot, HarnessOptions options,
             PooledCoreRunnerLifecycle lifecycle) {
         DeepAgent agent = build(model, workspaceRoot, options);
-        return new HistoryAwareCoreAgentHandler(agent, lifecycle);
+        return new HistoryAwareCoreAgentHandler(agent, lifecycle, options.extensionConfig());
     }
 
     private static DeepAgent buildWithPrompt(ModelDefinition model, Path workspaceRoot, HarnessOptions options,

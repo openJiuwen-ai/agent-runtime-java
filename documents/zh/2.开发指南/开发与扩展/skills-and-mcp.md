@@ -30,7 +30,8 @@ When two directories hold a skill of the same name, the builtin one wins, then t
 - **Rebuild.** A skill with collected experience (`evolutions.json`) can be rewritten by the agent in the background. The installed skill is
   replaced only when that succeeds.
 - **Sources (enterprise edition).** An administrator configures sources of the type `swarm-skill-hub` in the Manager; users search, install
-  and update from them. Prebuilt skills can come from a source, too.
+  and update from them. Prebuilt skills can come from a source, too. A skill of a source need not have a `description`.
+- **Own entries.** Further entries of the YAML header appear in the skill list. An entry with the name of a field of the server is left out.
 
 A change applies to the next message of every conversation. No restart is needed.
 

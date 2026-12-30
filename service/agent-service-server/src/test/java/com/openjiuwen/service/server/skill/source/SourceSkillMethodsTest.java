@@ -302,6 +302,19 @@ class SourceSkillMethodsTest {
     }
 
     @Test
+    void install_packageWithoutDescription_listsTheEntriesOfTheAuthor() throws IOException {
+        hub.packages.put("v1", FakeSkillHub.zip("SKILL.md", "---\nname: " + SKILL + "\nfixture_extra: SENTINEL\n"
+                + "tags: [alpha, beta]\nallowed_tools: [read_file]\n---\nBody\n"));
+
+        assertThat(install("v1", Map.of())).containsEntry("success", true);
+
+        assertThat(store.list()).singleElement().satisfies(skill -> assertThat(skill).containsEntry("name", SKILL)
+                .containsEntry("description", "").containsEntry("fixture_extra", "SENTINEL")
+                .containsEntry("tags", List.of("alpha", "beta")).containsEntry("allowed_tools", List.of("read_file")));
+        assertThat(content()).isEqualTo("Body");
+    }
+
+    @Test
     void install_truncatedDownload_leavesNothing() throws IOException {
         hub.isTruncating = true;
         assertFailure(install("v1", Map.of()), "artifact_download_failed", "");
