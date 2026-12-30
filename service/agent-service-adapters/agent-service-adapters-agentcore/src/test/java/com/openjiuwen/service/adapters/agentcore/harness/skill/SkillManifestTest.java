@@ -57,6 +57,18 @@ class SkillManifestTest {
     }
 
     @Test
+    void readPublishedManifest_noDescription_isAcceptedWithAnEmptyOne() throws IOException {
+        Files.writeString(skill.resolve("SKILL.md"), "---\nname: a\nown: 1\n---\nBody\n");
+
+        SkillManifest manifest = SkillPackages.readPublishedManifest(skill);
+
+        assertThat(manifest.description()).isEmpty();
+        assertThat(manifest.frontMatter()).containsEntry("own", 1);
+        assertThat(manifest.body()).isEqualTo("Body");
+        assertThat(failure().detailKey()).isEqualTo("skills.errors.invalidMetadataDescription");
+    }
+
+    @Test
     void readManifest_noSkillFile_isMissing() {
         SkillPackageException error = failure();
 

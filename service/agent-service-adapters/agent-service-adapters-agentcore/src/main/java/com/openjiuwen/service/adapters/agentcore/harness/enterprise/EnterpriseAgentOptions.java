@@ -132,7 +132,8 @@ public interface EnterpriseAgentOptions {
     }
 
     /**
-     * The extension configuration rows of one instance, loaded for later use; no Java consumer yet.
+     * The extension configuration rows of one instance. The rails of every turn find the enabled ones in the run
+     * context.
      *
      * @param botId the bot id of the request
      * @return the rows, empty when the instance carries none

@@ -9,10 +9,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.openjiuwen.core.singleagent.agents.ReActAgent;
 import com.openjiuwen.core.singleagent.prompts.PromptSection;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
+import com.openjiuwen.harness.rails.CallbackContext;
 import com.openjiuwen.harness.rails.DeepAgentRail;
 import com.openjiuwen.service.adapters.agentcore.external.ExternalSvcAdapterRegistrar;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.RuntimePromptContext;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.RuntimePromptContextRegistry;
+import com.openjiuwen.service.adapters.agentcore.harness.rails.ExtensionConfig;
 import com.openjiuwen.service.adapters.common.llm.LlmModelCatalog.ModelDefinition;
 import com.openjiuwen.service.spec.dto.QueryChunk;
 import com.openjiuwen.service.spec.dto.ServeRequest;
@@ -142,6 +144,30 @@ class HarnessTurnPromptTest {
 
         assertThat(requests).hasSize(1);
         assertThat(systemPrompt(0)).containsOnlyOnce("LATE SECTION").containsOnlyOnce(RESPONSE_HEADING);
+    }
+
+    @Test
+    void turn_extensionTemplates_areSeenByTheRails() {
+        writeSkill(skills, "alpha-notes", "Alpha description", "ALPHA BODY");
+        replies.add(() -> skillCall("alpha-notes"));
+        List<Object> seen = new CopyOnWriteArrayList<>();
+        DeepAgentRail reader = new DeepAgentRail() {
+            @Override
+            public void beforeInvoke(CallbackContext ctx) {
+                seen.add(ExtensionConfig.of(ctx.getValues()));
+            }
+
+            @Override
+            public void beforeToolCall(CallbackContext ctx) {
+                seen.add(ExtensionConfig.of(ctx.getValues()));
+            }
+        };
+
+        runTurn(options(skills).addRail(reader).extensionConfig(() -> List.of(Map.of("template_name", "one"),
+                Map.of("template_name", "two", "enabled", false))).build());
+
+        assertThat(seen).hasSize(2).containsOnly(List.of(Map.of("template_name", "one")));
+        assertThat(requests.toString()).doesNotContain("extension_config");
     }
 
     @Test

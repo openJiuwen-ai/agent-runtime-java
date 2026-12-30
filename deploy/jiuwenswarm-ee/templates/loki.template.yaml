@@ -1,0 +1,124 @@
+# Loki 3（filesystem / tsdb）。数据卷走 DATA_STORAGE_CLASS 动态供给，
+# 与当前组件部署的 PVC 模型一致；留空时使用集群默认 StorageClass。
+# active WAL 放 emptyDir，避开网络盘上目录删除非原子的问题。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: <<LOKI_NAME>>-config
+  namespace: "<<NAMESPACE>>"
+data:
+  loki.yaml: |
+    auth_enabled: false
+    server:
+      http_listen_port: 3100
+      grpc_listen_port: 9095
+    common:
+      instance_addr: 127.0.0.1
+      path_prefix: /tmp/loki
+      storage:
+        filesystem:
+          chunks_directory: /tmp/loki/chunks
+          rules_directory: /tmp/loki/rules
+      replication_factor: 1
+      ring:
+        kvstore:
+          store: inmemory
+    schema_config:
+      configs:
+        - from: 2020-10-24
+          store: tsdb
+          object_store: filesystem
+          schema: v13
+          index:
+            prefix: index_
+            period: 24h
+    storage_config:
+      tsdb_shipper:
+        active_index_directory: /tmp/loki-wal/active
+        cache_location: /tmp/loki/tsdb-shipper-cache
+    limits_config:
+      allow_structured_metadata: true
+      reject_old_samples: true
+      reject_old_samples_max_age: 168h
+      retention_period: 168h
+      max_query_length: 0
+    compactor:
+      working_directory: /tmp/loki/compactor
+      retention_enabled: true
+      delete_request_store: filesystem
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: <<LOKI_NAME>>
+  namespace: "<<NAMESPACE>>"
+spec:
+  ports:
+    - port: 3100
+      targetPort: 3100
+      name: http
+  selector:
+    app: <<LOKI_NAME>>
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: <<LOKI_NAME>>
+  namespace: "<<NAMESPACE>>"
+spec:
+  serviceName: <<LOKI_NAME>>
+  replicas: 1
+  selector:
+    matchLabels:
+      app: <<LOKI_NAME>>
+  template:
+    metadata:
+      labels:
+        app: <<LOKI_NAME>>
+    spec:
+      # grafana/loki 以 uid 10001 写数据卷。OpenShift restricted 若拒绝该 uid，
+      # 需要给这个命名空间放行，或换成任意 uid 可写的 Loki 镜像。
+      securityContext:
+        fsGroup: 10001
+      containers:
+        - name: <<LOKI_NAME>>
+          image: <<LOKI_IMAGE>>
+          args:
+            - "-config.file=/etc/loki/loki.yaml"
+          securityContext:
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+          ports:
+            - containerPort: 3100
+              name: http
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: config
+              mountPath: /etc/loki
+            - name: wal
+              mountPath: /tmp/loki-wal
+            - name: storage
+              mountPath: /tmp/loki
+      volumes:
+        - name: config
+          configMap:
+            name: <<LOKI_NAME>>-config
+        - name: wal
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: storage
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: <<LOKI_STORAGE_SIZE>>
+        storageClassName: <<DATA_STORAGE_CLASS>>

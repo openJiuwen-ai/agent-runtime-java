@@ -64,7 +64,7 @@ record SkillDocument(Path directory, String name, String agentName, String descr
         Map<String, String> lines = SkillPackages.readAsAgentCore(text);
         String agentName = lines.getOrDefault("name", "").isBlank() ? name : lines.get("name");
         try {
-            SkillManifest manifest = SkillPackages.readManifest(directory);
+            SkillManifest manifest = SkillPackages.readPublishedManifest(directory);
             return new SkillDocument(directory, name, agentName, manifest.description(), manifest.frontMatter(),
                     manifest.body());
         } catch (SkillPackageException error) {

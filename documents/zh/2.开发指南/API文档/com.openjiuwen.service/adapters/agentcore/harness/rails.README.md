@@ -12,6 +12,8 @@
 | `MultimodalImageRail` | 多模态图片 rail：处理消息中的图片内容块。 |
 | `ResumedToolEvents` | 审批恢复时的请求级事件桥接。 |
 | `ToolProgressContext` | 工具执行进度的上下文与回调接口。 |
+| `ExtensionConfig` | Puts the enabled extension templates of an enterprise instance into the `run_context` of a turn (`extra.extension_config`) and reads them there. |
+| `ExtensionConfigDebugRail` | Logs the names of the extension templates that reached a turn, never their configuration. Enterprise edition only, off unless `AGENT_EXTENSION_CONFIG_DEBUG_RAIL` is `1`, `true`, `yes` or `on`. |
 
 ## 权限策略
 

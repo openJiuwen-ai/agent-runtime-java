@@ -1,0 +1,81 @@
+# 审计日志查询界面。镜像由出版本流水线按 docker/jiuwenswarm-ee/Dockerfile.observability 构建，
+# 地址填入 OBSERVABILITY_IMAGE。openshift 用 Route；k8s 由 apply_k8s_extras 改成 NodePort。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: <<OBSERVABILITY_NAME>>
+  namespace: "<<NAMESPACE>>"
+  labels:
+    app: <<OBSERVABILITY_NAME>>
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: <<OBSERVABILITY_NAME>>
+  template:
+    metadata:
+      labels:
+        app: <<OBSERVABILITY_NAME>>
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: <<OBSERVABILITY_NAME>>
+          image: <<OBSERVABILITY_IMAGE>>
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 5274
+              protocol: TCP
+          env:
+            - name: OBSERVABILITY_PORT
+              value: "5274"
+            - name: OBSERVABILITY_LOKI_URL
+              value: "<<LOKI_URL>>"
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            timeoutSeconds: 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: <<OBSERVABILITY_NAME>>
+  namespace: "<<NAMESPACE>>"
+spec:
+  selector:
+    app: <<OBSERVABILITY_NAME>>
+  ports:
+    - name: http
+      port: 5274
+      targetPort: 5274
+  type: ClusterIP
+---
+# openshift 独有；k8s 形态由 k8s_handler.apply_k8s_extras 剥离，改用 NodePort
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: <<OBSERVABILITY_NAME>>
+  namespace: "<<NAMESPACE>>"
+  annotations:
+    haproxy.router.openshift.io/timeout: 300s
+spec:
+  port:
+    targetPort: 5274
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+  to:
+    kind: Service
+    name: <<OBSERVABILITY_NAME>>
+    weight: 100
+  wildcardPolicy: None

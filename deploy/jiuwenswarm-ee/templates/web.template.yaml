@@ -1,0 +1,125 @@
+# jiuwenswarm-web 部署清单（镜像 <<WEB_IMAGE>>）
+# 说明：
+#   - 镜像基于 nginxinc/nginx-unprivileged，适配 restricted-v2 SCC（随机 uid，pid/temp 写 /tmp）
+#   - OBS_* 经渲染参数化（OBS_URL 空=内置 MinIO，见 .env.example）
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jiuwenswarm-web
+  namespace: "<<NAMESPACE>>"
+  labels:
+    app: jiuwenswarm-web
+spec:
+  replicas: <<WEB_REPLICAS>>
+  selector:
+    matchLabels:
+      app: jiuwenswarm-web
+  template:
+    metadata:
+      labels:
+        app: jiuwenswarm-web
+    spec:
+      volumes:
+        - name: web-tls
+          secret:
+            secretName: jiuwenswarm-web-tls
+            defaultMode: 0440
+      containers:
+        - name: web
+          image: <<WEB_IMAGE>>
+          imagePullPolicy: IfNotPresent
+          volumeMounts:
+            - name: web-tls
+              mountPath: /etc/nginx/web-tls
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              scheme: HTTPS
+              port: <<WEB_SERVICE_SCHEME>>
+              path: /auth
+          ports:
+            - name: <<WEB_SERVICE_SCHEME>>
+              containerPort: 5173
+              protocol: TCP
+            - name: websocket
+              containerPort: 19000
+              protocol: TCP
+          envFrom:
+            - secretRef:
+                name: jiuwenswarm-secret-configmap
+          env:
+            - name: USER_WEB_IDP_TARGET
+              value: "<<IDENTITY_SVC_URL>>"
+            - name: USER_WEB_MANAGER_TARGET
+              value: "<<MANAGER_SVC_URL>>"
+            - name: USER_WEB_BACKEND_TARGET
+              value: "http://jiuwenswarm-web-server:8780"
+            - name: USER_WEB_RESOLVER
+              value: "<<MANAGER_WEB_RESOLVER>>"
+            - name: USER_WEB_EDGE_TLS
+              value: "false"
+            - name: WEB_TLS_VERIFY
+              value: "<<WEB_TLS_VERIFY>>"
+            - name: WEB_HTTP_PORT
+              value: "5173"
+            - name: JIUWENSWARM_EDITION
+              value: "enterprise"
+            - name: LOGIN_AUTH_SIMULATE
+              value: "false"
+            - name: WEB_TRANSPORT
+              value: "http"
+            - name: WEB_REQUEST_TIMEOUT_SECONDS
+              value: "15"
+            - name: WORKSPACE_QUOTA_ENABLED
+              value: "<<WORKSPACE_QUOTA_ENABLED>>"
+            - name: GATEWAY_URL
+              value: "http://jiuwenswarm-gateway:19000"
+            - name: GATEWAY_WEB_HTTP_URL
+              value: "http://jiuwenswarm-gateway:19000"
+            - name: TZ
+              value: "Asia/Shanghai"
+            - name: OBS_URL
+              value: "<<OBS_URL>>"
+            - name: OBS_BUCKET
+              value: "<<OBS_BUCKET>>"
+            - name: OBS_SECURE
+              value: "<<OBS_SECURE>>"
+            - name: OBS_PUBLIC_BASE_URL
+              value: "<<OBS_PUBLIC_BASE_URL>>"
+            - name: OBS_REGION
+              value: "<<OBS_REGION>>"
+---
+# 集群内部访问：提供稳定 DNS 域名
+apiVersion: v1
+kind: Service
+metadata:
+  name: jiuwenswarm-web
+  namespace: "<<NAMESPACE>>"
+spec:
+  selector:
+    app: jiuwenswarm-web
+  ports:
+    - name: <<WEB_SERVICE_SCHEME>>
+      port: 5173
+      targetPort: 5173
+    - name: websocket
+      port: 19000
+      targetPort: 19000
+  type: ClusterIP
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: jiuwenswarm-web
+  namespace: <<NAMESPACE>>
+  annotations:
+    haproxy.router.openshift.io/timeout: 300s
+spec:
+  port:
+    targetPort: <<WEB_SERVICE_SCHEME>>
+  tls:
+    termination: passthrough
+    insecureEdgeTerminationPolicy: None
+  to:
+    kind: Service
+    name: jiuwenswarm-web

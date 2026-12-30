@@ -1,0 +1,127 @@
+# OpenTelemetry Collector（logs-only：审计日志 → Loki）
+# ClusterRole / ClusterRoleBinding 是集群级资源，名称在全集群必须唯一。
+# 多命名空间各部署一套时会互相覆盖同一 ClusterRole，不要并行部署同名 Collector。
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: <<OTEL_NAME>>
+  namespace: "<<NAMESPACE>>"
+  labels:
+    app: <<OTEL_NAME>>
+spec:
+  selector:
+    matchLabels:
+      app: <<OTEL_NAME>>
+  template:
+    metadata:
+      labels:
+        app: <<OTEL_NAME>>
+    spec:
+      serviceAccountName: <<OTEL_NAME>>-sa
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+        - key: node-role.kubernetes.io/master
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: <<OTEL_NAME>>
+          image: <<OTEL_IMAGE>>
+          imagePullPolicy: IfNotPresent
+          args:
+            - --config=/etc/otelcol/config.yaml
+          ports:
+            - name: otlp-grpc
+              containerPort: 4317
+              protocol: TCP
+            - name: otlp-http
+              containerPort: 4318
+              protocol: TCP
+          volumeMounts:
+            - name: collector-config
+              mountPath: /etc/otelcol/config.yaml
+              subPath: config.yaml
+      volumes:
+        - name: collector-config
+          configMap:
+            name: <<OTEL_NAME>>-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: <<OTEL_NAME>>
+  namespace: "<<NAMESPACE>>"
+spec:
+  selector:
+    app: <<OTEL_NAME>>
+  ports:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: 4317
+    - name: otlp-http
+      port: 4318
+      targetPort: 4318
+  # 流量只发往本节点的 DaemonSet 实例
+  internalTrafficPolicy: Local
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: <<OTEL_NAME>>-config
+  namespace: "<<NAMESPACE>>"
+data:
+  config.yaml: |
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+          http:
+            endpoint: 0.0.0.0:4318
+
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_percentage: 80
+        spike_limit_percentage: 20
+      batch:
+
+    exporters:
+      otlphttp/loki:
+        endpoint: "<<LOKI_OTLP_ENDPOINT>>"
+
+    service:
+      pipelines:
+        logs:
+          receivers: [otlp]
+          processors: [memory_limiter, batch]
+          exporters: [otlphttp/loki]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: <<OTEL_NAME>>-sa
+  namespace: "<<NAMESPACE>>"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: <<OTEL_NAME>>-role
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "namespaces", "nodes"]
+    verbs: ["get", "watch", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: <<OTEL_NAME>>-rolebinding
+subjects:
+  - kind: ServiceAccount
+    name: <<OTEL_NAME>>-sa
+    namespace: "<<NAMESPACE>>"
+roleRef:
+  kind: ClusterRole
+  name: <<OTEL_NAME>>-role
+  apiGroup: rbac.authorization.k8s.io

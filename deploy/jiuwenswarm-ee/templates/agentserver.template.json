@@ -1,0 +1,139 @@
+{
+  "type": "config_sync",
+  "metadata": {
+    "request_id": "default",
+    "session_id": null,
+    "user_id": "default",
+    "bot_id": "default",
+    "extra": {
+      "group_id": "default"
+    }
+  },
+  "rawdata": {
+    "containers": [
+      {
+        "container_id": "c-agentserver",
+        "name": "jiuwenswarm-agentserver",
+        "image": "<<AGENTSERVER_IMAGE>>",
+        "imagePullPolicy": "IfNotPresent",
+        "ports": [
+          {
+            "name": "sse",
+            "containerPort": 8766
+          }
+        ],
+        "envFrom": [
+          {
+            "secretRef": {
+              "name": "jiuwenswarm-secret-configmap"
+            }
+          },
+          {
+            "configMapRef": {
+              "name": "jiuwenswarm-agentserver-env"
+            }
+          }
+        ],
+        "readinessProbe": {
+          "httpGet": {
+            "path": "/api/v1/health",
+            "port": 8766
+          },
+          "initialDelaySeconds": 5,
+          "periodSeconds": 10
+        },
+        "volumeMounts": [
+          {
+            "name": "data",
+            "mountPath": "/home/app/.jiuwenswarm/profile"
+          },
+          {
+            "name": "jiuwenswarm-home",
+            "mountPath": "/home/app/.jiuwenswarm"
+          },
+          {
+            "name": "java-jar",
+            "mountPath": "/opt/java-jar/<<JAVA_JAR_NAME>>",
+            "readOnly": true
+          },
+          {
+            "name": "java-model-config",
+            "mountPath": "/home/app/.jiuwenswarm/config/config.yaml",
+            "readOnly": true
+          }
+        ],
+        "command": [
+          "java"
+        ],
+        "args": [
+          "-jar",
+          "/opt/java-jar/<<JAVA_JAR_NAME>>"
+        ],
+        "env": [
+          {
+            "name": "AGENT_GATEWAY_DATA_DIR",
+            "value": "/home/app/.jiuwenswarm"
+          },
+          {
+            "name": "JIUWENSWARM_DATA_DIR",
+            "value": "/home/app/.jiuwenswarm"
+          }
+        ],
+        "securityContext": {
+          "runAsUser": 0,
+          "runAsGroup": 0
+        }
+      }
+    ],
+    "templates": [
+      {
+        "template_id": "default",
+        "template_name": "default",
+        "main_container_id": "c-agentserver",
+        "pod_name": "jiuwenswarm-agentserver",
+        "namespace": "<<NAMESPACE>>",
+        "sse_path": "/api/v1/events/stream",
+        "scope_concurrency": 400,
+        "pod_concurrency": 200,
+        "session_ttl": 60,
+        "pod_ttl": 180,
+        "min_idle_pods": 1,
+        "ready_timeout": 240,
+        "volumes": [
+          {
+            "name": "jiuwenswarm-home",
+            "emptyDir": {}
+          },
+          {
+            "name": "data",
+            "persistentVolumeClaim": {
+              "claimName": "jiuwenswarm-pvc"
+            }
+          },
+          {
+            "name": "java-jar",
+            "hostPath": {
+              "path": "<<CODE_BASE>>/<<JAVA_JAR_NAME>>",
+              "type": "File"
+            }
+          },
+          {
+            "name": "java-model-config",
+            "hostPath": {
+              "path": "<<REMOTE_DIR>>/config/<<NAMESPACE>>/agentserver-config.yaml",
+              "type": "File"
+            }
+          }
+        ]
+      }
+    ],
+    "scopes": [
+      {
+        "scope_id": "default",
+        "index": 100,
+        "template_id": "default",
+        "routing_rules": ""
+      }
+    ]
+  }
+}

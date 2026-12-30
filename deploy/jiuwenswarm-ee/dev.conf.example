@@ -1,0 +1,48 @@
+# 安全：dev.conf 已被 git 忽略，真实 SSH 密码和模型 key 不要写入 dev.conf.example 或 README。
+# 复制为 dev.conf 后填写（dev.conf 已被 git 忽略）
+SERVER_IP=
+SSH_USER=root
+SSH_PASS=
+
+# namespace，多套环境相互隔离
+NS=dev-a
+
+# 部署根目录；官方部署工具会复制到 $REMOTE_DIR/jiuwenswarm-ee
+REMOTE_DIR=/opt/huawei/easyLink
+# 源码存放根目录（留空则 = $REMOTE_DIR/code；源码落 <CODE_ROOT>/<ns>/）
+# CODE_ROOT=/data/code
+
+# 源码仓路径
+# python 四仓
+SWARM_SRC=D:\..\jiuwenswarm
+GATEWAY_SRC=D:\..\agent-gateway
+RUNTIME_SRC=D:\..\agent-runtime
+CORE_SRC=D:\..\agent-core
+
+# Java AgentServer 双仓源码（源码打包 jar 用）
+JAVA_CORE_SRC=D:\..\agent-core-java
+JAVA_RUNTIME_SRC=D:\..\agent-runtime-java
+
+# 并发路数（1~16，默认 2；用于多仓同步及 jar/全量源码分片并发；并发 SSH 过多可能被服务端 reset，公网按单流限速时可调大）
+# PARALLEL=2
+
+# Java AgentServer jar 文件名（可选）
+# 留空时自动按 JAVA_RUNTIME_SRC/pom.xml 的 <revision> 推导 agent-service-server-<revision>.jar，
+# 并同步注入远端部署配置的 <<JAVA_JAR_NAME>> 占位符；仅当 Maven artifactId/finalName 改名时手动指定。
+# JAVA_JAR_NAME=agent-service-server-0.1.6.jar
+
+# Java AgentServer 运行镜像（须含 JDK 21，服务器需已导入）
+# JAVA_BASE_IMAGE=jiuwenswarm-java21-jre:local
+# 切到正式 Java 镜像时指定（留空则用 JAVA_BASE_IMAGE）
+# AGENTSERVER_IMAGE=<仓库/镜像:tag>
+
+# 可选播种：up 启动完成后创建/复用实例、模型、Agent/运行时模板并授权用户组织
+# 1=播种（默认），0=不播种；播种流程获取不通模型不会失败真实；SEED_API_BASE 和 SEED_API_KEY，可以在页面更改
+SEED=1
+SEED_API_BASE=
+SEED_API_KEY=
+SEED_MODEL_ID=GLM-5.4
+SEED_MODEL_NAME=GLM-5.4
+SEED_ADMIN_USER=admin
+SEED_ADMIN_PASSWORD=admin
+
