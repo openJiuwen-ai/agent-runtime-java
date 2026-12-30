@@ -6,11 +6,16 @@
   1. admin 登录 identity
   2. 连接已有服务（按 namespace 复用/创建 instance）
   3. 新增模型模板 GLM-5.4（OpenAI 协议；不调用 test-connection，直接创建）
-  4. Agent 模板导入当前新建的模型，并绑定到该实例
-  5. 绑定运行时模板（service-config-templates）到实例 service-resources
+  4. Agent 模板导入当前新建的模型并发布模板版本，再绑定到该实例（pin 到版本）
+  5. 绑定运行时模板（service-config-templates）到实例 service-resources 并发布模板版本
   6. 用户和组织选「所有」：把 identity 中全部 active 用户/组织绑定到该实例
+  7. 发布并下发集群配置版本（save draft → publish → deploy），把管理面配置同步到网关库
 
-仅依赖 Python3 标准库，服务器无需 httpx。一般由 scripts/k8s_seed.sh 调用。
+版本说明（对应 manager-web 管理界面）：
+  - 集群配置版本：头部版本标签、集群版本管理/下发、Agent 绑定视图依赖 effective_version
+  - Agent / 运行时模板版本：模板版本历史、版本组合视图与实例绑定 ref_version pin 依赖
+
+仅依赖 Python3 标准库，服务器无需 httpx。一般由 dev.sh 的 run_seed 调用。
 """
 
 import argparse
@@ -175,6 +180,62 @@ def find_or_create_service_resource(base, headers, jid, ns):
     return items[0] if items else data
 
 
+def ensure_template_version(base, headers, kind, tid):
+    """幂等发布模板版本（agent-templates / service-config-templates）。
+
+    管理面模板版本历史与实例绑定的 ref_version pin 都依赖已发布的模板版本。
+    """
+    tpl_base = f"{base}/api/v1/{kind}/{tid}"
+    try:
+        head = unwrap(request(f"{tpl_base}/versions/head", headers=headers)) or {}
+    except ApiError as exc:
+        if exc.status == 404:
+            print(f"[seed] [WARN] {kind} 不支持模板版本 API（404），跳过: {tid}", file=sys.stderr)
+            return None
+        raise
+    latest = head.get("latest_version")
+    if latest:
+        print(f"[seed] {kind} 模板版本已存在，跳过: {tid}@{latest}")
+        return latest
+    # save_draft 对已有草稿会复用旧快照；重建草稿保证抓到当前 live 模板快照
+    if head.get("draft"):
+        request(f"{tpl_base}/draft", method="DELETE", headers=headers)
+        print(f"[seed] 清理未发布的陈旧模板草稿: {kind}/{tid}")
+    request(f"{tpl_base}/draft", method="PUT", data={}, headers=headers)
+    created = unwrap(request(f"{tpl_base}/versions", method="POST",
+                             data={"description": "seed initial config"}, headers=headers)) or {}
+    version = created.get("version") or head.get("next_version") or "1.0.0"
+    print(f"[seed] {kind} 模板版本发布 OK: {tid}@{version}")
+    return version
+
+
+def ensure_resource_pin(base, headers, jid, kind, template_id, version):
+    """为已存在但 ref_version 为空的实例资源补绑模板版本（幂等）。"""
+    if not version:
+        return False
+    rows = collect_pages(f"{base}/api/v1/instances/{jid}/{kind}", headers)
+    changed = False
+    for row in rows:
+        if row.get("ref_template_id") != template_id or row.get("ref_version"):
+            continue
+        rid = row.get("resource_id")
+        if not rid:
+            continue
+        body = {
+            "match_exprs": row.get("match_expr") or [""],
+            "resource_name": row.get("resource_name") or "",
+            "enabled": row.get("enabled", True),
+            "ref_version": version,
+        }
+        if kind == "service-resources":
+            body["priority"] = row.get("priority") or 0
+        request(f"{base}/api/v1/instances/{jid}/{kind}/{rid}",
+                method="PATCH", data=body, headers=headers)
+        print(f"[seed] 实例资源补绑版本 OK: {kind}/{rid} -> {version}")
+        changed = True
+    return changed
+
+
 def bind_all_users_and_orgs(idp, base, headers, jid):
     """用户和组织填「所有」：绑定 identity 中全部 active 用户/组织。"""
     users = [u["user_id"] for u in collect_pages(f"{idp}/v1/users", headers) if u.get("status") == "active"]
@@ -203,6 +264,48 @@ def bind_all_users_and_orgs(idp, base, headers, jid):
                     print(f"[seed]   绑定 {kind} OK: {item}")
                 except ApiError as one:
                     print(f"[seed]   [WARN] 绑定 {kind} 跳过 {item}: {one}", file=sys.stderr)
+
+
+def ensure_cluster_config_deployed(base, headers, jid):
+    """发布并下发集群配置版本，确保管理面配置同步到网关库（幂等）。
+
+    播种只写管理面 live 表；用户面 models.list 按 bot_id 读网关库，
+    只有 deploy 版本才会触发 sync_data_to_gateway。已有生效版本时跳过，
+    避免重复建版本或覆盖用户后续在管理面页面上的配置变更。
+    """
+    cfg = f"{base}/api/v1/instances/{jid}/config"
+    try:
+        head = unwrap(request(f"{cfg}/versions/head", headers=headers)) or {}
+    except ApiError as exc:
+        if exc.status == 404:
+            # 老版本 manager-server 无集群配置版本接口，不阻塞播种
+            print("[seed] [WARN] 管理面不支持集群配置版本 API（404），跳过下发；"
+                  "请升级 manager-server 或在页面手工执行配置下发", file=sys.stderr)
+            return
+        raise
+    effective = head.get("effective_version")
+    if effective:
+        print(f"[seed] 集群配置版本已生效，跳过下发: {effective}")
+        return
+
+    latest = head.get("latest_version")
+    if latest:
+        version = latest
+        print(f"[seed] 发现未下发的集群配置版本 {version}，直接 deploy")
+    else:
+        # save_draft 对已有草稿会复用旧快照；重建草稿保证抓到本次播种后的 live 快照
+        if head.get("draft"):
+            request(f"{cfg}/draft", method="DELETE", headers=headers)
+            print("[seed] 清理未发布的陈旧集群草稿，按当前 live 配置重建")
+        request(f"{cfg}/draft", method="PUT", data={}, headers=headers)
+        created = unwrap(request(f"{cfg}/versions", method="POST",
+                                 data={"description": "seed initial config"},
+                                 headers=headers)) or {}
+        version = created.get("version") or head.get("next_version") or "1.0.0"
+        print(f"[seed] 集群配置草稿发布 OK: {version}")
+
+    request(f"{cfg}/versions/{version}/deploy", method="POST", headers=headers)
+    print(f"[seed] 集群配置下发网关 OK: {version}")
 
 
 def main():
@@ -240,15 +343,27 @@ def main():
     # 3) 新增模型（忽视测试，直接创建）
     model = find_or_create_model(base, headers, args)
 
-    # 4) Agent 模板导入当前新建的模型
+    # 4) Agent 模板导入当前新建的模型，并发布模板版本（绑定前发布，便于自动 pin）
     agent_tpl = find_or_create_agent_template(base, headers, args, model["template_id"])
+    agent_ver = ensure_template_version(base, headers, "agent-templates", agent_tpl["template_id"])
     ensure_agent_resource(base, headers, jid, agent_tpl["template_id"], args.agent_template_name)
 
-    # 5) 绑定运行时模板（service-config-templates → service-resources）
-    find_or_create_service_resource(base, headers, jid, args.ns)
+    # 5) 绑定运行时模板（service-config-templates → service-resources）并发布模板版本
+    svc_res = find_or_create_service_resource(base, headers, jid, args.ns)
+    svc_tid = svc_res.get("ref_template_id")
+    svc_ver = ensure_template_version(base, headers, "service-config-templates", svc_tid) if svc_tid else None
 
     # 6) 用户和组织填所有
     bind_all_users_and_orgs(idp, base, headers, jid)
+
+    # 7) 发布并下发集群配置版本到网关（否则页面模型列表为空）
+    ensure_cluster_config_deployed(base, headers, jid)
+
+    # 8) 补绑实例资源的 ref_version：必须放在集群版本 deploy 之后，
+    #    否则 deploy 会用版本快照覆盖 live 资源表，把刚补上的 pin 清掉
+    ensure_resource_pin(base, headers, jid, "agent-resources", agent_tpl["template_id"], agent_ver)
+    if svc_tid:
+        ensure_resource_pin(base, headers, jid, "service-resources", svc_tid, svc_ver)
 
     print(f"[seed] 完成: ns={args.ns} instance={jid} model={model['template_id']} agent_template={agent_tpl['template_id']}")
 
