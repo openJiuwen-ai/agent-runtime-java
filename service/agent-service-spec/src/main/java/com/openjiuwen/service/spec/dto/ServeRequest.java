@@ -73,7 +73,7 @@ public class ServeRequest {
         if (value == null) {
             return Optional.empty();
         }
-        if (!(value instanceof String text) || text.trim().isEmpty()) {
+        if (!(value instanceof String text) || text.trim().isBlank()) {
             throw new IllegalArgumentException("model_name must be a non-blank string or null");
         }
         return Optional.of(text.trim());
