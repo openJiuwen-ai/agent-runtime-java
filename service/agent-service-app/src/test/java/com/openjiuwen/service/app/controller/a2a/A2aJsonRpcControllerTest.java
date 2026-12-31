@@ -38,13 +38,17 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Flow;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Tests A2A JSON-RPC request parsing and routing at the protocol boundary.
@@ -182,6 +186,43 @@ class A2aJsonRpcControllerTest {
 
         assertThatThrownBy(() -> A2aJsonRpcParamsParser.parseTaskIdParams(request))
                 .isInstanceOf(InvalidParamsError.class);
+    }
+
+    @Test
+    void servletCompletionCancelsIdleSubscription() throws Exception {
+        CompletableFuture<Flow.Subscriber<? super StreamingEventKind>> subscriber = new CompletableFuture<>();
+        var context = startSubscription(subscriber::complete);
+        Flow.Subscription subscription = mock(Flow.Subscription.class);
+        subscriber.get(5, TimeUnit.SECONDS).onSubscribe(subscription);
+        verify(subscription).request(1);
+
+        context.complete();
+
+        verify(subscription).cancel();
+    }
+
+    @Test
+    void subscriptionArrivingAfterServletCompletionIsCancelledWithoutDemand() throws Exception {
+        CompletableFuture<Flow.Subscriber<? super StreamingEventKind>> subscriber = new CompletableFuture<>();
+        var context = startSubscription(subscriber::complete);
+        context.complete();
+
+        Flow.Subscription subscription = mock(Flow.Subscription.class);
+        subscriber.get(5, TimeUnit.SECONDS).onSubscribe(subscription);
+
+        verify(subscription).cancel();
+        org.mockito.Mockito.verifyNoMoreInteractions(subscription);
+    }
+
+    private jakarta.servlet.AsyncContext startSubscription(Flow.Publisher<StreamingEventKind> publisher)
+            throws Exception {
+        RequestHandler handler = mock(RequestHandler.class);
+        when(handler.onSubscribeToTask(any(TaskIdParams.class), any())).thenReturn(publisher);
+        String request = "{\"jsonrpc\":\"2.0\",\"id\":\"request-1\",\"method\":\"" + A2AMethods.SUBSCRIBE_TO_TASK_METHOD
+                + "\",\"params\":{\"id\":\"task-1\",\"tenant\":\"tenant-1\"}}";
+        return MockMvcBuilders.standaloneSetup(new A2aJsonRpcController(handler)).build()
+                .perform(MockMvcRequestBuilders.post("/a2a").contentType(MediaType.APPLICATION_JSON).content(request))
+                .andReturn().getRequest().getAsyncContext();
     }
 
     @Test
