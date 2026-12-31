@@ -852,8 +852,9 @@ public class AgentServerConfiguration {
     }
 
     /**
-     * Applies the advanced switches the Java harness has consumers for: the progressive tool rail and KV cache
-     * affinity. The optimize and A4P switches stay loaded in the resolved result but have no harness consumer yet.
+     * Passes on the advanced switches the harness options carry: progressive tools and KV cache affinity. Only the
+     * affinity has an effect; {@link HarnessOptions#progressiveToolEnabled()} tells why the other one has none yet.
+     * The optimize and A4P switches stay loaded in the resolved result but have no harness consumer yet.
      *
      * @param options the options of the agent about to be built
      * @param source the enterprise configuration source

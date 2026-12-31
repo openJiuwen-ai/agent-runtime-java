@@ -307,10 +307,12 @@ public final class HarnessOptions {
     }
 
     /**
-     * Returns whether the enterprise advanced config turns the progressive tool rail on, or {@code null} when
-     * no enterprise switch applies and the harness keeps its default.
+     * Returns whether the enterprise advanced config turns progressive tools on, or {@code null} when it says nothing.
      *
-     * @return the switch, or {@code null}
+     * <p>The switch is kept but not applied: agent-core-java has the rail that hides tools until they are searched
+     * for, but not the search tool that finds them again, so mounting the rail leaves the model without any tool.
+     *
+     * @return whether the enterprise advanced config turns progressive tools on, or {@code null} when it says nothing
      */
     public Boolean progressiveToolEnabled() {
         return isProgressiveToolEnabled;

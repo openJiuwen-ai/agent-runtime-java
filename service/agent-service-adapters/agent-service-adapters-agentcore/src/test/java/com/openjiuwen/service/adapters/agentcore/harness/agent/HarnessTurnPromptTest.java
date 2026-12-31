@@ -171,6 +171,14 @@ class HarnessTurnPromptTest {
     }
 
     @Test
+    void modelCall_progressiveToolsSwitchedOn_stillOffersTheTools() {
+        runTurn(options(skills).progressiveToolEnabled(true).build());
+
+        assertThat(requests).hasSize(1);
+        assertThat(requests.get(0).path("tools").findValuesAsText("name")).contains("read_file", "todo_create");
+    }
+
+    @Test
     void modelCall_disabledSkill_isNeitherListedNorReadable() {
         writeSkill(skills, "alpha-notes", "Alpha description", "ALPHA BODY");
         writeSkill(skills, "beta-notes", "Beta description", "BETA BODY");
