@@ -9,6 +9,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
 import com.openjiuwen.harness.security.HostGuard;
 import com.openjiuwen.harness.security.skillauthorization.SkillGrantStore;
+import com.openjiuwen.service.adapters.agentcore.harness.a4p.A4PRuntime;
 import com.openjiuwen.service.adapters.agentcore.harness.cron.HarnessCronBackend;
 import com.openjiuwen.service.adapters.agentcore.harness.cron.HarnessCronContext;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpLease;
@@ -57,6 +58,7 @@ public final class HarnessOptions {
     private final Boolean isKvCacheAffinityEnabled;
     private final HarnessCronBackend cronBackend;
     private final HarnessCronContext cronContext;
+    private final A4PRuntime a4pRuntime;
 
     private HarnessOptions(Builder builder) {
         this.additionalRails = List.copyOf(builder.additionalRails);
@@ -80,6 +82,7 @@ public final class HarnessOptions {
         this.isKvCacheAffinityEnabled = builder.isKvCacheAffinityEnabled;
         this.cronBackend = builder.cronBackend;
         this.cronContext = builder.cronContext;
+        this.a4pRuntime = builder.a4pRuntime;
     }
 
     /**
@@ -339,6 +342,16 @@ public final class HarnessOptions {
     }
 
     /**
+     * Returns the A4P runtime of this process, or {@code null} when A4P is not wired.
+     *
+     * @return the A4P runtime, or {@code null}
+     * @since 2026-12-30
+     */
+    public A4PRuntime a4pRuntime() {
+        return a4pRuntime;
+    }
+
+    /**
      * Builder for {@link HarnessOptions}.
      *
      * @since 0.1.0
@@ -365,6 +378,7 @@ public final class HarnessOptions {
         private Boolean isKvCacheAffinityEnabled;
         private HarnessCronBackend cronBackend;
         private HarnessCronContext cronContext;
+        private A4PRuntime a4pRuntime;
 
         private Builder() {
         }
@@ -380,6 +394,18 @@ public final class HarnessOptions {
         public Builder cronTools(HarnessCronBackend backend, HarnessCronContext context) {
             this.cronBackend = backend;
             this.cronContext = context;
+            return this;
+        }
+
+        /**
+         * Enables the A4P intent authorization tool, prompt sections and permission gate.
+         *
+         * @param runtime the process A4P runtime, or {@code null} to leave A4P out
+         * @return this builder
+         * @since 2026-12-30
+         */
+        public Builder a4pRuntime(A4PRuntime runtime) {
+            this.a4pRuntime = runtime;
             return this;
         }
 

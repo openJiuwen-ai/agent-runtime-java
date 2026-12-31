@@ -20,6 +20,10 @@ import com.openjiuwen.harness.rails.SysOperationRail;
 import com.openjiuwen.harness.schema.config.DeepAgentConfig;
 import com.openjiuwen.harness.security.HostGuard;
 import com.openjiuwen.harness.workspace.Workspace;
+import com.openjiuwen.service.adapters.agentcore.harness.a4p.A4PPermissionGate;
+import com.openjiuwen.service.adapters.agentcore.harness.a4p.A4PPolicyPreflight;
+import com.openjiuwen.service.adapters.agentcore.harness.a4p.A4PTools;
+import com.openjiuwen.service.adapters.agentcore.harness.prompts.A4PPromptRail;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.HarnessPromptTemplates;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.ResponsePromptRail;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.RuntimePromptRail;
@@ -96,7 +100,13 @@ public final class HarnessAgentFactory {
             tools.addAll(HarnessCronTools.create(options.cronBackend(), options.cronContext(), LANGUAGE,
                     HARNESS_AGENT_ID));
         }
-        return buildWithPrompt(model, resolvedWorkspace, options, tools);
+        A4PPolicyPreflight.LateBinding a4pPreflight = null;
+        if (options.a4pRuntime() != null) {
+            a4pPreflight = new A4PPolicyPreflight.LateBinding();
+            tools.addAll(A4PTools.create(options.a4pRuntime(), a4pPreflight, options.cronBackend(),
+                    options.cronContext()));
+        }
+        return buildWithPrompt(model, resolvedWorkspace, options, tools, a4pPreflight);
     }
 
     /**
@@ -113,7 +123,7 @@ public final class HarnessAgentFactory {
         Objects.requireNonNull(model, "model");
         Objects.requireNonNull(options, "options");
         Objects.requireNonNull(tools, "tools");
-        return buildWithPrompt(model, workspace(workspaceRoot), options, new ArrayList<>(tools));
+        return buildWithPrompt(model, workspace(workspaceRoot), options, new ArrayList<>(tools), null);
     }
 
     /**
@@ -136,8 +146,18 @@ public final class HarnessAgentFactory {
         return new HistoryAwareCoreAgentHandler(agent, lifecycle, options.extensionConfig());
     }
 
+    /**
+     * Builds the agent from its tools, assembling its rails and binding the A4P intent tool to the permission rail.
+     *
+     * @param model the resolved model connection
+     * @param workspaceRoot directory the agent works in
+     * @param options rails, MCP servers, skills and loop settings to apply on top of the defaults
+     * @param tools the tools to register
+     * @param a4pPreflight binding of the A4P intent tool, {@code null} when the tool is not among the tools
+     * @return the configured DeepAgent
+     */
     private static DeepAgent buildWithPrompt(ModelDefinition model, Path workspaceRoot, HarnessOptions options,
-            List<Object> tools) {
+            List<Object> tools, A4PPolicyPreflight.LateBinding a4pPreflight) {
         // Core's resource manager is process-global. Tool names stay public and stable,
         // but each built agent must own distinct resources and workspace closures.
         String toolScope = TOOL_SCOPE_PREFIX + UUID.randomUUID();
@@ -151,11 +171,16 @@ public final class HarnessAgentFactory {
                 new SkillAuthorizationMount.MountRequest(options.skillGrantStore(), policy, workspaceRoot,
                         skillUseRail::getSkillsMeta, () -> skillDirectories, toolNames,
                         options.skillStaleInvokeLimit(), options.permissionPolicyFactory(),
-                        options.permissionDecisionSink()));
+                        options.permissionDecisionSink(), options.a4pRuntime()));
         if (skillAuthorization != null) {
             resolvedTools.add(new ScopedAgentTool(toolScope, skillAuthorization.completeTool()));
         }
         List<Object> rails = defaultRails(options, workspaceRoot, skillUseRail, skillAuthorization);
+        if (a4pPreflight != null) {
+            // The intent tool asks the permission rail of this agent what its policy says about an action.
+            rails.stream().filter(A4PPolicyPreflight.class::isInstance).map(A4PPolicyPreflight.class::cast)
+                    .forEach(a4pPreflight::bind);
+        }
         DeepAgentConfig agentConfig = buildAgentConfig(workspaceRoot, model, options, resolvedTools, rails);
         AgentCard card = AgentCard.builder().id(HARNESS_AGENT_ID).name(DEFAULT_NAME)
                 .description("Harness Deep agent").build();
@@ -325,6 +350,9 @@ public final class HarnessAgentFactory {
             SkillUseRail skillUseRail, SkillAuthorizationMount.Mounted skillAuthorization) {
         List<Object> result = new ArrayList<>();
         result.add(new RuntimePromptRail());
+        if (options.a4pRuntime() != null) {
+            result.add(new A4PPromptRail(options.a4pRuntime()));
+        }
         result.add(new ResponsePromptRail());
         result.add(new HarnessStreamEventRail());
         result.add(new SysOperationRail());
@@ -392,17 +420,19 @@ public final class HarnessAgentFactory {
      */
     private static HarnessPermissionRail permissionRail(Path workspaceRoot, HarnessOptions options) {
         Function<String, Map<String, Object>> policyFactory = options.permissionPolicyFactory();
+        A4PPermissionGate a4pGate = options.a4pRuntime();
         if (policyFactory != null) {
             return new HarnessPermissionRail(policyFactory, workspaceRoot, options.permissionDecisionSink(),
-                    guardOf(options));
+                    guardOf(options), a4pGate);
         }
         boolean isEnabled = options.isPermissionPolicyEnabled();
         Map<String, Object> policyBody = options.permissionPolicyBody();
         if (isEnabled && policyBody == null) {
             return new HarnessPermissionRail(HarnessPermissionRail.builtInPermissions(), workspaceRoot,
-                    guardOf(options));
+                    guardOf(options), a4pGate);
         }
-        return new HarnessPermissionRail(permissionPolicy(isEnabled, policyBody), workspaceRoot);
+        return new HarnessPermissionRail(permissionPolicy(isEnabled, policyBody), workspaceRoot, guardOf(options),
+                a4pGate);
     }
 
     /**

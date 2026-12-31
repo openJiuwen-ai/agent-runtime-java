@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -37,6 +38,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
@@ -933,6 +935,91 @@ public class E2AHttpController {
         @RequestHeader(value = "X-Channel-Id", required = false) String channelId) {
         return unary("workspace.download", workspaceParams("relative_path", relativePath), null, requestId, userId,
                 channelId, identity(groupId, botId, userId), false);
+    }
+
+    /**
+     * Reads the A4P configuration.
+     *
+     * @param headers the request headers; the correlation, user, group, bot and channel ids are read from them
+     * @return the A4P configuration answer
+     */
+    @GetMapping("/a4p/config")
+    public ResponseEntity<Map<String, Object>> a4pConfigGet(@RequestHeader HttpHeaders headers) {
+        return unary("a4p.config.get", Map.of(), null, headers, false);
+    }
+
+    /**
+     * Updates the A4P configuration.
+     *
+     * @param body body carrying {@code enabled}
+     * @param headers the request headers; the correlation, user, group, bot and channel ids are read from them
+     * @return the updated A4P configuration answer
+     */
+    @PutMapping("/a4p/config")
+    public ResponseEntity<Map<String, Object>> a4pConfigUpdate(
+            @RequestBody(required = false) Map<String, Object> body, @RequestHeader HttpHeaders headers) {
+        return unary("a4p.config.update", orEmpty(body), null, headers, false);
+    }
+
+    /**
+     * Queries the pending A4P authorization of a session.
+     *
+     * @param sessionId session id query parameter
+     * @param headers the request headers; the correlation, user, group, bot and channel ids are read from them
+     * @return the pending authorization answer
+     */
+    @GetMapping("/a4p/authorization/pending")
+    public ResponseEntity<Map<String, Object>> a4pAuthorizationPending(
+            @RequestParam(value = "session_id", required = false) String sessionId,
+            @RequestHeader HttpHeaders headers) {
+        return unary("a4p.authorization.pending", Map.of(), sessionId, headers, false);
+    }
+
+    /**
+     * Completes an A4P authorization.
+     *
+     * @param body body carrying {@code requestId}
+     * @param headers the request headers; the correlation, user, group, bot and channel ids are read from them
+     * @return the completion answer
+     */
+    @PostMapping("/a4p/authorization/actions/complete")
+    public ResponseEntity<Map<String, Object>> a4pAuthorizationComplete(
+            @RequestBody(required = false) Map<String, Object> body, @RequestHeader HttpHeaders headers) {
+        return unary("a4p.authorization.complete", orEmpty(body), sessionIdOf(body).orElse(null), headers, false);
+    }
+
+    /**
+     * Rejects an A4P authorization.
+     *
+     * @param body body carrying {@code requestId} and optional {@code reason}
+     * @param headers the request headers; the correlation, user, group, bot and channel ids are read from them
+     * @return the rejection answer
+     */
+    @PostMapping("/a4p/authorization/actions/reject")
+    public ResponseEntity<Map<String, Object>> a4pAuthorizationReject(
+            @RequestBody(required = false) Map<String, Object> body, @RequestHeader HttpHeaders headers) {
+        return unary("a4p.authorization.reject", orEmpty(body), sessionIdOf(body).orElse(null), headers, false);
+    }
+
+    /**
+     * Re-prepares an A4P authorization with a selected subset of actions.
+     *
+     * @param body body carrying {@code requestId} and {@code selectedActionIndexes}
+     * @param headers the request headers; the correlation, user, group, bot and channel ids are read from them
+     * @return the reprepare answer
+     */
+    @PostMapping("/a4p/authorization/actions/reprepare")
+    public ResponseEntity<Map<String, Object>> a4pAuthorizationReprepare(
+            @RequestBody(required = false) Map<String, Object> body, @RequestHeader HttpHeaders headers) {
+        return unary("a4p.authorization.reprepare", orEmpty(body), sessionIdOf(body).orElse(null), headers, false);
+    }
+
+    private static Optional<String> sessionIdOf(Map<String, Object> body) {
+        if (body == null || body.get("session_id") == null) {
+            return Optional.empty();
+        }
+        String value = String.valueOf(body.get("session_id")).strip();
+        return value.isEmpty() ? Optional.empty() : Optional.of(value);
     }
 
     /**

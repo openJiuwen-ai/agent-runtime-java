@@ -126,6 +126,21 @@ public interface E2ARequestHandler {
     }
 
     /**
+     * Handle the A4P User Authorizer RPCs ({@code a4p.config.*} and {@code a4p.authorization.*}).
+     *
+     * <p>The default answer is {@code METHOD_NOT_FOUND} so an AgentServer without A4P keeps its previous
+     * behaviour.</p>
+     *
+     * @param request the request
+     * @return the A4P answer, or a failure
+     * @since 2026-12-30
+     */
+    default HandlerResult handleA4P(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
      * Handle {@code project.cron.resolve_binding}: resolve a scheduled task's
      * project binding against this server's project registry.
      *

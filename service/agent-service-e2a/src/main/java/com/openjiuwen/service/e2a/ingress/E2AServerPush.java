@@ -75,6 +75,20 @@ public class E2AServerPush {
      * @return number of gateways that accepted the frame
      */
     public int push(E2AResponse frame, String sessionId, Map<String, Object> metadata) {
+        return push(frame, sessionId, metadata, null);
+    }
+
+    /**
+     * Sends a frame carrying routing metadata and an optional top-level agent reference.
+     *
+     * @param frame the frame to deliver
+     * @param sessionId session the frame belongs to, null for a frame that belongs to none
+     * @param metadata additional metadata of the frame, may be null
+     * @param agentRef optional {@code {mode, id}} agent reference
+     * @return number of gateways that accepted the frame
+     */
+    public int push(E2AResponse frame, String sessionId, Map<String, Object> metadata,
+            Map<String, Object> agentRef) {
         Map<String, Object> wire = new LinkedHashMap<>(frame.toMap());
         Map<String, Object> merged = new LinkedHashMap<>();
         if (metadata != null) {
@@ -84,6 +98,9 @@ public class E2AServerPush {
         wire.put("metadata", merged);
         if (sessionId != null && !sessionId.isBlank()) {
             wire.put("session_id", sessionId);
+        }
+        if (agentRef != null && !agentRef.isEmpty()) {
+            wire.put("agent_ref", agentRef);
         }
         String text = E2AJson.write(wire);
         int delivered = 0;

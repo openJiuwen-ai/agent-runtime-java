@@ -14,6 +14,12 @@ server:
 spring:
   application:
     name: agent-server
+  # The gateway DataSource is built by GatewayDataSourceAutoConfiguration from GATEWAY_DB_* in the
+  # enterprise edition only; the starter's default DataSourceAutoConfiguration would otherwise create
+  # an unconfigured Hikari pool with no URL.
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
 
 openjiuwen:
   service:

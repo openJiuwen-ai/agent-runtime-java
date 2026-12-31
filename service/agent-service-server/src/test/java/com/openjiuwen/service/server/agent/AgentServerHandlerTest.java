@@ -6,8 +6,10 @@ package com.openjiuwen.service.server.agent;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.openjiuwen.service.adapters.agentcore.harness.a4p.A4PRuntime;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.AgentPool;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseAgentOptions;
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseEdition;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseIdentityStore;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterprisePaths;
 import com.openjiuwen.service.adapters.common.llm.LlmModelCatalog;
@@ -41,6 +43,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -265,7 +268,7 @@ class AgentServerHandlerTest {
         assertThat(handler.renameSession(request("session.rename", "session_id", "session-missing")).getCode())
                 .isEqualTo(E2AConstants.CODE_SESSION_NOT_FOUND);
         assertThat(handler.deleteSession(request("session.delete", "session_id", "session-missing")).getCode())
-                .isEqualTo(E2AConstants.CODE_SESSION_NOT_FOUND);
+                .isEqualTo(E2AConstants.CODE_NOT_FOUND);
         // a malformed identifier is answered as not found, never as an internal error
         assertThat(handler.getSession(request("session.get_metadata", "session_id", "../escape")).getCode())
                 .isEqualTo(E2AConstants.CODE_SESSION_NOT_FOUND);
@@ -934,10 +937,17 @@ class AgentServerHandlerTest {
     // --- chat.interrupt -------------------------------------------------------------------------
 
     @Test
-    void interruptReportsAMissingSession() {
+    void interruptReportsAMissingSessionAsAlreadyIdle() {
         HandlerResult result = handler.interrupt(request("chat.interrupt", "session_id", "session-missing"));
 
-        assertThat(result.getCode()).isEqualTo(E2AConstants.CODE_SESSION_NOT_FOUND);
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(result.getResult()).containsEntry("success", true)
+                .containsEntry("outcome", "already_idle")
+                .containsEntry("has_active_task", false)
+                .containsEntry("work_stopped", true)
+                .containsEntry("resumable", false)
+                .containsEntry("event_type", "chat.interrupt_result")
+                .containsEntry("session_id", "session-missing");
     }
 
     @Test
@@ -1234,6 +1244,68 @@ class AgentServerHandlerTest {
         assertThat(orchestrator.requests.get(0).getMetadata().get("permission_selection")).isEqualTo("default");
     }
 
+    @Test
+    void anEnterpriseCronTurnKeepsThePermissionProfileWhenA4pIsOff() {
+        // Python keeps the guardrail of an enterprise cron whatever A4P says; only the personal edition gives
+        // an unattended turn full access when A4P preauthorization is not active.
+        EnterpriseAgentOptions options = new EnterpriseAgentOptions() {
+            @Override
+            public Optional<EnterpriseModel> resolveModel(String botId, String requestedModel) {
+                return Optional.empty();
+            }
+
+            @Override
+            public List<Map<String, Object>> mcpServers(String botId) {
+                return List.of();
+            }
+
+            @Override
+            public Map<String, Boolean> advancedConfig(String botId) {
+                return Map.of("a4p_enabled", false);
+            }
+
+            @Override
+            public Optional<Map<String, Object>> permissionPolicy(String botId) {
+                return Optional.of(Map.of("enabled", true, "mode", "manual"));
+            }
+
+            @Override
+            public boolean hasConfig(String botId) {
+                return true;
+            }
+        };
+        EnterpriseEdition enterprise = EnterpriseEdition.resolve("enterprise", key -> null);
+        A4PRuntime runtime = new A4PRuntime(configFile.getParent(), Clock.systemUTC(), message -> true);
+        A4PRequestHandler a4pHandler = new A4PRequestHandler(runtime, options, enterprise, null, configFile);
+        AgentServerHandler enterpriseHandler = new AgentServerHandler(store, models, routing, orchestrator,
+                home.resolve("workspace"), home, null, new ConfigRequestHandler(models), null,
+                options, null, null, null, null, null, null, a4pHandler);
+        String sessionId = sessionId(enterpriseHandler.createSession(
+                request("session.create", "create_token", "t1", "cron_id", "job-1")));
+
+        enterpriseHandler.chat(request("chat.send", "session_id", sessionId, "query", "hello"),
+                new RecordingChannel());
+
+        assertThat(orchestrator.requests.get(0).getMetadata().get("permission_selection")).isEqualTo("default");
+    }
+
+    @Test
+    void aPersonalCronTurnRunsUnderFullAccessWhenA4pIsOff() {
+        A4PRequestHandler a4pHandler = new A4PRequestHandler(
+                new A4PRuntime(configFile.getParent(), Clock.systemUTC(), message -> true),
+                EnterpriseAgentOptions.EMPTY, EnterpriseEdition.resolve("personal", key -> null), null, configFile);
+        AgentServerHandler personal = new AgentServerHandler(store, models, routing, orchestrator,
+                home.resolve("workspace"), home, null, new ConfigRequestHandler(models), null,
+                EnterpriseAgentOptions.EMPTY, null, null, null, null, null, null, a4pHandler);
+        String sessionId = sessionId(personal.createSession(
+                request("session.create", "create_token", "t1", "cron_id", "job-1")));
+
+        personal.chat(request("chat.send", "session_id", sessionId, "query", "hello"), new RecordingChannel());
+
+        assertThat(orchestrator.requests.get(0).getMetadata().get("permission_selection"))
+                .isEqualTo(SessionMetadata.PermissionSelection.PROFILE_FULL_ACCESS);
+    }
+
     // --- cron project binding / session cleanup / history append -----------------------------
 
     @Test
@@ -1284,6 +1356,7 @@ class AgentServerHandlerTest {
         HandlerResult unknown = withProjects.resolveCronProjectBinding(
                 request("project.cron.resolve_binding", "project_id", "missing"));
         assertThat(unknown.getCode()).isEqualTo(E2AConstants.CODE_NOT_FOUND);
+        assertThat(unknown.getMessage()).isEqualTo("project not found: 'missing'");
 
         HandlerResult relative = withProjects.resolveCronProjectBinding(
                 request("project.cron.resolve_binding", "project_dir", "relative/dir"));
@@ -1331,6 +1404,37 @@ class AgentServerHandlerTest {
         assertThat(store.get(busy)).isEmpty();
         assertThat(second.getResult()).containsEntry("succeeded_count", 0).containsEntry("failed_count", 0);
         assertThat(missing.getCode()).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+    }
+
+    @Test
+    void deleteSessionAfterCronSessionsDeleteIsAcceptedAsFinalizing() {
+        String cronSession = sessionId(handler.createSession(request("session.create", "create_token", "t1",
+                "cron_id", "job-1")));
+        handler.deleteCronSessions(request("cron.sessions.delete", "cron_id", "job-1"));
+
+        HandlerResult repeated = handler.deleteSession(
+                request("session.delete", "session_id", cronSession));
+
+        assertThat(repeated.isSuccess()).isTrue();
+        assertThat(repeated.getResult()).containsEntry("session_id", cronSession)
+                .containsEntry("accepted", true)
+                .containsEntry("finalizing", false)
+                .containsEntry("stop_pending", false);
+    }
+
+    @Test
+    void interruptAfterCronSessionsDeleteIsAnsweredAsAlreadyIdle() {
+        String cronSession = sessionId(handler.createSession(request("session.create", "create_token", "t1",
+                "cron_id", "job-1")));
+        handler.deleteCronSessions(request("cron.sessions.delete", "cron_id", "job-1"));
+
+        HandlerResult interrupt = handler.interrupt(
+                request("chat.interrupt", "session_id", cronSession, "intent", "cancel"));
+
+        assertThat(interrupt.isSuccess()).isTrue();
+        assertThat(interrupt.getResult()).containsEntry("success", true)
+                .containsEntry("outcome", "already_idle")
+                .containsEntry("session_id", cronSession);
     }
 
     @Test

@@ -90,6 +90,16 @@ public record E2AEnvelope(String protocolVersion, String requestId, String sessi
                 channelContext.putIfAbsent(String.valueOf(entry.getKey()), entry.getValue());
             }
         }
+        if (data.get("app_id") != null && !channelContext.containsKey("app_id")) {
+            channelContext.put("app_id", data.get("app_id"));
+        }
+        if (data.get("agent_ref") instanceof Map<?, ?> agentRef && !channelContext.containsKey("agent_ref")) {
+            Map<String, Object> copy = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : agentRef.entrySet()) {
+                copy.put(String.valueOf(entry.getKey()), entry.getValue());
+            }
+            channelContext.put("agent_ref", copy);
+        }
         Map<String, Object> provenance = WireValues.objectMap(data.get("provenance"));
         migrateLegacyBinding(data.get("binding"), provenance);
         Map<String, Object> params = WireValues.objectMap(data.get("params"));

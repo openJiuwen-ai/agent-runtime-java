@@ -5,6 +5,7 @@
 package com.openjiuwen.service.server.bootstrap;
 
 import com.openjiuwen.runtime.cron.CronJobMethodDispatcher;
+import com.openjiuwen.service.adapters.agentcore.harness.a4p.A4PRuntime;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessAgentFactory;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessLifecycleConfiguration;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessMcpServers;
@@ -32,8 +33,11 @@ import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessQuotaRail;
 import com.openjiuwen.service.adapters.common.llm.LlmModelCatalog;
 import com.openjiuwen.service.e2a.bridge.E2ARequestContext;
 import com.openjiuwen.service.e2a.bridge.E2ARequestHandler;
+import com.openjiuwen.service.e2a.ingress.E2AServerPush;
 import com.openjiuwen.service.e2a.ingress.GatewayInternalToken;
 import com.openjiuwen.service.heartbeat.HeartbeatJobMethodHandler;
+import com.openjiuwen.service.server.agent.A4PEventPublisher;
+import com.openjiuwen.service.server.agent.A4PRequestHandler;
 import com.openjiuwen.service.server.agent.AgentServerExtensions;
 import com.openjiuwen.service.server.agent.AgentServerHandler;
 import com.openjiuwen.service.server.agent.ConfigRequestHandler;
@@ -226,6 +230,44 @@ public class AgentServerConfiguration {
     public PermissionRequestHandler permissionRequestHandler(PermissionLayers layers, AgentServerProperties properties,
             EnterpriseEdition edition) {
         return new PermissionRequestHandler(layers, properties.resolveConfigFile(), edition.isEnterprise());
+    }
+
+    /**
+     * Creates the process-wide A4P runtime of the AgentServer.
+     *
+     * @param properties startup parameters, for the configuration directory
+     * @param serverPush provider of the E2A server push registry
+     * @return the A4P runtime
+     * @since 2026-12-30
+     */
+    @Bean
+    @ConditionalOnMissingBean(A4PRuntime.class)
+    public A4PRuntime a4pRuntime(AgentServerProperties properties,
+            ObjectProvider<E2AServerPush> serverPush) {
+        Path configFile = properties.resolveConfigFile();
+        Path configDir = configFile.getParent() == null ? properties.resolveDataDirectory() : configFile.getParent();
+        return new A4PRuntime(configDir, Clock.systemUTC(),
+                new A4PEventPublisher(serverPush.getIfAvailable()));
+    }
+
+    /**
+     * Creates the handler of the A4P User Authorizer RPCs.
+     *
+     * @param runtime the A4P runtime
+     * @param enterpriseOptions provider of the enterprise configuration source
+     * @param edition the edition switch
+     * @param permissionLayers the personal permission layers
+     * @param properties startup parameters, for the configuration file
+     * @return the A4P request handler
+     * @since 2026-12-30
+     */
+    @Bean
+    @ConditionalOnMissingBean(A4PRequestHandler.class)
+    public A4PRequestHandler a4pRequestHandler(A4PRuntime runtime,
+            ObjectProvider<EnterpriseAgentOptions> enterpriseOptions, EnterpriseEdition edition,
+            PermissionLayers permissionLayers, AgentServerProperties properties) {
+        return new A4PRequestHandler(runtime, enterpriseOptions.getIfAvailable(), edition, permissionLayers,
+                properties.resolveConfigFile());
     }
 
     /**
@@ -664,6 +706,7 @@ public class AgentServerConfiguration {
      * @param sourceSkills access to the skill sources, for prebuilt skills that name one
      * @param packaged connects the servers of a turn and renews the login of a package once
      * @param cronBackendProvider provider of the cron tool backend, absent when cron is disabled
+     * @param a4pRuntime the A4P runtime bound to turns, may be {@code null}
      * @return the routing handler
      */
     @Bean(destroyMethod = "close")
@@ -672,7 +715,7 @@ public class AgentServerConfiguration {
             McpConnections connections, AgentServerProperties properties,
             ObjectProvider<EnterpriseAgentOptions> enterpriseOptions, AgentPool pool, EnterpriseWorkspace workspace,
             PermissionLayers permissionLayers, SourceSkillMethods sourceSkills, McpPackageConnections packaged,
-            ObjectProvider<HarnessCronBackend> cronBackendProvider) {
+            ObjectProvider<HarnessCronBackend> cronBackendProvider, A4PRuntime a4pRuntime) {
         EnterpriseAgentOptions enterprise = enterpriseOptions.getIfAvailable(() -> EnterpriseAgentOptions.EMPTY);
         HarnessCronBackend cronBackend = cronBackendProvider.getIfAvailable();
         return new RoutingAgentHandler(new PooledTurnFactory(pool, new EquippedAgentFactory(packaged::acquire,
@@ -683,6 +726,9 @@ public class AgentServerConfiguration {
                             sourceSkills, properties.resolveDataDirectory());
                     if (cronBackend != null) {
                         options.cronTools(cronBackend, cronContextOf(request));
+                    }
+                    if (a4pRuntime != null) {
+                        options.a4pRuntime(a4pRuntime);
                     }
                 },
                 (profile, agentWorkspace, options) ->
@@ -1064,6 +1110,7 @@ public class AgentServerConfiguration {
      * @param pool the pool that lends agents to the requests of the enterprise edition
      * @param cronDispatcher dispatcher of {@code cron.job.*}, absent when cron is disabled
      * @param heartbeatHandler handler of {@code heartbeat.job.*}, absent when heartbeat is disabled
+     * @param a4pHandler handler of the A4P authorization RPCs, absent when A4P is disabled
      * @return the request handler
      */
     @Bean
@@ -1074,7 +1121,8 @@ public class AgentServerConfiguration {
             ObjectProvider<EnterpriseAgentOptions> enterpriseOptions, EnterpriseWorkspace workspace,
             PermissionRequestHandler permissionRequestHandler, AgentServerExtensions extensions, AgentPool pool,
             ObjectProvider<CronJobMethodDispatcher> cronDispatcher,
-            ObjectProvider<HeartbeatJobMethodHandler> heartbeatHandler) {
+            ObjectProvider<HeartbeatJobMethodHandler> heartbeatHandler,
+            ObjectProvider<A4PRequestHandler> a4pHandler) {
         Path agentHome = properties.resolveDataDirectory();
 
         // A deleted session also drops its Core checkpoints, which Core keeps after a run ends.
@@ -1082,7 +1130,7 @@ public class AgentServerConfiguration {
                 agentHome.resolve("workspace"), agentHome, projects, new ConfigRequestHandler(models),
                 lifecycle::releaseSession, enterpriseOptions.getIfAvailable(), workspace,
                 permissionRequestHandler, extensions, pool, cronDispatcher.getIfAvailable(),
-                heartbeatHandler.getIfAvailable());
+                heartbeatHandler.getIfAvailable(), a4pHandler.getIfAvailable());
     }
 
     /**

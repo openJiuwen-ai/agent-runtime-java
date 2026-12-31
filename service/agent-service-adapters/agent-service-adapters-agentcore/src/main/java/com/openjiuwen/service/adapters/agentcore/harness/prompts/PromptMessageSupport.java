@@ -52,4 +52,23 @@ final class PromptMessageSupport {
         messages.add(0, new SystemMessage(content, name));
         inputs.setMessages(messages);
     }
+
+    /**
+     * Removes the section named {@code name} from the system prompt.
+     *
+     * @param context the model-call callback
+     * @param name the section name
+     */
+    static void clearSystemSection(AgentCallbackContext context, String name) {
+        if (context != null && context.getAgent() instanceof ReActAgent agent) {
+            agent.getSystemPromptBuilder().removeSection(name);
+            return;
+        }
+        if (context == null || !(context.getInputs() instanceof ModelCallInputs inputs)) {
+            return;
+        }
+        List<Object> messages = new ArrayList<>(inputs.getMessages() == null ? List.of() : inputs.getMessages());
+        messages.removeIf(message -> message instanceof SystemMessage system && name.equals(system.getName()));
+        inputs.setMessages(messages);
+    }
 }

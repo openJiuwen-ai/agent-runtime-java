@@ -10,12 +10,14 @@ import com.openjiuwen.core.session.AgentSessionApi;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
 import com.openjiuwen.core.singleagent.rail.ToolCallInputs;
 import com.openjiuwen.harness.rails.interrupt.ApproveResult;
+import com.openjiuwen.harness.rails.interrupt.InterruptResult;
 import com.openjiuwen.harness.rails.interrupt.RejectResult;
 import com.openjiuwen.harness.rails.skills.SkillLifecycleEvents;
 import com.openjiuwen.harness.security.skillauthorization.GrantDecision;
 import com.openjiuwen.harness.security.skillauthorization.SkillGrantStore;
 import com.openjiuwen.harness.security.skillauthorization.SkillManifest;
 import com.openjiuwen.harness.security.skillauthorization.SkillTrustLevel;
+import com.openjiuwen.service.adapters.agentcore.harness.a4p.A4PPermissionGate;
 import com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.skills.FileSkillGrantStore;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -48,7 +50,7 @@ class SkillAuthorizationMountTest {
         SkillGrantStore store = storeWithActiveGrant(Map.of("tools", Map.of("bash", "deny")));
         SkillAuthorizationMount.Mounted mount = SkillAuthorizationMount.mount(
                 new SkillAuthorizationMount.MountRequest(store, policy(true), temp, List::of, () -> List.of(),
-                        List.of("bash"), null, null, null));
+                        List.of("bash"), null, null, null, null));
 
         AgentCallbackContext context = context("bash", new HashMap<>());
         assertThat(mount.permission().resolveInterrupt(context, toolCall(context), null)).isInstanceOf(RejectResult.class);
@@ -59,7 +61,7 @@ class SkillAuthorizationMountTest {
         SkillGrantStore store = new SkillGrantStore();
         SkillAuthorizationMount.Mounted mount = SkillAuthorizationMount.mount(
                 new SkillAuthorizationMount.MountRequest(store, policy(true), temp, List::of, () -> List.of(),
-                        List.of("bash"), null, null, null));
+                        List.of("bash"), null, null, null, null));
 
         AgentCallbackContext context = context("bash", new HashMap<>());
         assertThat(mount.permission().resolveInterrupt(context, toolCall(context), null))
@@ -71,7 +73,7 @@ class SkillAuthorizationMountTest {
         SkillGrantStore store = storeWithActiveGrant(Map.of("tools", Map.of("bash", "deny")));
         SkillAuthorizationMount.Mounted mount = SkillAuthorizationMount.mount(
                 new SkillAuthorizationMount.MountRequest(store, policy(false), temp, List::of, () -> List.of(),
-                        List.of("bash"), null, null, null));
+                        List.of("bash"), null, null, null, null));
 
         AgentCallbackContext context = context("bash", new HashMap<>());
         assertThat(mount.permission().resolveInterrupt(context, toolCall(context), null))
@@ -82,7 +84,7 @@ class SkillAuthorizationMountTest {
     void aCallTheGateSettledIsNotEvaluatedAgain() {
         SkillAuthorizationMount.Mounted mount = SkillAuthorizationMount.mount(
                 new SkillAuthorizationMount.MountRequest(new SkillGrantStore(), policy(true), temp, List::of,
-                        () -> List.of(), List.of("bash"), null, null, null));
+                        () -> List.of(), List.of("bash"), null, null, null, null));
         ToolCall settled = new ToolCall(CALL, "function", SkillLifecycleEvents.SKILL_TOOL_NAME, "{}", 0);
         AgentCallbackContext handled = context(SkillLifecycleEvents.SKILL_TOOL_NAME,
                 new HashMap<>(Map.of(SkillLifecycleEvents.SKILL_AUTHORIZATION_GATE_HANDLED_KEY, CALL)));
@@ -96,13 +98,13 @@ class SkillAuthorizationMountTest {
     @Test
     void theFeatureIsMountedOnlyForAStoreAndASwitchedOnPolicy() {
         assertThat(SkillAuthorizationMount.mounted(new SkillAuthorizationMount.MountRequest(null, policy(true),
-                temp, List::of, () -> List.of(), List.of("bash"), null, null, null))).isNull();
+                temp, List::of, () -> List.of(), List.of("bash"), null, null, null, null))).isNull();
         assertThat(SkillAuthorizationMount.mounted(new SkillAuthorizationMount.MountRequest(new SkillGrantStore(),
-                policy(false), temp, List::of, () -> List.of(), List.of("bash"), null, null, null))).isNull();
+                policy(false), temp, List::of, () -> List.of(), List.of("bash"), null, null, null, null))).isNull();
 
         SkillAuthorizationMount.Mounted mount = SkillAuthorizationMount.mounted(
                 new SkillAuthorizationMount.MountRequest(new SkillGrantStore(), policy(true), temp, List::of,
-                        () -> List.of(), List.of("bash"), null, null, null));
+                        () -> List.of(), List.of("bash"), null, null, null, null));
 
         assertThat(mount).isNotNull();
         assertThat(mount.featureSync()).as("an in-memory store has no persisted state to sync").isNull();
@@ -114,7 +116,7 @@ class SkillAuthorizationMountTest {
     void theCompleteToolReportsTheSkillCompleted() throws Exception {
         Tool tool = SkillAuthorizationMount.mount(
                 new SkillAuthorizationMount.MountRequest(new SkillGrantStore(), policy(true), temp, List::of,
-                        () -> List.of(), List.of("bash"), null, null, null)).completeTool();
+                        () -> List.of(), List.of("bash"), null, null, null, null)).completeTool();
 
         assertThat(tool.getCard().getName()).isEqualTo("skill_complete");
         assertThat(tool.invoke(Map.of("skill_name", "demo"))).isEqualTo(Map.of("skill_name", "demo",
@@ -133,11 +135,41 @@ class SkillAuthorizationMountTest {
         assertThat(store.listGrants(SESSION, "main")).hasSize(1);
         SkillAuthorizationMount.Mounted mount = SkillAuthorizationMount.mount(
                 new SkillAuthorizationMount.MountRequest(store, policy(false), temp, List::of, () -> List.of(),
-                        List.of("bash"), null, null, null));
+                        List.of("bash"), null, null, null, null));
 
         mount.featureSync().beforeToolCall(context("bash", new HashMap<>()));
 
         assertThat(store.listGrants(SESSION, "main")).as("the switch is off, the approval retires").isEmpty();
+    }
+
+    @Test
+    void theMountedPermissionRailConsultsTheA4pGateBeforeAsking() {
+        SkillGrantStore store = storeWithActiveGrant(Map.of("tools", Map.of("bash", "ask")));
+
+        // Given no gate, a call the overlay asks about pauses for the user.
+        assertThat(mountWith(store, null).permission()
+                .resolveInterrupt(context("bash", new HashMap<>()), call(), null))
+                .isInstanceOf(InterruptResult.class);
+
+        // Given a gate that lets the call through, for instance because an A4P token covers it.
+        assertThat(mountWith(store, (sessionId, toolName, arguments) -> A4PPermissionGate.Decision.approve())
+                .permission().resolveInterrupt(context("bash", new HashMap<>()), call(), null))
+                .isInstanceOf(ApproveResult.class);
+
+        // Given a gate that refuses the call.
+        assertThat(mountWith(store,
+                (sessionId, toolName, arguments) -> A4PPermissionGate.Decision.reject("A4P_SCOPE_DENIED", "scope"))
+                .permission().resolveInterrupt(context("bash", new HashMap<>()), call(), null))
+                .isInstanceOf(RejectResult.class);
+    }
+
+    private SkillAuthorizationMount.Mounted mountWith(SkillGrantStore store, A4PPermissionGate a4pGate) {
+        return SkillAuthorizationMount.mount(new SkillAuthorizationMount.MountRequest(store, policy(true), temp,
+                List::of, () -> List.of(), List.of("bash"), null, null, null, a4pGate));
+    }
+
+    private static ToolCall call() {
+        return new ToolCall(CALL, "function", "bash", "{\"command\":\"echo hello\"}", 0);
     }
 
     private static SkillGrantStore storeWithActiveGrant(Map<String, Object> overlay) {

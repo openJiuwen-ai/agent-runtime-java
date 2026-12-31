@@ -25,6 +25,8 @@ import com.openjiuwen.harness.security.PermissionLevel;
 import com.openjiuwen.harness.security.PermissionResult;
 import com.openjiuwen.harness.security.skillauthorization.SkillPermissionComposer;
 import com.openjiuwen.harness.security.skillauthorization.SkillPermissionSchema;
+import com.openjiuwen.service.adapters.agentcore.harness.a4p.A4PPermissionGate;
+import com.openjiuwen.service.adapters.agentcore.harness.a4p.A4PPolicyPreflight;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessOptions.RememberedPermission;
 import com.openjiuwen.harness.tools.shell.bash.CommandRiskClassifier;
 import com.openjiuwen.harness.tools.shell.bash.CommandStructureGuard;
@@ -76,9 +78,13 @@ import java.util.function.Supplier;
  * written to the callback context under {@link #REMEMBER_KEY}, so the instance, which owns the permission
  * files, can persist them when the resumed turn ends. The rail itself writes no file.
  *
+ * <p>The rail is also the policy preflight of the A4P intent authorization tool of its agent: {@link
+ * #evaluate(String, String, Map)} answers, for a call that has not happened yet, the level {@link
+ * #resolveInterrupt(AgentCallbackContext, ToolCall, Object)} later decides that call by, without asking anyone.</p>
+ *
  * @since 2026-12-21
  */
-public final class HarnessPermissionRail extends BaseInterruptRail {
+public final class HarnessPermissionRail extends BaseInterruptRail implements A4PPolicyPreflight {
     /** Tool name the private repository's external-script tools use; intercepted defensively, never registered. */
     public static final String EXTERNAL_SCRIPT_TOOL = "run_external_script";
 
@@ -138,11 +144,12 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
             Map.entry("\u62d2\u7edd", REJECT), Map.entry("\u4e0d\u540c\u610f", REJECT),
                     Map.entry("\u53d6\u6d88", REJECT));
 
-    private final Function<AgentCallbackContext, Map<String, Object>> permissionsSupplier;
+    private final Function<String, Map<String, Object>> policyOfSession;
     private final Path workspaceRoot;
     private final Consumer<RememberedPermission> decisionSink;
     private final Supplier<HostGuard> hostGuard;
     private final SkillAuthorizationRail skillGate;
+    private final A4PPermissionGate a4pGate;
 
     /**
      * Create a rail with an explicit policy snapshot. A key whose value is {@code null} is left out of the
@@ -152,7 +159,7 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
      * @param workspaceRoot directory the agent works in
      */
     public HarnessPermissionRail(Map<String, Object> permissions, Path workspaceRoot) {
-        this(FixedPolicy.of(permissions), permissions, workspaceRoot, null, null, null, null);
+        this(FixedPolicy.of(permissions), permissions, workspaceRoot, null, null, null, null, null);
     }
 
     /**
@@ -166,7 +173,7 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
      */
     public HarnessPermissionRail(Map<String, Object> permissions, Path workspaceRoot, HostGuard hostGuard) {
         this(FixedPolicy.of(permissions), permissions, workspaceRoot, null,
-                hostGuard == null ? null : () -> hostGuard, null, null);
+                hostGuard == null ? null : () -> hostGuard, null, null, null);
     }
 
     /**
@@ -180,7 +187,38 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
     public HarnessPermissionRail(Map<String, Object> permissions, Path workspaceRoot, SkillAuthorizationRail skillGate,
             Collection<String> registeredTools) {
         this(FixedPolicy.of(permissions), permissions, workspaceRoot, null, null, skillGate,
-                registeredTools);
+                registeredTools, null);
+    }
+
+    /**
+     * Create a rail with an explicit policy snapshot and the A4P authorization gate.
+     *
+     * @param permissions the policy body, in the shape of the built-in {@code harness-permissions.yaml}
+     * @param workspaceRoot directory the agent works in
+     * @param skillGate the skill gate of the agent, may be {@code null}
+     * @param registeredTools names of every tool the agent offers
+     * @param a4pGate the A4P gate consulted before asking the user, may be {@code null}
+     * @since 2026-12-30
+     */
+    public HarnessPermissionRail(Map<String, Object> permissions, Path workspaceRoot, SkillAuthorizationRail skillGate,
+            Collection<String> registeredTools, A4PPermissionGate a4pGate) {
+        this(FixedPolicy.of(permissions), permissions, workspaceRoot, null, null, skillGate, registeredTools,
+                a4pGate);
+    }
+
+    /**
+     * Create a rail with an explicit policy snapshot, the host process guard and the A4P authorization gate.
+     *
+     * @param permissions the policy body, in the shape of the built-in {@code harness-permissions.yaml}
+     * @param workspaceRoot directory the agent works in
+     * @param hostGuard the guard asked with the other components, {@code null} for the one of this process
+     * @param a4pGate the A4P gate consulted before asking the user, may be {@code null}
+     * @since 2026-12-30
+     */
+    public HarnessPermissionRail(Map<String, Object> permissions, Path workspaceRoot, HostGuard hostGuard,
+            A4PPermissionGate a4pGate) {
+        this(FixedPolicy.of(permissions), permissions, workspaceRoot, null,
+                hostGuard == null ? null : () -> hostGuard, null, null, a4pGate);
     }
 
     /**
@@ -205,7 +243,7 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
      * @param workspaceRoot directory the agent works in
      */
     public HarnessPermissionRail(Function<String, Map<String, Object>> policyProvider, Path workspaceRoot) {
-        this(policyProvider, workspaceRoot, null, null, null, null);
+        this(policyProvider, workspaceRoot, null, null, null, null, null);
     }
 
     /**
@@ -219,7 +257,7 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
      */
     public HarnessPermissionRail(Function<String, Map<String, Object>> policyProvider, Path workspaceRoot,
             Consumer<RememberedPermission> decisionSink) {
-        this(policyProvider, workspaceRoot, decisionSink, null, null, null);
+        this(policyProvider, workspaceRoot, decisionSink, null, null, null, null);
     }
 
     /**
@@ -235,7 +273,7 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
     public HarnessPermissionRail(Function<String, Map<String, Object>> policyProvider, Path workspaceRoot,
             Consumer<RememberedPermission> decisionSink, HostGuard hostGuard) {
         this(policyProvider, workspaceRoot, decisionSink, hostGuard == null ? null : () -> hostGuard,
-                null, null);
+                null, null, null);
     }
 
     /**
@@ -252,31 +290,68 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
     public HarnessPermissionRail(Function<String, Map<String, Object>> policyProvider, Path workspaceRoot,
             Consumer<RememberedPermission> decisionSink, SkillAuthorizationRail skillGate,
             Collection<String> registeredTools) {
-        this(policyProvider, workspaceRoot, decisionSink, null, skillGate, registeredTools);
+        this(policyProvider, workspaceRoot, decisionSink, null, skillGate, registeredTools, null);
+    }
+
+    /**
+     * Create a rail that asks a provider for the policy, reports remembered decisions to a sink, projects the
+     * overlay of the active skill of a session into the policy, and consults the A4P gate before asking the user.
+     *
+     * @param policyProvider gives the effective policy of a conversation
+     * @param workspaceRoot directory the agent works in
+     * @param decisionSink receives the remembered decisions, {@code null} for none
+     * @param skillGate the skill gate of the agent, {@code null} for no skill bridge
+     * @param registeredTools names of every tool the agent offers
+     * @param a4pGate the A4P gate consulted before asking the user, may be {@code null}
+     * @since 2026-12-30
+     */
+    public HarnessPermissionRail(Function<String, Map<String, Object>> policyProvider, Path workspaceRoot,
+            Consumer<RememberedPermission> decisionSink, SkillAuthorizationRail skillGate,
+            Collection<String> registeredTools, A4PPermissionGate a4pGate) {
+        this(policyProvider, workspaceRoot, decisionSink, null, skillGate, registeredTools, a4pGate);
+    }
+
+    /**
+     * Create a rail that asks a provider for the policy, consults the A4P gate before asking the user, and runs
+     * with the host process guard the options name.
+     *
+     * @param policyProvider gives the effective policy of a conversation
+     * @param workspaceRoot directory the agent works in
+     * @param decisionSink receives the remembered decisions, {@code null} for none
+     * @param hostGuard the guard asked with the other components, {@code null} for the one of this process
+     * @param a4pGate the A4P gate consulted before asking the user, may be {@code null}
+     * @since 2026-12-30
+     */
+    public HarnessPermissionRail(Function<String, Map<String, Object>> policyProvider, Path workspaceRoot,
+            Consumer<RememberedPermission> decisionSink, HostGuard hostGuard, A4PPermissionGate a4pGate) {
+        this(policyProvider, workspaceRoot, decisionSink, hostGuard == null ? null : () -> hostGuard, null, null,
+                a4pGate);
     }
 
     private HarnessPermissionRail(Function<String, Map<String, Object>> policyProvider, Path workspaceRoot,
             Consumer<RememberedPermission> decisionSink, Supplier<HostGuard> hostGuard,
-            SkillAuthorizationRail skillGate, Collection<String> registeredTools) {
+            SkillAuthorizationRail skillGate, Collection<String> registeredTools, A4PPermissionGate a4pGate) {
         super(interceptedTools(policyProvider == null ? null : policyProvider.apply(null), registeredTools));
-        this.permissionsSupplier = context -> policyProvider == null ? Map.of()
-                : normalize(policyProvider.apply(sessionIdOf(context)));
+        this.policyOfSession = sessionId -> normalize(policyProvider == null ? Map.of()
+                : policyProvider.apply(sessionId));
         this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
         this.decisionSink = decisionSink;
         this.hostGuard = hostGuard;
         this.skillGate = skillGate;
+        this.a4pGate = a4pGate;
     }
 
-    private HarnessPermissionRail(Function<AgentCallbackContext, Map<String, Object>> supplier,
+    private HarnessPermissionRail(Function<String, Map<String, Object>> policyOfSession,
             Map<String, Object> interceptedFrom, Path workspaceRoot, Consumer<RememberedPermission> decisionSink,
             Supplier<HostGuard> hostGuard, SkillAuthorizationRail skillGate,
-            Collection<String> registeredTools) {
+            Collection<String> registeredTools, A4PPermissionGate a4pGate) {
         super(interceptedTools(interceptedFrom, registeredTools));
-        this.permissionsSupplier = supplier;
+        this.policyOfSession = policyOfSession;
         this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
         this.decisionSink = decisionSink;
         this.hostGuard = hostGuard;
         this.skillGate = skillGate;
+        this.a4pGate = a4pGate;
     }
 
     /**
@@ -378,14 +453,7 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
             return approve();
         }
         if (allows(action)) {
-            // The user allowed this call when it was paused; the approval is not asked for again.
-            if (remembers(action)) {
-                if (context != null && context.getExtra() != null) {
-                    context.getExtra().put(REMEMBER_KEY, action);
-                    context.getExtra().put(REMEMBER_TOOL_KEY, toolCall.getName());
-                }
-                reportRemembered(context, action, toolCall.getName());
-            }
+            rememberUserAllowed(context, action, toolCall);
             return approve();
         }
         Map<String, Object> permissions = effectivePermissions(context);
@@ -394,13 +462,8 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
             return approve();
         }
         Map<String, Object> arguments = toolArguments(toolCall.getArguments());
-        PermissionResult result = permissionEngine(permissions).checkPermission(toolCall.getName(), arguments);
-        List<String> commandRisks = COMMAND_TOOL.equals(toolCall.getName())
-                ? CommandRiskClassifier.labels(arguments) : List.of();
-        if (!commandRisks.isEmpty() && result.getPermission() == PermissionLevel.ALLOW) {
-            result = new PermissionResult(PermissionLevel.ASK,
-                    "command-risk:" + String.join(",", commandRisks), null);
-        }
+        PermissionResult result = policyVerdict(permissions, toolCall.getName(), arguments);
+        List<String> commandRisks = commandRisks(toolCall.getName(), arguments);
         if (result.getPermission() == PermissionLevel.ALLOW) {
             return approve();
         }
@@ -410,6 +473,83 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
         // ASK: the call is paused until an answer arrives. An answer the user already gave is honored above.
         if (userInput != null && approved(userInput)) {
             return approve();
+        }
+        return askOrConsultA4p(context, toolCall, arguments, result, commandRisks);
+    }
+
+    private void rememberUserAllowed(AgentCallbackContext context, String action, ToolCall toolCall) {
+        // The user allowed this call when it was paused; the approval is not asked for again.
+        if (!remembers(action)) {
+            return;
+        }
+        if (context != null && context.getExtra() != null) {
+            context.getExtra().put(REMEMBER_KEY, action);
+            context.getExtra().put(REMEMBER_TOOL_KEY, toolCall.getName());
+        }
+        reportRemembered(context, action, toolCall.getName());
+    }
+
+    private static PermissionResult applyCommandRisk(PermissionResult result, List<String> commandRisks) {
+        if (!commandRisks.isEmpty() && result.getPermission() == PermissionLevel.ALLOW) {
+            return new PermissionResult(PermissionLevel.ASK,
+                    "command-risk:" + String.join(",", commandRisks), null);
+        }
+        return result;
+    }
+
+    /**
+     * Decides a call against the policy the way every call of the agent is decided, before an answer of the user
+     * or an A4P token is considered.
+     *
+     * @param permissions effective policy of the conversation
+     * @param toolName tool of the call
+     * @param arguments arguments of the call
+     * @return the level of the policy, with a risky command raised from allow to ask
+     */
+    private PermissionResult policyVerdict(Map<String, Object> permissions, String toolName,
+            Map<String, Object> arguments) {
+        PermissionResult result = permissionEngine(permissions).checkPermission(toolName, arguments);
+        return applyCommandRisk(result, commandRisks(toolName, arguments));
+    }
+
+    private static List<String> commandRisks(String toolName, Map<String, Object> arguments) {
+        return COMMAND_TOOL.equals(toolName) ? CommandRiskClassifier.labels(arguments) : List.of();
+    }
+
+    @Override
+    public Optional<PermissionLevel> evaluate(String sessionId, String toolName, Map<String, Object> arguments) {
+        try {
+            return Optional.of(evaluatePolicy(sessionId, toolName, arguments));
+        } catch (RuntimeException error) {
+            // A level that cannot be trusted must not leave the authorization request: the action stays in it.
+            LOG.warn("[A4P] permission preflight unavailable session={} tool={}", sessionId, toolName, error);
+            return Optional.empty();
+        }
+    }
+
+    private PermissionLevel evaluatePolicy(String sessionId, String toolName, Map<String, Object> arguments) {
+        Map<String, Object> callArguments = arguments == null ? Map.of() : arguments;
+        if (!getTools().contains(toolName)) {
+            // The rail is not asked about this tool when it runs, so nothing stops the call then.
+            return PermissionLevel.ALLOW;
+        }
+        Map<String, Object> permissions = effectivePermissions(sessionId);
+        if (!Boolean.TRUE.equals(permissions.get("enabled"))) {
+            return PermissionLevel.ALLOW;
+        }
+        return policyVerdict(permissions, toolName, callArguments).getPermission();
+    }
+
+    private InterruptDecision askOrConsultA4p(AgentCallbackContext context, ToolCall toolCall,
+            Map<String, Object> arguments, PermissionResult result, List<String> commandRisks) {
+        if (a4pGate != null) {
+            A4PPermissionGate.Decision decision = a4pGate.decide(sessionIdOf(context), toolCall.getName(), arguments);
+            if (decision.outcome() == A4PPermissionGate.Outcome.APPROVE) {
+                return approve();
+            }
+            if (decision.outcome() == A4PPermissionGate.Outcome.REJECT) {
+                return rejectWithA4P(toolCall, decision.code(), decision.feedback());
+            }
         }
         return interrupt(buildInterruptRequest(toolCall, result.getMatchedRule(), commandRisks));
     }
@@ -565,8 +705,7 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
     }
 
     /** A policy that does not depend on the conversation. */
-    private record FixedPolicy(Map<String, Object> snapshot)
-            implements Function<AgentCallbackContext, Map<String, Object>> {
+    private record FixedPolicy(Map<String, Object> snapshot) implements Function<String, Map<String, Object>> {
         static FixedPolicy of(Map<String, Object> permissions) {
             Map<String, Object> normalized = new HashMap<>();
             if (permissions != null) {
@@ -580,7 +719,7 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
         }
 
         @Override
-        public Map<String, Object> apply(AgentCallbackContext context) {
+        public Map<String, Object> apply(String sessionId) {
             return snapshot;
         }
     }
@@ -626,22 +765,44 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
      *         or the policy unchanged when the feature is off or no skill is active
      */
     private Map<String, Object> effectivePermissions(AgentCallbackContext context) {
-        Map<String, Object> policy = permissionsSupplier.apply(context);
+        Map<String, Object> policy = policyOfSession.apply(sessionIdOf(context));
         if (skillGate == null) {
             return policy;
         }
         Optional<SkillAuthorizationRail.AuthorizationScope> resolved = skillGate.resolveScope(context);
-        if (resolved.isEmpty()) {
+        return resolved.isEmpty() ? policy : withSkillOverlay(policy, resolved.get());
+    }
+
+    private Map<String, Object> effectivePermissions(String sessionId) {
+        Map<String, Object> policy = policyOfSession.apply(sessionId);
+        if (skillGate == null || sessionId == null || sessionId.isBlank()) {
             return policy;
         }
-        SkillAuthorizationRail.AuthorizationScope scope = resolved.get();
-        return SkillPermissionSchema.isSkillAuthorizationEnabled(policy)
-                ? skillGate.store().getActive(scope.sessionId(), scope.agentScopeId())
-                        .map(active -> SkillPermissionComposer.composeSkillPermissions(policy,
-                                active.getOverlaySnapshot()))
-                        .orElse(policy)
-                : policy;
+        // The scope the gate resolves for a callback of the session: the session in the agent scope of this gate.
+        return withSkillOverlay(policy,
+                new SkillAuthorizationRail.AuthorizationScope(sessionId, skillGate.getAgentScopeId()));
     }
+
+    private Map<String, Object> withSkillOverlay(Map<String, Object> policy,
+            SkillAuthorizationRail.AuthorizationScope scope) {
+        if (!SkillPermissionSchema.isSkillAuthorizationEnabled(policy)) {
+            return policy;
+        }
+        return skillGate.store().getActive(scope.sessionId(), scope.agentScopeId())
+                .map(active -> SkillPermissionComposer.composeSkillPermissions(policy,
+                        active.getOverlaySnapshot()))
+                .orElse(policy);
+    }
+
+    private static RejectResult rejectWithA4P(ToolCall toolCall, String code, String feedback) {
+        String resolvedCode = code == null || code.isBlank() ? "PERMISSION_DENIED" : code;
+        String message = feedback == null || feedback.isBlank() ? resolvedCode : feedback;
+        Map<String, Object> result = Map.of("success", false,
+                "error", Map.of("code", resolvedCode, "message", message));
+        return new RejectResult(result, new ToolMessage(HarnessJson.stringify(result), toolCall.getId(),
+                toolCall.getName()));
+    }
+
     private static RejectResult rejectWithMessage(ToolCall toolCall, String message) {
         Map<String, Object> result = Map.of("success", false,
                 "error", Map.of("code", "PERMISSION_DENIED", "message", message));

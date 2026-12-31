@@ -16,6 +16,7 @@ import com.openjiuwen.core.foundation.tool.Tool;
 import com.openjiuwen.core.foundation.tool.ToolCard;
 import com.openjiuwen.core.foundation.llm.schema.ToolCall;
 import com.openjiuwen.core.runner.Runner;
+import com.openjiuwen.core.session.AgentSessionApi;
 import com.openjiuwen.core.singleagent.AbilityManager.ExecutionResult;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackEvent;
@@ -29,6 +30,10 @@ import com.openjiuwen.harness.rails.security.AgentGuardRail;
 import com.openjiuwen.harness.rails.security.DefenseMode;
 import com.openjiuwen.harness.rails.security.SecurityRail;
 import com.openjiuwen.harness.security.HostGuard;
+import com.openjiuwen.service.adapters.agentcore.harness.a4p.A4PAuthorizerRoute;
+import com.openjiuwen.service.adapters.agentcore.harness.a4p.A4PExecutionData;
+import com.openjiuwen.service.adapters.agentcore.harness.a4p.A4PPushPublisher;
+import com.openjiuwen.service.adapters.agentcore.harness.a4p.A4PRuntime;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpLease;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpUnavailableException;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.ResponsePromptRail;
@@ -41,10 +46,17 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Builds real agents through {@link HarnessAgentFactory} and inspects what was wired.
@@ -276,6 +288,98 @@ class HarnessAgentFactoryTest {
             AgentCallbackContext refused = AgentCallbackContext.builder().inputs(inputs).build();
             rail.getCallbacks().get(AgentCallbackEvent.BEFORE_TOOL_CALL).handle(refused).toCompletableFuture().join();
             assertTrue(Boolean.TRUE.equals(refused.getExtra().get("_skip_tool")), "the guard was not asked");
+        }
+    }
+
+    @Test
+    void theIntentToolAsksThePermissionRailOfItsOwnAgent() throws Exception {
+        // The tool is built before the rails, so the rail it asks can only be the one of the same agent.
+        List<A4PPushPublisher.PushMessage> pushes = new ArrayList<>();
+        A4PRuntime runtime = new A4PRuntime(workspace, Clock.systemUTC(), message -> {
+            pushes.add(message);
+            return true;
+        });
+        runtime.setGlobalConfig(true, Map.of());
+        runtime.setDefaultPermissions(Map.of("enabled", true, "mode", "manual"));
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("app_id", "default");
+        metadata.put("agent_ref", Map.of("mode", "agent", "id", "default"));
+        runtime.activate(new A4PExecutionData("req1", "s1", "web", "agent", metadata,
+                new A4PAuthorizerRoute("s1", "default", "agent", "default", ""), "u1"));
+        Map<String, Object> inputs = Map.of("actions",
+                List.of(Map.of("name", "bash", "params", Map.of("command", "pwd"))));
+
+        // Given the built-in policy, whose pwd rule allows the command.
+        Map<?, ?> allowed = invokeIntentTool(HarnessOptions.builder().a4pRuntime(runtime).build(), runtime, inputs);
+
+        assertEquals(true, allowed.get("ok"));
+        assertEquals(false, allowed.get("authorizationRequired"));
+        assertEquals(List.of(Map.of("name", "bash", "params", Map.of("command", "pwd"))),
+                allowed.get("permittedActions"));
+
+        // Given the policy of an instance that denies the shell tool: the same request is refused without a card.
+        Map<?, ?> denied = invokeIntentTool(HarnessOptions.builder().a4pRuntime(runtime).permissionPolicyFactory(
+                sessionId -> Map.of("enabled", true, "tools", Map.of("bash", "deny"))).build(), runtime, inputs);
+
+        assertEquals(false, denied.get("ok"));
+        assertEquals("A4P_ACTION_POLICY_DENIED", denied.get("code"));
+        assertEquals(1, ((List<?>) denied.get("deniedActions")).size());
+        assertTrue(pushes.isEmpty(), "no action reached the user: " + pushes);
+        runtime.release("s1", "req1");
+    }
+
+    /**
+     * Builds an agent with the options and calls its intent authorization tool in the given session.
+     *
+     * @param options options of the agent
+     * @param runtime the A4P runtime the options name
+     * @param inputs arguments of the tool
+     * @return the answer of the tool
+     * @throws Exception when the tool cannot be built or called
+     */
+    private Map<?, ?> invokeIntentTool(HarnessOptions options, A4PRuntime runtime,
+            Map<String, Object> inputs) throws Exception {
+        AgentSessionApi session = new AgentSessionApi() {
+            @Override
+            public String getSessionId() {
+                return "s1";
+            }
+
+            @Override
+            public Object getState(String key) {
+                return null;
+            }
+
+            @Override
+            public void updateState(Map<String, Object> data) {
+            }
+
+            @Override
+            public void writeStream(Object data) {
+            }
+
+            @Override
+            public java.util.Iterator<Object> streamIterator() {
+                return List.<Object>of().iterator();
+            }
+        };
+        ExecutorService executor = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+                new LinkedBlockingQueue<>(1), runnable -> {
+                    Thread thread = new Thread(runnable, "a4p-intent-tool-test");
+                    thread.setDaemon(true);
+                    thread.setUncaughtExceptionHandler((failedThread, failure) -> {
+                    });
+                    return thread;
+                }, new ThreadPoolExecutor.AbortPolicy());
+        try (DeepAgent agent = HarnessAgentFactory.build(MODEL, workspace, options)) {
+            Tool intentTool = agent.getTools().get(A4PRuntime.INTENT_TOOL_NAME);
+            assertNotNull(intentTool, "tools: " + agent.getTools().keySet());
+            // Without a bound rail the tool would wait for a user who is not there, hence the deadline.
+            Future<Object> answer = executor.submit(() -> intentTool.invoke(inputs, Map.of("session", session)));
+            return (Map<?, ?>) answer.get(5, TimeUnit.SECONDS);
+        } finally {
+            runtime.cancelAllPending("test finished", "A4P_AUTHORIZATION_CANCELLED");
+            executor.shutdownNow();
         }
     }
 

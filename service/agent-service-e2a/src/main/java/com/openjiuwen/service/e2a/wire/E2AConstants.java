@@ -170,6 +170,15 @@ public final class E2AConstants {
             "permissions.policy.get",
             "permissions.policy.set");
 
+    /** The A4P User Authorizer RPCs routed to the handler. */
+    public static final Set<String> A4P_METHODS = Set.of(
+            "a4p.config.get",
+            "a4p.config.update",
+            "a4p.authorization.pending",
+            "a4p.authorization.complete",
+            "a4p.authorization.reject",
+            "a4p.authorization.reprepare");
+
     /**
      * The RPCs added in phase two: the skill family with {@code plugin_packages.list}, which the same page of the
      * WebUI calls, and the MCP family. Every other method of these families answers {@code METHOD_NOT_FOUND}.

@@ -94,7 +94,7 @@ public record E2ARequestContext(String method, Map<String, Object> params, Strin
     }
 
     private static Map<String, Object> buildMetadata(E2AEnvelope envelope) {
-        Map<String, Object> metadata = new LinkedHashMap<>();
+        Map<String, Object> metadata = new LinkedHashMap<>(envelope.channelContext());
         metadata.put("request_id", envelope.requestId());
         metadata.put("channel_id", envelope.channel() == null ? DEFAULT_CHANNEL : envelope.channel());
         for (String key : METADATA_KEYS) {
