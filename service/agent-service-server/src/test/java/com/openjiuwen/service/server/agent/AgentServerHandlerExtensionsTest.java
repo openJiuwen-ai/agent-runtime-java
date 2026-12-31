@@ -90,16 +90,6 @@ class AgentServerHandlerExtensionsTest {
                         api_key: key-a
                 """, StandardCharsets.UTF_8);
         store = new FileSessionStore(home.resolve("sessions"));
-        YamlModelConfigReader models = new YamlModelConfigReader(config, name -> null);
-        RoutingAgentHandler routing = new RoutingAgentHandler((profile, equipment, request) -> {
-            List<String> unavailable = equipment.mcpServers().stream().map(McpServerSpec::name)
-                    .filter(down::contains).toList();
-            if (!unavailable.isEmpty()) {
-                throw new McpUnavailableException(unavailable);
-            }
-            equipped.add(equipment);
-            return new FakeAgent();
-        });
         ExtensionPathResolver paths = new ExtensionPathResolver(home);
         SkillStores stores = new SkillStores(paths, home.resolve("builtin"), home.resolve("skills"));
         FileDownloadTokens tokens = new FileDownloadTokens(home.resolve("config"), name -> null);
@@ -113,6 +103,16 @@ class AgentServerHandlerExtensionsTest {
                     paths.resolve(request).scope(),
                     names.stream().map(AgentServerHandlerExtensionsTest::spec).toList());
         }, tokens);
+        YamlModelConfigReader models = new YamlModelConfigReader(config, name -> null);
+        RoutingAgentHandler routing = new RoutingAgentHandler((profile, equipment, request) -> {
+            List<String> unavailable = equipment.mcpServers().stream().map(McpServerSpec::name)
+                    .filter(down::contains).toList();
+            if (!unavailable.isEmpty()) {
+                throw new McpUnavailableException(unavailable);
+            }
+            equipped.add(equipment);
+            return new FakeAgent();
+        });
         handler = new AgentServerHandler(store, models, routing,
                 new DefaultServeOrchestrator(routing, new ActiveStreamRegistry()), home.resolve("workspace"),
                 home, null, null, null, EnterpriseAgentOptions.EMPTY, null, null, extensions);

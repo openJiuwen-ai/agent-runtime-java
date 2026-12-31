@@ -119,6 +119,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
     private final Path workspaceRoot;
     private final Path agentHome;
     private final ConcurrentHashMap<String, PausedTurn> pausedTurns = new ConcurrentHashMap<>();
+
     /**
      * The session storage the personal edition and the tests use: fixed paths, built once at construction
      * (design D9). The enterprise edition resolves per request instead, see {@link #storesOf(E2ARequestContext)}.
@@ -180,7 +181,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * @param models the reader of config.yaml
      * @param routing the process-wide handler that cancels or clears a conversation
      * @param orchestrator the orchestrator that runs the turns
-         * @param workspaceRoot the root directory of the workspace
+     * @param workspaceRoot the root directory of the workspace
      * @param agentHome the home directory of the agent
      * @param projects project registry shared with the Python kernel, may be {@code null}
      */
@@ -201,7 +202,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * @param models the reader of config.yaml
      * @param routing the process-wide handler that cancels or clears a conversation
      * @param orchestrator the orchestrator that runs the turns
-         * @param workspaceRoot the root directory of the workspace
+     * @param workspaceRoot the root directory of the workspace
      * @param agentHome the home directory of the agent
      * @param projects project registry of the personal edition, may be {@code null}
      * @param configHandler handler of the five configuration RPCs, may be {@code null}
@@ -222,7 +223,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * @param models the reader of config.yaml
      * @param routing the process-wide handler that cancels or clears a conversation
      * @param orchestrator the orchestrator that runs the turns
-         * @param workspaceRoot the root directory of the workspace
+     * @param workspaceRoot the root directory of the workspace
      * @param agentHome the home directory of the agent
      * @param projects project registry of the personal edition, may be {@code null}
      * @param configHandler handler of the five configuration RPCs, may be {@code null}
@@ -251,7 +252,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * @param models the reader of config.yaml
      * @param routing the process-wide handler that cancels or clears a conversation
      * @param orchestrator the orchestrator that runs the turns
-         * @param workspaceRoot the root directory of the workspace
+     * @param workspaceRoot the root directory of the workspace
      * @param agentHome the home directory of the agent
      * @param projects project registry of the personal edition, may be {@code null}
      * @param configHandler handler of the five configuration RPCs, may be {@code null}
@@ -280,7 +281,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * @param models the reader of config.yaml
      * @param routing the process-wide handler that cancels or clears a conversation
      * @param orchestrator the orchestrator that runs the turns
-         * @param workspaceRoot the root directory of the workspace
+     * @param workspaceRoot the root directory of the workspace
      * @param agentHome the home directory of the agent
      * @param projects project registry of the personal edition, may be {@code null}
      * @param configHandler handler of the five configuration RPCs, may be {@code null}
@@ -324,7 +325,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * @param models the reader of config.yaml
      * @param routing the process-wide handler that cancels or clears a conversation
      * @param orchestrator the orchestrator that runs the turns
-         * @param workspaceRoot the root directory of the workspace
+     * @param workspaceRoot the root directory of the workspace
      * @param agentHome the home directory of the agent
      * @param projects project registry of the personal edition, may be {@code null}
      * @param configHandler handler of the five configuration RPCs, may be {@code null}
@@ -371,7 +372,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * @param models the reader of config.yaml
      * @param routing the process-wide handler that cancels or clears a conversation
      * @param orchestrator the orchestrator that runs the turns
-         * @param workspaceRoot the root directory of the workspace
+     * @param workspaceRoot the root directory of the workspace
      * @param agentHome the home directory of the agent
      * @param projects project registry of the personal edition, may be {@code null}
      * @param configHandler handler of the configuration RPCs, may be {@code null}
@@ -394,7 +395,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * @param models the reader of config.yaml
      * @param routing the process-wide handler that cancels or clears a conversation
      * @param orchestrator the orchestrator that runs the turns
-         * @param workspaceRoot the root directory of the workspace
+     * @param workspaceRoot the root directory of the workspace
      * @param agentHome the home directory of the agent
      * @param projects project registry of the personal edition, may be {@code null}
      * @param configHandler handler of the configuration RPCs, may be {@code null}
@@ -1038,8 +1039,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * @return whether an agent was being built or running
      */
     boolean stopAgent(String sessionId) {
-        boolean isRunning = routing.interrupt(sessionId);
-        return isRunning;
+        return routing.interrupt(sessionId);
     }
 
     /**
