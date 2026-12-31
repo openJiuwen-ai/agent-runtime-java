@@ -105,6 +105,12 @@ import java.util.function.Supplier;
  * @since 0.1.0
  */
 public class A2ARemoteAgentClient implements RemoteAgentCaller {
+    /**
+     * The prompt of the outcome the client returns in callback mode when the remote agent took the
+     * work and will deliver the result by calling back. It is not a question of the remote agent.
+     */
+    public static final String CALLBACK_PENDING_PROMPT = "Remote callback pending";
+
     static final String CALLBACK_URL_METADATA = "runtime.a2a.callbackUrl";
 
     static final String CALLBACK_TOKEN_METADATA = "runtime.a2a.callbackToken";
@@ -1153,7 +1159,7 @@ public class A2ARemoteAgentClient implements RemoteAgentCaller {
         }
         if (isCallbackMode && !outcome.state().isFinal()) {
             result.complete(new RemoteCallOutcome(outcome.taskId(), TaskState.TASK_STATE_INPUT_REQUIRED,
-                    "INPUT_REQUIRED", null, "Remote callback pending"));
+                    "INPUT_REQUIRED", null, CALLBACK_PENDING_PROMPT));
             return;
         }
         if (outcome.state().isInterrupted()) {

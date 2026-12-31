@@ -38,6 +38,31 @@
             </dependency>
             <dependency>
                 <groupId>com.openjiuwen</groupId>
+                <artifactId>agent-service-engine</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.openjiuwen</groupId>
+                <artifactId>agent-service-goal</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.openjiuwen</groupId>
+                <artifactId>agent-service-protocol-rest</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.openjiuwen</groupId>
+                <artifactId>agent-service-protocol-a2a</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.openjiuwen</groupId>
+                <artifactId>agent-service-management</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.openjiuwen</groupId>
                 <artifactId>agent-service-adapters-agentcore</artifactId>
                 <version>${project.version}</version>
             </dependency>
@@ -56,6 +81,11 @@
 
     <modules>
         <module>agent-service-spec</module>
+        <module>agent-service-goal</module>
+        <module>agent-service-engine</module>
+        <module>agent-service-protocol/agent-service-protocol-rest</module>
+        <module>agent-service-protocol/agent-service-protocol-a2a</module>
+        <module>agent-service-management</module>
         <module>agent-service-adapters</module>
         <module>agent-service-app</module>
         <module>agent-service-demo</module>

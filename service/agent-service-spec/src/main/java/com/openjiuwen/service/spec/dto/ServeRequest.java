@@ -45,6 +45,14 @@ public class ServeRequest {
     private Map<String, Object> remoteResponseMetadata = new LinkedHashMap<>();
 
     /**
+     * Handle of the agent instance that works on the goal of this request. The runtime engine
+     * no longer sets it: the handler itself is the instance that runs a goal. It is never an
+     * ingress parameter.
+     */
+    @JsonIgnore
+    private Object goalToken;
+
+    /**
      * Sets and normalizes a request model alias.
      *
      * @param modelName alias, or null for the deployment default
