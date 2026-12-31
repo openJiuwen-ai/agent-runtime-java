@@ -15,6 +15,7 @@ import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseWo
 import com.openjiuwen.service.adapters.agentcore.harness.event.HarnessChunkEventMapper;
 import com.openjiuwen.service.adapters.agentcore.harness.event.HarnessContextWindowResolver;
 import com.openjiuwen.service.adapters.agentcore.harness.event.HarnessTokenEstimator;
+import com.openjiuwen.service.adapters.agentcore.harness.event.TodoSnapshot;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.RuntimePromptContext;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.RuntimePromptContextRegistry;
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermissionRail;
@@ -885,7 +886,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         boolean isCursorProtocol = request.params().containsKey("cursor")
                 || (request.params().containsKey("limit") && !request.params().containsKey("page_idx"));
         if (isCursorProtocol) {
-            historyByCursor(request, channel, sessionId);
+            historyByCursor(request, channel, session.get());
             return;
         }
         int pageIndex = integer(request.params().get("page_idx"), 1);
@@ -903,6 +904,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
                 event.put("total_pages", page.totalPages());
                 channel.send(E2AResponse.chunk(request.requestId(), event, request.channel(), 0));
             }
+            sendTodoSnapshot(request, channel, session.get(), pageIndex == 1);
             Map<String, Object> done = new LinkedHashMap<>();
             done.put("event_type", E2AResponse.EVENT_HISTORY_MESSAGE);
             done.put("status", "done");
@@ -925,9 +927,10 @@ public final class AgentServerHandler implements E2ARequestHandler {
      *
      * @param request the request
      * @param channel the response channel
-     * @param sessionId the authorized session
+     * @param session the authorized session
      */
-    private void historyByCursor(E2ARequestContext request, ResponseChannel channel, String sessionId) {
+    private void historyByCursor(E2ARequestContext request, ResponseChannel channel, SessionMetadata session) {
+        String sessionId = session.sessionId();
         SessionStore store = storesOf(request).sessions();
         String cursor = text(request.params().get("cursor"), null);
         int limit = integer(request.params().get("limit"), HISTORY_PAGE_SIZE);
@@ -952,12 +955,44 @@ public final class AgentServerHandler implements E2ARequestHandler {
             event.putAll(cursorMeta(sessionId, cursor, page));
             channel.send(E2AResponse.chunk(request.requestId(), event, request.channel(), 0));
         }
+        sendTodoSnapshot(request, channel, session, cursor == null);
         Map<String, Object> done = new LinkedHashMap<>();
         done.put("event_type", E2AResponse.EVENT_HISTORY_MESSAGE);
         done.put("status", "done");
         done.putAll(cursorMeta(sessionId, cursor, page));
         channel.send(E2AResponse.complete(request.requestId(), done, request.channel(), request.isStream(), 0));
         channel.close();
+    }
+
+    /**
+     * Sends the task list of the session with the first batch of a history, the way the Python kernel does, so
+     * the frontend restores its todo panel together with the messages: one {@code todo.updated} frame with an
+     * empty list when the session has no todo file, and no frame when the file cannot be read, in which case the
+     * frontend keeps the panel it has. Later batches of the same history carry no snapshot.
+     *
+     * @param request the request
+     * @param channel the response channel
+     * @param session the authorized session
+     * @param initialBatch whether this is the first batch of the history
+     */
+    private void sendTodoSnapshot(E2ARequestContext request, ResponseChannel channel, SessionMetadata session,
+            boolean initialBatch) {
+        if (!initialBatch) {
+            return;
+        }
+        String sessionId = session.sessionId();
+        // The todo tools of the session write under the project directory of the session, the same directory
+        // the agent of a turn is given as its workspace.
+        Path projectDirectory = Path.of(projectDirectory(session.projectDir(), sessionId, request));
+        List<Map<String, Object>> todos = TodoSnapshot.loadForFrontend(projectDirectory, sessionId);
+        if (todos == null) {
+            return;
+        }
+        Map<String, Object> event = new LinkedHashMap<>();
+        event.put("event_type", E2AResponse.EVENT_TODO_UPDATED);
+        event.put("todos", todos);
+        event.put("session_id", sessionId);
+        channel.send(E2AResponse.chunk(request.requestId(), event, request.channel(), 0));
     }
 
     /**

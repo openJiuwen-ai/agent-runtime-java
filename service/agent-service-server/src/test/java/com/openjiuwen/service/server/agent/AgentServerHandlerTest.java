@@ -5,6 +5,7 @@
 package com.openjiuwen.service.server.agent;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.AgentPool;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseAgentOptions;
@@ -510,17 +511,92 @@ class AgentServerHandlerTest {
         RecordingChannel channel = new RecordingChannel();
         handler.history(request("history.get", "session_id", sessionId), channel);
 
-        assertThat(channel.frames).hasSize(3);
+        // Two records, the todo snapshot of the first batch, then the closing frame.
+        assertThat(channel.frames).hasSize(4);
         // Python puts the record under "message"; the WebUI reads that key first.
         assertThat(message(channel.frames.get(0))).containsEntry("content", "second");
         assertThat(event(channel.frames.get(0))).containsEntry("event_type", E2AResponse.EVENT_HISTORY_MESSAGE);
         assertThat(event(channel.frames.get(0)).get("page_idx")).isEqualTo(1);
         assertThat(message(channel.frames.get(1))).containsEntry("content", "first");
+        // A session without a todo file restores an empty list, which clears the panel the frontend had.
+        Map<String, Object> todo = event(channel.frames.get(2));
+        assertThat(todo).containsEntry("event_type", E2AResponse.EVENT_TODO_UPDATED);
+        assertThat(todo).containsEntry("session_id", sessionId);
+        assertThat(todo).containsEntry("todos", List.of());
         // Frame numbers are assigned by the dispatcher on the way out, not by the handler.
-        assertThat(channel.frames.get(2).isFinalFrame()).isTrue();
-        assertThat(channel.frames.get(2).body().get("result")).isInstanceOfSatisfying(Map.class,
+        assertThat(channel.frames.get(3).isFinalFrame()).isTrue();
+        assertThat(channel.frames.get(3).body().get("result")).isInstanceOfSatisfying(Map.class,
                 event -> assertThat(event.get("status")).isEqualTo("done"));
         assertThat(channel.isClosed).isTrue();
+    }
+
+    @Test
+    void historyCarriesTheTodoListOfTheSessionWithItsFirstBatch() throws IOException {
+        String sessionId = createSession("t1");
+        store.appendHistory(sessionId,
+                com.openjiuwen.service.server.session.HistoryRecord.user("req-1", "web", "first", 1.0D));
+        // The todo tools of the session write under its project directory, one file per session.
+        Path todoFile = home.resolve("workspace").resolve("projects").resolve(sessionId)
+                .resolve(".todos").resolve(sessionId).resolve("todo.json");
+        Files.createDirectories(todoFile.getParent());
+        Files.writeString(todoFile, """
+                [
+                  {"id": "todo-1", "content": "read the report", "activeForm": "reading the report", "status": "COMPLETED"},
+                  {"id": "todo-2", "content": "write the summary", "activeForm": "writing the summary", "status": "IN_PROGRESS"},
+                  {"id": "todo-3", "content": "dropped", "activeForm": "dropped", "status": "CANCELLED"}
+                ]
+                """, StandardCharsets.UTF_8);
+
+        RecordingChannel channel = new RecordingChannel();
+        handler.history(request("history.get", "session_id", sessionId, "cursor", null, "limit", 20), channel);
+
+        assertThat(channel.frames).hasSize(3);
+        Map<String, Object> todo = event(channel.frames.get(1));
+        assertThat(todo).containsEntry("event_type", E2AResponse.EVENT_TODO_UPDATED);
+        assertThat(todo).containsEntry("session_id", sessionId);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> todos = (List<Map<String, Object>>) todo.get("todos");
+        // Cancelled items are left out; the frontend statuses are the ones the Python kernel sends.
+        assertThat(todos).extracting(item -> item.get("id"), item -> item.get("status"))
+                .containsExactly(tuple("todo-1", "completed"), tuple("todo-2", "in_progress"));
+        assertThat(todos.get(1)).containsEntry("content", "write the summary")
+                .containsEntry("activeForm", "writing the summary");
+        assertThat(eventType(channel.frames.get(2))).isEqualTo(E2AResponse.EVENT_HISTORY_MESSAGE);
+    }
+
+    @Test
+    void historyKeepsThePanelWhenTheTodoFileCannotBeRead() throws IOException {
+        String sessionId = createSession("t1");
+        store.appendHistory(sessionId,
+                com.openjiuwen.service.server.session.HistoryRecord.user("req-1", "web", "first", 1.0D));
+        Path todoFile = home.resolve("workspace").resolve("projects").resolve(sessionId)
+                .resolve(".todos").resolve(sessionId).resolve("todo.json");
+        Files.createDirectories(todoFile.getParent());
+        Files.writeString(todoFile, "not json", StandardCharsets.UTF_8);
+
+        RecordingChannel channel = new RecordingChannel();
+        handler.history(request("history.get", "session_id", sessionId, "cursor", null, "limit", 20), channel);
+
+        // One record and the closing frame only: an unreadable file sends no snapshot, as in Python.
+        assertThat(channel.frames).extracting(AgentServerHandlerTest::eventType)
+                .containsExactly(E2AResponse.EVENT_HISTORY_MESSAGE, E2AResponse.EVENT_HISTORY_MESSAGE);
+        assertThat(channel.isClosed).isTrue();
+    }
+
+    @Test
+    void historySendsTheTodoListWithTheFirstPageOnly() {
+        String sessionId = createSession("t1");
+        for (int i = 1; i <= 2; i++) {
+            store.appendHistory(sessionId,
+                    com.openjiuwen.service.server.session.HistoryRecord.user("req-" + i, "web", "message " + i, i));
+        }
+
+        RecordingChannel secondPage = new RecordingChannel();
+        handler.history(request("history.get", "session_id", sessionId, "page_idx", 2, "limit", 1), secondPage);
+
+        assertThat(secondPage.frames).extracting(AgentServerHandlerTest::eventType)
+                .containsExactly(E2AResponse.EVENT_HISTORY_MESSAGE, E2AResponse.EVENT_HISTORY_MESSAGE);
+        assertThat(message(secondPage.frames.get(0))).containsEntry("content", "message 1");
     }
 
     @Test
@@ -535,10 +611,11 @@ class AgentServerHandlerTest {
         // The WebUI always sends cursor: null with a limit and no page_idx.
         handler.history(request("history.get", "session_id", sessionId, "cursor", null, "limit", 2), channel);
 
-        // Two records, then the closing frame.
-        assertThat(channel.frames).hasSize(3);
+        // Two records, the todo snapshot of the first batch, then the closing frame.
+        assertThat(channel.frames).hasSize(4);
         assertThat(message(channel.frames.get(0))).containsEntry("content", "message 3");
         assertThat(message(channel.frames.get(1))).containsEntry("content", "message 2");
+        assertThat(eventType(channel.frames.get(2))).isEqualTo(E2AResponse.EVENT_TODO_UPDATED);
         Map<String, Object> first = event(channel.frames.get(0));
         assertThat(first).containsEntry("has_more", true);
         assertThat(first).containsEntry("cursor", null);
@@ -546,7 +623,7 @@ class AgentServerHandlerTest {
         assertThat(first.get("snapshot_id")).isInstanceOf(String.class);
         assertThat(first.get("snapshot_end")).isInstanceOf(Long.class);
         // The closing frame carries the same cursor metadata as the record frames.
-        Map<?, ?> done = (Map<?, ?>) channel.frames.get(2).body().get("result");
+        Map<?, ?> done = (Map<?, ?>) channel.frames.get(3).body().get("result");
         assertThat(done.get("status")).isEqualTo("done");
         assertThat(done.get("has_more")).isEqualTo(true);
         assertThat(done.get("next_cursor")).isEqualTo(first.get("next_cursor"));
@@ -571,6 +648,11 @@ class AgentServerHandlerTest {
 
         assertThat(second.frames).hasSize(2);
         assertThat(message(second.frames.get(0))).containsEntry("content", "message 1");
+        // Only the first batch of a history carries the todo snapshot.
+        assertThat(first.frames).extracting(AgentServerHandlerTest::eventType)
+                .contains(E2AResponse.EVENT_TODO_UPDATED);
+        assertThat(second.frames).extracting(AgentServerHandlerTest::eventType)
+                .doesNotContain(E2AResponse.EVENT_TODO_UPDATED);
         Map<?, ?> done = (Map<?, ?>) second.frames.get(1).body().get("result");
         assertThat(done.get("has_more")).isEqualTo(false);
         assertThat(done.get("next_cursor")).isNull();

@@ -88,6 +88,9 @@ public record E2AResponse(String protocolVersion, String responseId, String requ
     /** Event type of one history record. */
     public static final String EVENT_HISTORY_MESSAGE = "history.message";
 
+    /** Event type of the task list snapshot a session restores its todo panel with. */
+    public static final String EVENT_TODO_UPDATED = "todo.updated";
+
     private static final String RESPONSE_ID_PREFIX = "resp-";
 
     /** Source chunk type that marks a reasoning delta. */

@@ -9,6 +9,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,9 +24,9 @@ import java.util.Set;
  * Task list snapshot helpers for the frontend to restore a session, mirroring
  * {@code jiuwenswarm/common/todo_snapshot.py}.
  *
- * <p>Reads {@code ~/.jiuwenswarm-java/agent/workspace/todo/{session_id}/todo.json}
- * without requiring a live DeepAgent, and formats items the same way as the
- * stream event rail.
+ * <p>Reads {@code <workspace>/.todos/{session_id}/todo.json} — the file the
+ * todo tools of a session write — without requiring a live DeepAgent, and
+ * formats items the same way as the stream event rail.
  *
  * @since 0.3.0
  */
@@ -30,11 +34,70 @@ public final class TodoSnapshot {
     private static final Logger LOG = LoggerFactory.getLogger(TodoSnapshot.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
+    /** Directory under the agent workspace that holds one {@code todo.json} per session. */
+    public static final String TODO_DIRECTORY = ".todos";
+
+    private static final String TODO_FILE = "todo.json";
+
     /** Status values considered "cancelled" — omitted from frontend output. */
     private static final Set<String> CANCELLED_STATUSES = Set.of(
             "cancelled", "canceled", "deleted");
 
     private TodoSnapshot() {
+    }
+
+    /**
+     * Resolve the todo directory of a workspace: the directory
+     * {@code TodoToolProvider} writes {@code {session_id}/todo.json} into.
+     *
+     * @param workspaceRoot the workspace an agent of the session works in
+     * @return the absolute, normalized todo directory
+     */
+    public static Path todoRoot(Path workspaceRoot) {
+        return workspaceRoot.toAbsolutePath().normalize().resolve(TODO_DIRECTORY);
+    }
+
+    /**
+     * Read the todo items of one session the way the frontend restores them, the
+     * counterpart of {@code load_todo_snapshot_for_frontend}.
+     *
+     * <p>A session without a todo file yields an empty list so the frontend clears
+     * the panel it has; a file that cannot be read yields {@code null} so the caller
+     * keeps the panel as it is, as the Python kernel does.
+     *
+     * @param workspaceRoot the workspace the todo tools of the session write into
+     * @param sessionId the session whose todo file is read
+     * @return the formatted items, or {@code null} when the file cannot be read
+     */
+    public static List<Map<String, Object>> loadForFrontend(Path workspaceRoot, String sessionId) {
+        Path root = todoRoot(workspaceRoot);
+        Path file = todoFile(root, sessionId);
+        if (file == null) {
+            return null;
+        }
+        if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+            return new ArrayList<>();
+        }
+        try {
+            if (Files.isSymbolicLink(file) || !file.toRealPath().startsWith(root.toRealPath())) {
+                LOG.debug("[TodoSnapshot] todo file of session {} leaves the todo directory", sessionId);
+                return null;
+            }
+            List<?> raw = MAPPER.readValue(file.toFile(), List.class);
+            return formatTodosForFrontend(raw);
+        } catch (IOException | IllegalArgumentException error) {
+            LOG.debug("[TodoSnapshot] todo file of session {} cannot be read: {}", sessionId, error.getMessage());
+            return null;
+        }
+    }
+
+    private static Path todoFile(Path root, String sessionId) {
+        if (sessionId == null || sessionId.isBlank() || sessionId.indexOf('/') >= 0
+                || sessionId.indexOf('\\') >= 0 || ".".equals(sessionId) || "..".equals(sessionId)) {
+            return null;
+        }
+        Path file = root.resolve(sessionId).resolve(TODO_FILE).normalize();
+        return file.startsWith(root) ? file : null;
     }
 
     /**
