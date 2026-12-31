@@ -558,10 +558,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
 
     private void run(Registry.Session session, GoalRecord record) {
         try {
-            InboundMessage input = record.beginExecution();
-            if (input != null) {
-                process(record, session, input);
-            }
+            record.beginExecution().ifPresent(input -> process(record, session, input));
         } catch (RuntimeException | Error failure) {
             log.error("Run failed in the engine goalId={}", record.id(), failure);
             record.events().emit(record.currentRunId(), record.currentMessageId(), EventType.ERROR,
@@ -586,8 +583,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         }
     }
 
-    private void process(GoalRecord record, Registry.Session session, InboundMessage received) {
-        InboundMessage input = received;
+    private void process(GoalRecord record, Registry.Session session, InboundMessage input) {
         if (input.trigger() == Trigger.EXTERNAL_RESULT) {
             if (record.remoteOrigin() == null) {
                 return;
@@ -599,7 +595,12 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             consumeRemote(record, session, input);
             return;
         }
-        ControlAction action = router.action(record, input);
+        processInput(record, session, input);
+    }
+
+    private void processInput(GoalRecord record, Registry.Session session, InboundMessage received) {
+        InboundMessage input = received;
+        ControlAction action = router.action(record, input).orElse(null);
         if (action == ControlAction.RESUME_GOAL && !record.isPutAside()) {
             rejectInput(record, input, "目标没有挂起，无法恢复。");
             return;
@@ -732,10 +733,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             transitions.sync(record, GoalStatus.ACTIVE, null);
         }
         record.events().emit(runId, input.messageId(), EventType.RUN_STATE, RunState.RUNNING);
-        String control = input.trigger() == Trigger.CONTROL
-                ? String.valueOf(input.metadata().get(Requests.KEY_CONTROL)) : null;
-        ServeRequest request = Requests.forInput(record, input, remoteResults(input), control, runId,
-                sessions::sharedFor);
+        ServeRequest request = Requests.forInput(record, input, remoteResults(input), runId, sessions::sharedFor);
         AgentRunner.Emitter emitter = (type, payload, messageId) -> {
             record.events().emit(runId, messageId, type, payload);
             if (type == EventType.MESSAGE && payload instanceof Map<?, ?> map && "message".equals(map.get("event"))

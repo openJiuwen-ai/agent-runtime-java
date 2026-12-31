@@ -128,6 +128,11 @@ public final class A2aEndpoint implements AutoCloseable {
         if (agent == null || closed.get()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
+        return handle(agentId, agent, subject, request, response);
+    }
+
+    private DeferredResult<Void> handle(String agentId, A2aAgent agent, TrustedSubject subject,
+            HttpServletRequest request, HttpServletResponse response) {
         DeferredResult<Void> done = new DeferredResult<>(Duration.ofMinutes(30).toMillis());
         Disposable.Swap connection = Disposables.swap();
         done.onCompletion(connection::dispose);

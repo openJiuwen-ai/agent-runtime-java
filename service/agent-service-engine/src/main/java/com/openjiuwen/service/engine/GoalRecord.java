@@ -24,6 +24,7 @@ import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * What the runtime engine records about one goal, or about one run that has no goal.
@@ -424,17 +425,17 @@ final class GoalRecord {
     /**
      * A closing goal receives a cleanup turn without consuming any remaining input.
      *
-     * @return input to process, or {@code null} for a cleanup turn
+     * @return input to process, or empty for a cleanup turn
      */
-    synchronized InboundMessage beginExecution() {
+    synchronized Optional<InboundMessage> beginExecution() {
         isCancelled = false;
         isExecuting = true;
         if (isClosing) {
-            return null;
+            return Optional.empty();
         }
         InboundMessage input = inputs.removeFirst();
         currentMessageId = input.messageId();
-        return input;
+        return Optional.of(input);
     }
 
     /**

@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * What the runtime engine writes into the part of the context that all goals of a session share.
@@ -156,16 +157,16 @@ final class SessionRecords {
      * The goal's own words are left out: the run carries them already.
      *
      * @param record the goal
-     * @return the shared part for the goal, or {@code null} when the goal refers to none
+     * @return the shared part for the goal, or empty when the goal refers to none
      */
-    Map<String, Object> sharedFor(GoalRecord record) {
+    Optional<Map<String, Object>> sharedFor(GoalRecord record) {
         if (goals == null || !record.hasGoal()) {
-            return null;
+            return Optional.empty();
         }
         try {
             Long baseline = goals.read(record.goalId()).getSharedBaseline();
             if (baseline == null) {
-                return null;
+                return Optional.empty();
             }
             SessionKey key = key(record);
             Map<String, Object> shared = goals.readSessionRecord(key);
@@ -180,11 +181,11 @@ final class SessionRecords {
                 }
             }
             result.put("conversation", conversation);
-            return result;
+            return Optional.of(result);
         } catch (GoalValidationException | GoalNotFoundException rejected) {
             log.debug("Shared part of the session was not read goalId={} reason={}", record.goalId(),
                     rejected.getMessage());
-            return null;
+            return Optional.empty();
         }
     }
 

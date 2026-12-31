@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.concurrent.ConcurrentHashMap;
@@ -37,9 +38,6 @@ final class Registry {
 
     /** How many records of closed goals and ended runs are kept, for their history and their events. */
     static final int CLOSED_RECORD_LIMIT = 2000;
-
-    /** Says that a reply is not an answer to a clarification of the runtime engine. */
-    static final Choice NO_CLARIFICATION = new Choice(null, null, null);
 
     private final ConcurrentMap<SessionId, Session> sessions = new ConcurrentHashMap<>();
     private final Clock clock;
@@ -245,21 +243,21 @@ final class Registry {
      * @param session the session
      * @param subject the tenant, user and space that was asked
      * @param text the reply of the user
-     * @return the goal the user chose together with the input that is to belong to it,
-     *     {@code null} when no goal was chosen, and {@link #NO_CLARIFICATION} when the user was not
-     *     asked or the reply is not a number
+     * @return the selected goal and original input, or empty if the reply selects no goal
      */
-    static Choice choice(Session session, TrustedSubject subject, String text) {
+    static Optional<Choice> choice(Session session, TrustedSubject subject, String text) {
         Clarified clarified;
         synchronized (session) {
             clarified = session.clarifications.remove(subject);
         }
         if (clarified == null || text == null || !text.strip().matches("[1-9][0-9]?")) {
-            return clarified == null ? NO_CLARIFICATION : null;
+            return Optional.empty();
         }
         int index = Integer.parseInt(text.strip()) - 1;
-        return index < clarified.goals().size()
-                ? new Choice(clarified.goals().get(index), clarified.text(), clarified.control()) : null;
+        if (index >= clarified.goals().size()) {
+            return Optional.empty();
+        }
+        return Optional.of(new Choice(clarified.goals().get(index), clarified.text(), clarified.control()));
     }
 
     /** A clarification put to a subject: what was offered, and the input that was not placed. */

@@ -72,14 +72,16 @@ final class GoalRules {
      *
      * @param from state the goal is in
      * @param to state the goal is to move to
-     * @return the violation when the move is not allowed; {@code null} when it is allowed
+     * @param violations destination for any state transition error
      */
-    static GoalViolation checkStateChange(GoalStatus from, GoalStatus to) {
+    static void checkStateChange(GoalStatus from, GoalStatus to, List<GoalViolation> violations) {
         if (to == null) {
-            return GoalViolation.stateChange("the new state is missing");
+            violations.add(GoalViolation.stateChange("the new state is missing"));
+            return;
         }
         if (from == GoalStatus.CLOSED) {
-            return GoalViolation.stateChange("a closed goal cannot change");
+            violations.add(GoalViolation.stateChange("a closed goal cannot change"));
+            return;
         }
         boolean isAllowed;
         if (from == GoalStatus.ACTIVE) {
@@ -91,7 +93,9 @@ final class GoalRules {
         } else {
             isAllowed = FROM_CLOSED.contains(to);
         }
-        return isAllowed ? null : GoalViolation.stateChange("a goal cannot move from " + from + " to " + to);
+        if (!isAllowed) {
+            violations.add(GoalViolation.stateChange("a goal cannot move from " + from + " to " + to));
+        }
     }
 
     private static void checkPlans(List<GoalPlan> plans, List<GoalViolation> violations) {

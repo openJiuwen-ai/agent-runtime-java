@@ -153,20 +153,16 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
                     .append(view.goal().description()).append("\n   状态: ").append(view.goal().status());
             if (view.goal().waitReason() == GoalWaitReason.USER_INPUT) {
                 text.append("; 正在等待用户答复");
-            } else if (view.goal().waitReason() == GoalWaitReason.EXTERNAL_RESULT) {
+            }
+            if (view.goal().waitReason() == GoalWaitReason.EXTERNAL_RESULT) {
                 text.append("; 正在等待外部结果");
             }
             if (view.pendingQuestion() != null) {
                 text.append("\n   向用户提出的问题: ").append(view.pendingQuestion());
             }
-            GoalPlan plan = latestPlan(view);
-            if (plan != null && !plan.todos().isEmpty()) {
-                text.append("\n   计划（第 ").append(plan.version()).append(" 版）：");
-                for (GoalTodo todo : plan.todos()) {
-                    // Only what a step is and how it stands: no identifier that could be taken
-                    // for the identifier of the goal.
-                    text.append("\n   - ").append(todo.capability()).append(" ").append(todo.status());
-                }
+            List<GoalPlan> plans = view.plans();
+            if (!plans.isEmpty()) {
+                appendPlan(text, plans.get(plans.size() - 1));
             }
             text.append('\n');
         }
@@ -226,9 +222,16 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
         }
     }
 
-    private static GoalPlan latestPlan(GoalView view) {
-        List<GoalPlan> plans = view.plans();
-        return plans.isEmpty() ? null : plans.get(plans.size() - 1);
+    private static void appendPlan(StringBuilder text, GoalPlan plan) {
+        if (plan == null || plan.todos().isEmpty()) {
+            return;
+        }
+        text.append("\n   计划（第 ").append(plan.version()).append(" 版）：");
+        for (GoalTodo todo : plan.todos()) {
+            // Only what a step is and how it stands: no identifier that could be taken
+            // for the identifier of the goal.
+            text.append("\n   - ").append(todo.capability()).append(" ").append(todo.status());
+        }
     }
 
     /**

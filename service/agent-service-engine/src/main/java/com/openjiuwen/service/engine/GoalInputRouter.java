@@ -26,6 +26,7 @@ import com.openjiuwen.service.spec.goal.GoalSummary;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
@@ -88,8 +89,9 @@ final class GoalInputRouter {
                     "the agent works with goals but this runtime has no goal service"));
         }
         Registry.Session session = registry.session(message.agentId(), message.sessionId());
-        Registry.Choice chosen = Registry.choice(session, message.subject(), message.text());
-        if (chosen != null && chosen != Registry.NO_CLARIFICATION) {
+        Optional<Registry.Choice> choice = Registry.choice(session, message.subject(), message.text());
+        if (choice.isPresent()) {
+            Registry.Choice chosen = choice.get();
             // The user answered the question of the engine with a number: the input that could not
             // be placed before now belongs to the goal of that number.
             requireInput(chosen.goal(), message);
@@ -100,6 +102,10 @@ final class GoalInputRouter {
                     message.messageId(), message.subject(), List.of(ContentPart.text(chosen.text())), Target.none(),
                     Trigger.USER_INPUT, message.metadata()));
         }
+        return classify(message, agent, session);
+    }
+
+    private Routed classify(InboundMessage message, GoalAgentRegistration agent, Registry.Session session) {
         List<GoalView> openGoals = registry.openGoals(message.agentId(), message.sessionId(), message.subject())
                 .stream().filter(canInput).map(this::toView).toList();
         InputDecision decision;
@@ -147,18 +153,19 @@ final class GoalInputRouter {
      *
      * @param goal goal to inspect
      * @param input message being routed
-     * @return applicable control action, or {@code null} for ordinary input
+     * @return applicable control action, or empty for ordinary input
      */
-    ControlAction action(GoalRecord goal, InboundMessage input) {
+    Optional<ControlAction> action(GoalRecord goal, InboundMessage input) {
         if (input.trigger() == Trigger.CONTROL) {
-            return ControlAction.valueOf(String.class.cast(input.metadata().get(Requests.KEY_CONTROL)));
+            String control = String.class.cast(input.metadata().get(Requests.KEY_CONTROL));
+            return Optional.of(ControlAction.valueOf(control));
         }
         if (!goal.isPutAside() || input.trigger() != Trigger.USER_INPUT || modification(input)) {
-            return null;
+            return Optional.empty();
         }
         GoalAgentRegistration agent = agents.apply(goal.agentId());
         return agent != null && agent.worksWithGoals() && agent.classifier().requestsResume(input.text())
-                ? ControlAction.RESUME_GOAL : null;
+                ? Optional.of(ControlAction.RESUME_GOAL) : Optional.empty();
     }
 
     static boolean modification(InboundMessage input) {

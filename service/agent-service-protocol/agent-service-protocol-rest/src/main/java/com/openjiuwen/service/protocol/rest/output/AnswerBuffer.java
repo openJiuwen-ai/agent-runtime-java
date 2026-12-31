@@ -49,6 +49,7 @@ public final class AnswerBuffer {
             }
             default -> {
                 // Progress and lifecycle events are not answer text.
+                return;
             }
         }
     }
@@ -106,10 +107,14 @@ public final class AnswerBuffer {
     public RestEvent stream(RestEvent event) {
         if ("run_started".equals(event.name())) {
             reset();
-        } else if ("final_answer_chunk".equals(event.name())) {
+            return event;
+        }
+        if ("final_answer_chunk".equals(event.name())) {
             bytes = count(bytes, event.text());
             chunks.append(event.text());
-        } else if ("result".equals(event.name())) {
+            return event;
+        }
+        if ("result".equals(event.name())) {
             boolean isAlreadySent = !chunks.isEmpty() && event.text().contentEquals(chunks);
             reset();
             return isAlreadySent ? event.withText("") : event;

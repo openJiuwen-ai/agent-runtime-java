@@ -257,13 +257,16 @@ final class A2aTaskUpdates {
             case ERROR -> {
                 if (target.goalId() == null) {
                     status(TASK_STATE_FAILED, "Execution failed");
-                } else if (value instanceof RuntimeError error && RuntimeErrorCode.EXECUTION_FAILED.equals(error.code())
+                    return;
+                }
+                if (value instanceof RuntimeError error && RuntimeErrorCode.EXECUTION_FAILED.equals(error.code())
                         && run == null && !isExternal) {
                     status(TASK_STATE_WORKING, "Last execution failed");
                 }
             }
             case REMOTE_CALL -> {
                 // Do not expose internal routing.
+                return;
             }
         }
     }
@@ -284,7 +287,9 @@ final class A2aTaskUpdates {
         run = null;
         if (closing != null) {
             status(closing, null);
-        } else if (state == RunState.FAILED || state == RunState.CANCELLED) {
+            return;
+        }
+        if (state == RunState.FAILED || state == RunState.CANCELLED) {
             // A stopped run can be followed by a pause/control on the still-open goal.
             boolean isCanceled = state == RunState.CANCELLED;
             if (target.goalId() == null) {
@@ -311,9 +316,12 @@ final class A2aTaskUpdates {
             if (run == null) {
                 status(closing, null);
             }
-        } else if (isExternal) {
+            return;
+        }
+        if (isExternal) {
             status(TASK_STATE_WORKING, "Waiting for external result");
-        } else if (change.kind() == GoalStateChange.Kind.SUSPENDED) {
+        }
+        if (change.kind() == GoalStateChange.Kind.SUSPENDED) {
             status(TASK_STATE_WORKING, "Suspended");
         }
     }

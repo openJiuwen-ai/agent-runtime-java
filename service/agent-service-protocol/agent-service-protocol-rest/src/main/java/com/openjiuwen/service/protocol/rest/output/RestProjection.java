@@ -13,11 +13,13 @@ import com.openjiuwen.service.spec.engine.OutputEvent;
 import com.openjiuwen.service.spec.engine.RunState;
 import com.openjiuwen.service.spec.engine.RuntimeErrorCode;
 
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -65,7 +67,7 @@ public final class RestProjection {
         Long cursor = event.isRetained() ? event.sequence() : null;
         Object raw = event.payload();
         return switch (event.type()) {
-            case PROGRESS, MESSAGE, CUSTOM -> display(context, event.type(), raw);
+            case PROGRESS, MESSAGE, CUSTOM -> display(context, event.type(), raw).orElse(null);
             case ARTIFACT -> raw instanceof String text
                     ? new RestEvent(context, cursor, "artifact", text, Map.of()) : null;
             case RESULT -> new RestEvent(context, cursor, "result", raw instanceof String text ? text : "", Map.of());
@@ -78,17 +80,18 @@ public final class RestProjection {
         };
     }
 
-    private static RestEvent display(DisplayContext context, EventType type, Object payload) {
+    private static Optional<RestEvent> display(DisplayContext context, EventType type, Object payload) {
         if (type == EventType.MESSAGE) {
             String chunk = OutputEvent.answerChunk(payload);
             if (chunk != null) {
-                return new RestEvent(context, null, "final_answer_chunk", chunk, Map.of());
+                return Optional.of(new RestEvent(context, null, "final_answer_chunk", chunk, Map.of()));
             }
-        } else if (type == EventType.PROGRESS && payload instanceof String text) {
-            return new RestEvent(context, null, "progress", text, Map.of());
+        }
+        if (type == EventType.PROGRESS && payload instanceof String text) {
+            return Optional.of(new RestEvent(context, null, "progress", text, Map.of()));
         }
         if (!(payload instanceof Map<?, ?> outer)) {
-            return null;
+            return Optional.empty();
         }
         Map<?, ?> body = outer.get("payload") instanceof Map<?, ?> nested ? nested : outer;
         String name = string(outer, "event", "type");
@@ -96,20 +99,22 @@ public final class RestProjection {
             name = string(body, "event", "type");
         }
         if (name == null) {
-            return null;
+            return Optional.empty();
         }
         String text = string(body, "content", "text", "message");
         if ("service_lead_out".equals(name) || "service_recommendation".equals(name)) {
             List<String> items = body.get("items") instanceof List<?> list ? list.stream()
                     .filter(String.class::isInstance).map(String.class::cast).filter(s -> !s.isBlank()).toList()
                     : text == null ? List.of() : List.of(text);
-            return items.isEmpty() ? null : new RestEvent(context, null, "service_lead_out", "",
-                    Map.of("items", items));
+            if (items.isEmpty()) {
+                return Optional.empty();
+            }
+            return Optional.of(new RestEvent(context, null, "service_lead_out", "", Map.of("items", items)));
         }
         if (!DISPLAY.contains(name) && !"final_answer_chunk".equals(name)) {
-            return null;
+            return Optional.empty();
         }
-        return new RestEvent(context, null, name, Objects.toString(text, ""), Map.of());
+        return Optional.of(new RestEvent(context, null, name, Objects.toString(text, ""), Map.of()));
     }
 
     private static RestEvent run(DisplayContext context, Long cursor, RunState state) {
@@ -170,11 +175,10 @@ public final class RestProjection {
     }
 
     private static String string(Map<?, ?> map, String... names) {
-        for (String name : names) {
-            if (map.get(name) instanceof String text && !text.isBlank()) {
-                return text;
-            }
-        }
-        return null;
+        return Arrays.stream(names).map(map::get)
+                .filter(String.class::isInstance)
+                .map(String.class::cast)
+                .filter(value -> !value.isBlank())
+                .findFirst().orElse(null);
     }
 }

@@ -8,11 +8,14 @@ import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.engine.ContentPart;
 import com.openjiuwen.service.spec.engine.GoalSessionIds;
 import com.openjiuwen.service.spec.engine.InboundMessage;
+import com.openjiuwen.service.spec.engine.Trigger;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.function.Function;
 
 /**
  * Builds the request the runtime hands to an agent.
@@ -73,13 +76,12 @@ final class Requests {
      * @param input the input
      * @param remoteResults results of remote operations, keyed by tool call identifier; empty
      *     when the input delivers none
-     * @param control control request carried by the input; {@code null} when there is none
      * @param runId identifier of the run that is started
      * @param sharedPartOf supplies the initial shared context for a goal
      * @return the request
      */
     static ServeRequest forInput(GoalRecord record, InboundMessage input, RemoteCoordinator.Results remoteResults,
-            String control, String runId, java.util.function.Function<GoalRecord, Object> sharedPartOf) {
+            String runId, Function<GoalRecord, Optional<Map<String, Object>>> sharedPartOf) {
         ServeRequest request = new ServeRequest();
         // A goal works in a session of its own, so that goals never mix what they keep.
         request.setConversationId(record.hasGoal() ? GoalSessionIds.ofGoal(record.sessionId(), record.goalId())
@@ -101,17 +103,16 @@ final class Requests {
         if (!remoteResults.responseMetadata().isEmpty()) {
             request.setRemoteResponseMetadata(new LinkedHashMap<>(remoteResults.responseMetadata()));
         }
-        if (control != null) {
-            metadata.put(KEY_CONTROL, control);
+        if (input.trigger() == Trigger.CONTROL) {
+            metadata.put(KEY_CONTROL, String.valueOf(input.metadata().get(KEY_CONTROL)));
         }
-        if (!record.isSharedPartHanded() && record.hasGoal()) {
+        if (!record.isSharedPartHanded() && record.hasGoal() && sharedPartOf != null) {
             // The goal refers to the shared part of the session as it was when the goal was
             // created. It is handed over once, with the first run.
-            Object sharedPart = sharedPartOf == null ? null : sharedPartOf.apply(record);
-            if (sharedPart != null) {
+            sharedPartOf.apply(record).ifPresent(sharedPart -> {
                 metadata.put(KEY_SHARED_PART, sharedPart);
                 record.setSharedPartHanded(true);
-            }
+            });
         }
         Map<String, Object> message = input.content().isEmpty() ? null : userMessage(input);
         if (message != null && DefaultRuntimeEngine.INPUT_KIND_MODIFICATION.equals(metadata.get(

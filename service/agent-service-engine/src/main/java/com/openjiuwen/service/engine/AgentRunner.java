@@ -31,6 +31,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -109,13 +110,29 @@ final class AgentRunner {
      * @return the result of the call
      */
     Round run(GoalRecord goal, ServeRequest request, Emitter emit, String messageId) {
-        List<Map<String, Object>> interrupts = new ArrayList<>();
-        List<RemoteCallRequest> remoteCalls = new ArrayList<>();
-        List<RuntimeError> errors = new ArrayList<>();
-        Answer answer = new Answer();
+        RoundOutput output = new RoundOutput();
         try (DefaultOutputPublisher publisher = new DefaultOutputPublisher(emit, messageId)) {
             RunContext context = contextOf(request);
-            GoalRunObserver observer = new GoalRunObserver() {
+            handler.streamQuery(request, output.observer(context, goal, publisher, emit, messageId));
+        } catch (RuntimeException | Error error) {
+            log.warn("Agent call failed goalId={} errorType={}", goal.id(), error.getClass().getSimpleName(), error);
+            output.errors.add(toError(error));
+        }
+        if (output.answer.hasOverflow) {
+            output.errors.add(RuntimeError.of(RuntimeErrorCode.EXECUTION_FAILED, "Answer limit exceeded"));
+        }
+        return outcomeOf(goal, output.interrupts, output.remoteCalls, output.errors, output.answer);
+    }
+
+    private static final class RoundOutput {
+        private final List<Map<String, Object>> interrupts = new ArrayList<>();
+        private final List<RemoteCallRequest> remoteCalls = new ArrayList<>();
+        private final List<RuntimeError> errors = new ArrayList<>();
+        private final Answer answer = new Answer();
+
+        private GoalRunObserver observer(RunContext context, GoalRecord goal, OutputPublisher publisher,
+                Emitter emit, String messageId) {
+            return new GoalRunObserver() {
                 @Override
                 public RunContext context() {
                     return context;
@@ -128,7 +145,7 @@ final class AgentRunner {
 
                 @Override
                 public void onNext(QueryChunk chunk) {
-                    collect(chunk, interrupts, remoteCalls, errors, answer, emit, messageId);
+                    collect(chunk, RoundOutput.this, emit, messageId);
                 }
 
                 @Override
@@ -160,20 +177,10 @@ final class AgentRunner {
                     return goal.isCancelled();
                 }
             };
-            handler.streamQuery(request, observer);
-        } catch (RuntimeException | Error error) {
-            log.warn("Agent call failed goalId={} errorType={}", goal.id(), error.getClass().getSimpleName(), error);
-            errors.add(toError(error));
         }
-        if (answer.hasOverflow) {
-            errors.add(RuntimeError.of(RuntimeErrorCode.EXECUTION_FAILED, "Answer limit exceeded"));
-        }
-        return outcomeOf(goal, interrupts, remoteCalls, errors, answer);
     }
 
-    private static void collect(QueryChunk chunk, List<Map<String, Object>> interrupts,
-            List<RemoteCallRequest> remoteCalls, List<RuntimeError> errors, Answer answer, Emitter emit,
-            String messageId) {
+    private static void collect(QueryChunk chunk, RoundOutput output, Emitter emit, String messageId) {
         String type = chunk.getType() == null ? QueryChunk.TYPE_CHUNK : chunk.getType();
         switch (type) {
             case QueryChunk.TYPE_INTERRUPT:
@@ -183,17 +190,17 @@ final class AgentRunner {
                 for (Map<String, Object> interrupt : UserInterrupts.of(chunk.getData())) {
                     Optional<RemoteCallRequest> call = RemoteCallRequest.ofInterrupt(interrupt);
                     if (call.isPresent()) {
-                        remoteCalls.add(call.get());
+                        output.remoteCalls.add(call.get());
                         emit.emit(EventType.REMOTE_CALL, call.get(), messageId);
                     } else {
                         questions.add(interrupt);
                     }
                 }
-                interrupts.addAll(questions);
+                output.interrupts.addAll(questions);
                 break;
             case QueryChunk.TYPE_CHUNK:
-                answer.chunk(chunk.getData());
-                if (answer.hasOverflow) {
+                output.answer.chunk(chunk.getData());
+                if (output.answer.hasOverflow) {
                     break;
                 }
                 emit.emit(EventType.MESSAGE, chunk.getData(), messageId);
@@ -202,7 +209,7 @@ final class AgentRunner {
                 emit.emit(EventType.ARTIFACT, chunk.getData(), messageId);
                 break;
             case QueryChunk.TYPE_ERROR:
-                errors.add(toError(chunk.getData()));
+                output.errors.add(toError(chunk.getData()));
                 break;
             case QueryChunk.TYPE_CANCEL:
             default:
@@ -259,7 +266,7 @@ final class AgentRunner {
     }
 
     private static String stringOf(Object value) {
-        return value == null ? null : String.valueOf(value);
+        return Objects.toString(value, null);
     }
 
     /**

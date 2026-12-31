@@ -33,6 +33,7 @@ import org.springframework.web.servlet.handler.MappedInterceptor;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Wires the runtime engine and the goal context management.
@@ -119,11 +120,10 @@ public class RuntimeEngineAutoConfiguration {
     @ConditionalOnProperty(name = "openjiuwen.service.engine.enabled", havingValue = "true", matchIfMissing = true)
     A2aRemoteInvoker a2aRemoteInvoker(ObjectProvider<RemoteAgentCaller> caller, EngineProperties properties,
             ObjectProvider<com.openjiuwen.service.app.a2a.catalog.A2ARemoteAgentCardRegistry> remoteAgents) {
-        RemoteAgentCaller client = caller.getIfAvailable();
-        if (client == null) {
-            return null;
-        }
-        return new A2aRemoteInvoker(client, properties.getRemoteCallbackUrl(), remoteAgents.getIfAvailable());
+        return Optional.ofNullable(caller.getIfAvailable())
+                .map(client -> new A2aRemoteInvoker(client, properties.getRemoteCallbackUrl(),
+                        remoteAgents.getIfAvailable()))
+                .orElse(null);
     }
 
     /**

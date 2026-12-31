@@ -24,7 +24,9 @@ final class UserInterrupts {
         List<Map<String, Object>> interrupts = new ArrayList<>();
         if (data instanceof Map<?, ?> map) {
             interrupts.add(copy(map));
-        } else if (data instanceof List<?> list) {
+            return interrupts;
+        }
+        if (data instanceof List<?> list) {
             for (Object item : list) {
                 if (item instanceof Map<?, ?> map) {
                     interrupts.add(copy(map));

@@ -107,6 +107,14 @@ class DefaultRuntimeEngineContractTest {
         return events;
     }
 
+    private static void awaitRelease(CountDownLatch release) {
+        try {
+            release.await(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     @Nested
     @DisplayName("controls")
     class Controls {
@@ -290,11 +298,7 @@ class DefaultRuntimeEngineContractTest {
             CountDownLatch calls = new CountDownLatch(3);
             agent.blocked = () -> {
                 started.countDown();
-                try {
-                    release.await(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                }
+                awaitRelease(release);
                 calls.countDown();
             };
             try {
@@ -321,11 +325,7 @@ class DefaultRuntimeEngineContractTest {
             CountDownLatch firstStarted = new CountDownLatch(1);
             agent.blocked = () -> {
                 firstStarted.countDown();
-                try {
-                    release.await(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                }
+                awaitRelease(release);
             };
 
             // When
@@ -392,11 +392,7 @@ class DefaultRuntimeEngineContractTest {
             CountDownLatch release = new CountDownLatch(1);
             agent.decision = context -> {
                 started.countDown();
-                try {
-                    release.await(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                }
+                awaitRelease(release);
                 return InputDecision.newGoal();
             };
 

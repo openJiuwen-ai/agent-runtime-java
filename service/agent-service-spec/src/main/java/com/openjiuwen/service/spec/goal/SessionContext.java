@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * What all goals of one session share.
@@ -110,7 +111,8 @@ public record SessionContext(List<Input> inputs, List<SessionGoal> goals, List<M
         List<Input> inputs = new ArrayList<>();
         for (Object entry : list(record.get(INPUTS))) {
             if (entry instanceof Map<?, ?> map) {
-                inputs.add(new Input(text(map.get("text")), text(map.get("goalId")), time(map.get("time"))));
+                inputs.add(new Input(text(map.get("text")), text(map.get("goalId")),
+                        map.get("time") instanceof Instant instant ? instant : null));
             }
         }
         List<SessionGoal> goals = new ArrayList<>();
@@ -153,10 +155,6 @@ public record SessionContext(List<Input> inputs, List<SessionGoal> goals, List<M
     }
 
     private static String text(Object value) {
-        return value == null ? null : String.valueOf(value);
-    }
-
-    private static Instant time(Object value) {
-        return value instanceof Instant instant ? instant : null;
+        return Objects.toString(value, null);
     }
 }

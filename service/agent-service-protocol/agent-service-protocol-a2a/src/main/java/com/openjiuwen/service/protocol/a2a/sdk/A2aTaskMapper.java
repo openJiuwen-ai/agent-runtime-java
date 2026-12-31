@@ -27,6 +27,7 @@ import org.a2aproject.sdk.spec.TextPart;
 import org.a2aproject.sdk.spec.UnsupportedOperationError;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -148,11 +149,10 @@ public final class A2aTaskMapper {
     }
 
     static String text(Map<?, ?> fields, String... keys) {
-        for (String key : keys) {
-            if (fields.get(key) instanceof String value && !value.isBlank()) {
-                return value;
-            }
-        }
-        return null;
+        return Arrays.stream(keys).map(fields::get)
+                .filter(String.class::isInstance)
+                .map(String.class::cast)
+                .filter(value -> !value.isBlank())
+                .findFirst().orElse(null);
     }
 }

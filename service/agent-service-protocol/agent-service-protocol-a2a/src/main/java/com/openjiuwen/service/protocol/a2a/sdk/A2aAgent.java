@@ -318,6 +318,9 @@ public final class A2aAgent implements AutoCloseable {
             }
             String goal = receipt.goalId();
             String id = goal == null ? UUID.randomUUID().toString() : goal;
+            if (task != null && !task.id.equals(id)) {
+                throw new IllegalStateException("Mismatched admission target");
+            }
             if (task == null) {
                 synchronized (retired) {
                     if (active.containsKey(id) || store.get(id) != null) {
@@ -327,8 +330,6 @@ public final class A2aAgent implements AutoCloseable {
                             A2aAgent.this::retire);
                     active.put(id, task);
                 }
-            } else if (!task.id.equals(id)) {
-                throw new IllegalStateException("Mismatched admission target");
             }
             task.begin(params.message(), original, isStreaming ? response : null);
             admission = receipt;
@@ -368,7 +369,9 @@ public final class A2aAgent implements AutoCloseable {
             task.release();
             if (isStreaming) {
                 response.tryEmitComplete();
-            } else if (!immediate()) {
+                return;
+            }
+            if (!immediate()) {
                 respond(current);
             }
         }

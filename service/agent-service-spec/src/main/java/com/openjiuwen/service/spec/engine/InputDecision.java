@@ -32,8 +32,8 @@ public record InputDecision(String goalId, boolean modification, String descript
         }
     }
 
-    public InputDecision(String goalId, boolean modification, String description, Clarification clarification) {
-        this(goalId, modification, description, clarification, null);
+    public InputDecision(String goalId, boolean isModification, String description, Clarification clarification) {
+        this(goalId, isModification, description, clarification, null);
     }
 
     /**

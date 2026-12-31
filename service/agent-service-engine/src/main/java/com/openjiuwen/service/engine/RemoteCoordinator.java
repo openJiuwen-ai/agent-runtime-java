@@ -239,6 +239,7 @@ final class RemoteCoordinator {
             }
             case ACCEPTED -> {
                 // The result arrives later through deliver.
+                return;
             }
             default -> log.warn("Remote outcome not known outcome={} operationId={}", result.outcome(), operationId);
         }

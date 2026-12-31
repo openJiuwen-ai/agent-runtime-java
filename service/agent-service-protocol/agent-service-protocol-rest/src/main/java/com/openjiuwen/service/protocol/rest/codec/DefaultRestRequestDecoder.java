@@ -19,6 +19,7 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Strict JSON decoder for messages. Deliberately does not copy arbitrary body fields into metadata.
@@ -83,14 +84,21 @@ public final class DefaultRestRequestDecoder {
     }
 
     private static String optional(JsonNode parent, String name) {
-        return parent.has(name) ? required(parent, name) : null;
+        return textField(parent, name).orElse(null);
     }
 
     private static String required(JsonNode parent, String name) {
-        JsonNode field = parent.path(name);
+        return textField(parent, name).orElseThrow(() -> new ProtocolDecodeException("missing or invalid " + name));
+    }
+
+    private static Optional<String> textField(JsonNode parent, String name) {
+        JsonNode field = parent.get(name);
+        if (field == null) {
+            return Optional.empty();
+        }
         if (!field.isTextual() || field.textValue().isBlank()) {
             throw new ProtocolDecodeException("missing or invalid " + name);
         }
-        return field.textValue();
+        return Optional.of(field.textValue());
     }
 }

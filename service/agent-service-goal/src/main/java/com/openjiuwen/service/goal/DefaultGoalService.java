@@ -173,9 +173,8 @@ public class DefaultGoalService implements GoalService {
                 throw new GoalValidationException(context.getGoalId(), List.of(new GoalViolation("revision",
                         GoalViolation.CODE_STALE, "read the current goal before applying the change")));
             }
-            GoalViolation change = GoalRules.checkStateChange(current.getStatus(), context.getStatus());
-            if (change != null) {
-                violations.add(change);
+            GoalRules.checkStateChange(current.getStatus(), context.getStatus(), violations);
+            if (!violations.isEmpty()) {
                 throw new GoalValidationException(context.getGoalId(), violations);
             }
             GoalContext next = apply(current, context);

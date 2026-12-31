@@ -23,6 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.request.async.DeferredResult;
 
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Read an existing goal's retained and live events. Ownership is checked by the engine.
@@ -67,23 +68,23 @@ public final class RestEventController {
 
     private static Long after(HttpServletRequest request) {
         String[] values = request.getParameterValues("after");
-        Long query = cursor(request.getParameter("after"));
-        Long header = cursor(request.getHeader("Last-Event-ID"));
-        if (values != null && values.length > 1 || query != null && header != null && !query.equals(header)) {
+        Optional<Long> query = cursor(request.getParameter("after"));
+        Optional<Long> header = cursor(request.getHeader("Last-Event-ID"));
+        if (values != null && values.length > 1 || query.isPresent() && header.isPresent() && !query.equals(header)) {
             throw new ProtocolDecodeException("conflicting cursors");
         }
-        return query == null ? header : query;
+        return query.or(() -> header).orElse(null);
     }
 
-    private static Long cursor(String value) {
+    private static Optional<Long> cursor(String value) {
         if (value == null) {
-            return null;
+            return Optional.empty();
         }
         try {
             if (!value.matches("[0-9]{1,19}")) {
                 throw new ProtocolDecodeException("invalid cursor");
             }
-            return Long.valueOf(value);
+            return Optional.of(Long.valueOf(value));
         } catch (NumberFormatException overflow) {
             throw new ProtocolDecodeException("invalid cursor", overflow);
         }

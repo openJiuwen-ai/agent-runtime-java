@@ -38,6 +38,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -67,7 +68,10 @@ public class A2aProtocolAutoConfiguration {
         if (!base.matches("(/[A-Za-z0-9_-]+)+") || A2AServicePaths.HOSTED_AGENTS.equals(base)) {
             throw new IllegalArgumentException("Invalid or conflicting A2A base path");
         }
-        String publicUrl = publicUrl(env.getProperty(PREFIX + "public-base-url"));
+        String publicUrl = Optional.ofNullable(env.getProperty(PREFIX + "public-base-url"))
+                .filter(value -> !value.isBlank())
+                .map(A2aProtocolAutoConfiguration::publicUrl)
+                .orElse(null);
         Set<String> advertised = names(env, "advertised-agents");
         Set<String> configured = names(env, "agents");
         configured.addAll(advertised);
@@ -126,9 +130,6 @@ public class A2aProtocolAutoConfiguration {
     }
 
     private static String publicUrl(String value) {
-        if (value == null || value.isBlank()) {
-            return null;
-        }
         URI uri = URI.create(value);
         if (uri.getHost() == null || !Set.of("https", "http").contains(uri.getScheme())
                 || uri.getUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null) {
