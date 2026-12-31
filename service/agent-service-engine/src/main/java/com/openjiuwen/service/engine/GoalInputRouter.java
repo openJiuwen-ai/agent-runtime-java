@@ -137,7 +137,7 @@ final class GoalInputRouter {
         }
         // An input that changes the goal is marked, so that it is not taken for an answer.
         Map<String, Object> metadata = new LinkedHashMap<>(message.metadata());
-        if (decision.modification()) {
+        if (decision.isModification()) {
             metadata.put(DefaultRuntimeEngine.KEY_INPUT_KIND, DefaultRuntimeEngine.INPUT_KIND_MODIFICATION);
             if (decision.description() != null) {
                 // What the goal is about after the change, as the agent described it.

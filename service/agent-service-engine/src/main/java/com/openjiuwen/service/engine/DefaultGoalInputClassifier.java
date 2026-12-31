@@ -19,6 +19,7 @@ import com.openjiuwen.service.spec.goal.GoalPlan;
 import com.openjiuwen.service.spec.goal.GoalTodo;
 import com.openjiuwen.service.spec.goal.GoalWaitReason;
 import com.openjiuwen.service.spec.engine.SessionEntry;
+import com.openjiuwen.service.spec.internal.CallbackInvoker;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -107,14 +108,11 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
     @Override
     public InputDecision classify(InputContext context) throws InputDecisionException {
         String input = textOf(context);
-        String answer;
-        try {
-            answer = String.valueOf(model.apply(SYSTEM + guidance,
-                userPart(input, context.openGoals(), context.history(), context.shared())));
-        } catch (RuntimeException failure) {
+        String answer = CallbackInvoker.call(() -> String.valueOf(model.apply(SYSTEM + guidance,
+                userPart(input, context.openGoals(), context.history(), context.shared()))), failure -> {
             log.warn("Input was not classified errorType={}", failure.getClass().getSimpleName());
             throw rejected("the input could not be placed because the model did not answer");
-        }
+        });
         return parse(answer, context.openGoals());
     }
 
@@ -173,7 +171,7 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
         int from = Math.max(0, history.size() - HISTORY_LIMIT);
         for (int index = from; index < history.size(); index++) {
             SessionEntry entry = history.get(index);
-            text.append(index - from + 1).append(". ").append(entry.fromUser() ? "用户" : "系统").append("：")
+            text.append(index - from + 1).append(". ").append(entry.isFromUser() ? "用户" : "系统").append("：")
                     .append(entry.text()).append('\n');
         }
         // What the agents wrote into the shared part of the session comes before the input, so

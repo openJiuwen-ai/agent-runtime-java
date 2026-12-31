@@ -28,6 +28,7 @@ import com.openjiuwen.service.spec.goal.GoalService;
 import com.openjiuwen.service.spec.goal.GoalStatus;
 import com.openjiuwen.service.spec.goal.GoalWaitReason;
 import com.openjiuwen.service.spec.goal.SessionKey;
+import com.openjiuwen.service.spec.internal.CallbackInvoker;
 import com.openjiuwen.service.spec.security.EntryAccess;
 import com.openjiuwen.service.spec.security.FineGrainedAuthorizer;
 import com.openjiuwen.service.spec.spi.AgentHandler;
@@ -351,14 +352,17 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             Accepted accepted = place(message, isStreaming, binding);
             if (accepted.record() != null) {
                 remember(key, new Recorded(accepted.receipt(), null));
+                boolean isStarted = false;
                 try {
                     if (binding != null) {
                         bind(accepted, binding);
                     }
                     start(accepted);
-                } catch (RuntimeException failure) {
-                    accepted.release();
-                    throw failure;
+                    isStarted = true;
+                } finally {
+                    if (!isStarted) {
+                        accepted.release();
+                    }
                 }
             }
             return accepted;
@@ -369,16 +373,16 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
 
     private void bind(Accepted accepted, StreamBinding binding) {
         GoalRecord record = accepted.record();
-        try {
+        CallbackInvoker.run(() -> {
             binding.accepted().accept(accepted.receipt());
             if (record.hasGoal()) {
                 // Maintain the protocol snapshot independently of permission to subscribe to it.
                 record.events().project(binding.projection());
             }
-        } catch (RuntimeException error) {
+        }, error -> {
             // The input is already accepted. A protocol failure cannot cancel or repeat it.
             log.warn("Stream binding unavailable: {}", error.getClass().getSimpleName());
-        }
+        });
     }
 
     private Accepted replay(InboundMessage message, Receipt seen) {
@@ -425,16 +429,16 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                     sessions.input(record, message.text());
                 }
             }
-            return new Accepted(record, receiptFor(message.messageId(), record), null, isIdle, turn);
-        } catch (RuntimeException failure) {
+            Accepted accepted = new Accepted(record, receiptFor(message.messageId(), record), null, isIdle, turn);
+            turn = null; // Ownership passes to the accepted input.
+            return accepted;
+        } catch (EngineRequestException rejection) {
+            return rejected(message, rejection.getError());
+        } finally {
             if (turn != null) {
                 turn.close();
                 record.releaseStream();
             }
-            if (failure instanceof EngineRequestException rejection) {
-                return rejected(message, rejection.getError());
-            }
-            throw failure;
         }
     }
 

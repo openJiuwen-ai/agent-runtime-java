@@ -9,6 +9,7 @@ import com.openjiuwen.service.spec.engine.EventType;
 import com.openjiuwen.service.spec.engine.OutputEvent;
 import com.openjiuwen.service.spec.engine.RuntimeError;
 import com.openjiuwen.service.spec.engine.RuntimeErrorCode;
+import com.openjiuwen.service.spec.internal.CallbackInvoker;
 
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
@@ -61,11 +62,7 @@ final class EventLog {
             retained.addLast(event);
         }
         if (projection != null && type != EventType.REMOTE_CALL) {
-            try {
-                projection.accept(event);
-            } catch (RuntimeException failure) {
-                projection = null;
-            }
+            CallbackInvoker.run(() -> projection.accept(event), failure -> projection = null);
         }
         for (Sinks.Many<OutputEvent> target : List.copyOf(subscribers)) {
             Sinks.EmitResult result = target.tryEmitNext(event);

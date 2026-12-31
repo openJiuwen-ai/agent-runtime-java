@@ -11,6 +11,7 @@ import com.openjiuwen.service.protocol.a2a.spi.TaskStoreContext;
 import com.openjiuwen.service.protocol.a2a.storage.MemoryTaskStoreProvider;
 import com.openjiuwen.service.protocol.a2a.transport.A2aEndpoint;
 import com.openjiuwen.service.spec.engine.RuntimeEngine;
+import com.openjiuwen.service.spec.internal.CallbackInvoker;
 import com.openjiuwen.service.spec.paths.A2AServicePaths;
 import com.openjiuwen.service.spec.security.EntryAccess;
 import com.openjiuwen.service.spec.security.FineGrainedAuthorizer;
@@ -68,13 +69,9 @@ public class A2aProtocolAutoConfiguration {
         if (!base.matches("(/[A-Za-z0-9_-]+)+") || A2AServicePaths.HOSTED_AGENTS.equals(base)) {
             throw new IllegalArgumentException("Invalid or conflicting A2A base path");
         }
-        String publicUrl = Optional.ofNullable(env.getProperty(PREFIX + "public-base-url"))
-                .filter(value -> !value.isBlank())
-                .map(A2aProtocolAutoConfiguration::publicUrl)
-                .orElse(null);
-        Set<String> advertised = names(env, "advertised-agents");
+        Discovery discovery = discovery(env);
         Set<String> configured = names(env, "agents");
-        configured.addAll(advertised);
+        configured.addAll(discovery.advertised());
         if (configured.isEmpty()) {
             throw new IllegalArgumentException("Configure engine.a2a.agents or advertised-agents");
         }
@@ -97,11 +94,24 @@ public class A2aProtocolAutoConfiguration {
                 releases.push(server::close);
                 servers.put(agent, server);
             }
-            return new A2aEndpoint(servers, advertised, publicUrl, customizer, () -> cleanup(releases));
+            return new A2aEndpoint(servers, discovery.advertised(), discovery.publicUrl(), customizer,
+                    () -> cleanup(releases));
         } catch (RuntimeException | Error failure) {
             cleanup(releases);
             throw failure;
         }
+    }
+
+    private record Discovery(String publicUrl, Set<String> advertised) {
+    }
+
+    private static Discovery discovery(Environment env) {
+        String publicUrl = Optional.ofNullable(env.getProperty(PREFIX + "public-base-url"))
+                .filter(value -> !value.isBlank())
+                .map(A2aProtocolAutoConfiguration::publicUrl)
+                .orElse(null);
+        Set<String> advertised = names(env, "advertised-agents");
+        return new Discovery(publicUrl, advertised);
     }
 
     private static Set<String> names(Environment env, String key) {
@@ -140,11 +150,8 @@ public class A2aProtocolAutoConfiguration {
 
     private static void cleanup(Deque<Runnable> releases) {
         while (!releases.isEmpty()) {
-            try {
-                releases.pop().run();
-            } catch (RuntimeException error) {
-                log.warn("A2A cleanup failed: {}", error.getClass().getSimpleName());
-            }
+            CallbackInvoker.run(releases.pop(),
+                    error -> log.warn("A2A cleanup failed: {}", error.getClass().getSimpleName()));
         }
     }
 }

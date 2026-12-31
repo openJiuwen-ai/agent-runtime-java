@@ -90,7 +90,7 @@ class DefaultRuntimeEngineGoalContextTest {
         assertThat(shared.inputs().get(0).text()).isEqualTo("book a hotel");
         assertThat(shared.inputs().get(0).goalId()).isEqualTo(goalId);
         assertThat(shared.history()).extracting(SessionContext.Message::text).containsExactly("book a hotel", "done");
-        assertThat(shared.history().get(1).fromUser()).isFalse();
+        assertThat(shared.history().get(1).isFromUser()).isFalse();
         assertThat(shared.goals()).hasSize(1);
         SessionContext.SessionGoal goal = shared.goals().get(0);
         assertThat(goal.goalId()).isEqualTo(goalId);

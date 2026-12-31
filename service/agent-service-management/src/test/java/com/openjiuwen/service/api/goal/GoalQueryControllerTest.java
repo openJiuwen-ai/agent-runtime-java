@@ -102,6 +102,10 @@ class GoalQueryControllerTest {
             mvc.perform(get(ROOT + "/statistics?session_id=C2").requestAttr(EntryAccess.SUBJECT, OWNER))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1));
             for (String path : new String[] {ROOT, ROOT + "/statistics"}) {
+                mvc.perform(get(path).header("status", "invalid").requestAttr(EntryAccess.SUBJECT, OWNER))
+                        .andExpect(status().isOk());
+                mvc.perform(get(path + "?closed_from=invalid").requestAttr(EntryAccess.SUBJECT, OWNER))
+                        .andExpect(status().isBadRequest());
                 mvc.perform(get(path + "?status=CLOSED,").requestAttr(EntryAccess.SUBJECT, OWNER))
                         .andExpect(status().isBadRequest());
                 mvc.perform(get(path + "?closed_from=2026-01-02T00:00:00Z&closed_to=2026-01-01T00:00:00Z")

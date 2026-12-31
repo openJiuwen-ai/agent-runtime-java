@@ -16,6 +16,7 @@ import com.openjiuwen.service.spec.goal.GoalSummary;
 import com.openjiuwen.service.spec.goal.GoalValidationException;
 import com.openjiuwen.service.spec.goal.GoalViolation;
 import com.openjiuwen.service.spec.goal.SessionKey;
+import com.openjiuwen.service.spec.internal.CallbackInvoker;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -120,11 +121,8 @@ public class DefaultGoalService implements GoalService {
      */
     private void announce(String goalId, GoalStatus previous, GoalContext context) {
         for (Consumer<GoalChange> listener : listeners) {
-            try {
-                listener.accept(new GoalChange(goalId, previous, copyOf(context)));
-            } catch (RuntimeException failure) {
-                log.warn("Goal observer failed goalId={}", goalId, failure);
-            }
+            CallbackInvoker.run(() -> listener.accept(new GoalChange(goalId, previous, copyOf(context))),
+                    failure -> log.warn("Goal observer failed goalId={}", goalId, failure));
         }
     }
 

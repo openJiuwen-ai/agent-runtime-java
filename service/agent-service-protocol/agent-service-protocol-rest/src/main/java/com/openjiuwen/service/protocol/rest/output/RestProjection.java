@@ -82,9 +82,9 @@ public final class RestProjection {
 
     private static Optional<RestEvent> display(DisplayContext context, EventType type, Object payload) {
         if (type == EventType.MESSAGE) {
-            String chunk = OutputEvent.answerChunk(payload);
-            if (chunk != null) {
-                return Optional.of(new RestEvent(context, null, "final_answer_chunk", chunk, Map.of()));
+            Optional<String> chunk = OutputEvent.answerChunk(payload);
+            if (chunk.isPresent()) {
+                return Optional.of(new RestEvent(context, null, "final_answer_chunk", chunk.get(), Map.of()));
             }
         }
         if (type == EventType.PROGRESS && payload instanceof String text) {

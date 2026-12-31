@@ -11,6 +11,7 @@ import com.openjiuwen.service.spec.engine.RuntimeErrorCode;
 import org.springframework.beans.factory.BeanFactory;
 import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.bind.Name;
 import org.springframework.core.env.Environment;
 import org.springframework.util.StringUtils;
 
@@ -44,7 +45,8 @@ public final class RestBindings {
                     }
                     RestMessageCustomizer customizer = entry.customizer() == null ? null
                             : beans.getBean(entry.customizer(), RestMessageCustomizer.class);
-                    boolean isEventsEnabled = entry.events() == null || !Boolean.FALSE.equals(entry.events().enabled());
+                    boolean isEventsEnabled = entry.events() == null
+                            || !Boolean.FALSE.equals(entry.events().isEnabled());
                     result.put(entry.agentId(), new Binding(customizer, isEventsEnabled));
                 });
         this.byAgent = Map.copyOf(result);
@@ -59,20 +61,20 @@ public final class RestBindings {
      */
     public Binding get(String agent, boolean isObservation) {
         Binding binding = byAgent.getOrDefault(agent, DEFAULT);
-        if (isObservation && !binding.events()) {
+        if (isObservation && !binding.isEventsEnabled()) {
             throw RestErrors.failure(RuntimeErrorCode.UNKNOWN_AGENT);
         }
         return binding;
     }
 
     /** Immutable configuration used for the entire response. */
-    public record Binding(RestMessageCustomizer customizer, boolean events) {
+    public record Binding(RestMessageCustomizer customizer, boolean isEventsEnabled) {
     }
 
     record Entry(String protocol, String agentId, String customizer, Events events,
             String decoder, String encoder, List<String> outputCustomizers) {
     }
 
-    record Events(Boolean enabled) {
+    record Events(@Name("enabled") Boolean isEnabled) {
     }
 }

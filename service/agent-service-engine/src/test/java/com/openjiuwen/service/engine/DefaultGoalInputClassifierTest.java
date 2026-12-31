@@ -72,7 +72,7 @@ class DefaultGoalInputClassifierTest {
                 "```json\n{\"action\": \"CONTINUE\", \"goalId\": \"goal-1\"}\n```", List.of(HOTEL));
 
         assertThat(decision.goalId()).isEqualTo("goal-1");
-        assertThat(decision.modification()).isFalse();
+        assertThat(decision.isModification()).isFalse();
     }
 
     @Test
@@ -81,7 +81,7 @@ class DefaultGoalInputClassifierTest {
                 "{\"action\":\"modify\",\"goalId\":\"goal-2\",\"description\":\"\"}", List.of(HOTEL, FLIGHT));
 
         assertThat(decision.goalId()).isEqualTo("goal-2");
-        assertThat(decision.modification()).isTrue();
+        assertThat(decision.isModification()).isTrue();
     }
 
     @Test
@@ -114,7 +114,7 @@ class DefaultGoalInputClassifierTest {
                 List.of(HOTEL));
 
         assertThat(decision.goalId()).isEqualTo("goal-1");
-        assertThat(decision.modification()).isFalse();
+        assertThat(decision.isModification()).isFalse();
     }
 
     @Test

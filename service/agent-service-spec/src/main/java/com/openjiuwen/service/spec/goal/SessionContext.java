@@ -89,12 +89,12 @@ public record SessionContext(List<Input> inputs, List<SessionGoal> goals, List<M
     /**
      * One entry of the conversation.
      *
-     * @param fromUser {@code true} for an input of the user, {@code false} for an answer
+     * @param isFromUser {@code true} for an input of the user, {@code false} for an answer
      * @param text what was said
      * @param goalId the goal the entry belongs to; {@code null} when it belongs to none
      * @param seq number of the entry in the conversation, growing with every entry
      */
-    public record Message(boolean fromUser, String text, String goalId, long seq) {
+    public record Message(boolean isFromUser, String text, String goalId, long seq) {
     }
 
     /**

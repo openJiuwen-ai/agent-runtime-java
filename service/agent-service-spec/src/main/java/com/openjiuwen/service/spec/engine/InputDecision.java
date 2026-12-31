@@ -12,20 +12,20 @@ package com.openjiuwen.service.spec.engine;
  *
  * @param goalId identifier of the goal the input belongs to; {@code null} for a new goal or a
  *     clarification
- * @param modification whether the input changes what the goal is about, instead of answering it
+ * @param isModification whether the input changes what the goal is about, instead of answering it
  * @param description what a new goal is about; {@code null} lets the runtime engine use the text of
  *     the input
  * @param clarification the question to ask the user; {@code null} unless the input is clarified
  * @param control explicit goal control, never a transaction answer or plan modification
  * @since 0.1.6
  */
-public record InputDecision(String goalId, boolean modification, String description, Clarification clarification,
+public record InputDecision(String goalId, boolean isModification, String description, Clarification clarification,
         ControlAction control) {
 
     public InputDecision {
         if (control != null) {
             boolean isAddressed = goalId != null && !goalId.isBlank();
-            if (control == ControlAction.CANCEL_RUN || modification || description != null
+            if (control == ControlAction.CANCEL_RUN || isModification || description != null
                     || isAddressed == (clarification != null)) {
                 throw new IllegalArgumentException("a control requires a goal or a clarification");
             }

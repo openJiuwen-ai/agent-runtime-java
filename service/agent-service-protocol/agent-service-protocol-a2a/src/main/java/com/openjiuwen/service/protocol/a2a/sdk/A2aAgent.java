@@ -13,6 +13,7 @@ import com.openjiuwen.service.spec.engine.ReceiptStatus;
 import com.openjiuwen.service.spec.engine.RuntimeEngine;
 import com.openjiuwen.service.spec.engine.StreamBinding;
 import com.openjiuwen.service.spec.engine.TrustedSubject;
+import com.openjiuwen.service.spec.internal.CallbackInvoker;
 import com.openjiuwen.service.spec.security.EntryAccess;
 import com.openjiuwen.service.spec.security.FineGrainedAuthorizer;
 
@@ -304,11 +305,8 @@ public final class A2aAgent implements AutoCloseable {
         }
 
         private void admitted(Receipt receipt) {
-            try {
-                begin(receipt);
-            } catch (RuntimeException failure) {
-                error(new IllegalStateException("A2A admission result unconfirmed", failure));
-            }
+            CallbackInvoker.run(() -> begin(receipt),
+                    failure -> error(new IllegalStateException("A2A admission result unconfirmed", failure)));
         }
 
         private synchronized void begin(Receipt receipt) {

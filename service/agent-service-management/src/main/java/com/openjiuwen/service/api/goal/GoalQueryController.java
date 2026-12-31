@@ -19,13 +19,16 @@ import jakarta.servlet.http.HttpServletRequest;
 
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.BindParam;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.InitBinder;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.support.ExtendedServletRequestDataBinder;
 
 import java.time.Instant;
 import java.util.Arrays;
@@ -48,42 +51,53 @@ public final class GoalQueryController {
         this.policy = policy;
     }
 
+    @InitBinder("filters")
+    void queryParametersOnly(ExtendedServletRequestDataBinder binder) {
+        // MVC also binds matching HTTP headers by default. Filters come only from query parameters.
+        binder.setHeaderPredicate(name -> false);
+    }
+
     /**
      * Applies the owner and policy restrictions inside the query, before any pagination.
      *
      * @param agentId identifier of the addressed agent
      * @param request incoming HTTP request
-     * @param sessionId identifier of the conversation
-     * @param userId optional user filter
-     * @param status optional goal status filter
-     * @param closedFrom optional lower bound on the closing time
-     * @param closedTo optional upper bound on the closing time
+     * @param filters optional query filters
      * @return matching goal summaries visible to the caller
      */
     @GetMapping(BASE)
     public List<GoalSummary> list(@PathVariable String agentId, HttpServletRequest request,
-            @RequestParam(name = "session_id", required = false) String sessionId,
-            @RequestParam(name = "user_id", required = false) String userId,
-            @RequestParam(name = "status", required = false) String status,
-            @RequestParam(name = "closed_from", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
-            Instant closedFrom,
-            @RequestParam(name = "closed_to", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
-            Instant closedTo) {
+            @ModelAttribute Filters filters) {
         GoalAccess access = GoalAccess.from(request, agentId, policy);
-        return goals.query(query(agentId, sessionId, userId, status, closedFrom, closedTo), access.scope("list"));
+        return goals.query(filters.query(agentId), access.scope("list"));
     }
 
-    private static GoalQuery query(String agentId, String sessionId, String userId, String status,
-            Instant closedFrom, Instant closedTo) {
-        if (closedFrom != null && closedTo != null && closedFrom.isAfter(closedTo)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "closed_from must not exceed closed_to");
-        }
-        try {
-            List<GoalStatus> statuses = status == null || status.isBlank() ? List.of()
-                    : Arrays.stream(status.split(",", -1)).map(String::trim).map(GoalStatus::valueOf).toList();
-            return new GoalQuery(agentId, sessionId, userId, statuses, closedFrom, closedTo);
-        } catch (IllegalArgumentException invalid) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "invalid goal status");
+    /**
+     * Request filters shared by both read endpoints. The agent and access scope come from the request path
+     * and authenticated subject.
+     *
+     * @param sessionId identifier of the conversation
+     * @param userId optional user filter
+     * @param status comma-separated goal statuses
+     * @param closedFrom optional lower bound on the closing time
+     * @param closedTo optional upper bound on the closing time
+     */
+    public record Filters(@BindParam("session_id") String sessionId, @BindParam("user_id") String userId,
+            String status, @BindParam("closed_from") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
+            Instant closedFrom, @BindParam("closed_to") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
+            Instant closedTo) {
+        private GoalQuery query(String agentId) {
+            if (closedFrom != null && closedTo != null && closedFrom.isAfter(closedTo)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "closed_from must not exceed closed_to");
+            }
+            try {
+                List<GoalStatus> statuses = status == null || status.isBlank() ? List.of()
+                        : Arrays.stream(status.split(",", -1)).map(String::trim).map(GoalStatus::valueOf).toList();
+                return new GoalQuery(agentId, sessionId, userId, statuses, closedFrom, closedTo);
+            } catch (IllegalArgumentException invalid) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "invalid goal status");
+            }
         }
     }
 
@@ -122,25 +136,14 @@ public final class GoalQueryController {
      *
      * @param agentId identifier of the addressed agent
      * @param request incoming HTTP request
-     * @param sessionId identifier of the conversation
-     * @param userId optional user filter
-     * @param status optional goal status filter
-     * @param closedFrom optional lower bound on the closing time
-     * @param closedTo optional upper bound on the closing time
+     * @param filters optional query filters
      * @return statistics for the matching visible goals
      */
     @GetMapping(BASE + "/statistics")
     public GoalStatistics statistics(@PathVariable String agentId, HttpServletRequest request,
-            @RequestParam(name = "session_id", required = false) String sessionId,
-            @RequestParam(name = "user_id", required = false) String userId,
-            @RequestParam(name = "status", required = false) String status,
-            @RequestParam(name = "closed_from", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
-            Instant closedFrom,
-            @RequestParam(name = "closed_to", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
-            Instant closedTo) {
+            @ModelAttribute Filters filters) {
         GoalAccess access = GoalAccess.from(request, agentId, policy);
-        return goals.statistics(query(agentId, sessionId, userId, status, closedFrom, closedTo),
-                access.scope("statistics"));
+        return goals.statistics(filters.query(agentId), access.scope("statistics"));
     }
 
     private GoalContext require(String agentId, String goalId, HttpServletRequest request) {

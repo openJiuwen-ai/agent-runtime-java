@@ -12,6 +12,7 @@ import com.openjiuwen.service.spec.engine.RemoteInvoker;
 import com.openjiuwen.service.spec.engine.RemoteOutcome;
 import com.openjiuwen.service.spec.engine.RemoteResult;
 import com.openjiuwen.service.spec.engine.RemoteResultSink;
+import com.openjiuwen.service.spec.internal.CallbackInvoker;
 
 import reactor.core.publisher.Mono;
 
@@ -208,13 +209,7 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
                 new com.openjiuwen.service.app.controller.a2a.client.RemoteCall(operation.agentName, message,
                 operation.contextId,
                 isReply ? operation.remoteTaskId : null, metadata, Map.of(), true);
-        try {
-            return caller.callOutcome(call, artifacts);
-        } catch (RuntimeException failure) {
-            CompletableFuture<RemoteCallOutcome> failed = new CompletableFuture<>();
-            failed.completeExceptionally(failure);
-            return failed;
-        }
+        return CallbackInvoker.call(() -> caller.callOutcome(call, artifacts), CompletableFuture::failedFuture);
     }
 
     /**

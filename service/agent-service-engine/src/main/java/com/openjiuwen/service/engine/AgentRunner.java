@@ -305,10 +305,10 @@ final class AgentRunner {
         private boolean hasOverflow;
 
         void chunk(Object data) {
-            String text = OutputEvent.answerChunk(data);
-            if (text == null) {
-                return;
-            }
+            OutputEvent.answerChunk(data).ifPresent(this::append);
+        }
+
+        private void append(String text) {
             if (hasOverflow || text.length() > MAX_ANSWER_BYTES - bytes
                     || (bytes += text.getBytes(StandardCharsets.UTF_8).length) > MAX_ANSWER_BYTES) {
                 hasOverflow = true;

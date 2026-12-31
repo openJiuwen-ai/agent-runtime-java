@@ -14,6 +14,7 @@ import com.openjiuwen.service.goal.InMemoryGoalService;
 import com.openjiuwen.service.spec.engine.RemoteInvoker;
 import com.openjiuwen.service.spec.engine.RuntimeEngine;
 import com.openjiuwen.service.spec.goal.GoalService;
+import com.openjiuwen.service.spec.internal.CallbackInvoker;
 import com.openjiuwen.service.spec.security.EntryAccess;
 import com.openjiuwen.service.spec.security.FineGrainedAuthorizer;
 
@@ -72,17 +73,19 @@ public class RuntimeEngineAutoConfiguration {
                 }
                 Map<String, String> headers = new LinkedHashMap<>();
                 Collections.list(request.getHeaderNames()).forEach(name -> headers.put(name, request.getHeader(name)));
-                try {
+                // A failed resolver must not expose authentication details or fall back to another owner.
+                boolean isResolved = CallbackInvoker.call(() -> {
                     var subject = resolver.resolve(headers);
-                    if (subject != null) {
-                        request.setAttribute(EntryAccess.SUBJECT, subject);
-                        return true;
+                    if (subject == null) {
+                        return false;
                     }
-                } catch (RuntimeException rejected) {
-                    // Never pass authentication details to the client or fall back to another owner.
+                    request.setAttribute(EntryAccess.SUBJECT, subject);
+                    return true;
+                }, rejected -> false);
+                if (!isResolved) {
+                    response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
                 }
-                response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-                return false;
+                return isResolved;
             }
         });
     }

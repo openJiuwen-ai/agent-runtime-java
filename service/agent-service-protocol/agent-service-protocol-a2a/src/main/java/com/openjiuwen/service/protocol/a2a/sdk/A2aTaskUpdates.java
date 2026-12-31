@@ -20,6 +20,7 @@ import com.openjiuwen.service.spec.engine.RuntimeErrorCode;
 import com.openjiuwen.service.spec.engine.Target;
 import com.openjiuwen.service.spec.engine.TrustedSubject;
 import com.openjiuwen.service.spec.goal.GoalWaitReason;
+import com.openjiuwen.service.spec.internal.CallbackInvoker;
 
 import reactor.core.Exceptions;
 import reactor.core.publisher.Flux;
@@ -180,12 +181,12 @@ final class A2aTaskUpdates {
             Task working = Task.builder(current)
                     .status(new TaskStatus(TASK_STATE_WORKING, current.status().message(), null))
                     .metadata(resumed.metadata()).build();
-            try {
+            CallbackInvoker.run(() -> {
                 new TaskManager(id, session, store, null).updateWithMessage(message, working);
-            } catch (RuntimeException failure) {
+            }, failure -> {
                 fail(failure);
                 throw failure;
-            }
+            });
             publish(resumed);
         }
         messageId = message.messageId();
@@ -195,7 +196,7 @@ final class A2aTaskUpdates {
         if (isFailed) {
             throw new IllegalStateException("Task update unconfirmed");
         }
-        try {
+        return CallbackInvoker.call(() -> {
             if (!isTerminal && closing != null) {
                 throw new IllegalStateException("Run output not confirmed");
             }
@@ -206,10 +207,10 @@ final class A2aTaskUpdates {
                 return snapshot();
             }
             return current;
-        } catch (RuntimeException failure) {
+        }, failure -> {
             fail(failure);
             throw failure;
-        }
+        });
     }
 
     synchronized void accept(OutputEvent event) {
@@ -220,9 +221,7 @@ final class A2aTaskUpdates {
         // The snapshot and its observers follow the whole goal. A send stream follows one input only.
         isReplying = messageId.equals(event.messageId());
         try {
-            apply(event);
-        } catch (RuntimeException failure) {
-            fail(failure);
+            CallbackInvoker.run(() -> apply(event), this::fail);
         } finally {
             isReplying = true;
         }
@@ -332,8 +331,8 @@ final class A2aTaskUpdates {
             artifact("message", message);
             return;
         }
-        String text = OutputEvent.answerChunk(value);
-        if (text == null || text.isEmpty()) {
+        String text = OutputEvent.answerChunk(value).orElse("");
+        if (text.isEmpty()) {
             return;
         }
         if (chunks == null) {

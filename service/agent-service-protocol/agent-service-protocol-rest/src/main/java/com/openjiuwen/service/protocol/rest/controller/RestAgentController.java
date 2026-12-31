@@ -84,16 +84,16 @@ public final class RestAgentController {
             String action = input.control() == null ? "send" : input.control().name();
             String goal = input.target().goalId();
             call.authorize(action, goal == null ? Map.of("agentId", agentId, "sessionId", session)
-                    : Map.of("agentId", agentId, "sessionId", session, "goalId", goal), input.stream());
+                    : Map.of("agentId", agentId, "sessionId", session, "goalId", goal), input.isStreaming());
             if (input.control() != null) {
                 return control(call, new ControlCommand(agentId, session, input.messageId(), input.target(),
-                        input.control(), subject), input.stream());
+                        input.control(), subject), input.isStreaming());
             }
             String id = input.messageId() == null ? UUID.randomUUID().toString() : input.messageId();
             InboundMessage message = new InboundMessage(agentId, session, id, subject,
                     List.of(ContentPart.text(input.query())), input.target(), Trigger.USER_INPUT,
                     input.bodyFields().isEmpty() ? Map.of() : Map.of("body", input.bodyFields()));
-            return answer(call, message, input.stream());
+            return answer(call, message, input.isStreaming());
         });
     }
 
