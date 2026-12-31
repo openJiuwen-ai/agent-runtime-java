@@ -46,6 +46,10 @@ public final class TodoSnapshot {
     private TodoSnapshot() {
     }
 
+    /** 前端恢复会话时使用的快照，任务列表为空表示清空面板。 */
+    public record FrontendSnapshot(List<Map<String, Object>> todos) {
+    }
+
     /**
      * Resolve the todo directory of a workspace: the directory
      * {@code TodoToolProvider} writes {@code {session_id}/todo.json} into.
@@ -61,22 +65,20 @@ public final class TodoSnapshot {
      * Read the todo items of one session the way the frontend restores them, the
      * counterpart of {@code load_todo_snapshot_for_frontend}.
      *
-     * <p>A session without a todo file yields an empty list so the frontend clears
-     * the panel it has; a file that cannot be read yields an empty {@link Optional}
-     * so the caller keeps the panel as it is, as the Python kernel does.
+     * <p>文件不存在时返回包含空列表的快照；无法读取时不返回快照，保留前端面板原有内容。
      *
      * @param workspaceRoot the workspace the todo tools of the session write into
      * @param sessionId the session whose todo file is read
-     * @return the formatted items, or an empty {@link Optional} when the file cannot be read
+     * @return 前端快照，会话路径无效或读取失败时返回 {@link Optional#empty()}
      */
-    public static Optional<List<Map<String, Object>>> loadForFrontend(Path workspaceRoot, String sessionId) {
+    public static Optional<FrontendSnapshot> loadForFrontend(Path workspaceRoot, String sessionId) {
         Path root = todoRoot(workspaceRoot);
         Optional<Path> file = todoFile(root, sessionId);
         if (file.isEmpty()) {
             return Optional.empty();
         }
         if (!Files.exists(file.get(), LinkOption.NOFOLLOW_LINKS)) {
-            return Optional.of(new ArrayList<>());
+            return Optional.of(new FrontendSnapshot(List.of()));
         }
         try {
             if (Files.isSymbolicLink(file.get()) || !file.get().toRealPath().startsWith(root.toRealPath())) {
@@ -84,7 +86,7 @@ public final class TodoSnapshot {
                 return Optional.empty();
             }
             List<?> raw = MAPPER.readValue(file.get().toFile(), List.class);
-            return Optional.of(formatTodosForFrontend(raw));
+            return Optional.of(new FrontendSnapshot(formatTodosForFrontend(raw)));
         } catch (IOException | IllegalArgumentException error) {
             LOG.debug("[TodoSnapshot] todo file of session {} cannot be read: {}", sessionId, error.getMessage());
             return Optional.empty();

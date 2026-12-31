@@ -53,7 +53,7 @@ class TodoSnapshotTest {
     @Test
     void aSessionWithoutATodoFileRestoresAnEmptyList() {
         // Present and empty: the frontend clears the panel, which differs from "no snapshot".
-        assertEquals(List.of(), TodoSnapshot.loadForFrontend(workspace, "s1").orElseThrow());
+        assertEquals(List.of(), TodoSnapshot.loadForFrontend(workspace, "s1").orElseThrow().todos());
     }
 
     @Test
@@ -68,7 +68,7 @@ class TodoSnapshotTest {
                 ]
                 """, StandardCharsets.UTF_8);
 
-        List<Map<String, Object>> todos = TodoSnapshot.loadForFrontend(workspace, "s1").orElseThrow();
+        List<Map<String, Object>> todos = TodoSnapshot.loadForFrontend(workspace, "s1").orElseThrow().todos();
 
         assertEquals(2, todos.size());
         assertEquals("todo-1", todos.get(0).get("id"));
@@ -76,7 +76,7 @@ class TodoSnapshotTest {
         assertEquals("writing", todos.get(1).get("activeForm"));
         assertEquals("in_progress", todos.get(1).get("status"));
         // Another session has its own file.
-        assertEquals(List.of(), TodoSnapshot.loadForFrontend(workspace, "s2").orElseThrow());
+        assertEquals(List.of(), TodoSnapshot.loadForFrontend(workspace, "s2").orElseThrow().todos());
     }
 
     @Test

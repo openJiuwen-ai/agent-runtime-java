@@ -972,13 +972,13 @@ public final class AgentServerHandler implements E2ARequestHandler {
         // The todo tools of the session write under the project directory of the session, the same directory
         // the agent of a turn is given as its workspace.
         Path projectDirectory = Path.of(projectDirectory(session.projectDir(), sessionId, request));
-        Optional<List<Map<String, Object>>> todos = TodoSnapshot.loadForFrontend(projectDirectory, sessionId);
-        if (todos.isEmpty()) {
+        Optional<TodoSnapshot.FrontendSnapshot> snapshot = TodoSnapshot.loadForFrontend(projectDirectory, sessionId);
+        if (snapshot.isEmpty()) {
             return;
         }
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("event_type", E2AResponse.EVENT_TODO_UPDATED);
-        event.put("todos", todos.get());
+        event.put("todos", snapshot.get().todos());
         event.put("session_id", sessionId);
         channel.send(E2AResponse.chunk(request.requestId(), event, request.channel(), 0));
     }
