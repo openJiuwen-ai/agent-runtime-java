@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.rails;
@@ -30,24 +30,10 @@ import java.util.Set;
  * @since 2026-12-23
  */
 public final class HarnessQuotaRail extends BaseInterruptRail {
-
     /** The tool the guard covers, the unified write entry of the system operations. */
     public static final String WRITE_TOOL = "write_file";
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
-
-    /** Decides whether one write may go ahead. */
-    @FunctionalInterface
-    public interface WriteCheck {
-        /**
-         * Checks one write.
-         *
-         * @param agentWorkspace the directory the agent works in, which the path of the write is relative to
-         * @param arguments the arguments of the tool call, with the path and the content
-         * @return the refusal detail, or {@code null} when the write fits
-         */
-        String refuse(Path agentWorkspace, Map<String, Object> arguments);
-    }
 
     private final WriteCheck check;
     private final Path agentWorkspace;
@@ -62,6 +48,19 @@ public final class HarnessQuotaRail extends BaseInterruptRail {
         super(Set.of(WRITE_TOOL));
         this.check = check;
         this.agentWorkspace = agentWorkspace.toAbsolutePath().normalize();
+    }
+
+    /** Decides whether one write may go ahead. */
+    @FunctionalInterface
+    public interface WriteCheck {
+        /**
+         * Checks one write.
+         *
+         * @param agentWorkspace the directory the agent works in, which the path of the write is relative to
+         * @param arguments the arguments of the tool call, with the path and the content
+         * @return the refusal detail, or {@code null} when the write fits
+         */
+        String refuse(Path agentWorkspace, Map<String, Object> arguments);
     }
 
     @Override

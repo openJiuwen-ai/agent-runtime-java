@@ -20,6 +20,8 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -35,11 +37,12 @@ class PooledTurnFactoryTest {
 
     private final AgentPool pool = AgentPool.of(EnterpriseEdition.resolve("enterprise", name -> null), Set.of());
     private final List<RecordingAgent> built = new ArrayList<>();
-    private final PooledTurnFactory factory = new PooledTurnFactory(pool, (profile, equipment, request) -> {
+    private final RoutingAgentHandler.EquippedFactory builder = (profile, equipment, request) -> {
         RecordingAgent agent = new RecordingAgent();
         built.add(agent);
         return agent;
-    });
+    };
+    private final PooledTurnFactory factory = new PooledTurnFactory(pool, builder);
 
     @AfterEach
     void tearDown() {
@@ -74,10 +77,73 @@ class PooledTurnFactoryTest {
         assertThat(built).extracting(agent -> agent.stops).containsExactly(0, 1, 1);
     }
 
-    private void turn(TurnEquipment equipment) {
+    @Test
+    void build_agentLostItsServers_isReplacedOnceAndThenReused() {
+        turn(equipment(Set.of(), List.of()));
+        built.get(0).isReusable = false;
+        turn(equipment(Set.of(), List.of()));
+        turn(equipment(Set.of(), List.of()));
+
+        assertThat(built).extracting(agent -> agent.stops).containsExactly(1, 0);
+
+        built.get(1).isReusable = false;
+        turn(equipment(Set.of(), List.of()));
+
+        assertThat(built).extracting(agent -> agent.stops).containsExactly(1, 1, 0);
+    }
+
+    @Test
+    void build_asksTheAgentForTheServersOfTheTurn() {
+        turn(equipment(Set.of(), List.of()));
+        turn(new TurnEquipment(List.of(Path.of("skills")), Set.of(), "tenant-a", List.of(), List.of("docs")));
+
+        assertThat(built).hasSize(1);
+        assertThat(built.get(0).asked).isEqualTo(List.of("docs"));
+    }
+
+    @Test
+    void build_runWhoseWorkspaceIsDeleted_leavesNothingInThePool() {
         ServeRequest request = new ServeRequest();
-        request.setMetadata(Map.of(AgentServerHandler.TENANT_KEY_KEY, "tenant-a", "mode", "agent", "project_dir",
-                "/projects/one"));
+        request.setMetadata(Map.of(AgentServerHandler.TENANT_KEY_KEY, "tenant-a", AgentServerHandler.SINGLE_USE_KEY,
+                true));
+
+        factory.build(PROFILE, equipment(Set.of(), List.of()), request).stop();
+
+        assertThat(built).extracting(agent -> agent.stops).containsExactly(1);
+    }
+
+    @Test
+    void build_sameSlotSpelledDifferently_reusesTheAgent() {
+        turn(factory, equipment(Set.of(), List.of()), "agent", "/projects/one");
+        turn(factory, equipment(Set.of(), List.of()), "", "/projects/one/");
+
+        // The slot key follows the Python agent cache key: a blank mode is {@code agent}, and the project
+        // directory is an absolute path whatever way it is spelled.
+        assertThat(built).hasSize(1);
+    }
+
+    @Test
+    void build_changedInstanceSettings_rebuildsTheAgent() {
+        Map<String, Object> settings = new HashMap<>(Map.of("max_iterations", 8));
+        PooledTurnFactory configured = new PooledTurnFactory(pool, builder, request -> Map.copyOf(settings));
+
+        turn(configured, equipment(Set.of(), List.of()), "agent", "/projects/one");
+        turn(configured, equipment(Set.of(), List.of()), "agent", "/projects/one");
+        settings.put("max_iterations", 12);
+        turn(configured, equipment(Set.of(), List.of()), "agent", "/projects/one");
+
+        // A turn whose instance settings differ from the ones the agent was built with gets a rebuilt agent.
+        assertThat(built).extracting(agent -> agent.stops).containsExactly(1, 0);
+    }
+
+    private void turn(TurnEquipment equipment) {
+        turn(factory, equipment, "agent", "/projects/one");
+    }
+
+    private void turn(PooledTurnFactory factory, TurnEquipment equipment, String mode, String projectDir) {
+        ServeRequest request = new ServeRequest();
+        request.setMetadata(Map.of(AgentServerHandler.TENANT_KEY_KEY, "tenant-a", "mode", mode, "project_dir",
+                projectDir));
         factory.build(PROFILE, equipment, request).stop();
     }
 
@@ -90,8 +156,16 @@ class PooledTurnFactoryTest {
                 null);
     }
 
-    private static final class RecordingAgent implements AgentHandler {
+    private static final class RecordingAgent implements AgentHandler, ReusableAgent {
         private int stops;
+        private boolean isReusable = true;
+        private Collection<String> asked;
+
+        @Override
+        public boolean isReusable(Collection<String> mcpNames) {
+            asked = mcpNames;
+            return isReusable;
+        }
 
         @Override
         public QueryResponse query(ServeRequest request) {

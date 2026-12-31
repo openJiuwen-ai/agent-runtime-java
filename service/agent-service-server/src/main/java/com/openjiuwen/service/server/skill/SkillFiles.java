@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.skill;
@@ -32,7 +32,6 @@ import java.util.Optional;
  * @since 2026-12-23
  */
 final class SkillFiles {
-
     /** Business code of a path that must not be read. */
     static final String CODE_UNSAFE_PATH = "SKILL_UNSAFE_PATH";
 
@@ -132,7 +131,7 @@ final class SkillFiles {
         String normalized = requested.replace('\\', '/');
         Path candidate = resolve(root, normalized);
         if (!Files.exists(candidate)) {
-            throw new SkillPackageException(CODE_NOT_FOUND, "File not found: " + normalized, null, null);
+            throw new SkillPackageException(CODE_NOT_FOUND, "文件不存在: " + normalized, null, null);
         }
         // The real path decides: a link inside the skill may point anywhere.
         Path real = candidate.toRealPath();
@@ -164,15 +163,20 @@ final class SkillFiles {
         }
     }
 
-    /** A hard link shares its content with a file elsewhere, which no path comparison can see. */
+    /**
+     * A hard link shares its content with a file elsewhere, which no path comparison can see.
+     *
+     * @param file the file that is checked
+     * @return whether the file is a hard link to a file elsewhere
+     * @throws IOException when the file attributes cannot be read
+     */
     private static boolean isHardLinked(Path file) throws IOException {
         return file.getFileSystem().supportedFileAttributeViews().contains("unix")
                 && Files.getAttribute(file, "unix:nlink") instanceof Integer count && count > 1;
     }
 
     private static SkillPackageException unsafe() {
-        return new SkillPackageException(CODE_UNSAFE_PATH, "The path does not name a readable file of the skill", null,
-                null);
+        return new SkillPackageException(CODE_UNSAFE_PATH, "文件路径非法或指向保留目录", null, null);
     }
 
     private static String mimeType(Path file) {

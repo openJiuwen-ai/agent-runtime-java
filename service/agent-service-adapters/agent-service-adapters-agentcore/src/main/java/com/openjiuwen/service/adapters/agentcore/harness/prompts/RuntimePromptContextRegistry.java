@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.prompts;
@@ -14,9 +14,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>Migrated from the private repository's {@code jiuwenswarm-server} module, {@code server/agent/prompt}
  * package. The protocol layer stores one context per conversation before the execution starts;
  * {@link RuntimePromptRail} reads it on the model-call thread.
+ *
+ * @since 2026-12-21
  */
 public final class RuntimePromptContextRegistry {
-
     private static final String TEAM_CONVERSATION_MARKER = "-team-";
 
     private static final Map<String, RuntimePromptContext> CONTEXTS = new ConcurrentHashMap<>();
@@ -70,7 +71,9 @@ public final class RuntimePromptContextRegistry {
         }
     }
 
-    /** Remove every conversation, for example when the server shuts down. */
+    /**
+     * Remove every conversation, for example when the server shuts down.
+     */
     public static void clear() {
         CONTEXTS.clear();
     }

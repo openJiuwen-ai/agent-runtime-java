@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.workspace;
@@ -37,15 +37,18 @@ import java.util.zip.ZipOutputStream;
  * @since 2026-12-23
  */
 public final class WorkspaceService {
-
     /** Deepest directory level a deletion may reach, counted from the directory that is deleted. */
     public static final int DEFAULT_MAX_DELETE_DEPTH = 32;
+
     /** Most entries a deletion may remove. */
     public static final int DEFAULT_MAX_DELETE_ENTRIES = 5000;
+
     /** Bytes a preview returns unless the request asks for another limit. */
     public static final int DEFAULT_PREVIEW_MAX_BYTES = 512 * 1024;
+
     /** Most bytes a preview returns, whatever the request asks for. */
     public static final int PREVIEW_HARD_MAX_BYTES = 1024 * 1024;
+
     /** Most bytes a download carries. */
     public static final long DEFAULT_MAX_DOWNLOAD_BYTES = 100L * 1024 * 1024;
     private static final Map<String, String> MIME_TYPES = Map.ofEntries(
@@ -56,49 +59,6 @@ public final class WorkspaceService {
             Map.entry("pdf", "application/pdf"), Map.entry("png", "image/png"),
             Map.entry("jpg", "image/jpeg"), Map.entry("jpeg", "image/jpeg"), Map.entry("gif", "image/gif"),
             Map.entry("svg", "image/svg+xml"), Map.entry("webp", "image/webp"), Map.entry("zip", "application/zip"));
-
-    /** A business failure of the workspace interface. The code is the one the gateway and the console expect. */
-    public static final class WorkspaceException extends RuntimeException {
-        private final String code;
-        private final Map<String, Object> details;
-
-        /**
-         * Creates the failure.
-         *
-         * @param code the error code, such as {@code BAD_REQUEST}, {@code NOT_FOUND} or {@code FORBIDDEN}
-         * @param message the message, also used as the {@code error} of a failed deletion
-         */
-        public WorkspaceException(String code, String message) {
-            this(code, message, Map.of());
-        }
-
-        /**
-         * Creates the failure with details.
-         *
-         * @param code the error code
-         * @param message the message
-         * @param details the details the response carries
-         */
-        public WorkspaceException(String code, String message, Map<String, Object> details) {
-            super(message);
-            this.code = code;
-            this.details = Map.copyOf(details);
-        }
-
-        /** @return the error code */
-        public String code() {
-            return code;
-        }
-
-        /** @return the details of the failure */
-        public Map<String, Object> details() {
-            return details;
-        }
-    }
-
-    /** A prepared download: the bytes, the file name and the content type. */
-    public record Download(String filename, String contentType, byte[] content) {
-    }
 
     private final Path tenantRoot;
     private final WorkspaceZones zones;
@@ -134,6 +94,57 @@ public final class WorkspaceService {
         this.maxDownloadBytes = Math.max(1, maxDownloadBytes);
     }
 
+    /** A business failure of the workspace interface. The code is the one the gateway and the console expect. */
+    public static final class WorkspaceException extends RuntimeException {
+        private final String code;
+        private final Map<String, Object> details;
+
+        /**
+         * Creates the failure.
+         *
+         * @param code the error code, such as {@code BAD_REQUEST}, {@code NOT_FOUND} or {@code FORBIDDEN}
+         * @param message the message, also used as the {@code error} of a failed deletion
+         */
+        public WorkspaceException(String code, String message) {
+            this(code, message, Map.of());
+        }
+
+        /**
+         * Creates the failure with details.
+         *
+         * @param code the error code
+         * @param message the message
+         * @param details the details the response carries
+         */
+        public WorkspaceException(String code, String message, Map<String, Object> details) {
+            super(message);
+            this.code = code;
+            this.details = Map.copyOf(details);
+        }
+
+        /**
+         * Returns the error code.
+         *
+         * @return the error code
+         */
+        public String code() {
+            return code;
+        }
+
+        /**
+         * Returns the details of the failure.
+         *
+         * @return the details of the failure
+         */
+        public Map<String, Object> details() {
+            return details;
+        }
+    }
+
+    /** A prepared download: the bytes, the file name and the content type. */
+    public record Download(String filename, String contentType, byte[] content) {
+    }
+
     /**
      * Resolves a path of a request to its location, refusing every path that leaves the profile directory.
      *
@@ -164,6 +175,9 @@ public final class WorkspaceService {
      * The location with every existing symbolic link resolved; parts that do not exist yet are kept as
      * written. A directory that was never created therefore still resolves to its lexical location under the
      * profile, the way the Python {@code Path.resolve()} does.
+     *
+     * @param path the path to resolve
+     * @return the path with every existing part resolved to its real location
      */
     private static Path realPath(Path path) {
         Path existing = path;
@@ -275,12 +289,12 @@ public final class WorkspaceService {
         } catch (IOException error) {
             throw new WorkspaceException("INTERNAL_ERROR", error.getMessage());
         }
-        boolean truncated = sample.length > limit;
-        byte[] content = truncated ? java.util.Arrays.copyOf(sample, (int) limit) : sample;
+        boolean isTruncated = sample.length > limit;
+        byte[] content = isTruncated ? java.util.Arrays.copyOf(sample, (int) limit) : sample;
         if (looksBinary(content)) {
-            return previewResult(relative, truncated, null);
+            return previewResult(relative, isTruncated, null);
         }
-        return previewResult(relative, truncated, new String(content, StandardCharsets.UTF_8));
+        return previewResult(relative, isTruncated, new String(content, StandardCharsets.UTF_8));
     }
 
     /**
@@ -322,7 +336,7 @@ public final class WorkspaceService {
         }
         try {
             List<Path> files = new ArrayList<>();
-            long total = 0;
+            long total = 0L;
             try (Stream<Path> stream = Files.walk(target)) {
                 for (Path path : (Iterable<Path>) stream::iterator) {
                     // A symbolic link is left out: following it could pack a file from outside the profile.
@@ -365,7 +379,7 @@ public final class WorkspaceService {
         if (!Files.isDirectory(tenantRoot)) {
             return 0;
         }
-        long total = 0;
+        long total = 0L;
         try (Stream<Path> stream = Files.walk(tenantRoot)) {
             for (Path path : (Iterable<Path>) stream::iterator) {
                 if (Files.isSymbolicLink(path) || !Files.isRegularFile(path)) {
@@ -384,7 +398,11 @@ public final class WorkspaceService {
         return total;
     }
 
-    /** The profile directory with its own links resolved; the base of every containment check. */
+    /**
+     * The profile directory with its own links resolved; the base of every containment check.
+     *
+     * @return the real location of the profile directory
+     */
     private Path profileRoot() {
         try {
             return Files.exists(tenantRoot) ? tenantRoot.toRealPath() : tenantRoot;
@@ -404,20 +422,20 @@ public final class WorkspaceService {
     private Map<String, Object> entry(String parent, Path child) throws IOException {
         BasicFileAttributes attributes = Files.readAttributes(child, BasicFileAttributes.class,
                 LinkOption.NOFOLLOW_LINKS);
-        boolean directory = attributes.isDirectory();
+        boolean isDirectory = attributes.isDirectory();
         String name = child.getFileName().toString();
         String relativePath = parent.isEmpty() ? name : parent + "/" + name;
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("name", name);
         entry.put("relative_path", relativePath);
-        entry.put("is_dir", directory);
+        entry.put("is_dir", isDirectory);
         // The size of a directory is not measured while listing; the console asks for it separately.
-        entry.put("size_bytes", directory ? null : attributes.size());
+        entry.put("size_bytes", isDirectory ? null : attributes.size());
         entry.put("mtime_ms", attributes.lastModifiedTime().toMillis());
         entry.put("ctime_ms", attributes.creationTime().toMillis());
         entry.put("zone", zones.classify(relativePath).wireName());
         entry.put("deletable", zones.isDeletable(relativePath));
-        entry.put("mime_hint", directory ? null : mimeHint(name));
+        entry.put("mime_hint", isDirectory ? null : mimeHint(name));
         return entry;
     }
 
@@ -428,10 +446,10 @@ public final class WorkspaceService {
         return result;
     }
 
-    private static Map<String, Object> previewResult(String relativePath, boolean truncated, String content) {
+    private static Map<String, Object> previewResult(String relativePath, boolean isTruncated, String content) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("relative_path", relativePath);
-        result.put("truncated", truncated);
+        result.put("truncated", isTruncated);
         result.put("content", content);
         return result;
     }
@@ -451,12 +469,12 @@ public final class WorkspaceService {
             lexical = lexical.resolve(part);
         }
         Path root = profileRoot();
-        boolean link = Files.isSymbolicLink(lexical);
-        if (!link && !Files.exists(lexical, LinkOption.NOFOLLOW_LINKS)) {
+        boolean isLink = Files.isSymbolicLink(lexical);
+        if (!isLink && !Files.exists(lexical, LinkOption.NOFOLLOW_LINKS)) {
             return deleteResult(relative, "not_found");
         }
         try {
-            if (link) {
+            if (isLink) {
                 // Only the link goes; its target may lie outside the profile and must stay.
                 Files.delete(lexical);
                 return deleteResult(relative, null, 0);
@@ -493,11 +511,15 @@ public final class WorkspaceService {
     /**
      * Checks that the deletion stays within its limits and returns the bytes it frees.
      *
-     * @throws WorkspaceException {@code BAD_REQUEST} with {@code delete_too_deep} or {@code delete_too_many}
+     * @param directory the directory the deletion starts at
+     * @return the bytes the deletion frees
+     * @throws IOException when the directory cannot be walked
+     * @throws WorkspaceException {@code BAD_REQUEST} with {@code delete_too_deep} or {@code delete_too_many} when a
+     *         limit is exceeded
      */
     private long assertDeleteBudget(Path directory) throws IOException {
-        long freed = 0;
-        long count = 0;
+        long freed = 0L;
+        long count = 0L;
         // The walk reaches one level past the depth limit, which is enough to see a directory too deep.
         try (Stream<Path> stream = Files.walk(directory, maxDeleteDepth + 1)) {
             for (Path path : (Iterable<Path>) stream::iterator) {
@@ -522,7 +544,12 @@ public final class WorkspaceService {
         return freed;
     }
 
-    /** Removes a directory tree from the leaves up, without following a symbolic link. */
+    /**
+     * Removes a directory tree from the leaves up, without following a symbolic link.
+     *
+     * @param directory the directory to remove
+     * @throws IOException when a file or directory cannot be removed
+     */
     private static void removeTree(Path directory) throws IOException {
         List<Path> paths = new ArrayList<>();
         try (Stream<Path> stream = Files.walk(directory)) {
@@ -549,7 +576,12 @@ public final class WorkspaceService {
         return result;
     }
 
-    /** Python's rule: a NUL byte, or many unprintable control characters, make a binary file. */
+    /**
+     * Python's rule: a NUL byte, or many unprintable control characters, make a binary file.
+     *
+     * @param sample the leading bytes of the file
+     * @return whether the file is taken to be binary
+     */
     private static boolean looksBinary(byte[] sample) {
         if (sample.length == 0) {
             return false;

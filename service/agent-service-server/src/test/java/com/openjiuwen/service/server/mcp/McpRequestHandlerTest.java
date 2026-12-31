@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.mcp;
@@ -27,6 +27,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -57,9 +58,9 @@ import java.util.function.Function;
  */
 @Timeout(30)
 class McpRequestHandlerTest {
-
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String SECRET = "tok-9f8e7d6c5b4a";
+    private static final List<McpToolInfo> TOOLS = List.of(new McpToolInfo("search", "Searches"));
 
     @TempDir
     private Path dataRoot;
@@ -108,6 +109,21 @@ class McpRequestHandlerTest {
         assertThat(server.at("/headers/X").asText()).isEqualTo("${VAR}");
         assertThat(server.path("update_time").asLong()).isPositive();
         assertThat(connector.connected).isEmpty();
+    }
+
+    /**
+     * The rule of the Python kernel: the name or the content of a value decides.
+     */
+    @Test
+    void register_answer_masksOnlyWhatLooksLikeASecret() {
+        Map<String, Object> answer = ok("mcp.register_custom", Map.of("name", "web", "transport", "http",
+                "url", "https://example.com/mcp", "headers", Map.of("X-Client", "demo", "X_API_KEY", "k1",
+                        "X-Auth", "Bearer abc", "Authorization", "${T}")));
+
+        assertThat(answer.get("item")).asInstanceOf(InstanceOfAssertFactories.MAP)
+                .containsEntry("url", "https://example.com/mcp")
+                .containsEntry("headers", Map.of("X-Client", "demo", "X_API_KEY", "***", "X-Auth", "***",
+                        "Authorization", "***"));
     }
 
     @Test
@@ -478,7 +494,6 @@ class McpRequestHandlerTest {
         // Given: a connect with a token the server is about to refuse.
         tokenServer("web");
         connector.block();
-        CountDownLatch oldRelease = connector.release;
         connector.behaviour = spec -> {
             if (spec.headers().containsValue("Bearer " + SECRET)) {
                 throw new McpConnectException("MCP_AUTH_REJECTED", "x", null, null);
@@ -491,6 +506,7 @@ class McpRequestHandlerTest {
         // When: the user corrects the token and connects again.
         ok("mcp.save_credentials", Map.of("name", "web", "tokens", Map.of("T", "corrected")));
         assertThat(shownState("web")).isEqualTo("disconnected");
+        CountDownLatch oldRelease = connector.release;
         connector.release = new CountDownLatch(0);
         Map<String, Object> second = ok("mcp.connect", Map.of("name", "web"));
         oldRelease.countDown();
@@ -848,8 +864,6 @@ class McpRequestHandlerTest {
     private static Map<String, Object> map(Object value) {
         return (Map<String, Object>) value;
     }
-
-    private static final List<McpToolInfo> TOOLS = List.of(new McpToolInfo("search", "Searches"));
 
     /**
      * Behaviour of the mocked connection owner: it keeps connections by scope and name, as the real one does, and can

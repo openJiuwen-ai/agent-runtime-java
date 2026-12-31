@@ -18,7 +18,6 @@ import java.util.function.Function;
  * Python kernel's per-type values, and an unknown type stays unusable instead of guessing.
  */
 class GatewayDbSettingsTest {
-
     @Test
     void mysqlReadsThePythonDefaults() {
         Map<String, String> env = Map.of(

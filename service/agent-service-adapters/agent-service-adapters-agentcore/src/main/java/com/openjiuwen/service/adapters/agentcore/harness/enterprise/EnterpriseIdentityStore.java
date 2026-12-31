@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.enterprise;
@@ -7,6 +7,7 @@ package com.openjiuwen.service.adapters.agentcore.harness.enterprise;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -38,9 +39,9 @@ import java.util.Map;
  * @since 2026-12-23
  */
 public final class EnterpriseIdentityStore {
-
     /** Name of the record file. */
     public static final String FILE_NAME = ".agent_identity.json";
+
     /** Version of the record layout. */
     public static final int SCHEMA_VERSION = 1;
 
@@ -51,11 +52,11 @@ public final class EnterpriseIdentityStore {
             .enable(SerializationFeature.INDENT_OUTPUT);
     private static final DateTimeFormatter TIMESTAMP = DateTimeFormatter.ISO_OFFSET_DATE_TIME;
 
-    /** What a record holds. */
-    public record Record(String currentAgentId, List<Map<String, String>> agents) {
+    private EnterpriseIdentityStore() {
     }
 
-    private EnterpriseIdentityStore() {
+    /** What a record holds. */
+    public record Record(String currentAgentId, List<Map<String, String>> agents) {
     }
 
     /**
@@ -141,7 +142,12 @@ public final class EnterpriseIdentityStore {
         }
     }
 
-    /** @return the record file of a tenant */
+    /**
+     * Returns the record file of the tenant.
+     *
+     * @param tenantAgentRoot the agent root of the tenant
+     * @return the record file of the tenant
+     */
     public static Path identityFile(Path tenantAgentRoot) {
         return tenantAgentRoot.resolve("workspace").resolve(FILE_NAME);
     }
@@ -161,7 +167,13 @@ public final class EnterpriseIdentityStore {
         }
     }
 
-    /** @return the recorded entry of an agent, or {@code null} when the record has none */
+    /**
+     * Returns the recorded entry of the agent, or {@code null} when the record has none.
+     *
+     * @param agents the recorded entries to search
+     * @param agentId the id of the agent to find
+     * @return the recorded entry of the agent, or {@code null} when the record has none
+     */
     private static Map<String, String> findAgent(List<Map<String, String>> agents, String agentId) {
         for (Map<String, String> agent : agents) {
             if (agentId.equals(agent.get("agent_id"))) {

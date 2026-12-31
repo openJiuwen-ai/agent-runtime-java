@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.mcp;
@@ -30,7 +30,6 @@ import java.util.regex.Pattern;
  * @since 2026-12-23
  */
 final class McpServerDefinition {
-
     /** Keys an edit always replaces: the form shows them all and leaves out the empty ones. */
     private static final List<String> REQUIRED_KEYS = List.of("transport", "command", "args", "env", "url", "headers",
             "server_id_scope", "integration_type");
@@ -170,8 +169,9 @@ final class McpServerDefinition {
         }
         Duration timeout = server.get("timeout_s") instanceof Number seconds && seconds.longValue() > 0
                 ? Duration.ofSeconds(seconds.longValue()) : null;
-        return new Resolution(new McpServerSpec(name, transport, command, args, env, url, headers, timeout),
-                List.of());
+        String directory = isStdio ? text(server.get("cwd")) : "";
+        return new Resolution(new McpServerSpec(name, transport, command, args, env, url, headers, timeout,
+                directory), List.of());
     }
 
     /**
@@ -214,6 +214,10 @@ final class McpServerDefinition {
 
     /**
      * Without explicit arguments the command field may hold the whole call, for example {@code npx -y server}.
+     *
+     * @param definition the definition that receives the command and its arguments
+     * @param command the command that starts the server, which may hold the whole call
+     * @param args the explicit arguments of the command, may be absent
      */
     private static void putCommand(Map<String, Object> definition, String command, Object args) {
         if (command.isEmpty()) {

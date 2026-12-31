@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.bridge;
@@ -17,16 +17,15 @@ import java.util.Map;
  * @since 2026-12-18
  */
 public final class HandlerResult {
-
-    private final boolean success;
+    private final boolean isSuccessful;
     private final Map<String, Object> result;
     private final String code;
     private final String message;
     private final Map<String, Object> details;
 
-    private HandlerResult(boolean success, Map<String, Object> result, String code, String message,
+    private HandlerResult(boolean isSuccessful, Map<String, Object> result, String code, String message,
             Map<String, Object> details) {
-        this.success = success;
+        this.isSuccessful = isSuccessful;
         this.result = result;
         this.code = code;
         this.message = message;
@@ -67,27 +66,47 @@ public final class HandlerResult {
         return new HandlerResult(false, null, code, message, details == null ? Map.of() : details);
     }
 
-    /** True when the handler succeeded. */
+    /**
+     * Returns whether the handler succeeded.
+     *
+     * @return whether the handler succeeded
+     */
     public boolean isSuccess() {
-        return success;
+        return isSuccessful;
     }
 
-    /** The business result, never null on success. */
+    /**
+     * Returns the business result, never {@code null} on success.
+     *
+     * @return the business result, never {@code null} on success
+     */
     public Map<String, Object> getResult() {
         return result;
     }
 
-    /** The business code, null on success. */
+    /**
+     * Returns the business code, {@code null} on success.
+     *
+     * @return the business code, {@code null} on success
+     */
     public String getCode() {
         return code;
     }
 
-    /** The human readable text, null on success. */
+    /**
+     * Returns the human readable text, {@code null} on success.
+     *
+     * @return the human readable text, {@code null} on success
+     */
     public String getMessage() {
         return message;
     }
 
-    /** Further fields of a failure, never null. */
+    /**
+     * Returns the further fields of a failure, never {@code null}.
+     *
+     * @return the further fields of a failure, never {@code null}
+     */
     public Map<String, Object> getDetails() {
         return details;
     }

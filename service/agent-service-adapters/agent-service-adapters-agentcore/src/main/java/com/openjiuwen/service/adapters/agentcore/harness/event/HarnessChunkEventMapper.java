@@ -1,10 +1,11 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.event;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+
 import com.openjiuwen.core.foundation.llm.schema.ToolCall;
 import com.openjiuwen.core.foundation.llm.schema.UsageMetadata;
 import com.openjiuwen.service.adapters.agentcore.harness.file.FileDownloadTokens;
@@ -45,7 +46,6 @@ import java.util.Set;
  * @since 2026-12-18
  */
 public final class HarnessChunkEventMapper implements ChunkEventMapper {
-
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private static final Set<String> NON_TEXT_CHUNK_TYPES = Set.of(
@@ -83,11 +83,13 @@ public final class HarnessChunkEventMapper implements ChunkEventMapper {
 
     private int lastUsageMaximum = -1;
 
-    private boolean lastUsageEstimated;
+    private boolean isLastUsageEstimated;
 
-    private boolean actualUsageSeen;
+    private boolean isActualUsageSeen;
 
-    /** Create a mapper without context accounting, for callers that do not track context usage. */
+    /**
+     * Create a mapper without context accounting, for callers that do not track context usage.
+     */
     public HarnessChunkEventMapper() {
         this(0, "");
     }
@@ -201,7 +203,7 @@ public final class HarnessChunkEventMapper implements ChunkEventMapper {
     }
 
     @Override
-    public List<Map<String, Object>> closePendingTools(boolean cancelled) {
+    public List<Map<String, Object>> closePendingTools(boolean isCancelled) {
         List<Map<String, Object>> ended = new ArrayList<>();
         for (Map<String, Object> call : List.copyOf(toolEvents)) {
             String id = text(call.get("tool_call_id"));
@@ -209,11 +211,11 @@ public final class HarnessChunkEventMapper implements ChunkEventMapper {
                     || !emittedToolResultIds.add(id)) {
                 continue;
             }
-            String code = cancelled ? "TOOL_CANCELLED" : "TOOL_STREAM_ENDED";
+            String code = isCancelled ? "TOOL_CANCELLED" : "TOOL_STREAM_ENDED";
             Map<String, Object> result = toolResultEvent(Map.of("payload", Map.of(
                     "tool_call_id", id, "tool_name", text(call.get("tool_name")),
                     "success", false, "result", Map.of("success", false, "code", code))));
-            result.put("cancelled", cancelled);
+            result.put("cancelled", isCancelled);
             rememberToolEvent(result);
             ended.add(result);
         }
@@ -233,17 +235,17 @@ public final class HarnessChunkEventMapper implements ChunkEventMapper {
 
     @Override
     public Optional<Map<String, Object>> fallbackUsageEvent() {
-        if (actualUsageSeen || estimatedTokens <= 0 || sameUsage(estimatedTokens, contextMax, true)) {
+        if (isActualUsageSeen || estimatedTokens <= 0 || sameUsage(estimatedTokens, contextMax, true)) {
             return Optional.empty();
         }
         lastUsageTokens = estimatedTokens;
         lastUsageMaximum = contextMax;
-        lastUsageEstimated = true;
+        isLastUsageEstimated = true;
         return Optional.of(contextUsage(estimatedTokens, contextMax, true, modelName));
     }
 
     @Override
-    public Map<String, Object> finalEvent(boolean cancelled) {
+    public Map<String, Object> finalEvent(boolean isCancelled) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("event_type", "chat.final");
         payload.put("content", text.toString());
@@ -252,7 +254,7 @@ public final class HarnessChunkEventMapper implements ChunkEventMapper {
             payload.put("reasoning_content", pendingReasoning.toString());
             payload.put("reasoning_updated_at", reasoningUpdatedAt);
         }
-        if (cancelled) {
+        if (isCancelled) {
             payload.put("cancelled", true);
         }
         return payload;
@@ -283,7 +285,11 @@ public final class HarnessChunkEventMapper implements ChunkEventMapper {
         return toolEvents.stream().map(LinkedHashMap::new).map(Collections::unmodifiableMap).toList();
     }
 
-    /** @return all visible model reasoning observed so far */
+    /**
+     * Returns all visible model reasoning observed so far.
+     *
+     * @return all visible model reasoning observed so far
+     */
     public String reasoning() {
         return reasoning.toString();
     }
@@ -321,8 +327,8 @@ public final class HarnessChunkEventMapper implements ChunkEventMapper {
         if (EVENT_CONTEXT_USAGE.equals(text(outer.get("type")))) {
             int used = integer(first(payload, "tokens_used", "input_tokens", "total_tokens"), 0);
             int maximum = contextMax;
-            boolean estimated = Boolean.TRUE.equals(payload.get("estimated"));
-            return emitUsage(used, maximum, estimated, text(first(payload, "model", "model_name")));
+            boolean isEstimated = Boolean.TRUE.equals(payload.get("estimated"));
+            return emitUsage(used, maximum, isEstimated, text(first(payload, "model", "model_name")));
         }
         Object metadata = first(payload, "usage_metadata", "usageMetadata", "usage");
         int used;
@@ -342,31 +348,31 @@ public final class HarnessChunkEventMapper implements ChunkEventMapper {
         return emitUsage(used, contextMax, false, usageModel);
     }
 
-    private Optional<Map<String, Object>> emitUsage(int used, int maximum, boolean estimated, String usageModel) {
-        if (used <= 0 || sameUsage(used, maximum, estimated)) {
+    private Optional<Map<String, Object>> emitUsage(int used, int maximum, boolean isEstimated, String usageModel) {
+        if (used <= 0 || sameUsage(used, maximum, isEstimated)) {
             return Optional.empty();
         }
         lastUsageTokens = used;
         lastUsageMaximum = maximum;
-        lastUsageEstimated = estimated;
-        actualUsageSeen |= !estimated;
-        return Optional.of(contextUsage(used, maximum, estimated,
+        isLastUsageEstimated = isEstimated;
+        isActualUsageSeen |= !isEstimated;
+        return Optional.of(contextUsage(used, maximum, isEstimated,
                 usageModel.isBlank() ? modelName : usageModel));
     }
 
-    private boolean sameUsage(int used, int maximum, boolean estimated) {
-        return lastUsageTokens == used && lastUsageMaximum == maximum && lastUsageEstimated == estimated;
+    private boolean sameUsage(int used, int maximum, boolean isEstimated) {
+        return lastUsageTokens == used && lastUsageMaximum == maximum && isLastUsageEstimated == isEstimated;
     }
 
-    private static Map<String, Object> contextUsage(int used, int maximum, boolean estimated, String model) {
+    private static Map<String, Object> contextUsage(int used, int maximum, boolean isEstimated, String model) {
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("event_type", EVENT_CONTEXT_USAGE);
         event.put("tokens_used", used);
         event.put("context_max", maximum);
         event.put("rate", maximum > 0 ? Math.min(100D, (double) used / maximum * 100D) : 0D);
         event.put("context_max_known", maximum > 0);
-        event.put("estimated", estimated);
-        event.put("source", estimated ? "local_estimate" : "provider");
+        event.put("estimated", isEstimated);
+        event.put("source", isEstimated ? "local_estimate" : "provider");
         if (!model.isBlank()) {
             event.put("model", model);
         }
@@ -374,7 +380,12 @@ public final class HarnessChunkEventMapper implements ChunkEventMapper {
         return event;
     }
 
-    /** Extract text from the String and Map chunk forms the orchestrator delivers. */
+    /**
+     * Extract text from the String and Map chunk forms the orchestrator delivers.
+     *
+     * @param data the chunk delivered by the orchestrator, in its String or Map form
+     * @return the text carried by the chunk, or an empty string when it carries none
+     */
     public static String extractText(Object data) {
         if (data instanceof String value) {
             return value;
@@ -460,6 +471,8 @@ public final class HarnessChunkEventMapper implements ChunkEventMapper {
             emittedToolCallIds.add(pending.id);
             Map<String, Object> toolCall = new LinkedHashMap<>();
             toolCall.put("id", pending.id);
+            // Clients of the Python kernel read this name.
+            toolCall.put("tool_call_id", pending.id);
             toolCall.put("name", pending.name);
             toolCall.put("arguments", SensitiveDataFilter.sanitize(pending.arguments.toString()));
             toolCall.put("type", pending.type.isBlank() ? "function" : pending.type);
@@ -501,9 +514,10 @@ public final class HarnessChunkEventMapper implements ChunkEventMapper {
         if (toolName.isBlank() && toolCallId.isBlank() && content == null) {
             return Map.of();
         }
-        boolean success = !Boolean.FALSE.equals(payload.get("success")) && !Boolean.TRUE.equals(payload.get("is_error"));
-        if (content instanceof Map<?, ?> contentMap && contentMap.get("success") instanceof Boolean value) {
-            success = success && value;
+        boolean isSuccess = !Boolean.FALSE.equals(payload.get("success"))
+                && !Boolean.TRUE.equals(payload.get("is_error"));
+        if (content instanceof Map<?, ?> contentMap && contentMap.get("success") instanceof Boolean isSuccessFlag) {
+            isSuccess = isSuccess && isSuccessFlag;
         }
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("event_type", "chat.tool_result");
@@ -513,7 +527,7 @@ public final class HarnessChunkEventMapper implements ChunkEventMapper {
         }
         event.put("result", display(content));
         event.put("raw_output", content);
-        event.put("success", success);
+        event.put("success", isSuccess);
         event.put("timestamp", now());
         return event;
     }
@@ -561,7 +575,12 @@ public final class HarnessChunkEventMapper implements ChunkEventMapper {
         return event;
     }
 
-    /** Leaves the descriptor as it is when no token can be issued for the file. */
+    /**
+     * Leaves the descriptor as it is when no token can be issued for the file.
+     *
+     * @param descriptor the file descriptor that receives the token
+     * @param path the path of the file the descriptor refers to
+     */
     private void addDownloadToken(Map<String, Object> descriptor, String path) {
         if (fileDownloadTokens == null) {
             return;

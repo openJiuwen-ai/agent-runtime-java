@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.tools;
@@ -20,12 +20,17 @@ import java.util.Map;
  * one for {@code package_skill}; the cron, browser, multimodal, team and external-script providers stay in the
  * private repository. The bash tool is not among them: agent-core-java registers it, with the hard refusal of
  * prohibited commands built in.
+ *
+ * @since 2026-12-21
  */
 public final class HarnessToolRegistry {
-
     private final Map<String, HarnessToolProvider> providers = new LinkedHashMap<>();
 
-    /** Create the registry used by the single-agent runtime. */
+    /**
+     * Create the registry used by the single-agent runtime.
+     *
+     * @return the registry used by the single-agent runtime
+     */
     public static HarnessToolRegistry defaults() {
         return new HarnessToolRegistry()
                 .register(new WorkspaceToolProvider())

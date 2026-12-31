@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.mcp;
@@ -27,13 +27,12 @@ import java.util.function.Function;
  * The file {@code <mcp directory>/state.json}: definitions and states of the MCP servers, shared with the Python
  * kernel.
  *
- * <p>The file also holds records of packaged connectors, which only the Python kernel manages. They and every key this
- * class does not know are written back unchanged. A file that cannot be understood is never overwritten.
+ * <p>The file also holds records of packaged connectors. Every key this class does not know is written back unchanged.
+ * A file that cannot be understood is never overwritten.
  *
  * @since 2026-12-23
  */
 final class McpStateStore {
-
     /** Key of a record's connection state. */
     static final String STATE = "state";
 
@@ -46,13 +45,20 @@ final class McpStateStore {
     /** Selectable in a conversation. */
     static final String CONNECTED = "connected";
 
+    /** Directory of the packages that come with the product. */
+    static final String BUILTIN_PACKAGES = "mcp_builtins";
+
     private static final String FILE = "state.json";
     private static final String SERVERS = "mcp";
-    private static final String BUILTIN_PACKAGES = "mcp_builtins";
-    private static final List<String> PACKAGE_ROOTS = List.of(BUILTIN_PACKAGES, "mcp_hub", "mcp_local");
+    private static final List<String> PACKAGE_ROOTS = List.of(BUILTIN_PACKAGES, McpPackages.HUB_DIRECTORY,
+            McpPackages.LOCAL_DIRECTORY);
 
     /** Connectors without an MCP server; only a package can define them. */
     private static final Set<String> PACKAGE_ONLY_TYPES = Set.of("cli", "skill-only");
+
+    /** Keys an entry contributes to a record. */
+    private static final Set<String> ENTRY_KEYS = Set.of("transport", "url", "headers", "command", "args", "env",
+            "timeout_s", "server_id_scope", "cwd");
 
     private static final TypeReference<LinkedHashMap<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
@@ -86,6 +92,54 @@ final class McpStateStore {
         Map<String, Map<String, Object>> result = new LinkedHashMap<>();
         servers.keySet().forEach(name -> custom(servers, name).ifPresent(server -> result.put(name, server)));
         return result;
+    }
+
+    /**
+     * Reads the records of packaged connectors. A package that is not connected usually has none.
+     *
+     * @return package id to record, in the order of the file
+     * @throws McpStorageException when the file cannot be read
+     */
+    Map<String, Map<String, Object>> packages() {
+        Map<String, Map<String, Object>> result = new LinkedHashMap<>();
+        serversOf(load()).forEach((name, record) -> {
+            if (record instanceof Map<?, ?> && McpNames.isPathSafe(name) && isPackaged(name)) {
+                result.put(name, asRecord(record));
+            }
+        });
+        return result;
+    }
+
+    /**
+     * Creates or changes the record of a package, as {@code upsert_mcp_record} of the Python kernel does: keys the
+     * entry does not name stay.
+     *
+     * @param servers every record by name, as {@link #update} passes them
+     * @param entry entry of the package, with its {@code name}
+     * @param state new connection state
+     * @param integrationType integration type of the package
+     * @param skills names of the installed skills; none leaves the old list
+     */
+    static void upsert(Map<String, Object> servers, Map<String, Object> entry, String state, String integrationType,
+            List<String> skills) {
+        String name = String.valueOf(entry.get("name"));
+        Map<String, Object> server = new LinkedHashMap<>();
+        if (servers.get(name) instanceof Map<?, ?> before) {
+            server.putAll(asRecord(before));
+        } else {
+            server.put("enabled", false);
+        }
+        entry.forEach((key, value) -> {
+            if (ENTRY_KEYS.contains(key)) {
+                server.put(key, value);
+            }
+        });
+        server.put(STATE, state);
+        server.put("integration_type", integrationType);
+        if (!skills.isEmpty()) {
+            server.put("skills", skills);
+        }
+        servers.put(name, server);
     }
 
     /**
@@ -123,8 +177,7 @@ final class McpStateStore {
         if (!(servers.get(name) instanceof Map<?, ?> raw) || !McpNames.isPathSafe(name) || isPackaged(name)) {
             return Optional.empty();
         }
-        @SuppressWarnings("unchecked") // Jackson creates every JSON object as Map<String, Object>.
-        Map<String, Object> server = (Map<String, Object>) raw;
+        Map<String, Object> server = asRecord(raw);
         boolean hasServer = server.get("transport") != null || server.get("url") != null
                 || server.get("command") != null;
         return hasServer && !PACKAGE_ONLY_TYPES.contains(String.valueOf(server.get("integration_type")))
@@ -151,6 +204,11 @@ final class McpStateStore {
         return hasPackage(BUILTIN_PACKAGES, name);
     }
 
+    @SuppressWarnings("unchecked") // Jackson creates every JSON object as Map<String, Object>.
+    private static Map<String, Object> asRecord(Object raw) {
+        return (Map<String, Object>) raw;
+    }
+
     private boolean hasPackage(String root, String name) {
         try {
             return Files.isDirectory(directory.resolve(root).resolve(name));
@@ -160,7 +218,11 @@ final class McpStateStore {
         }
     }
 
-    /** Reads the file and adds the keys every state has. An absent file is an empty state. */
+    /**
+     * Reads the file and adds the keys every state has. An absent file is an empty state.
+     *
+     * @return the state of the file with the keys every state has
+     */
     private Map<String, Object> load() {
         Map<String, Object> root;
         try {
@@ -183,11 +245,15 @@ final class McpStateStore {
         return root;
     }
 
-    /** Returns the live map of records, so that a change to it is a change to the root. */
+    /**
+     * Returns the live map of records, so that a change to it is a change to the root.
+     *
+     * @param root the state that holds the records
+     * @return the live map of records, so that a change to it is a change to the root
+     */
+    @SuppressWarnings("unchecked") // load() accepts nothing but an object here.
     private static Map<String, Object> serversOf(Map<String, Object> root) {
-        @SuppressWarnings("unchecked") // load() accepts nothing but an object here.
-        Map<String, Object> servers = (Map<String, Object>) root.get(SERVERS);
-        return servers;
+        return (Map<String, Object>) root.get(SERVERS);
     }
 
     private void write(Map<String, Object> root) {

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.agent;
@@ -7,6 +7,7 @@ package com.openjiuwen.service.server.agent;
 import com.openjiuwen.service.e2a.bridge.ChunkEventMapper;
 import com.openjiuwen.service.e2a.bridge.ResponseChannel;
 import com.openjiuwen.service.adapters.agentcore.harness.event.HarnessChunkEventMapper;
+import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpUnavailableException;
 import com.openjiuwen.service.e2a.wire.E2AConstants;
 import com.openjiuwen.service.e2a.wire.E2AResponse;
 import com.openjiuwen.service.server.session.HistoryRecord;
@@ -17,6 +18,7 @@ import com.openjiuwen.service.spec.dto.QueryChunk;
 import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.spi.ServeOrchestrator;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -41,6 +43,11 @@ import java.util.function.Consumer;
  * @since 2026-12-18
  */
 final class ChatExecution {
+    /** Code of the Python kernel for a connector of the administrator that the user selected and that is broken. */
+    static final String CODE_PRESET_UNAVAILABLE = "enterprise_preset_mcp_unavailable";
+
+    /** Code of the error of a turn that needed an approval and could not ask for it. */
+    static final String CODE_APPROVAL_IMPOSSIBLE = "APPROVAL_IMPOSSIBLE";
 
     private static final Logger log = LoggerFactory.getLogger(ChatExecution.class);
     private static final String TERMINAL_COMPLETE = "complete";
@@ -60,6 +67,9 @@ final class ChatExecution {
     private final boolean isResumed;
     private final boolean isEnterprise;
     private final AtomicBoolean terminal = new AtomicBoolean();
+
+    /** Fields of the error event that replace the general ones. */
+    private volatile Map<String, Object> errorDetails = Map.of();
     private volatile PendingInteraction pendingInteraction;
     private volatile long runtimeStateRevision;
 
@@ -78,9 +88,11 @@ final class ChatExecution {
      * @param isEnterprise whether the session belongs to the enterprise edition, which decides the choices an
      *                   approval offers
      * @param onPaused receives this execution when it pauses on an approval, so the caller can record the
-     *                  pending interaction and resume it with the next request
+     *                  pending interaction and resume it with the next request; null when nobody can answer, a
+     *                  tool call that needs an approval then fails the execution
      */
-    ChatExecution(String sessionId, String requestId, String channel, SessionStore store, ServeOrchestrator orchestrator,
+    ChatExecution(String sessionId, String requestId, String channel, SessionStore store,
+            ServeOrchestrator orchestrator,
             ChunkEventMapper mapper, ResponseChannel outbound, boolean isResumed, boolean isEnterprise,
             Consumer<ChatExecution> onPaused) {
         this.sessionId = sessionId;
@@ -95,22 +107,38 @@ final class ChatExecution {
         this.onPaused = onPaused;
     }
 
-    /** @return the request identifier */
+    /**
+     * Returns the request identifier.
+     *
+     * @return the request identifier
+     */
     String requestId() {
         return requestId;
     }
 
-    /** @return whether this execution resumes a paused approval */
+    /**
+     * Returns whether this execution resumes a paused approval.
+     *
+     * @return whether this execution resumes a paused approval
+     */
     boolean isResume() {
         return isResumed;
     }
 
-    /** @return the interaction this execution paused on, null unless it paused */
+    /**
+     * Returns the interaction this execution paused on, {@code null} unless it paused.
+     *
+     * @return the interaction this execution paused on, {@code null} unless it paused
+     */
     PendingInteraction pendingInteraction() {
         return pendingInteraction;
     }
 
-    /** @return whether a terminal transition already happened */
+    /**
+     * Returns whether a terminal transition already happened.
+     *
+     * @return whether a terminal transition already happened
+     */
     boolean isTerminal() {
         return terminal.get();
     }
@@ -139,19 +167,29 @@ final class ChatExecution {
             finish(true, null);
         } catch (RuntimeException error) {
             log.warn("chat failed, session_id={} request_id={}", sessionId, requestId, error);
-            fail(error.getMessage());
+            fail(error);
         } finally {
             // An interrupt that arrived after the end was recorded must not reach the next task of this thread.
             clearInterrupt();
         }
     }
 
-    /** Ends the turn after a failure. What fails after the user cancelled is a consequence of that, not an error. */
-    private void fail(String error) {
+    /**
+     * Ends the turn after a failure. What fails after the user cancelled is a consequence of that, not an error.
+     *
+     * @param error the failure
+     */
+    private void fail(Throwable error) {
         if (outbound.isCancelled()) {
             finish(true, null);
         } else {
-            finish(false, error);
+            for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+                if (cause instanceof McpUnavailableException unavailable && unavailable.isPreset()) {
+                    // The WebUI switches these connectors off in the conversation, as with the Python kernel.
+                    errorDetails = Map.of("code", CODE_PRESET_UNAVAILABLE, "mcp_names", unavailable.names());
+                }
+            }
+            finish(false, error.getMessage());
         }
     }
 
@@ -185,7 +223,7 @@ final class ChatExecution {
 
             @Override
             public void onError(Throwable error) {
-                fail(error == null ? "Agent stream failed" : error.getMessage());
+                fail(error == null ? new IllegalStateException("Agent stream failed") : error);
             }
 
             @Override
@@ -204,24 +242,28 @@ final class ChatExecution {
      * Closes the stream and persists the turn. Exactly one of the terminal transitions runs; later calls
      * are ignored.
      *
-     * @param cancelled whether the gateway interrupted the request
+     * @param isCancelledRequested whether the gateway interrupted the request
      * @param error failure text, null on success
      */
-    void finish(boolean cancelled, String error) {
+    void finish(boolean isCancelledRequested, String error) {
         if (!terminal.compareAndSet(false, true)) {
             return;
         }
         clearInterrupt();
-        mapper.closePendingTools(cancelled).forEach(this::send);
-        boolean failed = error != null && !error.isBlank();
-        if (failed) {
-            send(mapper.errorEvent(E2AConstants.CODE_AGENT_STREAM_ERROR, error));
+        mapper.closePendingTools(isCancelledRequested).forEach(this::send);
+        boolean isFailed = error != null && !error.isBlank();
+        if (isFailed) {
+            Map<String, Object> event = new LinkedHashMap<>(
+                    mapper.errorEvent(E2AConstants.CODE_AGENT_STREAM_ERROR, error));
+            event.putAll(errorDetails);
+            send(event);
         } else {
             mapper.fallbackUsageEvent().ifPresent(this::send);
         }
-        send(processingStatusEvent());
-        sendTerminal(mapper.finalEvent(cancelled));
-        persistAssistant(cancelled, failed ? error : null);
+        // The status comes last: the enterprise gateway ends its event stream there, and an answer after it is lost.
+        send(mapper.finalEvent(isCancelledRequested));
+        sendTerminal(processingStatusEvent());
+        persistAssistant(isCancelledRequested, isFailed ? error : null);
     }
 
     /**
@@ -232,6 +274,12 @@ final class ChatExecution {
      * @param interruptData the interrupt data of the execution
      */
     void pause(Object interruptData) {
+        if (onPaused == null) {
+            errorDetails = Map.of("code", CODE_APPROVAL_IMPOSSIBLE);
+            finish(false, "An approval is required, which nobody can give here, for tool: "
+                    + PendingInteraction.from(interruptData, mapper, requestId).toolName());
+            return;
+        }
         if (!terminal.compareAndSet(false, true)) {
             return;
         }
@@ -280,8 +328,9 @@ final class ChatExecution {
     }
 
     /**
-     * Builds the event that tells the WebUI the turn is no longer processing. It is sent as the frame
-     * before the terminal one: the WebUI only updates the session's processing state from this event, and
+     * Builds the event that tells the WebUI the turn is no longer processing. It is the terminal frame, after
+     * {@code chat.final}, in the order of the Python kernel: the WebUI only updates the session's processing
+     * state from this event, and
      * the personal gateway forwards it for a {@code chat.send} but never synthesizes it, so a turn that ends
      * without it leaves the session shown as processing. The version is written at the top level and under
      * {@code metadata}, the two places the WebUI reads it from.
@@ -320,14 +369,14 @@ final class ChatExecution {
         }
     }
 
-    private void persistAssistant(boolean cancelled, String error) {
-        String status = cancelled ? TERMINAL_CANCELLED : error == null ? TERMINAL_COMPLETE : TERMINAL_ERROR;
+    private void persistAssistant(boolean isCancelledRequested, String error) {
+        String status = isCancelledRequested ? TERMINAL_CANCELLED : error == null ? TERMINAL_COMPLETE : TERMINAL_ERROR;
         try {
             persistToolEvents();
             Map<String, Object> terminalDetails = new LinkedHashMap<>();
             terminalDetails.put("stream_id", requestId);
             terminalDetails.put("sequence", mapper.toolEvents().size() + 1);
-            terminalDetails.put("cancelled", cancelled);
+            terminalDetails.put("cancelled", isCancelledRequested);
             if (error != null) {
                 terminalDetails.put("error", error);
             }
@@ -368,7 +417,8 @@ final class ChatExecution {
 
     private static boolean isInteractiveInterrupt(Object value) {
         if (value instanceof Map<?, ?> map) {
-            if ("__interaction__".equals(text(map.get("type"))) || "permission_interrupt".equals(text(map.get("source")))) {
+            if ("__interaction__".equals(text(map.get("type")))
+                    || "permission_interrupt".equals(text(map.get("source")))) {
                 return true;
             }
             return map.values().stream().anyMatch(ChatExecution::isInteractiveInterrupt);

@@ -61,19 +61,31 @@ public class MockA2ARemoteServerExample {
 
         Map<String, Object> request = MAPPER.readValue(exchange.getRequestBody(), MAP_TYPE);
         String method = String.valueOf(request.getOrDefault("method", ""));
-        if (!"SendMessage".equals(method)) {
+        if (!isMessageMethod(method)) {
             writeJson(exchange, 200, jsonRpcError(request.get("id"), -32601, "Unsupported method: " + method));
             return;
         }
 
+        // The answer is one JSON-RPC response, for a streaming request as well: a client that asked for
+        // message/stream reads a response that is not an event stream as the whole answer.
         writeJson(exchange, 200, sendMessageResponse(request));
     }
 
+    /**
+     * Reports whether a JSON-RPC method carries a message. {@code message/send} and {@code message/stream} are
+     * the methods of the A2A protocol; {@code SendMessage} is the name the Service transport used before Core
+     * supplied its default transport.
+     */
+    private static boolean isMessageMethod(String method) {
+        return "message/send".equals(method) || "message/stream".equals(method) || "SendMessage".equals(method);
+    }
+
     private Map<String, Object> sendMessageResponse(Map<String, Object> request) {
+        // Core's transport sends the flattened payload of a message: query, sessionId and task_id on the
+        // params object. A request that carries a message object keeps the text in its parts.
         Map<String, Object> params = asMap(request.get("params"));
-        Map<String, Object> message = asMap(params.get("message"));
-        Object contextId = message.get("contextId");
-        Object taskId = message.getOrDefault("taskId", contextId);
+        Object contextId = params.get("sessionId");
+        Object taskId = params.getOrDefault("task_id", contextId);
 
         Map<String, Object> responseMessage = new LinkedHashMap<>();
         responseMessage.put("messageId", "mock-a2a-response");
@@ -84,7 +96,7 @@ public class MockA2ARemoteServerExample {
         if (taskId != null) {
             responseMessage.put("taskId", String.valueOf(taskId));
         }
-        String text = firstText(message);
+        String text = queryOf(params);
         responseMessage.put("parts", List.of(Map.of("text", "mock a2a response: " + text)));
 
         Map<String, Object> result = new LinkedHashMap<>();
@@ -95,6 +107,14 @@ public class MockA2ARemoteServerExample {
         payload.put("id", request.get("id"));
         payload.put("result", result);
         return payload;
+    }
+
+    private String queryOf(Map<String, Object> params) {
+        Object query = params.get("query");
+        if (query != null) {
+            return String.valueOf(query);
+        }
+        return firstText(asMap(params.get("message")));
     }
 
     private Map<String, Object> jsonRpcError(Object id, int code, String message) {

@@ -32,7 +32,6 @@ import javax.crypto.spec.SecretKeySpec;
  * {@code jiuwenswarm/common/file_download_token.py} with the test secret below.
  */
 class FileDownloadTokensTest {
-
     private static final String SECRET = "test-secret-not-for-production-0123456789";
 
     private static final String SESSION = "session-1";

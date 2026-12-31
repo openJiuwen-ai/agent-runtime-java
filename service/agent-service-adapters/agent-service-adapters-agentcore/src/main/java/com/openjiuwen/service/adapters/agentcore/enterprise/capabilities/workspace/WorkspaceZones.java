@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.workspace;
@@ -21,6 +21,43 @@ import java.util.Set;
  * @since 2026-12-23
  */
 public final class WorkspaceZones {
+    /** Default name of the directory that holds the sessions of a tenant. */
+    public static final String DEFAULT_SESSIONS_DIRECTORY = "sessions-java";
+
+    private static final Set<Zone> DELETABLE = Set.of(Zone.SESSION_WORKSPACE, Zone.SESSION_TODO, Zone.ARTIFACT);
+    private static final Set<String> ROLE_MD_NAMES = Set.of("AGENT.md", "SOUL.md", "IDENTITY.md", "USER.md");
+    private static final List<Map.Entry<String, Zone>> PREFIX_RULES = List.of(
+            Map.entry("agent/workspace/projects/", Zone.SESSION_WORKSPACE),
+            Map.entry("agent/workspace/todo/", Zone.SESSION_TODO),
+            Map.entry("agent/sessions/", Zone.SESSION_META),
+            Map.entry("agent/workspace/skills/", Zone.SKILLS),
+            Map.entry("agent/workspace/memory/", Zone.MEMORY),
+            Map.entry("agent/workspace/coding_memory/", Zone.MEMORY),
+            Map.entry("agent/workspace/context/", Zone.MEMORY),
+            Map.entry("agent/workspace/agents/", Zone.RUNTIME),
+            Map.entry("agent/workspace/extensions/", Zone.RUNTIME),
+            Map.entry("agent/workspace/messages/", Zone.RUNTIME),
+            Map.entry("agent/workspace/prompt_attachment/", Zone.ARTIFACT),
+            Map.entry("agent/workspace/received_files/", Zone.ARTIFACT),
+            Map.entry("agent/workspace/uploads/", Zone.ARTIFACT));
+
+    private final String sessionsDirectory;
+
+    /**
+     * Creates the rules for a profile whose sessions live in {@link #DEFAULT_SESSIONS_DIRECTORY}.
+     */
+    public WorkspaceZones() {
+        this(DEFAULT_SESSIONS_DIRECTORY);
+    }
+
+    /**
+     * Creates the rules for a profile whose sessions live in a directory of another name.
+     *
+     * @param sessionsDirectory name of the sessions directory under {@code agent/}
+     */
+    public WorkspaceZones(String sessionsDirectory) {
+        this.sessionsDirectory = sessionsDirectory;
+    }
 
     /** The zones, with the names the gateway and the web console expect. */
     public enum Zone {
@@ -49,46 +86,14 @@ public final class WorkspaceZones {
             this.wireName = wireName;
         }
 
-        /** @return the name the gateway and the web console expect */
+        /**
+         * Returns the name the gateway and the web console expect.
+         *
+         * @return the name the gateway and the web console expect
+         */
         public String wireName() {
             return wireName;
         }
-    }
-
-    /** Default name of the directory that holds the sessions of a tenant. */
-    public static final String DEFAULT_SESSIONS_DIRECTORY = "sessions-java";
-
-    private static final Set<Zone> DELETABLE = Set.of(Zone.SESSION_WORKSPACE, Zone.SESSION_TODO, Zone.ARTIFACT);
-    private static final Set<String> ROLE_MD_NAMES = Set.of("AGENT.md", "SOUL.md", "IDENTITY.md", "USER.md");
-    private static final List<Map.Entry<String, Zone>> PREFIX_RULES = List.of(
-            Map.entry("agent/workspace/projects/", Zone.SESSION_WORKSPACE),
-            Map.entry("agent/workspace/todo/", Zone.SESSION_TODO),
-            Map.entry("agent/sessions/", Zone.SESSION_META),
-            Map.entry("agent/workspace/skills/", Zone.SKILLS),
-            Map.entry("agent/workspace/memory/", Zone.MEMORY),
-            Map.entry("agent/workspace/coding_memory/", Zone.MEMORY),
-            Map.entry("agent/workspace/context/", Zone.MEMORY),
-            Map.entry("agent/workspace/agents/", Zone.RUNTIME),
-            Map.entry("agent/workspace/extensions/", Zone.RUNTIME),
-            Map.entry("agent/workspace/messages/", Zone.RUNTIME),
-            Map.entry("agent/workspace/prompt_attachment/", Zone.ARTIFACT),
-            Map.entry("agent/workspace/received_files/", Zone.ARTIFACT),
-            Map.entry("agent/workspace/uploads/", Zone.ARTIFACT));
-
-    private final String sessionsDirectory;
-
-    /** Creates the rules for a profile whose sessions live in {@link #DEFAULT_SESSIONS_DIRECTORY}. */
-    public WorkspaceZones() {
-        this(DEFAULT_SESSIONS_DIRECTORY);
-    }
-
-    /**
-     * Creates the rules for a profile whose sessions live in a directory of another name.
-     *
-     * @param sessionsDirectory name of the sessions directory under {@code agent/}
-     */
-    public WorkspaceZones(String sessionsDirectory) {
-        this.sessionsDirectory = sessionsDirectory;
     }
 
     /**
@@ -102,7 +107,7 @@ public final class WorkspaceZones {
      */
     public static String normalizeRelativePath(String relativePath) {
         String raw = relativePath == null ? "" : relativePath.strip().replace('\\', '/');
-        if (raw.isEmpty() || raw.equals(".") || raw.equals("./")) {
+        if (raw.isEmpty() || ".".equals(raw) || "./".equals(raw)) {
             return "";
         }
         if (raw.indexOf('\0') >= 0) {
@@ -116,10 +121,10 @@ public final class WorkspaceZones {
         }
         List<String> parts = new ArrayList<>();
         for (String part : raw.split("/")) {
-            if (part.isEmpty() || part.equals(".")) {
+            if (part.isEmpty() || ".".equals(part)) {
                 continue;
             }
-            if (part.equals("..")) {
+            if ("..".equals(part)) {
                 throw new IllegalArgumentException("path_traversal");
             }
             parts.add(part);
@@ -141,7 +146,7 @@ public final class WorkspaceZones {
         }
         String name = path.substring(path.lastIndexOf('/') + 1);
         String parent = path.lastIndexOf('/') < 0 ? "" : path.substring(0, path.lastIndexOf('/'));
-        if (ROLE_MD_NAMES.contains(name) && parent.equals("agent/workspace")) {
+        if (ROLE_MD_NAMES.contains(name) && "agent/workspace".equals(parent)) {
             return Zone.ROLE_MD;
         }
         // The chat uploads of a session are artifacts and can be deleted; the rest of the session
@@ -152,7 +157,7 @@ public final class WorkspaceZones {
         Zone best = null;
         int bestLength = -1;
         for (Map.Entry<String, Zone> rule : PREFIX_RULES) {
-            String prefix = rule.getKey().equals("agent/sessions/")
+            String prefix = "agent/sessions/".equals(rule.getKey())
                     ? "agent/" + sessionsDirectory + "/" : rule.getKey();
             if (path.equals(prefix.substring(0, prefix.length() - 1)) || path.startsWith(prefix)) {
                 if (prefix.length() > bestLength) {
@@ -174,14 +179,19 @@ public final class WorkspaceZones {
         return DELETABLE.contains(classify(relativePath));
     }
 
-    /** {@code agent/<sessions>/<session id>/uploads} and everything below it. */
+    /**
+     * {@code agent/<sessions>/<session id>/uploads} and everything below it.
+     *
+     * @param path a workspace-relative path
+     * @return whether the path is below a session's chat uploads directory
+     */
     private boolean isSessionChatUploads(String path) {
         String[] parts = path.split("/");
-        if (parts.length < 4 || !parts[0].equals("agent") || !parts[1].equals(sessionsDirectory)
-                || !parts[3].equals("uploads")) {
+        if (parts.length < 4 || !"agent".equals(parts[0]) || !parts[1].equals(sessionsDirectory)
+                || !"uploads".equals(parts[3])) {
             return false;
         }
         String sessionId = parts[2];
-        return !sessionId.isEmpty() && !sessionId.equals(".") && !sessionId.equals("..");
+        return !sessionId.isEmpty() && !".".equals(sessionId) && !"..".equals(sessionId);
     }
 }

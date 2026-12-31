@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.agent;
@@ -50,17 +50,19 @@ import java.util.regex.Pattern;
  * @since 2026-12-18
  */
 public final class YamlModelConfigReader {
+    /** Default sampling temperature; the enterprise model resolution reuses it for its own profiles. */
+    static final double DEFAULT_TEMPERATURE = 0.95D;
+
+    /** Default nucleus sampling bound. */
+    static final double DEFAULT_TOP_P = 0.1D;
+
+    /** Default request timeout in seconds. */
+    static final long DEFAULT_TIMEOUT_SECONDS = 360L;
 
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?}");
     private static final String PLACEHOLDER_MODEL_NAME = "your-model-name";
     private static final String PLACEHOLDER_API_KEY = "sk-xxxxxxxxx";
     private static final String PLACEHOLDER_API_BASE = "https://example.com/compatible-mode/v1";
-    /** Default sampling temperature; the enterprise model resolution reuses it for its own profiles. */
-    static final double DEFAULT_TEMPERATURE = 0.95D;
-    /** Default nucleus sampling bound. */
-    static final double DEFAULT_TOP_P = 0.1D;
-    /** Default request timeout in seconds. */
-    static final long DEFAULT_TIMEOUT_SECONDS = 360L;
 
     private final Path configFile;
     private final Function<String, String> environment;
@@ -107,7 +109,11 @@ public final class YamlModelConfigReader {
         };
     }
 
-    /** @return the file this reader consults */
+    /**
+     * Returns the file this reader consults.
+     *
+     * @return the file this reader consults
+     */
     public Path configFile() {
         return configFile;
     }
@@ -209,6 +215,8 @@ public final class YamlModelConfigReader {
      * call, which is what makes a configuration change visible without a restart even when the rewrite keeps
      * the size and lands in the same millisecond as the previous write: the model file is a few kilobytes, so
      * re-reading it is cheaper than the risk of serving a model the user has just replaced.
+     *
+     * @return the raw mapping of the file
      */
     private Map<String, Object> load() {
         if (!exists()) {
@@ -247,13 +255,13 @@ public final class YamlModelConfigReader {
         String normalized = selector == null ? "" : selector.strip();
         List<ModelProfile> configured = profiles.stream().filter(ModelProfile::configured).toList();
         if (normalized.isEmpty()) {
-            return configured.stream().filter(ModelProfile::defaultModel).findFirst()
+            return configured.stream().filter(ModelProfile::isDefaultModel).findFirst()
                     .or(() -> configured.stream().findFirst());
         }
         List<ModelProfile> matches = configured.stream()
                 .filter(profile -> normalized.equals(profile.modelName()) || normalized.equals(profile.alias()))
                 .toList();
-        return matches.stream().filter(ModelProfile::defaultModel).findFirst()
+        return matches.stream().filter(ModelProfile::isDefaultModel).findFirst()
                 .or(() -> matches.stream().findFirst());
     }
 
@@ -261,6 +269,10 @@ public final class YamlModelConfigReader {
      * Turns the raw mapping into entries. Entries live under models.defaults (a list) or models.default
      * (a single entry). When the file yields nothing meaningful, the environment variables alone may still
      * describe one model, as they do in a container that receives its credentials through env.
+     *
+     * @param config the raw mapping that was loaded
+     * @param env the environment the placeholders are resolved against
+     * @return the entries of the configuration
      */
     @SuppressWarnings("unchecked")
     private static List<ModelEntry> resolveEntries(Map<String, Object> config, Function<String, String> env) {
@@ -305,11 +317,9 @@ public final class YamlModelConfigReader {
     @SuppressWarnings("unchecked")
     private static ModelProfile toProfile(Map<String, Object> entry, int index, Function<String, String> env) {
         Map<String, Object> client = section(entry.get("model_client_config"));
-        Map<String, Object> request = section(entry.get("model_config_obj"));
         String apiBase = resolvePlaceholders(client.get("api_base"), env);
         String apiKey = resolvePlaceholders(client.get("api_key"), env);
         String modelName = resolvePlaceholders(client.get("model_name"), env);
-        String provider = resolvePlaceholders(client.get("client_provider"), env);
         if (apiBase.isEmpty() || isPlaceholderApiBase(apiBase)) {
             apiBase = firstUsableEnvironment(env, value -> !isPlaceholderApiBase(value), "LLM_API_BASE", "API_BASE");
         }
@@ -321,12 +331,14 @@ public final class YamlModelConfigReader {
             modelName = firstUsableEnvironment(env, value -> !PLACEHOLDER_MODEL_NAME.equals(value),
                     "LLM_MODEL_NAME", "MODEL_NAME");
         }
+        String provider = resolvePlaceholders(client.get("client_provider"), env);
         if (provider.isEmpty()) {
             provider = firstEnvironment(env, "LLM_PROVIDER", "MODEL_PROVIDER");
         }
         if (provider.isEmpty() && (!modelName.isEmpty() || !apiKey.isEmpty() || !apiBase.isEmpty())) {
             provider = ModelProfile.DEFAULT_PROVIDER;
         }
+        Map<String, Object> request = section(entry.get("model_config_obj"));
         return new ModelProfile(modelName, apiBase, apiKey, provider,
                 number(request.get("temperature"), DEFAULT_TEMPERATURE),
                 number(request.get("top_p"), DEFAULT_TOP_P),
@@ -353,7 +365,13 @@ public final class YamlModelConfigReader {
         return target;
     }
 
-    /** Expands ${NAME} and ${NAME:-default} placeholders against the environment. */
+    /**
+     * Expands ${NAME} and ${NAME:-default} placeholders against the environment.
+     *
+     * @param value the value whose placeholders are expanded
+     * @param env the environment the placeholders are resolved against
+     * @return the value with every placeholder expanded
+     */
     private static String resolvePlaceholders(Object value, Function<String, String> env) {
         String text = text(value);
         if (text.isEmpty()) {
@@ -387,7 +405,12 @@ public final class YamlModelConfigReader {
         return "";
     }
 
-    /** True for the documentation base URL and for any host under the example domains. */
+    /**
+     * True for the documentation base URL and for any host under the example domains.
+     *
+     * @param apiBase the base URL that is checked
+     * @return {@code true} for the documentation base URL and for any host under the example domains
+     */
     static boolean isPlaceholderApiBase(String apiBase) {
         String value = apiBase == null ? "" : apiBase.strip();
         if (value.isEmpty()) {
@@ -398,8 +421,8 @@ public final class YamlModelConfigReader {
         }
         try {
             String host = URI.create(value).getHost();
-            return host != null && (host.equals("example.com") || host.equals("example.org")
-                    || host.equals("example.net") || host.endsWith(".example.com")
+            return host != null && ("example.com".equals(host) || "example.org".equals(host)
+                    || "example.net".equals(host) || host.endsWith(".example.com")
                     || host.endsWith(".example.org") || host.endsWith(".example.net"));
         } catch (IllegalArgumentException malformed) {
             return false;
@@ -435,9 +458,9 @@ public final class YamlModelConfigReader {
         return parsed > 0 ? parsed : fallback;
     }
 
-    private static boolean bool(Object value, boolean fallback) {
-        if (value instanceof Boolean result) {
-            return result;
+    private static boolean bool(Object value, boolean isFallbackValue) {
+        if (value instanceof Boolean isParsed) {
+            return isParsed;
         }
         String text = text(value);
         if ("true".equalsIgnoreCase(text) || "1".equals(text) || "yes".equalsIgnoreCase(text)) {
@@ -446,7 +469,7 @@ public final class YamlModelConfigReader {
         if ("false".equalsIgnoreCase(text) || "0".equals(text) || "no".equalsIgnoreCase(text)) {
             return false;
         }
-        return fallback;
+        return isFallbackValue;
     }
 
     /**

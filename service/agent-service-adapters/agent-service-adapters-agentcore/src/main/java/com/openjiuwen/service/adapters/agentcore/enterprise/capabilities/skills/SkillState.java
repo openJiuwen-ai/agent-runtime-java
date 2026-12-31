@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.skills;
@@ -19,6 +19,7 @@ import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -33,24 +34,59 @@ import java.util.Optional;
  * @since 2026-12-23
  */
 public final class SkillState {
-
     private static final ObjectMapper JSON = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
 
     private final Path skillsDir;
     private final Path file;
 
-    /** @param skillsDir the {@code skills} directory of one workspace */
+    /**
+     * Creates the state of one workspace.
+     *
+     * @param skillsDir the {@code skills} directory of one workspace
+     */
     public SkillState(Path skillsDir) {
         this.skillsDir = skillsDir.toAbsolutePath().normalize();
         this.file = this.skillsDir.resolve("skills_state.json");
     }
 
-    /** @return the state file */
+    /**
+     * Returns the state file.
+     *
+     * @return the state file
+     */
     public Path file() {
         return file;
     }
 
-    /** @return the installed skill records */
+    /**
+     * Returns the directory a record names. The ledger lies in the workspace of the tenant, so its values are not
+     * trusted: only a direct child of the skills directory counts, and never the ledger itself.
+     *
+     * @param record a record of the ledger
+     * @return the directory, which may not exist; empty when the record names none
+     */
+    Optional<Path> directoryOf(Map<String, Object> record) {
+        String entity = text(record.get("entity_dir"));
+        String name = entity.isEmpty() ? text(record.get("name")) : entity;
+        boolean isPlain = !name.isEmpty() && !isRelativeStep(name) && !hasPathCharacter(name)
+                && !name.toLowerCase(Locale.ROOT).contains(file.getFileName().toString());
+        return isPlain ? Optional.of(skillsDir.resolve(name)).filter(path -> skillsDir.equals(path.getParent()))
+                : Optional.empty();
+    }
+
+    private static boolean isRelativeStep(String name) {
+        return ".".equals(name) || "..".equals(name);
+    }
+
+    private static boolean hasPathCharacter(String name) {
+        return name.contains("/") || name.contains("\\") || name.contains(":") || name.indexOf('\0') >= 0;
+    }
+
+    /**
+     * Reads the installed skill records.
+     *
+     * @return the installed skill records
+     */
     public List<Map<String, Object>> records() {
         Map<String, Object> state = read();
         List<Map<String, Object>> records = new ArrayList<>();
@@ -66,17 +102,21 @@ public final class SkillState {
         return records;
     }
 
-    /** @return the record installed as one name, empty when there is none */
+    /**
+     * Finds the record installed as one name.
+     *
+     * @param name the name the record was installed as
+     * @return the record installed as one name, empty when there is none
+     */
     public Optional<Map<String, Object>> findByName(String name) {
         return records().stream().filter(record -> name.equals(text(record.get("name")))).findFirst();
     }
 
-    /** @return the record of one skill id, empty when there is none */
-    public Optional<Map<String, Object>> findBySkillId(String skillId) {
-        return records().stream().filter(record -> skillId.equals(text(record.get("skill_id")))).findFirst();
-    }
-
-    /** Adds or replaces a record by name, under the file lock. */
+    /**
+     * Adds or replaces a record by name, under the file lock.
+     *
+     * @param record the record to store
+     */
     public void put(Map<String, Object> record) {
         String name = text(record.get("name"));
         if (name.isEmpty()) {
@@ -95,14 +135,19 @@ public final class SkillState {
         });
     }
 
-    /** Removes the record of one name, under the file lock. */
+    /**
+     * Removes the record of one name, under the file lock.
+     *
+     * @param name the name the record was installed as
+     * @return whether a record was removed
+     */
     public boolean remove(String name) {
         boolean[] removed = {false};
         mutate(state -> {
             List<Object> records = list(state);
-            boolean changed = records.removeIf(record -> record instanceof Map<?, ?> existing
+            boolean isChanged = records.removeIf(record -> record instanceof Map<?, ?> existing
                     && name.equals(text(existing.get("name"))));
-            if (changed) {
+            if (isChanged) {
                 removed[0] = true;
             }
         });
@@ -111,7 +156,10 @@ public final class SkillState {
 
     private void mutate(java.util.function.Consumer<Map<String, Object>> change) {
         try {
-            Files.createDirectories(skillsDir);
+            // Before JDK 20 createDirectories refuses a link to a directory (JDK-8294193).
+            if (!Files.isDirectory(skillsDir)) {
+                Files.createDirectories(skillsDir);
+            }
             Path lockFile = skillsDir.resolve("." + file.getFileName() + ".lock");
             try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE,
                     StandardOpenOption.WRITE)) {

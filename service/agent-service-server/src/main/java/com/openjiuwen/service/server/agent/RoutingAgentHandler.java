@@ -15,6 +15,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BooleanSupplier;
@@ -40,6 +41,35 @@ import java.util.function.BooleanSupplier;
  */
 public final class RoutingAgentHandler implements AgentHandler {
     private static final Logger log = LoggerFactory.getLogger(RoutingAgentHandler.class);
+
+    private final EquippedFactory factory;
+    private final Map<String, AgentHandler> active = new ConcurrentHashMap<>();
+
+    /**
+     * The thread that builds or runs the agent of a conversation. {@link #interrupt(String)} interrupts it inside an
+     * atomic operation on its entry, so once the entry is removed no interrupt can hit the thread any more; it may
+     * already work for another request then.
+     */
+    private final ConcurrentHashMap<String, Thread> runners = new ConcurrentHashMap<>();
+    private final Map<String, Binding> bound = new ConcurrentHashMap<>();
+
+    /**
+     * Creates the routing handler.
+     *
+     * @param factory builds the handler of one request from the bound model
+     */
+    public RoutingAgentHandler(ModelBoundFactory factory) {
+        this((profile, equipment, request) -> factory.build(profile, request));
+    }
+
+    /**
+     * Creates the routing handler for agents that use skills and MCP servers.
+     *
+     * @param factory builds the handler of one request from the bound model and equipment
+     */
+    public RoutingAgentHandler(EquippedFactory factory) {
+        this.factory = factory;
+    }
 
     /** Builds the handler that runs one request. */
     @FunctionalInterface
@@ -83,35 +113,6 @@ public final class RoutingAgentHandler implements AgentHandler {
     /** What the E2A handler decided about an upcoming request. */
     private record Binding(ModelProfile profile, TurnEquipment equipment, Runnable onPrepared,
             BooleanSupplier isCancelled) {
-    }
-
-    private final EquippedFactory factory;
-    private final Map<String, AgentHandler> active = new ConcurrentHashMap<>();
-
-    /**
-     * The thread that builds or runs the agent of a conversation. {@link #interrupt(String)} interrupts it inside an
-     * atomic operation on its entry, so once the entry is removed no interrupt can hit the thread any more; it may
-     * already work for another request then.
-     */
-    private final ConcurrentHashMap<String, Thread> runners = new ConcurrentHashMap<>();
-    private final Map<String, Binding> bound = new ConcurrentHashMap<>();
-
-    /**
-     * Creates the routing handler.
-     *
-     * @param factory builds the handler of one request from the bound model
-     */
-    public RoutingAgentHandler(ModelBoundFactory factory) {
-        this((profile, equipment, request) -> factory.build(profile, request));
-    }
-
-    /**
-     * Creates the routing handler for agents that use skills and MCP servers.
-     *
-     * @param factory builds the handler of one request from the bound model and equipment
-     */
-    public RoutingAgentHandler(EquippedFactory factory) {
-        this.factory = factory;
     }
 
     /**
@@ -167,13 +168,13 @@ public final class RoutingAgentHandler implements AgentHandler {
             discardQuietly(handler);
             throw new IllegalStateException("Conversation is already being processed: " + conversationId);
         }
-        boolean prepared = false;
+        boolean isPrepared = false;
         try {
             binding.onPrepared().run();
-            prepared = true;
+            isPrepared = true;
         } finally {
             // Without a token the orchestrator does not call completeTask, so the agent is released here.
-            if (!prepared && active.remove(conversationId, handler)) {
+            if (!isPrepared && active.remove(conversationId, handler)) {
                 discardQuietly(handler);
             }
         }
@@ -197,8 +198,8 @@ public final class RoutingAgentHandler implements AgentHandler {
             runners.remove(conversationId, Thread.currentThread());
         }
         // Reading the flag also clears it: what follows on this thread writes files, which an interrupt would break.
-        boolean wasInterrupted = Thread.interrupted();
-        if (isStopped || wasInterrupted || binding.isCancelled().getAsBoolean()) {
+        boolean isInterrupted = Thread.interrupted();
+        if (isStopped || isInterrupted || binding.isCancelled().getAsBoolean()) {
             if (handler != null) {
                 discardQuietly(handler);
             }
@@ -287,6 +288,36 @@ public final class RoutingAgentHandler implements AgentHandler {
         }
         log.info("Interrupted the agent of conversation {}", conversationId);
         return true;
+    }
+
+    /**
+     * Interrupts every execution that is running, except those of the excluded sessions. The process closing
+     * is the event that cancels everything at once.
+     *
+     * @param reason why the work is cancelled
+     * @param excludeSessionIds sessions whose execution must keep running, {@code null} for none
+     * @return how many executions were interrupted
+     */
+    public int cancelAllInflightWork(String reason, Set<String> excludeSessionIds) {
+        Set<String> excluded = excludeSessionIds == null ? Set.of() : Set.copyOf(excludeSessionIds);
+        int cancelled = 0;
+        for (Map.Entry<String, Thread> entry : runners.entrySet()) {
+            if (!excluded.contains(entry.getKey())) {
+                entry.getValue().interrupt();
+                cancelled++;
+            }
+        }
+        if (cancelled > 0) {
+            log.info("Cancelled {} execution(s): {}", cancelled, reason);
+        }
+        return cancelled;
+    }
+
+    /**
+     * Cancels every execution before the process closes; the pool then releases the agents.
+     */
+    public void close() {
+        cancelAllInflightWork("[runtime close] ", null);
     }
 
     private AgentHandler require(ServeRequest request) {

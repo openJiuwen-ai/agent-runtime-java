@@ -1,12 +1,11 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.experts.hub;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -27,15 +26,18 @@ import java.util.zip.ZipFile;
  * @since 2026-12-23
  */
 public final class HubPackageDownloader {
-
     /** Most bytes a package archive may take. */
     public static final long MAX_DOWNLOAD_BYTES = 50L * 1024 * 1024;
+
     /** Most bytes an archive may unpack to. */
     public static final long MAX_TOTAL_UNCOMPRESSED_BYTES = 512L * 1024 * 1024;
+
     /** Most bytes one unpacked file may take. */
     public static final long MAX_SINGLE_FILE_BYTES = 64L * 1024 * 1024;
+
     /** Most entries an archive may have. */
     public static final int MAX_FILE_COUNT = 10_000;
+
     /** Deepest path an archive entry may have. */
     public static final int MAX_PATH_DEPTH = 32;
 
@@ -83,7 +85,11 @@ public final class HubPackageDownloader {
         return body;
     }
 
-    /** Refuses a download URL outside the configured host whitelist, matching the Python host rules. */
+    /**
+     * Refuses a download URL outside the configured host whitelist, matching the Python host rules.
+     *
+     * @param url the download URL to check
+     */
     public void assertHostAllowed(String url) {
         java.net.URI uri;
         try {
@@ -92,7 +98,7 @@ public final class HubPackageDownloader {
             throw new HubClient.HubException("Hub download_url is not a valid URL");
         }
         String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
-        if (!scheme.equals("http") && !scheme.equals("https")) {
+        if (!"http".equals(scheme) && !"https".equals(scheme)) {
             throw new HubClient.HubException("Hub download_url must use HTTP or HTTPS");
         }
         String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
@@ -117,7 +123,7 @@ public final class HubPackageDownloader {
             return false;
         }
         for (int index = 0; index < hostParts.length; index++) {
-            if (!ruleParts[index].equals("*") && !ruleParts[index].equals(hostParts[index])) {
+            if (!"*".equals(ruleParts[index]) && !ruleParts[index].equals(hostParts[index])) {
                 return false;
             }
         }
@@ -140,7 +146,7 @@ public final class HubPackageDownloader {
             Files.write(temporary, archive, StandardOpenOption.TRUNCATE_EXISTING);
             try (ZipFile zip = new ZipFile(temporary.toFile())) {
                 Set<String> seen = new HashSet<>();
-                long total = 0;
+                long total = 0L;
                 int count = 0;
                 var entries = zip.entries();
                 while (entries.hasMoreElements()) {
@@ -190,10 +196,10 @@ public final class HubPackageDownloader {
         String[] parts = name.split("/");
         int depth = 0;
         for (String part : parts) {
-            if (part.isEmpty() || part.equals(".")) {
+            if (part.isEmpty() || ".".equals(part)) {
                 continue;
             }
-            if (part.equals("..")) {
+            if ("..".equals(part)) {
                 throw new HubClient.HubException("Hub package has an unsafe entry path");
             }
             depth++;
@@ -207,7 +213,7 @@ public final class HubPackageDownloader {
     }
 
     private static long copyBounded(InputStream input, Path target) throws IOException {
-        long size = 0;
+        long size = 0L;
         byte[] buffer = new byte[8192];
         try (var output = Files.newOutputStream(target)) {
             int read;

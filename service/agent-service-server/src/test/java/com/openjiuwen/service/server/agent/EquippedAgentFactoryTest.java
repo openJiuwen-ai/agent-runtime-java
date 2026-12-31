@@ -33,12 +33,12 @@ import java.util.Set;
  * @since 2026-12-23
  */
 class EquippedAgentFactoryTest {
-
     @TempDir
     Path home;
 
     private final List<String> steps = new ArrayList<>();
     private RuntimeException leaseFailure;
+    private McpLease instanceLease = McpLease.none();
     private RuntimeException buildFailure;
     private RuntimeException stopFailure;
     private HarnessOptions options;
@@ -98,6 +98,35 @@ class EquippedAgentFactoryTest {
     }
 
     @Test
+    void build_instanceServers_attachedWithThoseOfTheUserAndReleasedOnce() {
+        instanceLease = new RecordingLease("template lease", List.of());
+
+        AgentHandler agent = factory().build(profile(), equipment(), request("default"));
+        options.mcpLease().attachTo("agent");
+        agent.stop();
+        agent.stop();
+
+        assertThat(steps).containsExactly("lease tenant-a [amap]", "build", "lease attached",
+                "template lease attached", "stop", "lease closed", "template lease closed", "stop");
+    }
+
+    @Test
+    void build_brokenInstanceServer_refusesOnlyTheTurnThatAskedForIt() {
+        instanceLease = new RecordingLease("template lease", List.of("docs"));
+
+        factory().build(profile(), TurnEquipment.NONE, request("default")).stop();
+        steps.clear();
+        TurnEquipment asking = new TurnEquipment(List.of(), Set.of(), "", List.of(), List.of("docs", "unknown"));
+
+        assertThatThrownBy(() -> factory().build(profile(), asking, request("default")))
+                .isInstanceOfSatisfying(McpUnavailableException.class, error -> {
+                    assertThat(error.isPreset()).isTrue();
+                    assertThat(error.names()).containsExactly("docs");
+                });
+        assertThat(steps).containsExactly("template lease closed");
+    }
+
+    @Test
     void build_withoutServers_doesNotAskForALease() {
         leaseFailure = new IllegalStateException("must not be asked");
 
@@ -139,13 +168,14 @@ class EquippedAgentFactoryTest {
         return new EquippedAgentFactory((scope, servers) -> {
             steps.add("lease " + scope + " " + servers.stream().map(McpServerSpec::name).toList());
             throwIfSet(leaseFailure);
-            return new RecordingLease();
-        }, home.resolve("fallback"), instanceOptions, (profile, workspace, built) -> {
-            steps.add("build");
-            options = built;
-            throwIfSet(buildFailure);
-            return new RecordingAgent();
-        });
+            return new RecordingLease("lease", List.of());
+        }, request -> instanceLease, home.resolve("fallback"), instanceOptions,
+                (profile, workspace, built) -> {
+                    steps.add("build");
+                    options = built;
+                    throwIfSet(buildFailure);
+                    return new RecordingAgent();
+                });
     }
 
     private TurnEquipment equipment() {
@@ -174,14 +204,27 @@ class EquippedAgentFactoryTest {
     }
 
     private final class RecordingLease implements McpLease {
+        private final String name;
+        private final List<String> missing;
+
+        private RecordingLease(String name, List<String> missing) {
+            this.name = name;
+            this.missing = missing;
+        }
+
         @Override
         public void attachTo(Object agent) {
-            // The fake builder creates no agent-core agent.
+            steps.add(name + " attached");
+        }
+
+        @Override
+        public List<String> missing() {
+            return missing;
         }
 
         @Override
         public void close() {
-            steps.add("lease closed");
+            steps.add(name + " closed");
         }
     }
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.skill;
@@ -23,76 +23,107 @@ import java.nio.file.attribute.BasicFileAttributes;
  *
  * @since 2026-12-23
  */
-final class FileTrees {
-
+public final class FileTrees {
     private FileTrees() {
     }
 
     /**
      * Replaces a file so that a reader sees either the old or the new content.
      *
-     * @param target the file
+     * @param targetPath the file
      * @param content its new content
-     * @param temporaryDirectory directory on the same file system that receives the temporary file
+     * @param temporaryDirectoryPath directory on the same file system that receives the temporary file
      * @throws IOException when the file cannot be written; the old content is then still in place
      */
-    static void replaceFile(Path target, byte[] content, Path temporaryDirectory) throws IOException {
-        Path temporary = Files.createTempFile(temporaryDirectory, "." + target.getFileName() + ".", ".tmp");
+    static void replaceFile(Path targetPath, byte[] content, Path temporaryDirectoryPath) throws IOException {
+        Path temporaryPath = Files.createTempFile(temporaryDirectoryPath, "." + targetPath.getFileName() + ".", ".tmp");
         try {
-            try (FileChannel channel = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
+            try (FileChannel fileChannel = FileChannel.open(temporaryPath, StandardOpenOption.WRITE)) {
                 ByteBuffer buffer = ByteBuffer.wrap(content);
                 while (buffer.hasRemaining()) {
-                    channel.write(buffer);
+                    fileChannel.write(buffer);
                 }
-                channel.force(true);
+                fileChannel.force(true);
             }
             try {
-                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                Files.move(temporaryPath, targetPath, StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING);
             } catch (AtomicMoveNotSupportedException | AccessDeniedException ignored) {
-                // Windows refuses the atomic form while another process has the file open.
-                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+                Files.move(temporaryPath, targetPath, StandardCopyOption.REPLACE_EXISTING);
             }
         } finally {
-            Files.deleteIfExists(temporary);
+            Files.deleteIfExists(temporaryPath);
         }
     }
 
     /**
      * Deletes a directory tree without following links out of it.
      *
-     * @param root the tree, may be missing or itself a link
+     * @param rootPath the tree, may be missing or itself a link
      * @throws IOException when an entry cannot be deleted
      */
-    static void delete(Path root) throws IOException {
-        if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) {
+    public static void delete(Path rootPath) throws IOException {
+        if (!Files.exists(rootPath, LinkOption.NOFOLLOW_LINKS)) {
             return;
         }
-        Files.walkFileTree(root, new SimpleFileVisitor<>() {
+        Files.walkFileTree(rootPath, new SimpleFileVisitor<>() {
             @Override
-            public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes)
+            public FileVisitResult preVisitDirectory(Path directoryPath, BasicFileAttributes attributes)
                     throws IOException {
                 if (isLink(attributes)) {
-                    Files.delete(directory);
+                    Files.delete(directoryPath);
                     return FileVisitResult.SKIP_SUBTREE;
                 }
                 return FileVisitResult.CONTINUE;
             }
 
             @Override
-            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
-                Files.delete(file);
+            public FileVisitResult visitFile(Path filePath, BasicFileAttributes attributes) throws IOException {
+                Files.delete(filePath);
                 return FileVisitResult.CONTINUE;
             }
 
             @Override
-            public FileVisitResult postVisitDirectory(Path directory, IOException error) throws IOException {
+            public FileVisitResult postVisitDirectory(Path directoryPath, IOException error) throws IOException {
                 if (error != null) {
                     throw error;
                 }
-                Files.delete(directory);
+                Files.delete(directoryPath);
                 return FileVisitResult.CONTINUE;
             }
         });
+    }
+
+    /**
+     * Copies a directory tree of regular files.
+     *
+     * @param source the tree
+     * @param target directory that does not exist yet
+     * @throws IOException when an entry cannot be copied or leads somewhere else
+     */
+    public static void copy(Path source, Path target) throws IOException {
+        Files.walkFileTree(source, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes)
+                    throws IOException {
+                requireNoLink(directory, attributes);
+                Files.createDirectory(target.resolve(source.relativize(directory).toString()));
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
+                requireNoLink(file, attributes);
+                Files.copy(file, target.resolve(source.relativize(file).toString()), LinkOption.NOFOLLOW_LINKS);
+                return FileVisitResult.CONTINUE;
+            }
+        });
+    }
+
+    private static void requireNoLink(Path entry, BasicFileAttributes attributes) throws IOException {
+        if (isLink(attributes)) {
+            throw new IOException("A link cannot be copied: " + entry.getFileName());
+        }
     }
 
     /**

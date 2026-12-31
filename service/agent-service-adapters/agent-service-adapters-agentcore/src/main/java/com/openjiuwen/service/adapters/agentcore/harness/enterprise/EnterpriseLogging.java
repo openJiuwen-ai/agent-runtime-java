@@ -1,11 +1,12 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.enterprise;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Map;
 import java.util.Set;
 
@@ -21,7 +22,6 @@ import java.util.Set;
  * @since 2026-12-23
  */
 public final class EnterpriseLogging {
-
     /** The levels the management plane writes, with the Java names they map to. */
     private static final Map<String, String> LEVELS = Map.of("DEBUG", "DEBUG", "INFO", "INFO", "WARNING", "WARN",
             "ERROR", "ERROR", "CRITICAL", "ERROR", "NOTSET", "INFO");
@@ -36,8 +36,19 @@ public final class EnterpriseLogging {
      * @return the Java level name, {@code INFO} when nothing applies
      */
     public static String harnessLevel(List<Map<String, Object>> rows) {
+        return explicitHarnessLevel(rows).orElse("INFO");
+    }
+
+    /**
+     * Reads the harness level a user wrote, if the rows carry one. An empty or unknown value, and a table
+     * without the column, name no level.
+     *
+     * @param rows the {@code logging_config} rows the gateway database answers
+     * @return the Java level name, or empty when no row carries a valid {@code harness} level
+     */
+    public static Optional<String> explicitHarnessLevel(List<Map<String, Object>> rows) {
         if (rows == null) {
-            return "INFO";
+            return Optional.empty();
         }
         for (Map<String, Object> row : rows) {
             Object harness = row == null ? null : row.get("harness");
@@ -46,13 +57,18 @@ public final class EnterpriseLogging {
             }
             String level = text.strip().toUpperCase(Locale.ROOT);
             if (LEVELS.containsKey(level)) {
-                return LEVELS.get(level);
+                return Optional.of(LEVELS.get(level));
             }
         }
-        return "INFO";
+        return Optional.empty();
     }
 
-    /** @return whether the name is one the management plane may write */
+    /**
+     * Returns whether the name is one the management plane may write.
+     *
+     * @param name the level name to check
+     * @return whether the name is one the management plane may write
+     */
     public static boolean isKnownLevel(String name) {
         return name != null && Set.copyOf(LEVELS.values()).contains(name.toUpperCase(Locale.ROOT));
     }

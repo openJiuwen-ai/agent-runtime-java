@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.session;
@@ -33,10 +33,10 @@ import java.util.Map;
  * @param updatedAt ISO 8601 last modification time
  * @param lastMessageAt epoch seconds of the newest record
  * @param lastUserMessageAt epoch seconds of the newest user record
- * @param processing whether a chat request is running
- * @param pinned reserved
+ * @param isProcessing whether a chat request is running
+ * @param isPinned reserved
  * @param pinOrder reserved
- * @param cronId reserved
+ * @param cronId id of the scheduled task that owns the session, empty for ordinary sessions
  * @param teamName reserved
  * @param teamTemplateId reserved
  * @param permissionSelection permission profile chosen for the session, or {@code null} before the first
@@ -50,21 +50,44 @@ import java.util.Map;
  */
 public record SessionMetadata(String sessionId, String channelId, String userId, String title, String mode,
         String workMode, String model, String projectId, String projectDir, String status, int messageCount,
-        String createdAt, String updatedAt, double lastMessageAt, double lastUserMessageAt, boolean processing,
-        boolean pinned, int pinOrder, String cronId, String teamName, String teamTemplateId,
+        String createdAt, String updatedAt, double lastMessageAt, double lastUserMessageAt, boolean isProcessing,
+        boolean isPinned, int pinOrder, String cronId, String teamName, String teamTemplateId,
         PermissionSelection permissionSelection, long runtimeStateRevision, SessionEquipment sessionEquipment) {
-
     /**
      * Creates the metadata of a session without a recorded equipment.
+     *
+     * @param sessionId the identifier of the session
+     * @param channelId the channel the session was opened on
+     * @param userId the user the session belongs to
+     * @param title the title of the session
+     * @param mode the mode of the session
+     * @param workMode the work mode of the session
+     * @param model the model the session uses
+     * @param projectId the project the session is bound to
+     * @param projectDir the directory of the project the session is bound to
+     * @param status the status of the session
+     * @param messageCount the number of messages of the session
+     * @param createdAt the stamp of the creation of the session
+     * @param updatedAt the stamp of the last change of the session
+     * @param lastMessageAt the stamp of the last message of the session
+     * @param lastUserMessageAt the stamp of the last user message of the session
+     * @param isProcessing whether a turn of the session is running
+     * @param isPinned whether the session is pinned
+     * @param pinOrder the position of the session among the pinned ones
+     * @param cronId the identifier of the schedule that drives the session, may be {@code null}
+     * @param teamName the name of the team the session belongs to, may be {@code null}
+     * @param teamTemplateId the identifier of the template the team was made from, may be {@code null}
+     * @param permissionSelection the permission profile the session selected
+     * @param runtimeStateRevision the revision of the runtime state of the session
      */
     public SessionMetadata(String sessionId, String channelId, String userId, String title, String mode,
             String workMode, String model, String projectId, String projectDir, String status, int messageCount,
-            String createdAt, String updatedAt, double lastMessageAt, double lastUserMessageAt, boolean processing,
-            boolean pinned, int pinOrder, String cronId, String teamName, String teamTemplateId,
+            String createdAt, String updatedAt, double lastMessageAt, double lastUserMessageAt, boolean isProcessing,
+            boolean isPinned, int pinOrder, String cronId, String teamName, String teamTemplateId,
             PermissionSelection permissionSelection, long runtimeStateRevision) {
         this(sessionId, channelId, userId, title, mode, workMode, model, projectId, projectDir, status, messageCount,
-                createdAt, updatedAt, lastMessageAt, lastUserMessageAt, processing, pinned, pinOrder, cronId, teamName,
-                teamTemplateId, permissionSelection, runtimeStateRevision, null);
+                createdAt, updatedAt, lastMessageAt, lastUserMessageAt, isProcessing, isPinned, pinOrder, cronId,
+                teamName, teamTemplateId, permissionSelection, runtimeStateRevision, null);
     }
 
     /** Key of the execution state version in the metadata file and in {@code chat.processing_status} frames. */
@@ -81,7 +104,6 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
      * @since 2026-12-21
      */
     public record PermissionSelection(String profile, int revision) {
-
         /** Profile that applies the built-in permission policy: the shell tool asks, the other tools run. */
         public static final String PROFILE_DEFAULT = "default";
 
@@ -148,7 +170,6 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
      */
     public record SessionEquipment(String agentTemplateName, List<String> pluginNames, List<String> mcp,
             List<String> presetMcpApplied) {
-
         /** Key of the equipment in the metadata file and in the session answers. */
         public static final String KEY = "session_equipment";
 
@@ -167,7 +188,9 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         /** Equipment of a session that uses nothing. */
         public static final SessionEquipment EMPTY = new SessionEquipment("", List.of(), List.of(), List.of());
 
-        /** Trims the names and drops blanks and duplicates, keeping the order. */
+        /**
+         * Trims the names and drops blanks and duplicates, keeping the order.
+         */
         public SessionEquipment {
             agentTemplateName = string(agentTemplateName);
             pluginNames = names(pluginNames);
@@ -230,22 +253,38 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         double epoch = now.toEpochMilli() / 1000.0D;
         return new SessionMetadata(sessionId, request.channelId(), request.userId(), request.title(),
                 request.mode(), request.workMode(), request.model(), request.projectId(), request.projectDir(),
-                "active", 0, now.toString(), now.toString(), epoch, epoch, false, false, 0, "", "", "", null, 0L);
+                "active", 0, now.toString(), now.toString(), epoch, epoch, false, false, 0, request.cronId(), "", "",
+                null, 0L);
+    }
+
+    /**
+     * Copy with a changed pin state; pinning never touches last-message timestamps.
+     *
+     * @param isValue whether the session is pinned
+     * @param order position among pinned sessions, 0 when unpinned
+     * @return the copy
+     */
+    public SessionMetadata withPinned(boolean isValue, int order) {
+        Instant now = Instant.now();
+        return new SessionMetadata(sessionId, channelId, userId, title, mode, workMode, model, projectId,
+                projectDir, status, messageCount, createdAt, now.toString(), lastMessageAt, lastUserMessageAt,
+                isProcessing, isValue, isValue ? Math.max(1, order) : 0, cronId, teamName, teamTemplateId,
+                permissionSelection, runtimeStateRevision, sessionEquipment);
     }
 
     /**
      * Copy with a new processing flag and a refreshed update time. Accepting a turn advances the execution
      * state version, so that the frame which ends the turn carries a version the WebUI has not applied yet.
      *
-     * @param value whether a request is running
+     * @param isValue whether a request is running
      * @return the copy
      */
-    public SessionMetadata withProcessing(boolean value) {
+    public SessionMetadata withProcessing(boolean isValue) {
         Instant now = Instant.now();
         return new SessionMetadata(sessionId, channelId, userId, title, mode, workMode, model, projectId,
-                projectDir, value ? "active" : status, messageCount, createdAt, now.toString(), lastMessageAt,
-                lastUserMessageAt, value, pinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection,
-                value ? runtimeStateRevision + 1 : runtimeStateRevision, sessionEquipment);
+                projectDir, isValue ? "active" : status, messageCount, createdAt, now.toString(), lastMessageAt,
+                lastUserMessageAt, isValue, isPinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection,
+                isValue ? runtimeStateRevision + 1 : runtimeStateRevision, sessionEquipment);
     }
 
     /**
@@ -264,8 +303,8 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
             nextTitle = candidate.length() > TITLE_MAX_LENGTH ? candidate.substring(0, TITLE_MAX_LENGTH) : candidate;
         }
         return new SessionMetadata(sessionId, channelId, userId, nextTitle, mode, workMode, model, projectId,
-                projectDir, status, messageCount + 1, createdAt, now.toString(), messageAt, userAt, processing,
-                pinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection, runtimeStateRevision,
+                projectDir, status, messageCount + 1, createdAt, now.toString(), messageAt, userAt, isProcessing,
+                isPinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection, runtimeStateRevision,
                 sessionEquipment);
     }
 
@@ -283,7 +322,7 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         }
         return new SessionMetadata(sessionId, channelId, userId, normalized, mode, workMode, model, projectId,
                 projectDir, status, messageCount, createdAt, now.toString(), lastMessageAt, lastUserMessageAt,
-                processing, pinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection,
+                isProcessing, isPinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection,
                 runtimeStateRevision, sessionEquipment);
     }
 
@@ -298,7 +337,7 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         String normalized = nextModel == null ? "" : nextModel.strip();
         return new SessionMetadata(sessionId, channelId, userId, title, mode, workMode, normalized, projectId,
                 projectDir, status, messageCount, createdAt, now.toString(), lastMessageAt, lastUserMessageAt,
-                processing, pinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection,
+                isProcessing, isPinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection,
                 runtimeStateRevision, sessionEquipment);
     }
 
@@ -313,7 +352,7 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         Instant now = Instant.now();
         return new SessionMetadata(sessionId, channelId, userId, title, mode, workMode, model, projectId,
                 projectDir, status, messageCount, createdAt, now.toString(), lastMessageAt, lastUserMessageAt,
-                processing, pinned, pinOrder, cronId, teamName, teamTemplateId, value, runtimeStateRevision,
+                isProcessing, isPinned, pinOrder, cronId, teamName, teamTemplateId, value, runtimeStateRevision,
                 sessionEquipment);
     }
 
@@ -328,7 +367,7 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         Instant now = Instant.now();
         return new SessionMetadata(sessionId, channelId, userId, title, mode, workMode, model, projectId,
                 projectDir, status, messageCount, createdAt, now.toString(), lastMessageAt, lastUserMessageAt,
-                processing, pinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection,
+                isProcessing, isPinned, pinOrder, cronId, teamName, teamTemplateId, permissionSelection,
                 runtimeStateRevision, value);
     }
 
@@ -352,13 +391,13 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
         out.put("project_dir", projectDir);
         out.put("status", status);
         out.put("message_count", messageCount);
-        out.put("created_at", createdAt);
-        out.put("updated_at", updatedAt);
+        out.put("created_at", epochSeconds(createdAt));
+        out.put("updated_at", epochSeconds(updatedAt));
         out.put("last_message_at", lastMessageAt);
         out.put("last_user_message_at", lastUserMessageAt);
-        out.put("is_processing", processing);
-        out.put("is_active", processing || "active".equals(status));
-        out.put("pinned", pinned);
+        out.put("is_processing", isProcessing);
+        out.put("is_active", isProcessing || "active".equals(status));
+        out.put("pinned", isPinned);
         out.put("pin_order", pinOrder);
         out.put("cron_id", cronId);
         out.put("team_name", teamName);
@@ -437,7 +476,24 @@ public record SessionMetadata(String sessionId, String channelId, String userId,
     }
 
     private static boolean bool(Object value) {
-        return value instanceof Boolean b ? b : Boolean.parseBoolean(string(value));
+        return value instanceof Boolean isParsed ? isParsed : Boolean.parseBoolean(string(value));
+    }
+
+    private static double epochSeconds(String value) {
+        if (value == null || value.isBlank()) {
+            return 0D;
+        }
+        String text = value.strip();
+        try {
+            return Double.parseDouble(text);
+        } catch (NumberFormatException ignored) {
+            // ISO 8601 timestamps from older Java metadata files.
+        }
+        try {
+            return Instant.parse(text).toEpochMilli() / 1000.0D;
+        } catch (RuntimeException ignored) {
+            return 0D;
+        }
     }
 
     private static double instantEpoch(String value) {

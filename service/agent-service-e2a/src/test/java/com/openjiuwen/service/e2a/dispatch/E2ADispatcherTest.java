@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.dispatch;
@@ -12,6 +12,7 @@ import com.openjiuwen.service.e2a.bridge.HandlerResult;
 import com.openjiuwen.service.e2a.bridge.ResponseChannel;
 import com.openjiuwen.service.e2a.wire.E2AConstants;
 import com.openjiuwen.service.e2a.wire.E2AResponse;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -28,6 +29,30 @@ import java.util.Map;
  * @since 2026-12-18
  */
 class E2ADispatcherTest {
+    private ScriptedHandler handler;
+    private E2ADispatcher dispatcher;
+
+    /** Channel that records frames and whether it was closed. */
+    private static final class RecordingChannel implements ResponseChannel {
+        private final List<E2AResponse> frames = new ArrayList<>();
+        private boolean isClosed;
+
+        @Override
+        public void send(E2AResponse response) {
+            frames.add(response);
+        }
+
+        @Override
+        public void close() {
+            isClosed = true;
+        }
+    }
+
+    @BeforeEach
+    void setUp() {
+        handler = new ScriptedHandler();
+        dispatcher = new E2ADispatcher(handler, null);
+    }
 
     /** Handler whose answers are scripted per method, and which records the chat channels it received. */
     private static class ScriptedHandler implements E2ARequestHandler {
@@ -140,6 +165,12 @@ class E2ADispatcherTest {
         }
 
         @Override
+        public HandlerResult listProjectCronSessions(E2ARequestContext request) {
+            return results.getOrDefault("project.get_cron_sessions",
+                    HandlerResult.ok(Map.of("sessions", List.of())));
+        }
+
+        @Override
         public HandlerResult listPinnedSessions(E2ARequestContext request) {
             return results.getOrDefault("project.pinned_sessions", HandlerResult.ok(Map.of("sessions", List.of())));
         }
@@ -236,31 +267,6 @@ class E2ADispatcherTest {
         }
     }
 
-    /** Channel that records frames and whether it was closed. */
-    private static final class RecordingChannel implements ResponseChannel {
-        private final List<E2AResponse> frames = new ArrayList<>();
-        private boolean closed;
-
-        @Override
-        public void send(E2AResponse response) {
-            frames.add(response);
-        }
-
-        @Override
-        public void close() {
-            closed = true;
-        }
-    }
-
-    private ScriptedHandler handler;
-    private E2ADispatcher dispatcher;
-
-    @BeforeEach
-    void setUp() {
-        handler = new ScriptedHandler();
-        dispatcher = new E2ADispatcher(handler, null);
-    }
-
     private static E2ARequestContext request(String method, String sessionId, Map<String, Object> params) {
         return new E2ARequestContext(method, params, sessionId, "r-" + method, "u1", "web", true, Map.of());
     }
@@ -268,39 +274,11 @@ class E2ADispatcherTest {
     @Nested
     @DisplayName("routing")
     class Routing {
-
-        @Test
-        void dispatch_unknownMethod_answersMethodNotFound() {
-            // Given
-            RecordingChannel channel = new RecordingChannel();
-
-            // When
-            dispatcher.dispatch(request("session.pin", "s1", Map.of()), channel, "c1");
-
-            // Then
-            assertThat(channel.frames).hasSize(1);
-            E2AResponse frame = channel.frames.get(0);
-            assertThat(frame.responseKind()).isEqualTo(E2AConstants.KIND_ERROR);
-            @SuppressWarnings("unchecked")
-            Map<String, Object> details = (Map<String, Object>) frame.body().get("details");
-            assertThat(details).containsEntry("code", E2AConstants.CODE_METHOD_NOT_FOUND);
-            assertThat(channel.closed).isTrue();
-        }
-
-        @Test
-        void dispatch_unarySuccess_answersCompleteWithResult() {
-            // Given
-            RecordingChannel channel = new RecordingChannel();
-
-            // When
-            dispatcher.dispatch(request("session.create", null, Map.of()), channel, "c1");
-
-            // Then
-            E2AResponse frame = channel.frames.get(0);
-            assertThat(frame.responseKind()).isEqualTo(E2AConstants.KIND_COMPLETE);
-            assertThat(frame.body()).containsEntry("result", Map.of("session_id", "new"));
-            assertThat(frame.finalFrame()).isTrue();
-        }
+        /**
+         * Every configuration and project RPC the dispatcher routes in phase one, with the scripted result the
+         * stub answers.
+         */
+        private static final Map<String, HandlerResult> PHASE_ONE_UNARY_RPC = buildPhaseOneUnaryRpc();
 
         @Test
         void dispatch_handlerFailure_answersErrorWithBusinessCode() {
@@ -315,7 +293,39 @@ class E2ADispatcherTest {
             @SuppressWarnings("unchecked")
             Map<String, Object> details = (Map<String, Object>) channel.frames.get(0).body().get("details");
             assertThat(details).containsEntry("code", "SESSION_NOT_FOUND");
-            assertThat(channel.closed).isTrue();
+            assertThat(channel.isClosed).isTrue();
+        }
+        @Test
+        void dispatch_unknownMethod_answersMethodNotFound() {
+            // Given
+            RecordingChannel channel = new RecordingChannel();
+
+            // When
+            dispatcher.dispatch(request("session.unknown", "s1", Map.of()), channel, "c1");
+
+            // Then
+            assertThat(channel.frames).hasSize(1);
+            E2AResponse frame = channel.frames.get(0);
+            assertThat(frame.responseKind()).isEqualTo(E2AConstants.KIND_ERROR);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> details = (Map<String, Object>) frame.body().get("details");
+            assertThat(details).containsEntry("code", E2AConstants.CODE_METHOD_NOT_FOUND);
+            assertThat(channel.isClosed).isTrue();
+        }
+
+        @Test
+        void dispatch_unarySuccess_answersCompleteWithResult() {
+            // Given
+            RecordingChannel channel = new RecordingChannel();
+
+            // When
+            dispatcher.dispatch(request("session.create", null, Map.of()), channel, "c1");
+
+            // Then
+            E2AResponse frame = channel.frames.get(0);
+            assertThat(frame.responseKind()).isEqualTo(E2AConstants.KIND_COMPLETE);
+            assertThat(frame.body()).containsEntry("result", Map.of("session_id", "new"));
+            assertThat(frame.isFinalFrame()).isTrue();
         }
 
         @Test
@@ -329,7 +339,7 @@ class E2ADispatcherTest {
             // Then
             assertThat(channel.frames).hasSize(1);
             assertThat(channel.frames.get(0).body()).containsEntry("event_type", "history.message");
-            assertThat(channel.closed).isTrue();
+            assertThat(channel.isClosed).isTrue();
         }
 
         @Test
@@ -412,12 +422,6 @@ class E2ADispatcherTest {
             assertThat(details).containsEntry("code", E2AConstants.CODE_METHOD_NOT_FOUND);
         }
 
-        /**
-         * Every configuration and project RPC the dispatcher routes in phase one, with the scripted result the
-         * stub answers.
-         */
-        private static final Map<String, HandlerResult> PHASE_ONE_UNARY_RPC = buildPhaseOneUnaryRpc();
-
         private static Map<String, HandlerResult> buildPhaseOneUnaryRpc() {
             Map<String, HandlerResult> rpcs = new LinkedHashMap<>();
             rpcs.put("config.get", HandlerResult.ok(Map.of("model", "m")));
@@ -430,6 +434,7 @@ class E2ADispatcherTest {
             rpcs.put("project.list", HandlerResult.ok(Map.of("projects", List.of())));
             rpcs.put("project.info", HandlerResult.ok(Map.of()));
             rpcs.put("project.get_sessions", HandlerResult.ok(Map.of("sessions", List.of())));
+            rpcs.put("project.get_cron_sessions", HandlerResult.ok(Map.of("sessions", List.of())));
             rpcs.put("project.pinned_sessions", HandlerResult.ok(Map.of("sessions", List.of())));
             rpcs.put("project.create", HandlerResult.ok(Map.of("project_id", "p")));
             rpcs.put("project.rename", HandlerResult.ok(Map.of()));
@@ -534,7 +539,6 @@ class E2ADispatcherTest {
     @Nested
     @DisplayName("session rules")
     class Sessions {
-
         @Test
         void dispatch_chatWithoutSessionId_answersBadRequest() {
             // Given
@@ -587,12 +591,12 @@ class E2ADispatcherTest {
         void dispatch_chatHandlerThrows_answersErrorAndReleasesSession() {
             // Given: the handler fails once, then behaves normally
             E2ARequestHandler failing = new ScriptedHandler() {
-                private boolean failed;
+                private boolean isFailed;
 
                 @Override
                 public void chat(E2ARequestContext request, ResponseChannel channel) {
-                    if (!failed) {
-                        failed = true;
+                    if (!isFailed) {
+                        isFailed = true;
                         throw new IllegalStateException("boom");
                     }
                     super.chat(request, channel);
@@ -706,8 +710,8 @@ class E2ADispatcherTest {
             assertThat(channel.frames.get(0).sequence()).isEqualTo(0);
             assertThat(channel.frames.get(1).sequence()).isEqualTo(1);
             assertThat(channel.frames.get(1).responseKind()).isEqualTo(E2AConstants.KIND_ERROR);
-            assertThat(channel.frames.get(1).finalFrame()).isTrue();
-            assertThat(channel.closed).isTrue();
+            assertThat(channel.frames.get(1).isFinalFrame()).isTrue();
+            assertThat(channel.isClosed).isTrue();
         }
 
         @Test
@@ -752,7 +756,7 @@ class E2ADispatcherTest {
             forgetfulDispatcher.dispatch(request("history.get", "s1", Map.of()), channel, "c1");
 
             // Then: the transport is released, so the caller does not wait for a frame that never comes
-            assertThat(channel.closed).isTrue();
+            assertThat(channel.isClosed).isTrue();
         }
 
         @Test
@@ -776,14 +780,13 @@ class E2ADispatcherTest {
             @SuppressWarnings("unchecked")
             Map<String, Object> details = (Map<String, Object>) channel.frames.get(0).body().get("details");
             assertThat(details).containsEntry("code", E2AConstants.CODE_AGENT_EXECUTION_ERROR);
-            assertThat(channel.closed).isTrue();
+            assertThat(channel.isClosed).isTrue();
         }
     }
 
     @Nested
     @DisplayName("approval pause and resume")
     class Approval {
-
         private Map<String, Object> askEvent() {
             Map<String, Object> event = new LinkedHashMap<>();
             event.put("event_type", "chat.ask_user_question");

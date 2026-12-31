@@ -1,0 +1,86 @@
+# MySQL 部署清单（OpenShift）
+# 说明：
+#   - 存储类经 DATA_STORAGE_CLASS 变量配置（.env.custom，留空走集群默认）动态供给（WaitForFirstConsumer）
+#   - 适配 restricted-v2 SCC：随机 uid 运行，fsGroup 由 SCC 自动注入
+#   - 镜像经 MYSQL_IMAGE 变量配置（.env.custom）
+# 访问：oc port-forward sts/mysql 3306:3306
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql-headless
+  namespace: "<<NAMESPACE>>"
+spec:
+  ports:
+    - port: 3306
+      targetPort: 3306
+  clusterIP: None
+  selector:
+    app: mysql
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mysql-pvc
+  namespace: "<<NAMESPACE>>"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 4Gi
+  storageClassName: <<DATA_STORAGE_CLASS>>
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mysql
+  namespace: "<<NAMESPACE>>"
+spec:
+  serviceName: mysql-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mysql
+  template:
+    metadata:
+      labels:
+        app: mysql
+    spec:
+      containers:
+        - name: mysql
+          image: <<MYSQL_IMAGE>>
+          imagePullPolicy: IfNotPresent
+          args:
+            - --innodb_use_native_aio=0
+            - --innodb_flush_method=O_DIRECT_NO_FSYNC
+            - --max-connections=400
+          envFrom:
+            - secretRef:
+                name: jiuwenswarm-secret-configmap
+          env:
+            - name: TZ
+              value: "Asia/Shanghai"
+            - name: MYSQL_ROOT_HOST
+              value: "%"
+          ports:
+            - containerPort: 3306
+              name: mysql
+          volumeMounts:
+            - name: mysql-data
+              mountPath: /var/lib/mysql
+          livenessProbe:
+            tcpSocket:
+              port: 3306
+            initialDelaySeconds: 60
+            periodSeconds: 10
+            timeoutSeconds: 5
+          readinessProbe:
+            tcpSocket:
+              port: 3306
+            initialDelaySeconds: 20
+            periodSeconds: 5
+            timeoutSeconds: 2
+      volumes:
+        - name: mysql-data
+          persistentVolumeClaim:
+            claimName: mysql-pvc

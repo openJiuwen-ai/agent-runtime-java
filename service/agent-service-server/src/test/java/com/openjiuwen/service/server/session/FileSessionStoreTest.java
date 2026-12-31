@@ -7,7 +7,6 @@ package com.openjiuwen.service.server.session;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -36,7 +35,6 @@ import java.util.concurrent.TimeUnit;
  * @since 2026-12-19
  */
 class FileSessionStoreTest {
-
     @TempDir
     Path root;
 
@@ -55,9 +53,9 @@ class FileSessionStoreTest {
         assertThat(Files.isRegularFile(directory.resolve("metadata.json"))).isTrue();
         assertThat(Files.isDirectory(root.resolve(".locks"))).isTrue();
         assertThat(Files.isDirectory(root.resolve(".create-tokens"))).isTrue();
-        assertThat(result.created()).isTrue();
+        assertThat(result.isCreated()).isTrue();
         assertThat(result.metadata().userId()).isEqualTo("alice");
-        assertThat(result.metadata().processing()).isFalse();
+        assertThat(result.metadata().isProcessing()).isFalse();
     }
 
     @Test
@@ -65,7 +63,7 @@ class FileSessionStoreTest {
         SessionCreateResult first = store.create(request("token-1", "alice"));
         SessionCreateResult second = store.create(request("token-1", "alice"));
 
-        assertThat(second.created()).isFalse();
+        assertThat(second.isCreated()).isFalse();
         assertThat(second.metadata().sessionId()).isEqualTo(first.metadata().sessionId());
         assertThat(store.list(20, 0).total()).isEqualTo(1);
     }
@@ -99,7 +97,8 @@ class FileSessionStoreTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> store.create(request("token-x" + "x".repeat(600), "alice")))
                 .isInstanceOf(IllegalArgumentException.class);
-        SessionCreateRequest team = new SessionCreateRequest("token-team", "web", "", "", "team", "work", "", "default", "");
+        SessionCreateRequest team = new SessionCreateRequest("token-team", "web", "", "", "team", "work", "",
+                "default", "");
         assertThatThrownBy(() -> store.create(team)).isInstanceOf(UnsupportedOperationException.class);
     }
 
@@ -211,7 +210,8 @@ class FileSessionStoreTest {
         assertThat(second.hasMore()).isTrue();
         assertThat(last.hasMore()).isFalse();
         assertThat(last.nextCursor()).isNull();
-        assertThat(List.of(first.snapshotId(), second.snapshotId(), last.snapshotId())).containsOnly(first.snapshotId());
+        assertThat(List.of(first.snapshotId(), second.snapshotId(), last.snapshotId()))
+                .containsOnly(first.snapshotId());
         assertThat(List.of(first.snapshotEnd(), second.snapshotEnd(), last.snapshotEnd()))
                 .containsOnly(first.snapshotEnd());
     }
@@ -327,8 +327,8 @@ class FileSessionStoreTest {
         List<String> failed = store.resetProcessing();
 
         assertThat(failed).isEmpty();
-        assertThat(store.get(crashed).orElseThrow().processing()).isFalse();
-        assertThat(store.get(idle).orElseThrow().processing()).isFalse();
+        assertThat(store.get(crashed).orElseThrow().isProcessing()).isFalse();
+        assertThat(store.get(idle).orElseThrow().isProcessing()).isFalse();
     }
 
     @Test
@@ -341,7 +341,7 @@ class FileSessionStoreTest {
         List<String> failed = store.resetProcessing();
 
         assertThat(failed).containsExactly(damaged);
-        assertThat(store.get(crashed).orElseThrow().processing()).isFalse();
+        assertThat(store.get(crashed).orElseThrow().isProcessing()).isFalse();
     }
 
     // --- execution state version ---------------------------------------------------------------
@@ -404,6 +404,27 @@ class FileSessionStoreTest {
         Files.writeString(metadata, Files.readString(metadata).replaceFirst("\\{", "{\"runtime_state_revision\":-5,"),
                 StandardCharsets.UTF_8);
         assertThat(store.get(sessionId).orElseThrow().runtimeStateRevision()).isZero();
+    }
+
+    /**
+     * The gateway moves {@code <data>/agent} under the running server and leaves a link, when it first starts.
+     *
+     * @throws IOException when the directory cannot be moved or linked
+     */
+    @Test
+    void keepsWorkingWhenAParentDirectoryIsMovedAndLinked() throws IOException {
+        Path agent = root.resolve("agent");
+        FileSessionStore moved = new FileSessionStore(agent.resolve("sessions"));
+        String before = moved.create(request("token-1", "alice")).metadata().sessionId();
+        Path target = root.resolve("profile-agent");
+        Files.move(agent, target);
+        tryCreateSymbolicLink(agent, target);
+
+        String after = moved.create(request("token-2", "alice")).metadata().sessionId();
+
+        assertThat(moved.get(before)).isPresent();
+        assertThat(moved.get(after)).isPresent();
+        assertThat(target.resolve("sessions").resolve(after)).isDirectory();
     }
 
     @Test
@@ -480,7 +501,8 @@ class FileSessionStoreTest {
 
         assertThat(metadata.permissionSelection()).isNull();
         // Nothing is written for a session whose selection was never set: no key in the file (invariant I15).
-        assertThat(Files.readString(root.resolve(sessionId).resolve("metadata.json"))).doesNotContain("permission_selection");
+        assertThat(Files.readString(root.resolve(sessionId).resolve("metadata.json")))
+                .doesNotContain("permission_selection");
     }
 
     @Test
@@ -572,6 +594,36 @@ class FileSessionStoreTest {
         // The comparison and the write share one lock on the session: exactly one request wins.
         assertThat(winners).isEqualTo(1);
         assertThat(store.get(sessionId).orElseThrow().permissionSelection().revision()).isEqualTo(1);
+    }
+
+    @Test
+    void locks_afterEveryOperation_leaveNothingBehind() {
+        String sessionId = store.create(request("token-1", "alice")).metadata().sessionId();
+        store.get(sessionId);
+
+        assertThat(store.locksInUse()).isEmpty();
+    }
+
+    @Test
+    void locks_twoStoresOnOneRoot_excludeEachOtherAndLeaveNothingBehind() throws Exception {
+        String sessionId = store.create(request("token-1", "alice")).metadata().sessionId();
+        FileSessionStore other = new FileSessionStore(root);
+        ExecutorService pool = Executors.newFixedThreadPool(8);
+        List<Future<?>> outcomes = new ArrayList<>();
+        try {
+            for (int i = 0; i < 400; i++) {
+                FileSessionStore used = i % 2 == 0 ? store : other;
+                outcomes.add(pool.submit(() -> used.get(sessionId).orElseThrow()));
+            }
+            // Two locks for one file would let a thread meet the file lock of the other: OverlappingFileLockException.
+            for (Future<?> outcome : outcomes) {
+                outcome.get(30, TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(store.locksInUse()).isEmpty();
     }
 
     private static SessionCreateRequest request(String token, String user) {

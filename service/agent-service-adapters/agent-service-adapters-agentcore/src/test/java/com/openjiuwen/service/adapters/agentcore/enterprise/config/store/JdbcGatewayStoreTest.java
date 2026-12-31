@@ -33,7 +33,6 @@ import java.util.Map;
  * passes here does not depend on engine behaviour.
  */
 class JdbcGatewayStoreTest {
-
     private static final String URL = "jdbc:h2:mem:gateway-store-test;MODE=PostgreSQL;DB_CLOSE_DELAY=-1";
 
     private static final String DOCUMENT = "{\"k\":[1,2]}";

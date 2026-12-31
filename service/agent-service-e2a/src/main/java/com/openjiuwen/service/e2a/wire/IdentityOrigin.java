@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.wire;
@@ -13,7 +13,6 @@ package com.openjiuwen.service.e2a.wire;
  * @since 2026-12-18
  */
 public enum IdentityOrigin {
-
     /** Raised by the runtime itself. */
     SYSTEM("system"),
 

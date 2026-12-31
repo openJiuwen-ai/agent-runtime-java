@@ -18,7 +18,6 @@ import java.nio.file.Path;
  * picks the variant, and an existing file is never replaced.
  */
 class TenantWorkspaceSeederTest {
-
     @TempDir
     Path workspace;
 

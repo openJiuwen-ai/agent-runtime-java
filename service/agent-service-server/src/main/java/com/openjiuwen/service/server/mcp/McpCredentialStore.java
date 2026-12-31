@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.mcp;
@@ -46,7 +46,6 @@ import javax.crypto.spec.SecretKeySpec;
  * @since 2026-12-23
  */
 final class McpCredentialStore {
-
     private static final Logger log = LoggerFactory.getLogger(McpCredentialStore.class);
 
     private static final String DIRECTORY = "credentials-java";
@@ -176,6 +175,9 @@ final class McpCredentialStore {
     /**
      * The key is never replaced: processes that share the directory would lose the tokens written with the old one. All
      * of them read the file back, so they agree on the key whichever process created it.
+     *
+     * @return the key the tokens are encrypted with
+     * @throws IOException when the key file cannot be read or created
      */
     private byte[] readOrCreateKey() throws IOException {
         if (readKey().isEmpty()) {
@@ -200,7 +202,13 @@ final class McpCredentialStore {
         return Base64.getDecoder().decode(value == null ? "" : value);
     }
 
-    /** The reason names a kind only: a parser message could quote a token, a file message holds the tenant key. */
+    /**
+     * The reason names a kind only: a parser message could quote a token, a file message holds the tenant key.
+     *
+     * @param server the name of the server whose credentials are unreadable
+     * @param reason the kind of reason why they are unreadable
+     * @return the record of the server that marks its credentials as unreadable
+     */
     private static Map<String, String> unreadable(String server, String reason) {
         log.warn("MCP credentials cannot be read, treated as absent, server={} reason={}", server, reason);
         return Map.of();

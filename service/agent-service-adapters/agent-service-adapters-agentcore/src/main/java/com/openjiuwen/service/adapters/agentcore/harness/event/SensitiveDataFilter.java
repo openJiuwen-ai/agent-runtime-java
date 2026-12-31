@@ -28,7 +28,6 @@ import java.util.regex.Pattern;
  * @since 2026-12-18
  */
 public final class SensitiveDataFilter {
-
     private static final String MASK = "******";
 
     private static final int MAX_DEPTH = 20;
@@ -174,9 +173,11 @@ public final class SensitiveDataFilter {
     }
 
     /**
-     * Apply the patterns in order: data-image base64, the two-part {@code Authorization} value, key-value pairs,
-     * quoted key-value pairs, Bearer tokens, credential prefixes (with fingerprint), then personal data (plain
-     * mask).
+     * Apply the patterns in order: data-image base64, the two-part {@code Authorization} value, key-value pairs, quoted
+     *       key-value pairs, Bearer tokens, credential prefixes (with fingerprint), then personal data (plain mask).
+     *
+     * @param text the text that may contain sensitive data
+     * @return the text with every match of the patterns masked
      */
     static String sanitizeLogText(String text) {
         if (text == null || text.isEmpty()) {
@@ -201,7 +202,8 @@ public final class SensitiveDataFilter {
         return masked;
     }
 
-    private static String replaceAll(String source, Pattern pattern, java.util.function.Function<Matcher, String> replacement) {
+    private static String replaceAll(String source, Pattern pattern,
+            java.util.function.Function<Matcher, String> replacement) {
         Matcher matcher = pattern.matcher(source);
         StringBuilder result = new StringBuilder();
         while (matcher.find()) {

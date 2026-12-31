@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.http;
@@ -7,6 +7,7 @@ package com.openjiuwen.service.e2a.http;
 import com.openjiuwen.service.e2a.dispatch.E2ADispatchConfiguration;
 import com.openjiuwen.service.e2a.dispatch.E2ADispatcher;
 import com.openjiuwen.service.e2a.ingress.E2AExecutors;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -33,6 +34,8 @@ import java.util.concurrent.ScheduledExecutorService;
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @ConditionalOnBean(E2ADispatcher.class)
 public class E2AHttpConfiguration {
+    /** Threads that run streamed HTTP dispatch bodies off the servlet thread. */
+    public static final int HTTP_DISPATCH_POOL_SIZE = 4;
 
     private static final Logger log = LoggerFactory.getLogger(E2AHttpConfiguration.class);
 
@@ -53,9 +56,6 @@ public class E2AHttpConfiguration {
     public ScheduledExecutorService e2aKeepaliveScheduler() {
         return E2AExecutors.scheduler("e2a-keepalive-");
     }
-
-    /** Threads that run streamed HTTP dispatch bodies off the servlet thread. */
-    public static final int HTTP_DISPATCH_POOL_SIZE = 4;
 
     /**
      * Create the pool that runs streamed HTTP dispatch bodies. It is separate from the WebSocket dispatch pool

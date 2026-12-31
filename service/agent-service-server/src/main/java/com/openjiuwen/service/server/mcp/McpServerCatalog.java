@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.mcp;
@@ -36,7 +36,6 @@ import java.util.function.Function;
  * @since 2026-12-23
  */
 public final class McpServerCatalog {
-
     private static final Logger log = LoggerFactory.getLogger(McpServerCatalog.class);
 
     private final McpStateStore state;
@@ -84,6 +83,10 @@ public final class McpServerCatalog {
         for (String name : selected) {
             Map<String, Object> server = servers.get(name);
             if (server == null) {
+                if (McpNames.isPathSafe(name) && state.isPackaged(name)) {
+                    // McpPackageConnections resolves it.
+                    continue;
+                }
                 log.info("Selected MCP server ignored: it is not registered, server={}",
                         McpNames.isPathSafe(name) ? name : "(invalid name)");
             } else if (!McpStateStore.CONNECTED.equals(server.get(McpStateStore.STATE))) {

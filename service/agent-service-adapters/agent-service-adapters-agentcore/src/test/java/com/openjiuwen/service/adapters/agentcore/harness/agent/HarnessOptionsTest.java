@@ -24,7 +24,6 @@ import java.util.Map;
  * Verifies the option defaults, validation and immutability of {@link HarnessOptions}.
  */
 class HarnessOptionsTest {
-
     @TempDir
     Path directory;
 
@@ -57,12 +56,16 @@ class HarnessOptionsTest {
                 .taskLoop(false)
                 .maxIterations(3)
                 .timeout(Duration.ofSeconds(30))
+                .progressiveToolEnabled(true)
+                .kvCacheAffinityEnabled(false)
                 .build();
         assertEquals(List.of(rail), options.additionalRails());
         assertEquals(List.of("skills"), options.skillDirectories());
         assertFalse(options.isTaskLoopEnabled());
         assertEquals(3, options.maxIterations());
         assertEquals(Duration.ofSeconds(30), options.timeout());
+        assertEquals(Boolean.TRUE, options.progressiveToolEnabled());
+        assertEquals(Boolean.FALSE, options.kvCacheAffinityEnabled());
     }
 
     @Test

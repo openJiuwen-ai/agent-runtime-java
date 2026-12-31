@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.skill;
@@ -44,6 +44,7 @@ final class SkillPackageReader {
     private static final List<Charset> NAME_CHARSETS = Stream.of("UTF-8", "GB18030", "ISO-8859-1")
             .filter(Charset::isSupported).map(Charset::forName).toList();
     private static final Pattern DRIVE = Pattern.compile("^[A-Za-z]:.*", Pattern.DOTALL);
+
     // Windows drops trailing dots and spaces, so ".. " could become "..".
     private static final Pattern DOTS_AND_SPACES = Pattern.compile("[. ]+");
     private static final int BUFFER_BYTES = 64 * 1024;
@@ -52,7 +53,13 @@ final class SkillPackageReader {
     private SkillPackageReader() {
     }
 
-    /** Implements {@link SkillPackages#unpack(Path, Path)}. */
+    /**
+     * Implements {@link SkillPackages#unpack(Path, Path)}.
+     *
+     * @param archive the package that is unpacked
+     * @param stagingDirectory the directory that receives the files of the package
+     * @return the directory that holds the unpacked skill
+     */
     static Path unpack(Path archive, Path stagingDirectory) {
         try {
             SkillPackageLimits.checkPackedSize(Files.size(archive));
@@ -72,7 +79,12 @@ final class SkillPackageReader {
         }
     }
 
-    /** Runs every check that needs no unpacking, so that a package the agent made is known to be importable. */
+    /**
+     * Runs every check that needs no unpacking, so that a package the agent made is known to be importable.
+     *
+     * @param archive the package that is checked
+     * @throws IOException when the package cannot be read
+     */
     static void check(Path archive) throws IOException {
         SkillPackageLimits.checkPackedSize(Files.size(archive));
         try (ZipFile zip = open(archive)) {
@@ -81,8 +93,12 @@ final class SkillPackageReader {
     }
 
     /**
-     * Opens the archive, also when its names are not UTF-8. Chinese editions of Windows write them in the system
-     * code page without marking it. ISO 8859-1 accepts every other name, garbled as in Python.
+     * Opens the archive, also when its names are not UTF-8. Chinese editions of Windows write them in the system code
+     *       page without marking it. ISO 8859-1 accepts every other name, garbled as in Python.
+     *
+     * @param archive the package that is opened
+     * @return the opened archive
+     * @throws IOException when no charset can read the archive
      */
     private static ZipFile open(Path archive) throws IOException {
         ZipException first = null;
@@ -137,7 +153,7 @@ final class SkillPackageReader {
 
     private static List<String> segments(String raw) {
         if (raw.indexOf('\0') >= 0) {
-            throw SkillPackageErrors.unsafePath("The package contains an invalid file name", raw);
+            throw SkillPackageErrors.invalidFileName(raw);
         }
         if (raw.startsWith("/") || DRIVE.matcher(raw).matches()) {
             throw SkillPackageErrors.unsafePath("The package contains an absolute path", raw);
@@ -158,9 +174,9 @@ final class SkillPackageReader {
     /**
      * Finds the {@code SKILL.md} of the one skill in the package.
      *
-     * <p>As in Python the root is preferred, and another spelling counts only when no exact {@code SKILL.md} exists.
-     * A {@code SKILL.md} below the directory of another one is a file of that skill. Python installs an arbitrary
-     * one of several independent skills and drops the others silently; here such a package is refused.
+     * @param entries the entries of the package
+     * @return the entry of the {@code SKILL.md} that is the manifest of the skill
+     * @throws SkillPackageException when the package holds no {@code SKILL.md}, or more than one skill
      */
     private static Entry manifest(List<Entry> entries) {
         List<Entry> candidates = entries.stream()
@@ -201,7 +217,7 @@ final class SkillPackageReader {
             target = root.resolve(path).normalize();
         } catch (InvalidPathException error) {
             throw SkillPackageErrors.causedBy(
-                    SkillPackageErrors.unsafePath("The package contains an invalid file name", path), error);
+                    SkillPackageErrors.invalidFileName(path), error);
         }
         if (!target.startsWith(root) || target.equals(root)) {
             throw SkillPackageErrors.unsafePath("The package contains a path that leaves its directory", path);
@@ -209,7 +225,13 @@ final class SkillPackageReader {
         return target;
     }
 
-    /** Writes plain files and directories only: the target path of a symbolic link entry becomes file content. */
+    /**
+     * Writes plain files and directories only: the target path of a symbolic link entry becomes file content.
+     *
+     * @param zip the archive whose entries are written
+     * @param targets the target path of every entry that is written
+     * @throws IOException when an entry cannot be written
+     */
     private static void write(ZipFile zip, Map<Entry, Path> targets) throws IOException {
         SkillPackageLimits inflated = new SkillPackageLimits();
         for (Map.Entry<Entry, Path> target : targets.entrySet()) {
@@ -228,7 +250,7 @@ final class SkillPackageReader {
                 OutputStream sink = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW,
                         StandardOpenOption.WRITE)) {
             byte[] buffer = new byte[BUFFER_BYTES];
-            long size = 0;
+            long size = 0L;
             for (int count = source.read(buffer); count >= 0; count = source.read(buffer)) {
                 size += count;
                 inflated.addInflated(entry.path(), size, count);

@@ -22,7 +22,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Unit tests for the workspace-confined memory tools.
  */
 class MemoryToolProviderTest {
-
     @TempDir
     Path root;
 

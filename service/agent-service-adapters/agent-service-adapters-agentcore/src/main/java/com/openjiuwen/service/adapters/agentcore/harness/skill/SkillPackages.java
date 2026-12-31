@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.skill;
@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /**
@@ -40,6 +41,23 @@ public final class SkillPackages {
      * @throws SkillPackageException when the file is missing or its front matter is invalid
      */
     public static SkillManifest readManifest(Path skillDirectory) {
+        return readManifest(skillDirectory, SkillFrontMatter::parse);
+    }
+
+    /**
+     * Reads the {@code SKILL.md} of a skill that a source or an administrator published, or that is installed. Such a
+     * skill need not have a description; everything else is checked as in {@link #readManifest(Path)}.
+     *
+     * @param skillDirectory directory holding {@code SKILL.md}
+     * @return the manifest, with an empty description when the front matter has none
+     * @throws SkillPackageException when the file is missing or its front matter is invalid
+     * @since 2026-12-29
+     */
+    public static SkillManifest readPublishedManifest(Path skillDirectory) {
+        return readManifest(skillDirectory, SkillFrontMatter::parsePublished);
+    }
+
+    private static SkillManifest readManifest(Path skillDirectory, Function<String, SkillManifest> parser) {
         Path file = skillDirectory.resolve(SKILL_FILE);
         if (!Files.isRegularFile(file)) {
             throw SkillPackageErrors.missingSkillMd();
@@ -52,7 +70,7 @@ public final class SkillPackages {
         } catch (IOException error) {
             throw SkillPackageErrors.causedBy(SkillPackageErrors.invalidMetadata("SKILL.md cannot be read"), error);
         }
-        SkillManifest manifest = SkillFrontMatter.parse(text);
+        SkillManifest manifest = parser.apply(text);
         if (manifest.frontMatter().get("kind") instanceof String kind && "skillpack".equalsIgnoreCase(kind.strip())) {
             throw new SkillPackageException(SkillPackageErrors.OPERATION_UNSUPPORTED,
                     "Skill packs are not supported.", null, null);

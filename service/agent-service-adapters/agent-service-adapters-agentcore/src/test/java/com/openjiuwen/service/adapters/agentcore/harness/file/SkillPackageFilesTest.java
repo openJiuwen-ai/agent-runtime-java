@@ -19,7 +19,6 @@ import java.util.zip.ZipOutputStream;
 
 /** Tests which delivered files are shown as skill packages. */
 class SkillPackageFilesTest {
-
     @TempDir
     Path directory;
 

@@ -1,9 +1,10 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.skill;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -12,8 +13,12 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -26,7 +31,6 @@ import java.util.Set;
  * @since 2026-12-23
  */
 final class SkillLedger {
-
     /** File name inside the managed skills directory. */
     static final String FILE_NAME = "skills_state.json";
 
@@ -46,6 +50,8 @@ final class SkillLedger {
     private static final String NAME = "name";
     private static final String SOURCE = "source";
     private static final String ENABLED = "enabled";
+    private static final List<String> INSTALLATION_FIELDS = List.of("installation_id", "source_id", "skill_id",
+            "version_id", "installed_at", "updated_at", "author", "market_display_name");
 
     private final Path file;
     private final ObjectNode root;
@@ -111,7 +117,11 @@ final class SkillLedger {
         FileTrees.replaceFile(file, MAPPER.writerWithDefaultPrettyPrinter().writeValueAsBytes(root), file.getParent());
     }
 
-    /** @return the names whose enabled flag is false */
+    /**
+     * Returns the names whose enabled flag is {@code false}.
+     *
+     * @return the names whose enabled flag is {@code false}
+     */
     Set<String> disabledNames() {
         Set<String> names = new LinkedHashSet<>();
         root.path(CONFIGS).fields().forEachRemaining(entry -> {
@@ -162,6 +172,19 @@ final class SkillLedger {
     }
 
     /**
+     * Returns what the installation record of a skill tells about its origin.
+     *
+     * @param name directory name of the skill
+     * @return the fields the record has, empty for a skill without an installation record
+     */
+    Map<String, String> installation(String name) {
+        Map<String, String> fields = new LinkedHashMap<>();
+        record(INSTALLED, name).ifPresent(entry -> INSTALLATION_FIELDS.forEach(key ->
+                text(entry, key).ifPresent(value -> fields.put(key, value))));
+        return fields;
+    }
+
+    /**
      * Tells who manages an installed skill.
      *
      * @param name directory name of the skill
@@ -191,21 +214,60 @@ final class SkillLedger {
     }
 
     /**
-     * Records an import. The record is found by name, not by origin as in Python: all uploads share one origin and
-     * would replace each other. Source, display name and unknown keys of an earlier record stay.
+     * Records an installation. A record is found by name, not by origin as in Python: all uploads share one origin and
+     * would replace each other. Keys that are not given, among them unknown ones of an earlier record, stay.
      *
      * @param name directory name of the skill
-     * @param origin where the package came from
+     * @param local keys of the import record, null to leave that list alone
+     * @param installation keys of the installation record, null to leave that list alone
      */
-    void recordImport(String name, String origin) {
+    void record(String name, Map<String, Object> local, Map<String, Object> installation) {
         String source = text(name, SOURCE).orElse("local");
-        ObjectNode entry = record(LOCAL_SKILLS, name).orElseGet(() -> {
-            ArrayNode records = root.get(LOCAL_SKILLS) instanceof ArrayNode existing ? existing
-                    : root.putArray(LOCAL_SKILLS);
+        if (local != null) {
+            ObjectNode entry = recordOrNew(LOCAL_SKILLS, name);
+            entry.put(SOURCE, source);
+            local.forEach((key, value) -> entry.set(key, MAPPER.valueToTree(value)));
+        }
+        if (installation != null) {
+            ObjectNode entry = recordOrNew(INSTALLED, name);
+            installation.forEach((key, value) -> entry.set(key, MAPPER.valueToTree(value)));
+        }
+    }
+
+    private ObjectNode recordOrNew(String list, String name) {
+        return record(list, name).orElseGet(() -> {
+            ArrayNode records = root.get(list) instanceof ArrayNode existing ? existing : root.putArray(list);
             return records.addObject().put(NAME, name);
         });
-        entry.put("origin", origin);
-        entry.put(SOURCE, source);
+    }
+
+    /**
+     * Returns the records of the skills that a market, a source or an administrator installed.
+     *
+     * @return copies of the installation records
+     */
+    List<Map<String, Object>> installations() {
+        return copyOf(INSTALLED);
+    }
+
+    /**
+     * Returns the records of the skills that the user imported or installed from a market.
+     *
+     * @return copies of the import records
+     */
+    List<Map<String, Object>> localRecords() {
+        return copyOf(LOCAL_SKILLS);
+    }
+
+    private List<Map<String, Object>> copyOf(String list) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (JsonNode entry : root.path(list)) {
+            if (entry instanceof ObjectNode) {
+                result.add(MAPPER.convertValue(entry, new TypeReference<LinkedHashMap<String, Object>>() {
+                }));
+            }
+        }
+        return result;
     }
 
     /**
@@ -237,7 +299,13 @@ final class SkillLedger {
         return Optional.empty();
     }
 
-    /** An installation record may name a directory that differs from the skill name. */
+    /**
+     * An installation record may name a directory that differs from the skill name.
+     *
+     * @param entry the installation record that is checked
+     * @param name the name of the skill
+     * @return whether the record is an installation record of the skill
+     */
     private static boolean isRecordOf(JsonNode entry, String name) {
         return name.equals(text(entry, "entity_dir").or(() -> text(entry, NAME)).orElse(""));
     }

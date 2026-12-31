@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.session;
@@ -19,7 +19,6 @@ import java.nio.file.Path;
  * @since 2026-12-21
  */
 class SessionPathsTest {
-
     @TempDir
     Path dataRoot;
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.tools;
@@ -22,14 +22,21 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * Network tools with timeout, response-size and SSRF guardrails.
  *
  * <p>Migrated from the private repository's {@code jiuwenswarm-agents} module, {@code agents/tools} package.
+ *
+ * @since 2026-12-21
  */
 public final class WebToolProvider implements HarnessToolProvider {
     private static final int MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+    private static final Pattern SCRIPT_STYLE = Pattern.compile(
+            "<(script|style)[^>]*>.*?</\\1>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern TAGS = Pattern.compile("<[^>]+>");
+    private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
     @Override
     public String id() {
@@ -96,7 +103,9 @@ public final class WebToolProvider implements HarnessToolProvider {
                 int status = connection.getResponseCode();
                 if (List.of(301, 302, 303, 307, 308).contains(status)) {
                     String location = connection.getHeaderField("Location");
-                    if (location == null) throw new IllegalArgumentException("redirect has no location");
+                    if (location == null) {
+                        throw new IllegalArgumentException("redirect has no location");
+                    }
                     destination = uri.resolve(location).toString();
                     continue;
                 }
@@ -107,12 +116,31 @@ public final class WebToolProvider implements HarnessToolProvider {
                 if (bytes.length > MAX_RESPONSE_BYTES) {
                     throw new IllegalArgumentException("web response exceeds 2 MiB");
                 }
-                return new WebHttpResponse(status, new String(bytes, StandardCharsets.UTF_8));
+                String contentType = connection.getContentType();
+                return new WebHttpResponse(status,
+                        normalizeText(new String(bytes, StandardCharsets.UTF_8), contentType));
             } finally {
                 connection.disconnect();
             }
         }
         throw new IllegalArgumentException("too many web redirects");
+    }
+
+    /**
+     * Mirrors Python's webpage text normalization: HTML scripts/styles and tags are removed and
+     * whitespace collapsed, so tool results and persisted history stay bounded like the Python tool.
+     *
+     * @param raw raw response body text, may be null
+     * @param contentType response content type, may be null
+     * @return normalized text
+     */
+    static String normalizeText(String raw, String contentType) {
+        String text = raw == null ? "" : raw;
+        if (contentType != null && contentType.toLowerCase(Locale.ROOT).contains("html")) {
+            text = SCRIPT_STYLE.matcher(text).replaceAll(" ");
+            text = TAGS.matcher(text).replaceAll(" ");
+        }
+        return WHITESPACE.matcher(text).replaceAll(" ").trim();
     }
 
     private static int timeout(Map<String, String> environment, String key, int fallback) {
@@ -124,16 +152,21 @@ public final class WebToolProvider implements HarnessToolProvider {
         for (String entry : exclusions.split(",")) {
             String host = entry.strip();
             if ("*".equals(host) || target.getHost().equalsIgnoreCase(host)
-                    || (host.startsWith(".") && target.getHost().endsWith(host))) return Proxy.NO_PROXY;
+                    || (host.startsWith(".") && target.getHost().endsWith(host))) {
+                return Proxy.NO_PROXY;
+            }
         }
         String key = "https".equalsIgnoreCase(target.getScheme()) ? "HTTPS_PROXY" : "HTTP_PROXY";
         String configured = environment.getOrDefault(key, environment.getOrDefault(key.toLowerCase(Locale.ROOT), ""));
-        if (configured.isBlank()) return Proxy.NO_PROXY;
+        if (configured.isBlank()) {
+            return Proxy.NO_PROXY;
+        }
         URI proxy = URI.create(configured);
         if (!"http".equalsIgnoreCase(proxy.getScheme()) || proxy.getHost() == null || proxy.getUserInfo() != null) {
             throw new IllegalArgumentException("proxy must be an HTTP proxy without embedded credentials");
         }
-        return new Proxy(Proxy.Type.HTTP, new InetSocketAddress(proxy.getHost(), proxy.getPort() < 0 ? 80 : proxy.getPort()));
+        return new Proxy(Proxy.Type.HTTP,
+                new InetSocketAddress(proxy.getHost(), proxy.getPort() < 0 ? 80 : proxy.getPort()));
     }
 
     static URI validatePublicUri(String rawUrl) throws IOException {
@@ -144,12 +177,16 @@ public final class WebToolProvider implements HarnessToolProvider {
             throw new IllegalArgumentException("only public HTTP(S) URLs without user info are allowed");
         }
         for (InetAddress address : InetAddress.getAllByName(uri.getHost())) {
-            if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
-                    || address.isSiteLocalAddress() || address.isMulticastAddress()
-                    || (address.getAddress().length == 16 && (address.getAddress()[0] & 0xfe) == 0xfc)) {
+            if (isNonPublicAddress(address)) {
                 throw new IllegalArgumentException("private or local network destinations are not allowed");
             }
         }
         return uri;
+    }
+
+    private static boolean isNonPublicAddress(InetAddress address) {
+        return address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
+                || address.isSiteLocalAddress() || address.isMulticastAddress()
+                || (address.getAddress().length == 16 && (address.getAddress()[0] & 0xfe) == 0xfc);
     }
 }

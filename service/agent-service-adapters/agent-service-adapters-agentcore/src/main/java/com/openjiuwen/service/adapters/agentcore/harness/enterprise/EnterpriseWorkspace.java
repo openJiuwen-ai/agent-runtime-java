@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.enterprise;
@@ -13,6 +13,7 @@ import com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.workspa
 import com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.workspace.WorkspaceUsage;
 import com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.workspace.WorkspaceUsage.Identity;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -35,26 +36,16 @@ import java.util.function.Function;
  * @since 2026-12-23
  */
 public final class EnterpriseWorkspace implements AutoCloseable {
-
     /** Most bytes a download returns inline, the frame limit the gateway accepts. */
     public static final long DEFAULT_INLINE_MAX_BYTES = 4L * 1024 * 1024;
 
-    /**
-     * The identity a request resolves to, as the quota policies and the usage reports name it.
-     *
-     * @param userId the user of the request
-     * @param groupId the group of the request
-     * @param botId the bot of the request
-     */
-    public record Identity(String userId, String groupId, String botId) {
-    }
     /** Error code of a download above the inline limit. */
     public static final String CODE_DOWNLOAD_TOO_LARGE = "DOWNLOAD_TOO_LARGE";
 
     private static final Set<String> TRUTHY = Set.of("1", "true", "yes", "on");
 
     private final Path dataRoot;
-    private final boolean enterprise;
+    private final boolean isEnterprise;
     private final GatewayAccess gateway;
     private final Function<String, String> environment;
     private final WorkspaceQuota quota;
@@ -71,7 +62,7 @@ public final class EnterpriseWorkspace implements AutoCloseable {
     public EnterpriseWorkspace(Path dataRoot, EnterpriseEdition edition, GatewayAccess gateway,
             Function<String, String> environment) {
         this.dataRoot = Objects.requireNonNull(dataRoot, "dataRoot is required").toAbsolutePath().normalize();
-        this.enterprise = edition.isEnterprise();
+        this.isEnterprise = edition.isEnterprise();
         this.environment = environment;
         this.gateway = Objects.requireNonNull(gateway, "gateway is required");
         this.quota = new WorkspaceQuota(edition.isEnterprise(), gateway::findWorkspaceQuotaPolicies, environment);
@@ -81,13 +72,33 @@ public final class EnterpriseWorkspace implements AutoCloseable {
                 edition.isEnterprise() ? WorkspaceUsage.reconcileInterval(environment) : null);
     }
 
-    /** The profile directory a request works on: the tenant's, or the personal one when it names no tenant. */
+    /**
+     * The identity a request resolves to, as the quota policies and the usage reports name it.
+     *
+     * @param userId the user of the request
+     * @param groupId the group of the request
+     * @param botId the bot of the request
+     */
+    public record Identity(String userId, String groupId, String botId) {
+    }
+
+    /**
+     * The profile directory a request works on: the tenant's, or the personal one when it names no tenant.
+     *
+     * @param tenantKey the tenant key of the request, {@code null} when the request names no tenant
+     * @return the profile directory the request works on
+     */
     public Path profileRoot(String tenantKey) {
         return tenantKey == null || tenantKey.isBlank() ? dataRoot.resolve("profile")
                 : EnterprisePaths.tenantProfileDirectory(dataRoot, tenantKey);
     }
 
-    /** The file operations on the profile of a request. */
+    /**
+     * The file operations on the profile of a request.
+     *
+     * @param tenantKey the tenant key of the request, {@code null} when the request names no tenant
+     * @return the file operations on the profile of the request
+     */
     public WorkspaceService service(String tenantKey) {
         return new WorkspaceService(profileRoot(tenantKey));
     }
@@ -202,7 +213,40 @@ public final class EnterpriseWorkspace implements AutoCloseable {
      * @return the prompt language name
      */
     public String preferredLanguage(String tenantKey, String userId) {
-        return PreferredLanguage.resolve(enterprise, gateway, userId, null);
+        return preferredLanguage(tenantKey, userId, null);
+    }
+
+    /**
+     * The language of a request: an explicit {@code preferred_response_language} of {@code zh} or {@code en}
+     * wins over the preference chain, as the Python turn-language resolution keeps the requested envelope.
+     *
+     * @param tenantKey the tenant of the request, {@code null} for the personal profile
+     * @param userId the user of the request, may be blank
+     * @param requested the explicit language of the request, may be {@code null}
+     * @return the prompt language name
+     */
+    public String preferredLanguage(String tenantKey, String userId, Object requested) {
+        return preferredLanguage(tenantKey, userId, requested, null);
+    }
+
+    /**
+     * The language of a turn: an explicit request language wins, then the language its instruction suggests,
+     * then the preference chain. The Java side has no session language lock yet; this covers the explicit and
+     * detected turn language of the Python resolution.
+     *
+     * @param tenantKey the tenant of the request, {@code null} for the personal profile
+     * @param userId the user of the request, may be blank
+     * @param requested the explicit language of the request, may be {@code null}
+     * @param content the instruction text of the turn, may be {@code null}
+     * @return the prompt language name
+     */
+    public String preferredLanguage(String tenantKey, String userId, Object requested, Object content) {
+        String explicit = PreferredLanguage.promptNameOf(requested);
+        if (explicit != null) {
+            return explicit;
+        }
+        String detected = PreferredLanguage.detectPromptName(content);
+        return detected != null ? detected : PreferredLanguage.resolve(isEnterprise, gateway, userId, null);
     }
 
     /**
@@ -254,7 +298,7 @@ public final class EnterpriseWorkspace implements AutoCloseable {
                 .AgentTemplateHubInstaller(pluginsRoot(tenantKey).resolve("agent").resolve("workspace")
                 .resolve("plugins").resolve("agent_templates"), grantedPackages(expertPackages), client, downloader);
         var result = action.apply(installer);
-        if (!result.ok()) {
+        if (!result.isOk()) {
             throw new EnterpriseCapabilityException("BAD_REQUEST", result.error());
         }
         Map<String, Object> payload = new LinkedHashMap<>();
@@ -272,7 +316,11 @@ public final class EnterpriseWorkspace implements AutoCloseable {
         return ExpertPackages.of(Map.of(ExpertPackages.METADATA_KEY, normalized == null ? List.of() : normalized));
     }
 
-    /** @return the quota that decides whether a write fits */
+    /**
+     * Returns the quota that decides whether a write fits.
+     *
+     * @return the quota that decides whether a write fits
+     */
     public WorkspaceQuota quota() {
         return quota;
     }
@@ -290,7 +338,7 @@ public final class EnterpriseWorkspace implements AutoCloseable {
      */
     public String refusalForWrite(String tenantKey, Identity identity, Path agentWorkspace,
             Map<String, Object> arguments) {
-        if (!quota.enabled()) {
+        if (!quota.isEnabled()) {
             return null;
         }
         Path profile = profileRoot(tenantKey);
@@ -298,32 +346,35 @@ public final class EnterpriseWorkspace implements AutoCloseable {
                 identity == null ? "" : identity.userId(), identity == null ? "" : identity.groupId(),
                 identity == null ? "" : identity.botId());
         Path target = agentWorkspace.resolve(text(arguments.get("path"))).normalize();
-        byte[] content = WorkspaceQuota.utf8(String.valueOf(arguments.getOrDefault("content", "")));
-        boolean append = Boolean.TRUE.equals(arguments.get("append"));
-        long additional = WorkspaceQuota.estimateWrite(target, content, append);
+        byte[] content = WorkspaceQuota.writePayload(arguments);
+        boolean shouldAppend = Boolean.TRUE.equals(arguments.get("append"));
+        long additional = WorkspaceQuota.estimateWrite(target, content, shouldAppend);
         WorkspaceQuota.Snapshot snapshot = quota.snapshot(quotaIdentity, usage.cached(profile));
         // A cold cache, or a profile near its limit, is measured before the decision.
         if (!usage.hasValue(profile) || snapshot.status() != WorkspaceQuota.Status.OK) {
             snapshot = quota.snapshot(quotaIdentity, measure(tenantKey, identity));
         }
         WorkspaceQuota.Decision decision = WorkspaceQuota.evaluate(snapshot, additional);
-        return decision.allowed() ? null : decision.detail();
+        return decision.isAllowed() ? null : decision.detail();
     }
 
-    /** @return the usage cache of the profiles */
     /**
      * Synchronises the prebuilt skills of an instance into the tenant's workspace (port of the Python
      * prebuilt skill sync): each row downloads its {@code package_url}, installs it under {@code skills/}
      * and records it in {@code skills_state.json}. A row that fails is logged and does not fail the request;
-     * the provider path is not available in the Java runtime and is logged as such.
+     * a prebuilt skill no row names any more is removed.
      *
      * @param tenantKey the tenant of the request, {@code null} for the personal profile
      * @param rows the {@code skill_prebuilt_template} rows
+     * @param sources downloads the rows that name a skill source
      * @return the result of each row
      */
     public List<com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.skills.PrebuiltSkillInstaller
-            .Result> syncPrebuiltSkills(String tenantKey, List<Map<String, Object>> rows) {
-        if (rows == null || rows.isEmpty()) {
+            .Result> syncPrebuiltSkills(String tenantKey, List<Map<String, Object>> rows,
+            PrebuiltSkillDownload sources) {
+        Path agentWorkspace = profileRoot(tenantKey).resolve("agent").resolve("workspace");
+        // Without rows there may still be skills of rows that were deleted.
+        if (rows == null || rows.isEmpty() && !Files.exists(agentWorkspace.resolve("skills/skills_state.json"))) {
             return List.of();
         }
         try {
@@ -332,8 +383,7 @@ public final class EnterpriseWorkspace implements AutoCloseable {
             var client = new com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.experts.hub
                     .HubClient(settings);
             var installer = new com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.skills
-                    .PrebuiltSkillInstaller(profileRoot(tenantKey).resolve("agent").resolve("workspace"), settings,
-                    client);
+                    .PrebuiltSkillInstaller(agentWorkspace, settings, client, sources);
             return installer.sync(rows);
         } catch (RuntimeException error) {
             return List.of(new com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.skills
@@ -341,6 +391,11 @@ public final class EnterpriseWorkspace implements AutoCloseable {
         }
     }
 
+    /**
+     * Returns the usage cache of the profiles.
+     *
+     * @return the usage cache of the profiles
+     */
     public WorkspaceUsage usageCache() {
         return usage;
     }
@@ -394,7 +449,13 @@ public final class EnterpriseWorkspace implements AutoCloseable {
         return templates(tenantKey, expertPackages).readFile(text(name), text(path));
     }
 
-    /** The template access of one profile, with the grants the request carries. */
+    /**
+     * The template access of one profile, with the grants the request carries.
+     *
+     * @param tenantKey the tenant key of the request, {@code null} when the request names no tenant
+     * @param expertPackages the expert packages the request carries grants for
+     * @return the template access of the profile
+     */
     private AgentTemplates templates(String tenantKey, Object expertPackages) {
         Object normalized = expertPackages instanceof Map<?, ?> metadata
                 ? metadata.get("expert_packages") : expertPackages;
@@ -413,7 +474,14 @@ public final class EnterpriseWorkspace implements AutoCloseable {
         usage.close();
     }
 
-    /** Runs a capability call and answers its failure as the entry exception of this package. */
+    /**
+     * Runs a capability call and answers its failure as the entry exception of this package.
+     *
+     * @param call the capability call to run
+     * @return the result of the call
+     * @throws EnterpriseCapabilityException when the call fails; the failure is translated into the entry exception of
+     *         this package
+     */
     private static <T> T translate(java.util.function.Supplier<T> call) {
         try {
             return call.get();
@@ -431,21 +499,32 @@ public final class EnterpriseWorkspace implements AutoCloseable {
         return used;
     }
 
-    /** @return the identity as the usage cache names it, {@code null} when the request named none */
+    /**
+     * Returns the identity as the usage cache names it, {@code null} when the request named none.
+     *
+     * @param identity the identity of the request
+     * @return the identity as the usage cache names it, {@code null} when the request named none
+     */
     private static WorkspaceUsage.Identity usageIdentity(Identity identity) {
         return identity == null ? null : new WorkspaceUsage.Identity(identity.userId(), identity.groupId(),
                 identity.botId());
     }
 
-    /** Stores the usage of an identity the way the gateway does: a row per identity, updated when it exists. */
+    /**
+     * Stores the usage of an identity the way the gateway does: a row per identity, updated when it exists.
+     *
+     * @param gateway the gateway the usage is stored through
+     * @param identity the identity whose usage is stored
+     * @param usedBytes the bytes the identity uses
+     */
     static void report(GatewayAccess gateway, Identity identity, long usedBytes) {
         if (identity == null || identity.userId().isBlank() || identity.botId().isBlank()) {
             return;
         }
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
-        boolean known = !gateway.findWorkspaceQuotaUsage(identity.userId(), identity.groupId(),
+        boolean isKnown = !gateway.findWorkspaceQuotaUsage(identity.userId(), identity.groupId(),
                 identity.botId()).isEmpty();
-        if (known) {
+        if (isKnown) {
             gateway.updateWorkspaceQuotaUsage(identity.userId(), identity.groupId(), identity.botId(), usedBytes,
                     now);
         } else {
@@ -455,8 +534,8 @@ public final class EnterpriseWorkspace implements AutoCloseable {
     }
 
     private static boolean isTrue(Object value) {
-        if (value instanceof Boolean bool) {
-            return bool;
+        if (value instanceof Boolean isParsed) {
+            return isParsed;
         }
         if (value instanceof Number number) {
             return number.intValue() == 1;

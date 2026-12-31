@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.agent;
@@ -58,7 +58,6 @@ import java.util.stream.Stream;
  * reach the adapters module untouched, which is what these tests pin down.
  */
 class E2AEnterpriseFlowTest {
-
     private static final String PREFIX = "/api/v1";
     private static final String GROUP = "group-e2e";
     private static final String BOT = "bot-e2e";
@@ -74,7 +73,6 @@ class E2AEnterpriseFlowTest {
 
     @BeforeEach
     void setUp() throws IOException {
-        FileSessionStore store = new FileSessionStore(home.resolve("sessions"));
         Path configFile = home.resolve("config/config.yaml");
         Files.createDirectories(configFile.getParent());
         Files.writeString(configFile, "models:\n  defaults:\n    - model_client_config:\n"
@@ -85,6 +83,7 @@ class E2AEnterpriseFlowTest {
         orchestrator = new RecordingOrchestrator();
         workspace = new EnterpriseWorkspace(home, EnterpriseEdition.resolve("enterprise", name -> null),
                 GatewayAccess.NONE, name -> null);
+        FileSessionStore store = new FileSessionStore(home.resolve("sessions"));
         AgentServerHandler handler = new AgentServerHandler(store, models, routing, orchestrator,
                 home.resolve("workspace"), home, null, new ConfigRequestHandler(models),
                 null, templateModel(), workspace);
@@ -236,10 +235,10 @@ class E2AEnterpriseFlowTest {
         Map<String, Object> agentIdentity = (Map<String, Object>) metadata.get("agent_identity");
         assertThat(agentIdentity).containsEntry("agent_id", "agent-e2e");
         // The turn opened the tenant scope: the workspace was seeded and the Agent identity noted.
-        Path workspace = EnterprisePaths.tenantWorkspaceRoot(home, tenantKey);
-        assertThat(workspace.resolve("AGENT.md")).exists();
-        assertThat(workspace.resolve("memory/MEMORY.md")).exists();
-        assertThat(workspace.resolve(".agent_identity.json")).exists();
+        Path tenantWorkspace = EnterprisePaths.tenantWorkspaceRoot(home, tenantKey);
+        assertThat(tenantWorkspace.resolve("AGENT.md")).exists();
+        assertThat(tenantWorkspace.resolve("memory/MEMORY.md")).exists();
+        assertThat(tenantWorkspace.resolve(".agent_identity.json")).exists();
     }
 
     @Test
@@ -324,7 +323,11 @@ class E2AEnterpriseFlowTest {
         }
     }
 
-    /** Answers one enterprise model template with a timeout of 900 seconds. */
+    /**
+     * Answers one enterprise model template with a timeout of 900 seconds.
+     *
+     * @return the options that answer one enterprise model template
+     */
     private static EnterpriseAgentOptions templateModel() {
         return new EnterpriseAgentOptions() {
             @Override

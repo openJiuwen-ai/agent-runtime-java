@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.experts;
@@ -28,15 +28,21 @@ import java.nio.charset.StandardCharsets;
  * @since 2026-12-23
  */
 public final class ExpertPackages {
-
     /** Metadata key the ingress keeps the packages under. */
     public static final String METADATA_KEY = "expert_packages";
+
     /** Most bytes the package list may take; a larger list is treated as empty. */
     public static final int MAX_JSON_BYTES = 16 * 1024;
+
     /** The Hub packages the enterprise edition hides. */
     public static final Set<String> HIDDEN_HUB_IDS = Set.of(
             "794db1bfe8884d6897d62d3584894a59", "f633b145c3ab4e42b89e36fa369b2c00",
             "32c223d69b834c35b40bc3935c6f9f67", "359f38ea0e77416b8d96d23ae2c12be5");
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    private ExpertPackages() {
+    }
 
     /** The kinds a package entry may name. */
     public enum Kind {
@@ -48,12 +54,21 @@ public final class ExpertPackages {
             this.wireName = wireName;
         }
 
-        /** @return the name the gateway writes */
+        /**
+         * Returns the name the gateway writes.
+         *
+         * @return the name the gateway writes
+         */
         public String wireName() {
             return wireName;
         }
 
-        /** @return the kind a wire name stands for, {@code null} when it names none */
+        /**
+         * Returns the kind a wire name stands for.
+         *
+         * @param wireName the name as the gateway writes it, compared without case and surrounding blanks
+         * @return the kind a wire name stands for, {@code null} when it names none
+         */
         public static Kind of(String wireName) {
             String normalized = wireName == null ? "" : wireName.strip().toLowerCase(Locale.ROOT);
             return switch (normalized) {
@@ -66,11 +81,6 @@ public final class ExpertPackages {
 
     /** One allowed package. */
     public record Package(Kind kind, String id) {
-    }
-
-    private static final ObjectMapper JSON = new ObjectMapper();
-
-    private ExpertPackages() {
     }
 
     /**
@@ -130,14 +140,24 @@ public final class ExpertPackages {
         return List.copyOf(distinct.values());
     }
 
-    /** @return whether the enterprise edition hides a Hub package */
+    /**
+     * Tells whether the enterprise edition hides a Hub package.
+     *
+     * @param id the id of the package
+     * @return whether the enterprise edition hides a Hub package
+     */
     public static boolean hiddenFromEnterprise(String id) {
         return id != null && HIDDEN_HUB_IDS.contains(id.strip());
     }
 
-    /** An id is a single path-free name of at most 128 characters. */
+    /**
+     * An id is a single path-free name of at most 128 characters.
+     *
+     * @param id the id to check
+     * @return whether the id may name a package
+     */
     public static boolean usableId(String id) {
-        return !id.isEmpty() && !id.equals(".") && !id.equals("..") && !id.contains("/") && !id.contains("\\")
+        return !id.isEmpty() && !".".equals(id) && !"..".equals(id) && !id.contains("/") && !id.contains("\\")
                 && id.length() <= 128;
     }
 }

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.agent;
@@ -25,12 +25,12 @@ import java.util.HexFormat;
  * value domain does not keep a gap.
  *
  * <p>The class holds no state; every call recomputes the digest. The key is an opaque identifier: it never
- * enters an answer and is never logged (invariant I16).
+ * enters an answer and is never logged (invariant I16), except as the start of the state of an OAuth login, which has
+ * the format of the Python kernel.
  *
  * @since 2026-12-21
  */
 public final class TenantKey {
-
     /** Value a missing or blank identity part normalizes to. */
     public static final String DEFAULT_PART = "default";
 
@@ -101,17 +101,18 @@ public final class TenantKey {
      * @return whether the code point is white space
      */
     private static boolean isUnicodeWhiteSpace(int codePoint) {
-        return (codePoint >= 0x09 && codePoint <= 0x0D)          // tab, line feed, vertical tab, form feed, carriage return
-                || (codePoint >= 0x1C && codePoint <= 0x1F)      // file, group, record, unit separators
-                || codePoint == 0x20                             // space
-                || codePoint == 0x85                             // next line
-                || codePoint == 0xA0                             // no-break space
-                || codePoint == 0x1680                           // Ogham space mark
-                || (codePoint >= 0x2000 && codePoint <= 0x200A)  // en quad .. hair space
-                || codePoint == 0x2028                           // line separator
-                || codePoint == 0x2029                           // paragraph separator
-                || codePoint == 0x202F                           // narrow no-break space
-                || codePoint == 0x205F                           // medium mathematical space
-                || codePoint == 0x3000;                          // ideographic space
+        // tab, line feed, vertical tab, form feed, carriage return
+        return (codePoint >= 0x09 && codePoint <= 0x0D)
+                || (codePoint >= 0x1C && codePoint <= 0x1F) // file, group, record, unit separators
+                || codePoint == 0x20 // space
+                || codePoint == 0x85 // next line
+                || codePoint == 0xA0 // no-break space
+                || codePoint == 0x1680 // Ogham space mark
+                || (codePoint >= 0x2000 && codePoint <= 0x200A) // en quad .. hair space
+                || codePoint == 0x2028 // line separator
+                || codePoint == 0x2029 // paragraph separator
+                || codePoint == 0x202F // narrow no-break space
+                || codePoint == 0x205F // medium mathematical space
+                || codePoint == 0x3000; // ideographic space
     }
 }

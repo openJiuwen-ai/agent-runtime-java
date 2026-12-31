@@ -1,13 +1,16 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.agent;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpServerSpec;
+
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
@@ -16,7 +19,6 @@ import java.util.Map;
  * resolution and the server id that keeps two owners apart.
  */
 class HarnessMcpServersTest {
-
     private final HarnessMcpServers servers = new HarnessMcpServers(name -> "ENV_OF".equals(name)
             ? "secret-value" : null);
 
@@ -30,6 +32,25 @@ class HarnessMcpServersTest {
         assertThat(config.getClientType()).isEqualTo("streamable_http");
         assertThat(config.getServerPath()).isEqualTo("https://mcp.example.com/mcp");
         assertThat(config.getAuthHeaders()).containsEntry("Authorization", "Bearer token-1");
+    }
+
+    @Test
+    void specsCarryEverySettingOfAnEntry() {
+        assertThat(servers.specs(List.of(
+                Map.of("name", "docs", "transport", "streamable_http", "url", "https://e.com/mcp", "timeout_s", 1.5,
+                        "headers", Map.of("Authorization", "Bearer ${ENV_OF}")),
+                Map.of("name", "no-address", "transport", "sse"),
+                Map.of("name", "events", "transport", "sse", "url", "https://e.com/sse", "timeout_s", "soon"),
+                Map.of("name", "files", "transport", "stdio", "command", "npx", "args", List.of("-y"), "cwd", "/srv",
+                        "env", Map.of("T", "${ENV_OF}"), "timeout_s", "-1"))))
+                .containsExactly(
+                        new McpServerSpec("docs", "streamable-http", "", List.of(), Map.of(), "https://e.com/mcp",
+                                Map.of("Authorization", "Bearer secret-value"), Duration.ofMillis(1500)),
+                        new McpServerSpec("events", "sse", "", List.of(), Map.of(), "https://e.com/sse", Map.of(),
+                                null),
+                        new McpServerSpec("files", "stdio", "npx", List.of("-y"), Map.of("T", "secret-value"), "",
+                                Map.of(), null, "/srv"));
+        assertThat(servers.specs(null)).isEmpty();
     }
 
     @Test

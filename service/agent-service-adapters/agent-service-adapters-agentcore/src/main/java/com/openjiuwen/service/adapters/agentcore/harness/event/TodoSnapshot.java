@@ -1,24 +1,23 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
+
 package com.openjiuwen.service.adapters.agentcore.harness.event;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 /**
- * Todo workspace snapshot helpers for frontend restore, mirroring
+ * Task list snapshot helpers for the frontend to restore a session, mirroring
  * {@code jiuwenswarm/common/todo_snapshot.py}.
  *
  * <p>Reads {@code ~/.jiuwenswarm-java/agent/workspace/todo/{session_id}/todo.json}
@@ -28,9 +27,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * @since 0.3.0
  */
 public final class TodoSnapshot {
-    private TodoSnapshot() {
-    }
-
     private static final Logger LOG = LoggerFactory.getLogger(TodoSnapshot.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -38,13 +34,21 @@ public final class TodoSnapshot {
     private static final Set<String> CANCELLED_STATUSES = Set.of(
             "cancelled", "canceled", "deleted");
 
-    /** Status → frontend status normalization. */
+    private TodoSnapshot() {
+    }
+
+    /**
+     * Normalizes a frontend status value to the status used by the todo snapshot.
+     *
+     * @param raw the status value as the frontend sent it
+     * @return the normalized status
+     */
     private static String normalizeFrontendStatus(Object raw) {
         if (raw == null) {
             return "pending";
         }
         String key = raw instanceof Enum<?> e ? e.name().toLowerCase()
-                : String.valueOf(raw).toLowerCase();
+                : String.valueOf(raw).toLowerCase(Locale.ROOT);
         switch (key) {
             case "pending":
             case "waiting":
@@ -84,7 +88,7 @@ public final class TodoSnapshot {
             Map<String, Object> item = (Map<String, Object>) rawMap;
 
             Object statusRaw = item.getOrDefault("status", "pending");
-            String statusStr = String.valueOf(statusRaw).toLowerCase();
+            String statusStr = String.valueOf(statusRaw).toLowerCase(Locale.ROOT);
             if (CANCELLED_STATUSES.contains(statusStr)) {
                 continue;
             }

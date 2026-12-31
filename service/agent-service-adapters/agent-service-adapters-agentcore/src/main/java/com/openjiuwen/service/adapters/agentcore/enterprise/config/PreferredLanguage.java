@@ -1,10 +1,11 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.config;
 
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.GatewayAccess;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -23,9 +24,9 @@ import java.util.Map;
  * @since 2026-12-23
  */
 public final class PreferredLanguage {
-
     /** The row that holds the language of users without a preference of their own. */
     public static final String DEFAULT_USER_ID = "__default__";
+
     /** The language used when nothing else applies. */
     public static final String FALLBACK_LANGUAGE = "en";
 
@@ -49,10 +50,10 @@ public final class PreferredLanguage {
             return null;
         }
         String compact = value.replace('-', '_');
-        if (value.equals("zh") || value.equals("cn") || compact.equals("zh_cn") || compact.equals("zh_cn")) {
+        if ("zh".equals(value) || "cn".equals(value) || "zh_cn".equals(compact) || "zh_cn".equals(compact)) {
             return "zh";
         }
-        if (value.equals("en") || compact.equals("en_us")) {
+        if ("en".equals(value) || "en_us".equals(compact)) {
             return "en";
         }
         return null;
@@ -61,15 +62,15 @@ public final class PreferredLanguage {
     /**
      * Resolves the language of a request.
      *
-     * @param enterprise whether the process runs the enterprise edition
+     * @param isEnterprise whether the process runs the enterprise edition
      * @param gateway the gateway database access
      * @param userId the user of the request, may be blank
      * @param configured the configured language, may be {@code null}
      * @return the prompt language name the Java side uses
      */
-    public static String resolve(boolean enterprise, GatewayAccess gateway, String userId, String configured) {
+    public static String resolve(boolean isEnterprise, GatewayAccess gateway, String userId, String configured) {
         String fallback = normalize(configured) == null ? FALLBACK_LANGUAGE : normalize(configured);
-        if (!enterprise) {
+        if (!isEnterprise) {
             return promptName(fallback);
         }
         String uid = userId == null ? "" : userId.strip();
@@ -97,12 +98,58 @@ public final class PreferredLanguage {
         }
     }
 
-    /** {@code zh} is the {@code zh-CN} prompt language the Java side uses; anything else is {@code en-US}. */
+    /**
+     * The prompt language of an explicit request value, or {@code null} when the value names neither
+     * {@code zh} nor {@code en}.
+     *
+     * @param raw the value of {@code preferred_response_language}
+     * @return {@code zh-CN}, {@code en-US} or {@code null}
+     */
+    public static String promptNameOf(Object raw) {
+        String language = normalize(raw);
+        String resolved = null;
+        if (language != null) {
+            resolved = promptName(language);
+        }
+        return resolved;
+    }
+
+    /**
+     * The language a turn's instruction suggests, when the request does not name one: a CJK character makes
+     * the turn Chinese. The detection is only a fallback for a request without an explicit language; the
+     * preference chain remains the default.
+     *
+     * @param content the instruction text of the turn
+     * @return {@code zh-CN} when the text contains CJK, otherwise {@code null}
+     */
+    public static String detectPromptName(Object content) {
+        if (!(content instanceof String text) || text.isBlank()) {
+            return null;
+        }
+        for (int index = 0; index < text.length(); index++) {
+            if (Character.UnicodeScript.of(text.charAt(index)) == Character.UnicodeScript.HAN) {
+                return "zh-CN";
+            }
+        }
+        return null;
+    }
+
+    /**
+     * {@code zh} is the {@code zh-CN} prompt language the Java side uses; anything else is {@code en-US}.
+     *
+     * @param language the language of the request
+     * @return the name of the prompt file of the language
+     */
     private static String promptName(String language) {
         return "zh".equals(language) ? "zh-CN" : "en-US";
     }
 
-    /** Convenience for one row: the normalized language of a user preference row, {@code null} when none. */
+    /**
+     * Convenience for one row: the normalized language of a user preference row, {@code null} when none.
+     *
+     * @param row a user preference row
+     * @return the normalized language, {@code null} when the row names none
+     */
     public static String fromRow(Map<String, Object> row) {
         return row == null ? null : normalize(row.get("preferred_language"));
     }

@@ -1,11 +1,13 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.skill;
 
+import com.openjiuwen.service.adapters.agentcore.harness.skill.SkillDirectoryLocks;
 import com.openjiuwen.service.adapters.agentcore.harness.skill.SkillPackageException;
 import com.openjiuwen.service.adapters.agentcore.harness.skill.SkillPackages;
+import com.openjiuwen.service.server.skill.generate.RebuildExperience;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -27,7 +29,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Predicate;
 
@@ -43,7 +44,6 @@ import java.util.function.Predicate;
  * @since 2026-12-23
  */
 public final class SkillStore {
-
     /** Business code of an operation on a skill the product or an administrator owns. */
     static final String CODE_NOT_REMOVABLE = "prebuilt_not_removable";
 
@@ -57,13 +57,16 @@ public final class SkillStore {
     static final String CODE_NOT_INSTALLED = "not_found";
 
     private static final Logger log = LoggerFactory.getLogger(SkillStore.class);
-    private static final Map<Path, ReentrantLock> WRITE_LOCKS = new ConcurrentHashMap<>();
     private static final String LOCAL = "local";
     private static final String NAME = "name";
     private static final String SOURCE = "source";
     private static final String ORIGIN = "origin";
     private static final String DISPLAY_NAME = "display_name";
     private static final String DESCRIPTION = "description";
+    private static final String VERSION = "version";
+    private static final Set<String> SERVER_FIELDS = Set.of(VERSION, ORIGIN, "source_id", "skill_id", "version_id",
+            "installation_id", "installed_at", "updated_at", "market_display_name", "consistency", "sync_status",
+            "file_path", "content", "body", "config", "entity_dir", "verification", "plugins");
     private static final String NOT_INSTALLED = "The skill could not be installed";
     private static final String NOT_DELETED = "The skill could not be deleted";
 
@@ -100,7 +103,20 @@ public final class SkillStore {
         return new SkillStore(skillsDirectory, builtinDirectory, legacyDirectory, newLanguage);
     }
 
-    /** @return the directories an agent searches, in order of precedence */
+    /**
+     * Returns the language of the names and descriptions this store answers.
+     *
+     * @return {@code zh} or {@code en}
+     */
+    public String language() {
+        return language;
+    }
+
+    /**
+     * Returns the directories an agent searches, in order of precedence.
+     *
+     * @return the directories an agent searches, in order of precedence
+     */
     public List<Path> searchDirectories() {
         return legacyDirectory == null ? List.of(builtinDirectory, skillsDirectory)
                 : List.of(builtinDirectory, skillsDirectory, legacyDirectory);
@@ -130,8 +146,12 @@ public final class SkillStore {
         return names;
     }
 
-    /** @return the skills in the form of {@code skills.list} */
-    List<Map<String, Object>> list() {
+    /**
+     * Returns the skills in the form of {@code skills.list}.
+     *
+     * @return the skills in the form of {@code skills.list}
+     */
+    public List<Map<String, Object>> list() {
         SkillLedger ledger = readLedger();
         return visible().stream().map(skill -> describe(skill, ledger)).toList();
     }
@@ -140,15 +160,40 @@ public final class SkillStore {
      * Returns one skill in the form of {@code skills.get}.
      *
      * @param name name of the skill
+     * @param version archived version to read instead of the working copy, empty for the working copy
      * @return the skill with its text
      */
-    Map<String, Object> get(String name) {
+    public Map<String, Object> get(String name, String version) {
         SkillDocument skill = require(name);
         Map<String, Object> result = describe(skill, readLedger());
+        SkillDocument shown = skill;
+        if (!version.isEmpty()) {
+            shown = SkillDocument.read(SkillVersions.of(skill.directory()).directoryOf(version));
+            result.put(VERSION, version);
+            result.put(DESCRIPTION, shown.display().getOrDefault("description_" + language, shown.description()));
+            result.put("path", shown.directory().resolve(SkillDocument.FILE_NAME).toAbsolutePath().toString());
+            result.put("skill_type", shown.type());
+            result.put("has_evolutions", RebuildExperience.existsIn(shown.directory()));
+        }
         result.put("file_path", result.remove("path"));
-        result.put("content", skill.body());
+        result.put("content", shown.body());
         result.put("config", Map.of("enabled", result.get("enabled")));
         return result;
+    }
+
+    /**
+     * A damaged archive must not hide the skill itself.
+     *
+     * @param skill the skill whose version archive is read
+     * @return the version of the working copy, or empty when the archive names none or is damaged
+     */
+    private static Optional<String> currentVersion(SkillDocument skill) {
+        try {
+            return SkillVersions.of(skill.directory()).current();
+        } catch (SkillPackageException error) {
+            log.warn("The version archive of a skill is damaged, skill={}", skill.name());
+            return Optional.empty();
+        }
     }
 
     /**
@@ -157,16 +202,21 @@ public final class SkillStore {
      * @param name name of the skill
      * @return its directory
      */
-    Path directoryOf(String name) {
+    public Path directoryOf(String name) {
         return require(name).directory();
     }
 
     private SkillDocument require(String name) {
         return find(requireSafeName(name)).orElseThrow(() -> new SkillPackageException(SkillFiles.CODE_NOT_FOUND,
-                "Skill not found: " + name, null, null));
+                SkillMessages.notFound(name), null, null));
     }
 
-    /** The directory name identifies a skill; its front matter name is accepted when no directory has the name. */
+    /**
+     * The directory name identifies a skill; its front matter name is accepted when no directory has the name.
+     *
+     * @param name the name of the skill that is looked for
+     * @return the skill of that name, or empty when there is none
+     */
     private Optional<SkillDocument> find(String name) {
         List<SkillDocument> skills = visible();
         return skills.stream().filter(skill -> skill.name().equals(name)).findFirst()
@@ -176,6 +226,8 @@ public final class SkillStore {
     /**
      * The skills of all directories without those hidden by a directory of higher precedence, for example the Python
      * kernel's own {@code workswarm-builtin} in the shared directory.
+     *
+     * @return the skills of all directories without those hidden by a directory of higher precedence
      */
     private List<SkillDocument> visible() {
         List<SkillDocument> result = new ArrayList<>();
@@ -213,7 +265,11 @@ public final class SkillStore {
         return result;
     }
 
-    /** Reading goes on without a ledger: a damaged file must stop neither the skills page nor a conversation. */
+    /**
+     * Reading goes on without a ledger: a damaged file must stop neither the skills page nor a conversation.
+     *
+     * @return the ledger that was read, or an empty one when the file is damaged
+     */
     private SkillLedger readLedger() {
         try {
             return SkillLedger.read(skillsDirectory);
@@ -229,42 +285,81 @@ public final class SkillStore {
 
     private Map<String, Object> describe(SkillDocument skill, SkillLedger ledger) {
         String name = skill.name();
-        boolean isBuiltin = isIn(skill, builtinDirectory);
-        boolean isManaged = isIn(skill, skillsDirectory);
         Map<String, String> display = skill.display();
-        String declaredName = skill.text(DISPLAY_NAME).isEmpty() ? skill.agentName() : skill.text(DISPLAY_NAME);
-        String displayName = isManaged ? ledger.text(name, DISPLAY_NAME)
-                .or(() -> ledger.text(name, "market_display_name")).orElse(declaredName) : declaredName;
         Map<String, Object> result = new LinkedHashMap<>();
         result.put(NAME, name);
         // The WebUI shows these two only, whatever its language.
-        result.put(DISPLAY_NAME, display.getOrDefault("display_name_" + language, displayName));
+        result.put(DISPLAY_NAME, display.getOrDefault("display_name_" + language, displayNameOf(skill, ledger)));
         result.put(DESCRIPTION, display.getOrDefault("description_" + language, skill.description()));
-        result.put("version", null);
+        result.put(VERSION, currentVersion(skill).orElse(null));
         result.put("author", skill.text("author"));
         result.put("tags", skill.list("tags"));
         result.put("allowed_tools", skill.list("allowed_tools"));
         result.put("path", skill.directory().resolve(SkillDocument.FILE_NAME).toAbsolutePath().toString());
-        if (isBuiltin) {
-            result.put(SOURCE, SkillLedger.TYPE_BUILTIN);
-            result.put("source_type", SkillLedger.TYPE_BUILTIN);
-        } else {
-            result.put(SOURCE, isManaged ? ledger.text(name, SOURCE).orElse(LOCAL) : LOCAL);
-            result.put("source_type", isManaged ? ledger.sourceType(name) : SkillLedger.TYPE_USER);
-            result.put(ORIGIN, isManaged ? ledger.text(name, ORIGIN).orElse(LOCAL) : LOCAL);
-        }
+        putSource(result, skill, ledger);
+        putInstallation(result, skill, ledger);
+        boolean isManaged = isIn(skill, skillsDirectory);
+        result.put("removable", isManaged && SkillLedger.TYPE_USER.equals(result.get("source_type")));
         result.put("installed", true);
         result.put("enabled", ledger.isEnabled(name));
+        boolean isBuiltin = isIn(skill, builtinDirectory);
         result.put("is_builtin", isBuiltin);
         result.put("is_builtin_source", isBuiltin);
         result.put("proprietary", isBuiltin);
-        result.put("has_evolutions", false);
+        result.put("has_evolutions", isManaged && RebuildExperience.existsIn(skill.directory()));
         result.put("skill_type", skill.type());
         result.put("display_name_zh", display.getOrDefault("display_name_zh", name));
         result.put("description_zh", display.getOrDefault("description_zh", skill.description()));
         result.put("display_name_en", display.getOrDefault("display_name_en", ""));
         result.put("description_en", display.getOrDefault("description_en", ""));
+        // Authors may add entries of their own; none of them can pose as a field of the server.
+        skill.frontMatter().forEach((key, value) -> {
+            if (!SERVER_FIELDS.contains(key)) {
+                result.putIfAbsent(key, value);
+            }
+        });
         return result;
+    }
+
+    private String displayNameOf(SkillDocument skill, SkillLedger ledger) {
+        String declaredName = skill.text(DISPLAY_NAME).isEmpty() ? skill.agentName() : skill.text(DISPLAY_NAME);
+        if (!isIn(skill, skillsDirectory)) {
+            return declaredName;
+        }
+        return ledger.text(skill.name(), DISPLAY_NAME).or(() -> ledger.text(skill.name(), "market_display_name"))
+                .orElse(declaredName);
+    }
+
+    private void putSource(Map<String, Object> result, SkillDocument skill, SkillLedger ledger) {
+        if (isIn(skill, builtinDirectory)) {
+            result.put(SOURCE, SkillLedger.TYPE_BUILTIN);
+            result.put("source_type", SkillLedger.TYPE_BUILTIN);
+            return;
+        }
+        String name = skill.name();
+        boolean isManaged = isIn(skill, skillsDirectory);
+        result.put(SOURCE, isManaged ? ledger.text(name, SOURCE).orElse(LOCAL) : LOCAL);
+        result.put("source_type", isManaged ? ledger.sourceType(name) : SkillLedger.TYPE_USER);
+        result.put(ORIGIN, isManaged ? ledger.text(name, ORIGIN).orElse(LOCAL) : LOCAL);
+    }
+
+    private void putInstallation(Map<String, Object> result, SkillDocument skill, SkillLedger ledger) {
+        String name = skill.name();
+        if (isIn(skill, skillsDirectory)) {
+            Map<String, String> installation = ledger.installation(name);
+            result.putAll(installation);
+            if (!installation.isEmpty()) {
+                result.put("consistency", "ok");
+            }
+        }
+        boolean isPrebuilt = SkillLedger.TYPE_PREBUILT.equals(result.get("source_type"));
+        if (isPrebuilt) {
+            result.put("sync_status", "synced");
+        }
+        if ((isPrebuilt || result.containsKey("source_id")) && result.get(VERSION) == null) {
+            // Skills of an administrator or a source have no version archive.
+            result.put(VERSION, ledger.text(name, VERSION).or(() -> ledger.text(name, "version_id")).orElse(null));
+        }
     }
 
     /**
@@ -289,7 +384,7 @@ public final class SkillStore {
     }
 
     /**
-     * Installs a package.
+     * Installs an uploaded or delivered package.
      *
      * @param archive the package, never changed
      * @param isGenuine confirms the private copy of the package before it is unpacked
@@ -300,33 +395,118 @@ public final class SkillStore {
      */
     Map<String, Object> install(Path archive, Predicate<Path> isGenuine, String origin, boolean isOverwrite,
             String conflictCode) {
-        Map<String, Object> installed = withStaging(NOT_INSTALLED, staging -> {
-            // The agent or the client can still change the original, so only a private copy is checked and unpacked.
-            Path copy = staging.path().resolve("package.zip");
-            SkillPackages.checkPackedSize(archive);
-            try (InputStream original = Files.newInputStream(archive, LinkOption.NOFOLLOW_LINKS)) {
-                Files.copy(original, copy);
-            }
-            if (!isGenuine.test(copy)) {
-                throw new SkillPackageException(CODE_INVALID_TOKEN, "The package was changed after its delivery", null,
-                        null);
-            }
-            Path source = SkillPackages.unpack(copy, Files.createDirectory(staging.path().resolve("new")));
-            String name = requireInstallableName(SkillPackages.readManifest(source).name());
-            return write(NOT_INSTALLED, root -> {
-                SkillLedger ledger = SkillLedger.read(root);
-                Path target = targetOf(root, name);
-                requireReplaceable(ledger, name, target, isOverwrite, conflictCode);
-                replace(source, target, origin, ledger, staging);
-                // Described under the lock: another import or an uninstall may follow at once.
-                return summary(target.getFileName().toString(), ledger);
-            });
-        });
+        Map<String, Object> installed = install(new SkillInstall(archive, isGenuine, Map.of(ORIGIN, origin), null, null,
+                isOverwrite, conflictCode));
         log.info("Skill installed, skill={} origin={}", installed.get(NAME), origin);
         return installed;
     }
 
-    /** The ledger and its lock lie next to the skills, so a skill of that name would take their place. */
+    /**
+     * Installs a skill from any origin. Either everything is in place afterwards, or nothing has changed.
+     *
+     * @param what the content and how it is recorded
+     * @return the installed skill in the form the import RPCs answer; {@code name} is its directory name
+     * @throws SkillPackageException when the package is invalid or an installed skill may not be replaced
+     */
+    public Map<String, Object> install(SkillInstall what) {
+        return withStaging(NOT_INSTALLED, staging -> {
+            Path source = stage(what, staging);
+            // Whoever prepared a directory has checked it; a published skill need not have a description.
+            boolean isPrepared = Files.isDirectory(what.content(), LinkOption.NOFOLLOW_LINKS);
+            String name = requireInstallableName((isPrepared ? SkillPackages.readPublishedManifest(source)
+                    : SkillPackages.readManifest(source)).name());
+            return write(NOT_INSTALLED, root -> {
+                SkillLedger ledger = SkillLedger.read(root);
+                Path target = targetOf(root, name);
+                if (what.replaces() != null) {
+                    Path replaced = entryOf(root, requireInstallableName(what.replaces()));
+                    if (!replaced.equals(target) && Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+                        // The new version carries the name of yet another installed skill.
+                        requireReplaceable(ledger, name, target, false, what.conflictCode());
+                    }
+                    target = replaced;
+                }
+                requireReplaceable(ledger, name, target, what.isOverwrite(), what.conflictCode());
+                replace(source, target, what, ledger, staging);
+                // Described under the lock: another import or an uninstall may follow at once.
+                return summary(target.getFileName().toString(), ledger);
+            });
+        });
+    }
+
+    /**
+     * Runs several steps while no other request of this process changes these skills. {@link #install(SkillInstall)}
+     * may be one of the steps.
+     *
+     * @param <T> their result
+     * @param steps the steps
+     * @return the result
+     * @throws IOException when a step fails
+     */
+    public <T> T exclusively(Steps<T> steps) throws IOException {
+        ReentrantLock lock = SkillDirectoryLocks.of(existingRoot());
+        lock.lock();
+        try {
+            return steps.run();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private static Path stage(SkillInstall what, Staging staging) throws IOException {
+        Path directory = staging.path().resolve("new");
+        if (Files.isDirectory(what.content(), LinkOption.NOFOLLOW_LINKS)) {
+            FileTrees.copy(what.content(), directory);
+            return directory;
+        }
+        // The agent or the client can still change the original, so only a private copy is checked and unpacked.
+        Path copy = staging.path().resolve("package.zip");
+        SkillPackages.checkPackedSize(what.content());
+        try (InputStream original = Files.newInputStream(what.content(), LinkOption.NOFOLLOW_LINKS)) {
+            Files.copy(original, copy);
+        }
+        if (!what.isGenuine().test(copy)) {
+            throw new SkillPackageException(CODE_INVALID_TOKEN, "The package was changed after its delivery", null,
+                    null);
+        }
+        return SkillPackages.unpack(copy, Files.createDirectory(directory));
+    }
+
+    /**
+     * Returns the installation records: one for each skill of a market, a source or an administrator.
+     *
+     * @return copies of the records of {@code installed_plugins}
+     */
+    public List<Map<String, Object>> installations() {
+        return readLedger().installations();
+    }
+
+    /**
+     * Returns the import records: one for each skill the user imported or installed from a market.
+     *
+     * @return copies of the records of {@code local_skills}
+     */
+    public List<Map<String, Object>> localRecords() {
+        return readLedger().localRecords();
+    }
+
+    /**
+     * Returns the names of all skills an agent of the user can see, shipped ones included.
+     *
+     * @return directory names
+     */
+    public Set<String> names() {
+        Set<String> result = new LinkedHashSet<>();
+        visible().forEach(skill -> result.add(skill.name()));
+        return result;
+    }
+
+    /**
+     * The ledger and its lock lie next to the skills, so a skill of that name would take their place.
+     *
+     * @param name the name that is checked
+     * @return the name when it is installable
+     */
     private static String requireInstallableName(String name) {
         if (SkillLedger.FILE_NAME.equalsIgnoreCase(name) || (SkillLedger.FILE_NAME + ".lock").equalsIgnoreCase(name)) {
             throw new SkillPackageException("SKILL_INVALID_METADATA", "The skill name is reserved: " + name,
@@ -340,7 +520,7 @@ public final class SkillStore {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put(NAME, name);
         result.put(DESCRIPTION, skill.description());
-        result.put("version", null);
+        result.put(VERSION, null);
         result.put("skill_type", skill.type());
         result.put(SOURCE, ledger.text(name, SOURCE).orElse(LOCAL));
         result.put("workspace_path", skill.directory().toAbsolutePath().toString());
@@ -350,6 +530,10 @@ public final class SkillStore {
     /**
      * Finds the directory an import goes to. A hand-copied skill may live in a directory named differently; it is
      * replaced in place, because agent-core would otherwise keep offering whichever of the two sorts first.
+     *
+     * @param root the directory the skill is installed below
+     * @param name the name of the skill
+     * @return the directory an import of the skill goes to
      */
     private Path targetOf(Path root, String name) {
         List<SkillDocument> installed = readAll(root);
@@ -360,6 +544,20 @@ public final class SkillStore {
                         ? installed.stream().filter(skill -> skill.name().equalsIgnoreCase(name)).findFirst()
                         : installed.stream().filter(skill -> skill.names().contains(name)).findFirst())
                 .map(SkillDocument::directory).orElse(exact);
+    }
+
+    /**
+     * Finds the entry of a directory name; on a file system that ignores case it may be spelled differently.
+     *
+     * @param root the directory that holds the installed skills
+     * @param name the directory name that is looked for
+     * @return the existing entry with its own spelling, or the path of the exact name when nothing matches
+     */
+    private Path entryOf(Path root, String name) {
+        Path exact = root.resolve(name);
+        List<String> names = readAll(root).stream().map(SkillDocument::name).toList();
+        return names.contains(name) || !Files.exists(exact, LinkOption.NOFOLLOW_LINKS) ? exact
+                : names.stream().filter(name::equalsIgnoreCase).findFirst().map(root::resolve).orElse(exact);
     }
 
     private void requireReplaceable(SkillLedger ledger, String name, Path target, boolean isOverwrite,
@@ -394,17 +592,27 @@ public final class SkillStore {
      * Puts the new skill in the place of the old one. Every step is undone when a later one fails, but not when the
      * process is killed: the previous version is then left as {@code old} in the staging directory
      * {@code .skill-staging-*} next to the skills directory, and has to be moved back by hand.
+     *
+     * @param source the directory that holds the unpacked new skill
+     * @param target the directory the skill is installed to
+     * @param what the installed content with the records for the ledger
+     * @param ledger the ledger that records the import
+     * @param staging the staging directory that holds the backup of the old skill
+     * @throws IOException when a step of the replacement fails; the earlier steps are undone before it travels on
      */
-    private static void replace(Path source, Path target, String origin, SkillLedger ledger, Staging staging)
+    private static void replace(Path source, Path target, SkillInstall what, SkillLedger ledger, Staging staging)
             throws IOException {
         Path backup = staging.path().resolve("old");
         boolean isReplacing = Files.exists(target, LinkOption.NOFOLLOW_LINKS);
         if (isReplacing) {
             move(target, backup);
+        } else {
+            // Left over from a skill whose directory was deleted by hand; the new skill must not inherit its owner.
+            ledger.remove(target.getFileName().toString());
         }
         try {
             move(source, target);
-            ledger.recordImport(target.getFileName().toString(), origin);
+            ledger.record(target.getFileName().toString(), what.localRecord(), what.installation());
             ledger.write();
         } catch (IOException error) {
             undo(target, isReplacing ? backup : null, staging);
@@ -413,10 +621,16 @@ public final class SkillStore {
         keepArchive(backup, target);
     }
 
-    /** The version archive belongs to the Python kernel, which keeps it when a skill is replaced. */
+    /**
+     * The version archive belongs to the Python kernel, which keeps it when a skill is replaced.
+     *
+     * @param backup the directory that holds the previous version of the skill
+     * @param target the directory the new version is installed to
+     */
     private static void keepArchive(Path backup, Path target) {
         Path archive = backup.resolve(SkillDocument.ARCHIVE);
-        if (Files.isSymbolicLink(backup) || !Files.isDirectory(archive, LinkOption.NOFOLLOW_LINKS)) {
+        if (Files.isSymbolicLink(backup) || !Files.isDirectory(archive, LinkOption.NOFOLLOW_LINKS)
+                || Files.exists(target.resolve(SkillDocument.ARCHIVE), LinkOption.NOFOLLOW_LINKS)) {
             return;
         }
         try {
@@ -433,13 +647,13 @@ public final class SkillStore {
      * @param origin origin the ledger must confirm, empty to accept any
      * @throws SkillPackageException when the skill is unknown or must not be deleted
      */
-    void uninstall(String name, String origin) {
+    public void uninstall(String name, String origin) {
         String directoryName = requireSafeName(name);
         // Only the directory name counts: a skill that merely declares the name is not the one the user means.
         SkillDocument skill = visible().stream().filter(candidate -> candidate.name().equals(directoryName)).findFirst()
                 .orElseThrow(() -> notInstalled(name));
         if (isIn(skill, builtinDirectory)) {
-            throw notRemovable("A builtin skill cannot be deleted: " + name);
+            throw notRemovable(SkillMessages.BUILTIN_NOT_REMOVABLE);
         }
         if (!isIn(skill, skillsDirectory)) {
             throw new SkillPackageException(CODE_NOT_MANAGED,
@@ -453,7 +667,8 @@ public final class SkillStore {
                 throw notInstalled(name);
             }
             if (!SkillLedger.TYPE_USER.equals(ledger.sourceType(skill.name()))) {
-                throw notRemovable("The skill is not managed by the user: " + name);
+                throw notRemovable(SkillLedger.TYPE_PREBUILT.equals(ledger.sourceType(skill.name()))
+                        ? SkillMessages.PREBUILT_NOT_REMOVABLE : SkillMessages.BUILTIN_NOT_REMOVABLE);
             }
             Path backup = staging.path().resolve("old");
             move(target, backup);
@@ -470,7 +685,7 @@ public final class SkillStore {
     }
 
     private static SkillPackageException notInstalled(String name) {
-        return new SkillPackageException(CODE_NOT_INSTALLED, "Skill not found: " + name, null, null);
+        return new SkillPackageException(CODE_NOT_INSTALLED, SkillMessages.notFound(name), null, null);
     }
 
     private static SkillPackageException notRemovable(String message) {
@@ -500,11 +715,15 @@ public final class SkillStore {
     private static String requireSafeName(String name) {
         String text = name.strip();
         boolean isDrivePath = text.length() > 1 && text.charAt(1) == ':';
-        if (text.isEmpty() || ".".equals(text) || "..".equals(text) || text.contains("/") || text.contains("\\")
-                || text.indexOf('\0') >= 0 || isDrivePath) {
+        if (isUnsafeName(text, isDrivePath)) {
             throw new SkillPackageException("BAD_REQUEST", "The skill name is missing or not a plain name", null, null);
         }
         return text;
+    }
+
+    private static boolean isUnsafeName(String text, boolean isDrivePath) {
+        return text.isEmpty() || ".".equals(text) || "..".equals(text) || text.contains("/") || text.contains("\\")
+                || text.indexOf('\0') >= 0 || isDrivePath;
     }
 
     private Path existingRoot() throws IOException {
@@ -518,7 +737,7 @@ public final class SkillStore {
     private <T> T write(String failure, Operation<Path, T> operation) {
         try {
             Path root = existingRoot();
-            ReentrantLock lock = WRITE_LOCKS.computeIfAbsent(root, ignored -> new ReentrantLock());
+            ReentrantLock lock = SkillDirectoryLocks.of(root);
             lock.lock();
             try {
                 return operation.apply(root);
@@ -533,6 +752,10 @@ public final class SkillStore {
     /**
      * Runs an operation with a directory next to the skills directory: on the same file system, so that a rename moves
      * a skill in one step, and outside the scanned directory, so that no agent sees an unfinished skill.
+     *
+     * @param failure the message of the {@code SkillStoreException} when the staging directory cannot be created
+     * @param operation the operation that runs with the staging directory
+     * @return the result of the operation
      */
     private <T> T withStaging(String failure, Operation<Staging, T> operation) {
         Staging staging = null;
@@ -555,8 +778,31 @@ public final class SkillStore {
      * @param <T> result
      */
     @FunctionalInterface
-    private interface Operation<A, T> {
+    private interface Operation<A extends Object, T extends Object> {
+        /**
+         * Runs the step with one argument.
+         *
+         * @param argument the argument of the step
+         * @return the result of the step
+         * @throws IOException when a file system operation of the step fails
+         */
         T apply(A argument) throws IOException;
+    }
+
+    /**
+     * Steps that belong together.
+     *
+     * @param <T> their result
+     */
+    @FunctionalInterface
+    public interface Steps<T extends Object> {
+        /**
+         * Runs the steps.
+         *
+         * @return their result
+         * @throws IOException when a step fails
+         */
+        T run() throws IOException;
     }
 
     /** The working directory of one change. It is kept when it holds the only copy of a skill. */

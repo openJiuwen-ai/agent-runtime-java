@@ -7,9 +7,7 @@ package com.openjiuwen.service.server.agent;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.Yaml;
-import org.yaml.snakeyaml.comments.CommentLine;
 import org.yaml.snakeyaml.error.Mark;
-import org.yaml.snakeyaml.nodes.CollectionNode;
 import org.yaml.snakeyaml.nodes.MappingNode;
 import org.yaml.snakeyaml.nodes.Node;
 import org.yaml.snakeyaml.nodes.NodeTuple;
@@ -34,7 +32,6 @@ import java.util.Set;
  * @since 2026-12-21
  */
 final class ConfigFileEditor {
-
     private static final String KEY_MODELS = "models";
     private static final String KEY_DEFAULTS = "defaults";
     private static final String KEY_CLIENT = "model_client_config";
@@ -45,23 +42,27 @@ final class ConfigFileEditor {
 
     /** The "models" mapping, once located. Null when the file has no models key. */
     private MappingNode models;
+
     /** The "defaults:" key line, or -1 when the file has no models.defaults. */
     private int defaultsKeyLine = -1;
+
     /** Columns before the "defaults:" key. */
     private int defaultsIndent;
+
     /** The sequence node, once located. */
     private SequenceNode defaults;
+
     /** Columns before the "-" of an item, taken from the first existing item. -1 when there is none. */
     private int itemIndent = -1;
     private final List<Item> items = new ArrayList<>();
 
-    /** One existing entry of models.defaults and where its text starts. */
-    private record Item(int startLine, int dashColumn, MappingNode node) {
-    }
-
     ConfigFileEditor(String text) {
         this.eol = text.contains("\r\n") ? "\r\n" : "\n";
         this.lines = List.of(text.split("\r?\n", -1));
+    }
+
+    /** One existing entry of models.defaults and where its text starts. */
+    private record Item(int startLine, int dashColumn, MappingNode node) {
     }
 
     /**
@@ -115,6 +116,10 @@ final class ConfigFileEditor {
      * than that item: they describe the next item and belong to it. A comment block that is indented deeper
      * than the next item describes a field missing from the previous item and stays with the previous item.
      * After the last item the same rule separates the item from the comments that close the sequence.
+     *
+     * @param index the index of the item whose text ends
+     * @param sequenceEnd the line after the last item of the sequence
+     * @return the first line after the text of the item
      */
     private int textEnd(int index, int sequenceEnd) {
         int end = index + 1 < items.size() ? items.get(index + 1).startLine() : sequenceEnd;
@@ -139,6 +144,8 @@ final class ConfigFileEditor {
      * key that follows it, and the comment lines above that key describe that key, not the sequence. So the
      * sequence ends before those comment lines: walk back over comment lines whose indentation is not deeper
      * than the following key, and over the blank lines between them and the key.
+     *
+     * @return the first line after the defaults sequence
      */
     private int defaultsEndLine() {
         int end = defaults.getEndMark().getLine();
@@ -169,6 +176,9 @@ final class ConfigFileEditor {
     /**
      * Renders one scalar value the way it is written after {@code key:}. The rules live in
      * {@link YamlScalars#format(Object)}, which the {@code permissions} section editor shares.
+     *
+     * @param value the value that is rendered
+     * @return the value as it is written after {@code key:}
      */
     static String format(Object value) {
         return YamlScalars.format(value);
@@ -179,6 +189,7 @@ final class ConfigFileEditor {
      *
      * @param mapping the parsed mapping the field belongs to
      * @param key the field name
+     * @return where the key of the field is written, or {@code null} when the field is not in the file
      */
     private FieldLine findField(MappingNode mapping, String key) {
         ScalarNode keyNode = keyOfOrNull(mapping, key);
@@ -190,9 +201,9 @@ final class ConfigFileEditor {
         String text = line < lines.size() ? lines.get(line) : "";
         int column = mark.getColumn();
         // The parser's mark must agree with the text: the key starts at that column on that line.
-        boolean agrees = column + key.length() <= text.length() && text.startsWith(key, column)
+        boolean isAgrees = column + key.length() <= text.length() && text.startsWith(key, column)
             && (column == 0 || !isKeyChar(text.charAt(column - 1)));
-        if (!agrees) {
+        if (!isAgrees) {
             throw new ConfigWriteException("cannot locate the line of field " + key + " in config.yaml");
         }
         return new FieldLine(line, column);
@@ -219,6 +230,9 @@ final class ConfigFileEditor {
      * Builds the text for a file that has no {@code models.defaults} yet. The entries are added under a new
      * {@code defaults:} key, either inside the existing {@code models} mapping or, when there is none, in a
      * new {@code models:} block at the end of the file. Existing lines are copied as they are.
+     *
+     * @param entries the entries that are added under the new {@code defaults:} key
+     * @return the text of the file with the defaults section
      */
     private String appendDefaultsSection(List<ConfigFileWriter.Entry> entries) {
         List<String> fresh = new ArrayList<>();
@@ -265,6 +279,7 @@ final class ConfigFileEditor {
      * @param item the entry and where its text starts
      * @param entry the merged values
      * @param end first line after the entry's text
+     * @return the lines of the rewritten entry
      */
     private List<String> editInPlace(Item item, ConfigFileWriter.Entry entry, int end) {
         Map<Integer, String> replaced = new HashMap<>();
@@ -276,8 +291,8 @@ final class ConfigFileEditor {
         mappings.put(KEY_REQUEST, mappingOf(item.node(), KEY_REQUEST, entry.request()));
 
         for (Map.Entry<String, MappingNode> owner : mappings.entrySet()) {
-            Map<String, Object> fields = owner.getKey().equals(KEY_CLIENT) ? entry.client()
-                : owner.getKey().equals(KEY_REQUEST) ? entry.request() : topLevel(entry);
+            Map<String, Object> fields = KEY_CLIENT.equals(owner.getKey()) ? entry.client()
+                : KEY_REQUEST.equals(owner.getKey()) ? entry.request() : topLevel(entry);
             if (fields == null) {
                 continue;
             }
@@ -296,7 +311,12 @@ final class ConfigFileEditor {
         return out;
     }
 
-    /** The fields written directly on the entry: is_default, alias and model_id. */
+    /**
+     * The fields written directly on the entry: is_default, alias and model_id.
+     *
+     * @param entry the entry whose top-level fields are written
+     * @return the fields written directly on the entry
+     */
     private static Map<String, Object> topLevel(ConfigFileWriter.Entry entry) {
         Map<String, Object> fields = new LinkedHashMap<>();
         fields.put("is_default", entry.isDefault());
@@ -345,22 +365,37 @@ final class ConfigFileEditor {
                 }
                 continue;
             }
-            replaced.put(where.line(), withValue(text, where.column(), field.getKey(), scalarValue(owner, field.getKey(), value)));
+            replaced.put(where.line(),
+                    withValue(text, where.column(), field.getKey(), scalarValue(owner, field.getKey(), value)));
         }
         addMissingFields(mapping, owner, missing, inserted, replaced);
     }
 
-    /** Checks that a value can be written as a YAML scalar, as the edit works on single lines only. */
+    /**
+     * Checks that a value can be written as a YAML scalar, as the edit works on single lines only.
+     *
+     * @param owner the name of the mapping the key belongs to
+     * @param key the name of the field
+     * @param value the value that is checked
+     * @return the value that can be written as a YAML scalar
+     */
     private static Object scalarValue(String owner, String key, Object value) {
         if (value instanceof Number || value instanceof Boolean || value instanceof String) {
             return value;
         }
-        throw new ConfigWriteException("unsupported value type for " + owner + "." + key + ": " + value.getClass().getName());
+        throw new ConfigWriteException(
+                "unsupported value type for " + owner + "." + key + ": " + value.getClass().getName());
     }
 
     /**
      * Replaces the value of a key that sits on its own line. The key and a trailing comment on the same
      * line stay as they are.
+     *
+     * @param text the line that carries the key
+     * @param column the column the key starts at
+     * @param key the key whose value is replaced
+     * @param value the value that is written
+     * @return the line with the value replaced
      */
     private String withValue(String text, int column, String key, Object value) {
         int afterKey = column + key.length();
@@ -373,7 +408,13 @@ final class ConfigFileEditor {
         return prefix + " " + format(value) + comment;
     }
 
-    /** The trailing comment of a line together with the whitespace before it, or an empty string. */
+    /**
+     * The trailing comment of a line together with the whitespace before it, or an empty string.
+     *
+     * @param text the line whose trailing comment is read
+     * @param from the column the search for the comment starts at
+     * @return the trailing comment of the line together with the whitespace before it, or an empty string
+     */
     private static String trailingComment(String text, int from) {
         for (int i = from; i < text.length(); i++) {
             if (text.charAt(i) == '#' && (i == from || text.charAt(i - 1) == ' ' || text.charAt(i - 1) == '\t')) {
@@ -390,6 +431,12 @@ final class ConfigFileEditor {
     /**
      * Adds fields that the mapping does not have yet. Each goes on a new line after the last data line
      * of the mapping, at the indentation of the mapping's other keys.
+     *
+     * @param mapping the mapping the fields are added to
+     * @param owner the name of the mapping
+     * @param missing the fields that the mapping does not have yet
+     * @param inserted receives the new lines, by the line they are inserted after
+     * @param replaced receives the lines that replace an existing line, by line
      */
     private void addMissingFields(MappingNode mapping, String owner, Map<String, Object> missing,
         Map<Integer, List<String>> inserted, Map<Integer, String> replaced) {
@@ -409,7 +456,12 @@ final class ConfigFileEditor {
         inserted.computeIfAbsent(lastDataLine(mapping), line -> new ArrayList<>()).addAll(fresh);
     }
 
-    /** Last line of the mapping that carries data, not counting the comment lines inside it. */
+    /**
+     * Last line of the mapping that carries data, not counting the comment lines inside it.
+     *
+     * @param mapping the mapping whose last data line is found
+     * @return the last line of the mapping that carries data
+     */
     private int lastDataLine(MappingNode mapping) {
         int last = -1;
         for (NodeTuple tuple : mapping.getValue()) {
@@ -418,7 +470,12 @@ final class ConfigFileEditor {
         return last;
     }
 
-    /** Last line on which the node's own data sits, ignoring the lines of nested nodes. */
+    /**
+     * Last line on which the node's own data sits, ignoring the lines of nested nodes.
+     *
+     * @param node the node whose data is looked for
+     * @return the last line on which the node's own data sits
+     */
     private int dataEndLine(Node node) {
         if (node instanceof MappingNode inner && !inner.getValue().isEmpty()) {
             return lastDataLine(inner);
@@ -444,16 +501,20 @@ final class ConfigFileEditor {
      * the comment lines then read as its description. In every other case the edit is ambiguous and
      * is refused.
      *
+     * @param mapping the mapping that is written in flow style
      * @param owner the name of the flow mapping
+     * @param missing the fields that the mapping does not have yet
+     * @param inserted receives the new lines, by the line they are inserted after
+     * @param replaced receives the lines that replace an existing line, by line
      */
     private void rewriteFlowMapping(MappingNode mapping, String owner, Map<String, Object> missing,
         Map<Integer, List<String>> inserted, Map<Integer, String> replaced) {
         FieldLine keyLine = flowKeyLine(mapping);
-        String text = lines.get(keyLine.line());
         int keyIndent = keyLine.column();
-        boolean followedByDeeperComment = keyLine.line() + 1 < lines.size() && isComment(lines.get(keyLine.line() + 1))
+        boolean isFollowedByDeeperComment = keyLine.line() + 1 < lines.size()
+                && isComment(lines.get(keyLine.line() + 1))
             && indentOf(lines.get(keyLine.line() + 1)) > keyIndent;
-        if (!missing.containsKey("context_window") || !followedByDeeperComment) {
+        if (!missing.containsKey("context_window") || !isFollowedByDeeperComment) {
             throw new ConfigWriteException(owner + " is written in flow style and cannot take the new field");
         }
         // context_window first, so that the comment lines below describe it.
@@ -462,6 +523,7 @@ final class ConfigFileEditor {
         for (Map.Entry<String, Object> field : missing.entrySet()) {
             ordered.putIfAbsent(field.getKey(), field.getValue());
         }
+        String text = lines.get(keyLine.line());
         String comment = trailingComment(text, keyLine.column() + owner.length());
         replaced.put(keyLine.line(), text.substring(0, keyLine.column()) + owner + ":" + comment);
         List<String> fresh = new ArrayList<>(ordered.size());
@@ -472,7 +534,12 @@ final class ConfigFileEditor {
         inserted.put(keyLine.line(), fresh);
     }
 
-    /** The line and column of the key of a mapping that is written on the key's line. */
+    /**
+     * The line and column of the key of a mapping that is written on the key's line.
+     *
+     * @param mapping the mapping whose key line is looked for
+     * @return the line and column of the key of the mapping
+     */
     private FieldLine flowKeyLine(MappingNode mapping) {
         // The parser's mark sits on the "{"; the key is the word before the ":" in front of it.
         int line = mapping.getStartMark().getLine();
@@ -492,9 +559,12 @@ final class ConfigFileEditor {
      * Builds the lines of a new entry. The two nested mappings are always written, even when they have no
      * field to carry, as the reference implementation does. {@code null} and {@link ConfigFileWriter#UNCHANGED}
      * both leave the field out: a new entry has nothing in the file to keep or to remove.
-     *
      * <p>A {@code model_id} is the first key of the entry, as in the default {@code config.yaml}; the dash of
      * the item then sits before it and {@code model_client_config} moves to the next line.
+     *
+     * @param entry the entry that is written
+     * @param indent the number of columns the entry is indented by
+     * @return the lines of the new entry
      */
     private List<String> generate(ConfigFileWriter.Entry entry, int indent) {
         List<String> client = fieldsOf(KEY_CLIENT, entry.client(), indent + 4);
@@ -522,7 +592,14 @@ final class ConfigFileEditor {
         return out;
     }
 
-    /** Renders the fields that have a value, in the order the map is iterated in. */
+    /**
+     * Renders the fields that have a value, in the order the map is iterated in.
+     *
+     * @param mapping the name of the nested mapping the fields belong to
+     * @param fields the fields that are rendered
+     * @param indent the number of columns the fields are indented by
+     * @return the rendered lines of the fields that have a value
+     */
     private static List<String> fieldsOf(String mapping, Map<String, Object> fields, int indent) {
         List<String> out = new ArrayList<>();
         if (fields == null) {
@@ -543,11 +620,14 @@ final class ConfigFileEditor {
         return out;
     }
 
-    /** Parses the text, locates models.defaults and rejects the shapes the design lists as unsafe. */
+    /**
+     * Parses the text, locates models.defaults and rejects the shapes the design lists as unsafe.
+     */
     private void locate() {
         Node root;
         try {
-            root = new Yaml(new LoaderOptions().setProcessComments(true)).compose(new StringReader(String.join(eol, lines)));
+            root = new Yaml(new LoaderOptions().setProcessComments(true))
+                    .compose(new StringReader(String.join(eol, lines)));
         } catch (RuntimeException error) {
             throw new ConfigWriteException("config.yaml is not valid YAML: " + error.getMessage());
         }
@@ -594,7 +674,12 @@ final class ConfigFileEditor {
         }
     }
 
-    /** Column of the "-" that opens the item on the given line; the item's first key follows it. */
+    /**
+     * Column of the "-" that opens the item on the given line; the item's first key follows it.
+     *
+     * @param line the line that opens the item
+     * @return the column of the {@code -} that opens the item
+     */
     private int dashColumn(int line) {
         String text = lines.get(line);
         return text.indexOf('-');

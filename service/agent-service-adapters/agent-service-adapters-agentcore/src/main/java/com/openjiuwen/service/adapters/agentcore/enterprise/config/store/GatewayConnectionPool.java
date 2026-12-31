@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.config.store;
@@ -29,18 +29,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * @since 2026-12-22
  */
 public final class GatewayConnectionPool implements AutoCloseable {
-
     /** Default number of connections held at once. */
     public static final int DEFAULT_MAX_CONNECTIONS = 4;
+
     /** How long a borrower waits for a released connection before failing. */
     static final Duration DEFAULT_BORROW_TIMEOUT = Duration.ofSeconds(10);
+
     /** How long a validation probe may take. */
     static final int VALIDATION_TIMEOUT_SECONDS = 2;
-
-    /** Opens one raw connection; the seam the tests drive with an in-memory database. */
-    interface ConnectionOpener {
-        Connection open() throws SQLException;
-    }
 
     private final ConnectionOpener opener;
     private final int maxConnections;
@@ -49,7 +45,11 @@ public final class GatewayConnectionPool implements AutoCloseable {
     private final LinkedBlockingQueue<Connection> idle = new LinkedBlockingQueue<>();
     private final AtomicBoolean closed = new AtomicBoolean();
 
-    /** Creates a pool with the default capacity and borrow timeout over the settings' JDBC URL. */
+    /**
+     * Creates a pool with the default capacity and borrow timeout over the settings' JDBC URL.
+     *
+     * @param settings the settings whose JDBC URL, capacity and timeout configure the pool
+     */
     public GatewayConnectionPool(GatewayDbSettings settings) {
         this(openerOf(settings), DEFAULT_MAX_CONNECTIONS, DEFAULT_BORROW_TIMEOUT);
     }
@@ -68,6 +68,17 @@ public final class GatewayConnectionPool implements AutoCloseable {
         this.permits = new Semaphore(maxConnections);
     }
 
+    /** Opens one raw connection; the seam the tests drive with an in-memory database. */
+    interface ConnectionOpener {
+        /**
+         * Opens one raw connection to the database.
+         *
+         * @return the connection, ready for the pool to manage
+         * @throws SQLException when the database cannot be reached
+         */
+        Connection open() throws SQLException;
+    }
+
     private static ConnectionOpener openerOf(GatewayDbSettings settings) {
         Objects.requireNonNull(settings, "settings is required");
         return () -> {
@@ -84,7 +95,12 @@ public final class GatewayConnectionPool implements AutoCloseable {
         };
     }
 
-    /** SQLite readers share the gateway's file with Python and other pods: bounded lock waits, no long writes. */
+    /**
+     * SQLite readers share the gateway's file with Python and other pods: bounded lock waits, no long writes.
+     *
+     * @param connection the connection to configure
+     * @throws SQLException when a statement cannot be executed on the connection
+     */
     private static void configureSqlite(Connection connection) throws SQLException {
         try (Statement statement = connection.createStatement()) {
             statement.execute("PRAGMA busy_timeout=5000");
@@ -110,14 +126,14 @@ public final class GatewayConnectionPool implements AutoCloseable {
         if (closed.get()) {
             throw new IllegalStateException("gateway connection pool is closed");
         }
-        boolean acquired;
+        boolean isAcquired;
         try {
-            acquired = permits.tryAcquire(borrowTimeout.toMillis(), TimeUnit.MILLISECONDS);
+            isAcquired = permits.tryAcquire(borrowTimeout.toMillis(), TimeUnit.MILLISECONDS);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new SQLException("interrupted while waiting for a gateway connection", interrupted);
         }
-        if (!acquired) {
+        if (!isAcquired) {
             throw new SQLException("gateway connection pool exhausted (max " + maxConnections + ")");
         }
         try {
@@ -136,7 +152,11 @@ public final class GatewayConnectionPool implements AutoCloseable {
         }
     }
 
-    /** Returns a borrowed connection to the pool, or closes it when the pool is gone. */
+    /**
+     * Returns a borrowed connection to the pool, or closes it when the pool is gone.
+     *
+     * @param connection the connection to return, {@code null} is ignored
+     */
     public void release(Connection connection) {
         if (connection == null) {
             return;
@@ -147,7 +167,9 @@ public final class GatewayConnectionPool implements AutoCloseable {
         }
     }
 
-    /** Closes the idle connections; connections still in use are closed by their holders. */
+    /**
+     * Closes the idle connections; connections still in use are closed by their holders.
+     */
     @Override
     public void close() {
         closed.set(true);

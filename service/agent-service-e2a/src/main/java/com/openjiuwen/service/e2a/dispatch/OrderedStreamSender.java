@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.dispatch;
@@ -25,7 +25,6 @@ import java.util.concurrent.RejectedExecutionException;
  * @since 2026-12-18
  */
 final class OrderedStreamSender {
-
     private static final Logger log = LoggerFactory.getLogger(OrderedStreamSender.class);
 
     /** Most actions that may wait in the queue; further ones are rejected. */
@@ -33,7 +32,7 @@ final class OrderedStreamSender {
 
     private final Executor executor;
     private final Queue<Runnable> pending = new ArrayDeque<>();
-    private boolean running;
+    private boolean isRunning;
 
     OrderedStreamSender(Executor executor) {
         this.executor = executor == null ? Runnable::run : executor;
@@ -50,12 +49,12 @@ final class OrderedStreamSender {
             throw new RejectedExecutionException("stream consumer is too slow");
         }
         pending.add(action);
-        if (!running) {
-            running = true;
+        if (!isRunning) {
+            isRunning = true;
             try {
                 executor.execute(this::drain);
             } catch (RuntimeException failure) {
-                running = false;
+                isRunning = false;
                 pending.clear();
                 throw failure;
             }
@@ -68,7 +67,7 @@ final class OrderedStreamSender {
             synchronized (this) {
                 next = pending.poll();
                 if (next == null) {
-                    running = false;
+                    isRunning = false;
                     return;
                 }
             }

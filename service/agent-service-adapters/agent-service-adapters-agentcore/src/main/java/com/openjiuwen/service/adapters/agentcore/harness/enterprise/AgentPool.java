@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.enterprise;
@@ -23,30 +23,6 @@ import java.util.function.Supplier;
  * @since 2026-12-23
  */
 public interface AgentPool extends AutoCloseable {
-
-    /**
-     * What one request holds.
-     *
-     * @param tenantKey the tenant the agent belongs to
-     * @param slot the slot inside the tenant, for instance the session mode and project directory
-     * @param agent the agent
-     * @param pooled whether the pool keeps the agent for later requests
-     * @param <T> the agent type
-     */
-    record Lease<T>(String tenantKey, String slot, T agent, boolean pooled) {
-    }
-
-    /** Releases an agent the pool no longer serves. */
-    @FunctionalInterface
-    interface Disposer<T> {
-        /**
-         * Releases the resources of the agent.
-         *
-         * @param agent the agent to release
-         */
-        void dispose(T agent);
-    }
-
     /** The pool of the personal edition: every request gets a fresh agent, released when the request ends. */
     AgentPool PER_REQUEST = new AgentPool() {
         @Override
@@ -67,7 +43,30 @@ public interface AgentPool extends AutoCloseable {
     };
 
     /**
-     * Creates the pool of an edition.
+     * What one request holds.
+     *
+     * @param tenantKey the tenant the agent belongs to
+     * @param slot the slot inside the tenant, for instance the session mode and project directory
+     * @param agent the agent
+     * @param isPooled whether the pool keeps the agent for later requests
+     * @param <T> the agent type
+     */
+    record Lease<T>(String tenantKey, String slot, T agent, boolean isPooled) {
+    }
+
+    /** Releases an agent the pool no longer serves. */
+    @FunctionalInterface
+    interface Disposer<T extends Object> {
+        /**
+         * Releases the resources of the agent.
+         *
+         * @param agent the agent to release
+         */
+        void dispose(T agent);
+    }
+
+    /**
+     * Creates the pool of an edition, reading the environment variables of the process.
      *
      * @param edition the edition the process runs
      * @param pinnedTenantKeys tenants the pool never evicts; they take no capacity and never expire
@@ -75,16 +74,46 @@ public interface AgentPool extends AutoCloseable {
      *         edition
      */
     static AgentPool of(EnterpriseEdition edition, Set<String> pinnedTenantKeys) {
-        return edition.isEnterprise() ? TenantAgentPool.fromEnvironment(System::getenv, pinnedTenantKeys)
-                : PER_REQUEST;
+        return of(edition, pinnedTenantKeys, System::getenv);
+    }
+
+    /**
+     * Creates the pool of an edition. The enterprise pool keeps the agents of recently used slots ready in
+     * the background when {@link AgentWarmPool#PREWARM_ENVIRONMENT} switches that on, as in Python; the
+     * switch is off by default.
+     *
+     * @param edition the edition the process runs
+     * @param pinnedTenantKeys tenants the pool never evicts; they take no capacity and never expire
+     * @param environment the environment variables
+     * @return the pool: {@link #PER_REQUEST} for the personal edition, a bounded pool for the enterprise
+     *         edition
+     */
+    static AgentPool of(EnterpriseEdition edition, Set<String> pinnedTenantKeys,
+            java.util.function.Function<String, String> environment) {
+        if (!edition.isEnterprise()) {
+            return PER_REQUEST;
+        }
+        TenantAgentPool pool = TenantAgentPool.fromEnvironment(environment, pinnedTenantKeys);
+        return AgentWarmPool.enabledByEnv(environment) ? new AgentWarmPool(pool) : pool;
+    }
+
+    /**
+     * Clears the runtime a session left in the agents the pool keeps.
+     *
+     * @param sessionId the session
+     * @return whether at least one agent handled the session
+     */
+    default boolean cleanupSessionRuntime(String sessionId) {
+        return false;
     }
 
     /**
      * Lends an agent to one request.
      *
-     * <p>The agent of a tenant and slot is reused when it is idle and was built for the same variant, for
-     * instance the same model and permission profile. An idle agent of another variant is replaced. While
-     * the agent of the slot is serving a request, the caller gets a fresh agent that is not pooled.
+     * <p>The agent of a tenant and slot is reused when it was built for the same variant, for instance the
+     * same model and permission profile, whatever other requests hold it at the time: one agent serves the
+     * concurrent requests of its slot. An agent of another variant is replaced; one that is still held is
+     * released when its last holder gives it back.
      *
      * @param tenantKey the tenant of the request
      * @param slot the slot inside the tenant
@@ -107,7 +136,9 @@ public interface AgentPool extends AutoCloseable {
      */
     <T> void release(Lease<T> lease, Disposer<T> disposer);
 
-    /** Releases every agent the pool keeps. */
+    /**
+     * Releases every agent the pool keeps.
+     */
     @Override
     void close();
 }

@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Work item | Phase two of issue [#167](https://gitcode.com/openJiuwen/agent-runtime-java/issues/167) (issue tracker), non-requirement N1: `skills.*`, `mcp.*` and connectors are "phase two, evaluated per function" |
-| Base | `feat-workswarm` at `989f0015`; merged with `d45821d9` (enterprise edition) on 2026-12-25 |
+| Base | `feat-workswarm` at `989f0015`; merged with `d45821d9` (enterprise edition) on 2026-12-25; aligned with the cases of [jiuwen-test](https://gitcode.com/openJiuwen/jiuwen-test) (code repository; branches `jiuwenswarm_gateway` at `a03921c`, `swarm-ee` at `517b988`) on 2026-12-28 |
 | Behaviour reference | [jiuwenswarm](https://gitcode.com/openJiuwen/jiuwenswarm) `d4ac17c2` and [agent-gateway](https://gitcode.com/openJiuwen/agent-gateway) `9874ef3a` (code repositories, read on 2026-12-23) |
 | Status | Implemented on 2026-12-23, awaiting review |
 
@@ -31,7 +31,8 @@ With the official WebUI and gateway unchanged, a user of the Java AgentServer ca
 |---|---|
 | Skills (9) | `skills.list`, `skills.get`, `skills.files.list`, `skills.files.get`, `skills.toggle`, `skills.import_upload`, `skills.import_local` (token form only), `skills.uninstall`, `skills.uninstall_batch` |
 | MCP (9) | `mcp.list`, `mcp.show`, `mcp.register_custom`, `mcp.connect`, `mcp.cancel_connect`, `mcp.disconnect`, `mcp.delete_custom`, `mcp.uninstall` (same as delete for a custom server), `mcp.save_credentials` |
-| Always empty (2) | `skills.versions.list`, `plugin_packages.list`: the WebUI calls them by itself on these pages and reports an error otherwise |
+| Read only (1) | `skills.versions.list`: the versions the Python kernel archived; `skills.get` accepts such a version |
+| Always empty (1) | `plugin_packages.list`: the WebUI calls it by itself on these pages and reports an error otherwise |
 
 The product has about 90 methods in these families. The selection follows what the official WebUI calls for the three goals. All 20
 work over WebSocket; `skills.uninstall_batch` and `plugin_packages.list` have no HTTP path, because the gateway has no route for them.
@@ -41,13 +42,15 @@ work over WebSocket; `skills.uninstall_batch` and `plugin_packages.list` have no
 
 ## Non-goals
 
+The rows marked with (3) were added later by [phase three](../167-connector-store-skill-markets/spec.md).
+
 | Not done | Why | Owner |
 |---|---|---|
-| Skill hubs, marketplaces, remote skill download and verification | agent-core-java issue #317 and PR #604 | agent-core-java |
+| Skill hubs, marketplaces, remote skill download and verification (3) | agent-core-java issue #317 and PR #604 | agent-core-java |
 | Capability grants, tool-group management | issue #159 | CapabilityService |
-| Skill evolution, graph, retrieval, versions, packs, team skills | separate functions of the Python product | later phases |
-| `skills.create_from_knowledge` (menu item "document to skill") | a silent agent run, not creation in a conversation; the menu item keeps failing | later phase |
-| Packaged connectors, connector hub, OAuth login | needs OAuth support in agent-core-java, which has none | later phase |
+| Skill evolution, graph, retrieval, creating versions, packs, team skills | separate functions of the Python product | later phases |
+| `skills.create_from_knowledge` (menu item "document to skill") (3) | a silent agent run, not creation in a conversation; the menu item keeps failing | later phase |
+| Packaged connectors, connector hub, OAuth login (3) | needs OAuth support in agent-core-java, which has none | later phase |
 | `session_equipment.defaults.*` | the WebUI hides the control when it fails | later phase |
 | Enterprise upload (`file.import_url`, approval) | needs object storage and the Manager | later phase |
 | Enterprise download of a delivered file from its card | the enterprise gateway accepts only `verified_asset_v1` tokens, which the Python registry issues. Saving a created skill is not affected | later phase |
@@ -74,5 +77,6 @@ work over WebSocket; `skills.uninstall_batch` and `plugin_packages.list` have no
   never returned by an RPC. For an enterprise tenant, a reference is filled from the saved credentials only, never from the
   environment of the server process, and `stdio` servers are refused: the child process would run outside the command sandbox and
   inherit that environment. Python allows both.
+- **FR-6a Isolation of templates.** The MCP servers of an enterprise template are visible to the agents of its tenant and instance only.
 - **FR-9 Compatibility.** Existing interfaces stay unchanged; new ones are added beside them. Personal edition shares skills and MCP definitions with
   the Python kernel; unknown keys in shared files are preserved.

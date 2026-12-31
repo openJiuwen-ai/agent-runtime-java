@@ -1,10 +1,11 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.config;
 
 import com.openjiuwen.service.adapters.common.llm.LlmModelCatalog.ModelDefinition;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -41,10 +42,17 @@ import java.util.Set;
  * @since 2026-12-22
  */
 public final class EnterpriseConfigAppliers {
-
     private static final Logger LOG = LoggerFactory.getLogger(EnterpriseConfigAppliers.class);
 
     private static final String EXEC_PREFIX = "exec:";
+
+    /** The react keys the model slot owns; a react template that carries them is ignored on those keys. */
+    private static final List<String> REACT_MODEL_KEYS = List.of("model_name", "model_client_config",
+            "model_config_obj");
+
+    /** The four advanced config switches, in the order the Python applier writes them. */
+    private static final List<String> ADVANCED_SWITCH_KEYS = List.of("progressive_tool_enabled",
+            "progressive_tool_optimize", "a4p_enabled", "enable_kv_cache_affinity");
 
     private EnterpriseConfigAppliers() {
     }
@@ -78,32 +86,37 @@ public final class EnterpriseConfigAppliers {
         String apiKey = text(row.get("api_key"));
         if (apiKey.startsWith(EXEC_PREFIX)) {
             LOG.warn("[enterprise] model template " + label(templateId, templateName)
-                    + " api_key looks like an exec: reference; references only support config.yaml — "
+                    + " api_key looks like an exec: reference; references only support config.yaml - "
                     + "treating it as empty");
             apiKey = "";
         }
         if (apiKey.isEmpty()) {
             LOG.warn("[enterprise] model template " + label(templateId, templateName)
-                    + " has no usable api_key; the model catalog requires one — skipping the template");
+                    + " has no usable api_key; the model catalog requires one - skipping the template");
             return Optional.empty();
         }
         String provider = text(row.get("model_provider"));
-        boolean verifySsl = pythonBool(row.get("verify_ssl"), false);
+        boolean isVerifySsl = pythonBool(row.get("verify_ssl"), false);
         long timeoutSeconds = number(row.get("timeout"), 1800);
         ModelDefinition definition;
         try {
             // The Python enterprise path carries the provider verbatim — no OpenAI default is applied there.
-            definition = new ModelDefinition(provider, apiKey, text(row.get("api_base")), modelName, verifySsl);
+            definition = new ModelDefinition(provider, apiKey, text(row.get("api_base")), modelName, isVerifySsl);
         } catch (IllegalArgumentException error) {
             LOG.warn("[enterprise] model template " + label(templateId, templateName)
-                    + " cannot become a model definition — skipping the template: " + error.getMessage());
+                    + " cannot become a model definition - skipping the template: " + error.getMessage());
             return Optional.empty();
         }
         return Optional.of(new ModelEntry(templateId, templateName, templateName,
                 Duration.ofSeconds(timeoutSeconds), definition));
     }
 
-    /** Converts every usable row, keeping the caller's order. */
+    /**
+     * Converts every usable row, keeping the caller's order.
+     *
+     * @param rows the rows to convert, in the caller's order
+     * @return the model entries of every usable row
+     */
     public static List<ModelEntry> modelEntries(List<Map<String, Object>> rows) {
         List<ModelEntry> entries = new java.util.ArrayList<>();
         for (Map<String, Object> row : rows) {
@@ -208,21 +221,13 @@ public final class EnterpriseConfigAppliers {
             section.put("embed_api_key", text(row.get("api_key")));
             section.put("embed_base_url", text(row.get("api_base")));
             section.put("embed_model", text(row.get("model_id")));
-            boolean complete = section.values().stream().allMatch(value -> !String.valueOf(value).isEmpty());
-            if (complete) {
+            boolean isComplete = section.values().stream().allMatch(value -> !String.valueOf(value).isEmpty());
+            if (isComplete) {
                 return Optional.of(section);
             }
         }
         return Optional.empty();
     }
-
-    /** The react keys the model slot owns; a react template that carries them is ignored on those keys. */
-    private static final List<String> REACT_MODEL_KEYS = List.of("model_name", "model_client_config",
-            "model_config_obj");
-
-    /** The four advanced config switches, in the order the Python applier writes them. */
-    private static final List<String> ADVANCED_SWITCH_KEYS = List.of("progressive_tool_enabled",
-            "progressive_tool_optimize", "a4p_enabled", "enable_kv_cache_affinity");
 
     /**
      * Ports {@code apply_enterprise_react_to_config}: the {@code data} of the first react row, with the
@@ -278,7 +283,11 @@ public final class EnterpriseConfigAppliers {
         }
     }
 
-    /** @return the code default execution guard body, the same values the Python applier uses */
+    /**
+     * Returns the code default execution guard body.
+     *
+     * @return the code default execution guard body, the same values the Python applier uses
+     */
     public static Map<String, Object> defaultExecutionGuardBody() {
         Map<String, Object> compact = new LinkedHashMap<>();
         compact.put("enabled", true);
@@ -307,7 +316,13 @@ public final class EnterpriseConfigAppliers {
         return body;
     }
 
-    /** Validates an execution guard body and answers only its allowed fields; throws on any violation. */
+    /**
+     * Validates an execution guard body and answers only its allowed fields; throws on any violation.
+     *
+     * @param raw the execution guard body to validate
+     * @return the allowed fields of the body
+     * @throws IllegalArgumentException when the body violates a rule
+     */
     static Map<String, Object> validateExecutionGuardBody(Object raw) {
         Map<String, Object> body = requireObject(raw, "body");
         requireExactFields(body, Set.of("model_anomaly_detection_rail", "circuit_breaker"), "body");
@@ -425,10 +440,10 @@ public final class EnterpriseConfigAppliers {
     }
 
     private static boolean requireBool(Object value, String name) {
-        if (!(value instanceof Boolean flag)) {
+        if (!(value instanceof Boolean isParsed)) {
             throw new IllegalArgumentException(name + " must be a boolean");
         }
-        return flag;
+        return isParsed;
     }
 
     private static int requireInt(Object value, String name, int minimum) {
@@ -443,13 +458,19 @@ public final class EnterpriseConfigAppliers {
         return (int) parsed;
     }
 
-    /** Python's {@code bool()}: a non-empty string is true, a non-zero number is true. */
-    static boolean pythonBool(Object value, boolean fallback) {
+    /**
+     * Python's {@code bool()}: a non-empty string is true, a non-zero number is true.
+     *
+     * @param value the value to interpret
+     * @param isFallbackValue the value used when {@code value} is not a string or a number
+     * @return whether the value is true
+     */
+    static boolean pythonBool(Object value, boolean isFallbackValue) {
         if (value == null) {
-            return fallback;
+            return isFallbackValue;
         }
-        if (value instanceof Boolean b) {
-            return b;
+        if (value instanceof Boolean isParsed) {
+            return isParsed;
         }
         if (value instanceof Number n) {
             return n.doubleValue() != 0.0D;
@@ -457,7 +478,7 @@ public final class EnterpriseConfigAppliers {
         if (value instanceof String s) {
             return !s.isEmpty();
         }
-        return fallback;
+        return isFallbackValue;
     }
 
     private static String label(String templateId, String templateName) {

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.agent;
@@ -24,7 +24,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  * instead of stopping it.
  */
 class PooledAgentHandlerTest {
-
     @Test
     void stoppingHandsTheAgentBackOnceAndNeverStopsIt() {
         Recording agent = new Recording();
@@ -35,7 +34,7 @@ class PooledAgentHandlerTest {
         handler.stop();
 
         assertThat(handBacks).hasValue(1);
-        assertThat(agent.stopped).isFalse();
+        assertThat(agent.isStopped).isFalse();
     }
 
     @Test
@@ -65,7 +64,7 @@ class PooledAgentHandlerTest {
 
     private static final class Recording implements AgentHandler {
         private final List<String> calls = new ArrayList<>();
-        private boolean stopped;
+        private boolean isStopped;
 
         @Override
         public Optional<Object> prepareTask(ServeRequest request) {
@@ -101,7 +100,7 @@ class PooledAgentHandlerTest {
 
         @Override
         public void stop() {
-            stopped = true;
+            isStopped = true;
         }
     }
 }

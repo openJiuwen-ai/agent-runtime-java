@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.e2a.http;
@@ -7,6 +7,7 @@ package com.openjiuwen.service.e2a.http;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.openjiuwen.service.e2a.ingress.E2AExecutors;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -22,7 +23,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  * @since 2026-12-18
  */
 class SseKeepaliveTest {
-
     /** Idle period used by the tests, in milliseconds. */
     private static final long IDLE = 40L;
 

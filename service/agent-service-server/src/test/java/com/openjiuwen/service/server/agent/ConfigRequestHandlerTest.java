@@ -4,9 +4,12 @@
 
 package com.openjiuwen.service.server.agent;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessModelProbe;
 import com.openjiuwen.service.e2a.bridge.E2ARequestContext;
 import com.openjiuwen.service.e2a.bridge.HandlerResult;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.yaml.snakeyaml.Yaml;
@@ -26,8 +29,6 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
 /**
  * Covers the seven configuration RPCs (use case S11): what each read method answers and from where, the input
  * validation of the three write-side methods, and the merge rules that keep placeholders and hidden fields.
@@ -35,40 +36,6 @@ import static org.assertj.core.api.Assertions.assertThat;
  * @since 2026-12-21
  */
 class ConfigRequestHandlerTest {
-
-    @TempDir
-    Path directory;
-
-    private Path configFile() {
-        return directory.resolve("config.yaml");
-    }
-
-    private YamlModelConfigReader reader() {
-        return new YamlModelConfigReader(configFile(), name -> null);
-    }
-
-    /** A handler whose probe answers as told and whose provider list is fixed for the test. */
-    private ConfigRequestHandler handler(boolean probeOk, String probeDetail) {
-        return new ConfigRequestHandler(reader(), probe -> new HarnessModelProbe.Outcome(probeOk, probeDetail),
-                () -> List.of("OpenAI", "DeepSeek"));
-    }
-
-    /** A handler whose reader resolves {@code ${API_KEY}} to the given key, as the personal edition's .env does. */
-    private ConfigRequestHandler handlerWithKey(String resolvedKey) {
-        Map<String, String> environment = Map.of("API_KEY", resolvedKey);
-        return new ConfigRequestHandler(new YamlModelConfigReader(configFile(), environment::get),
-                probe -> new HarnessModelProbe.Outcome(true, ""), () -> List.of("OpenAI", "DeepSeek"));
-    }
-
-    private ConfigRequestHandler handler() {
-        return handler(true, "OK");
-    }
-
-    private static E2ARequestContext request(String method, Map<String, Object> params) {
-        return new E2ARequestContext(method, params, null, "req-1", E2ARequestContext.ANONYMOUS_USER, "web", false,
-                Map.of());
-    }
-
     /** A configuration file with one fully commented entry, the shape the settings page edits. */
     private static final String SAMPLE = """
             # Model settings
@@ -93,6 +60,51 @@ class ConfigRequestHandlerTest {
                   alias: fast
             """;
 
+    /** A second entry after the sample one: name {@code model-b}, alias {@code second}. */
+    private static final String SECOND_ENTRY = "    - model_client_config:\n"
+            + "        api_base: https://b.real-domain.test/v1\n"
+            + "        api_key: key-b\n        model_name: model-b\n        client_provider: OpenAI\n"
+            + "      is_default: false\n      alias: second\n";
+
+    @TempDir
+    Path directory;
+
+    private Path configFile() {
+        return directory.resolve("config.yaml");
+    }
+
+    private YamlModelConfigReader reader() {
+        return new YamlModelConfigReader(configFile(), name -> null);
+    }
+
+    /**
+     * A handler whose probe answers as told and whose provider list is fixed for the test.
+     *
+     * @param isProbeOk whether the probe of the handler answers that the model is reachable
+     * @param probeDetail the detail the probe of the handler answers with
+     * @return a handler whose probe answers as told
+     */
+    private ConfigRequestHandler handler(boolean isProbeOk, String probeDetail) {
+        return new ConfigRequestHandler(reader(), probe -> new HarnessModelProbe.Outcome(isProbeOk, probeDetail),
+                () -> List.of("OpenAI", "DeepSeek"));
+    }
+
+    /**
+     * A handler whose reader resolves {@code ${API_KEY}} to the given key, as the personal edition's .env does.
+     *
+     * @param resolvedKey the key the reader resolves {@code ${API_KEY}} to
+     * @return a handler whose reader resolves {@code ${API_KEY}} to the given key
+     */
+    private ConfigRequestHandler handlerWithKey(String resolvedKey) {
+        Map<String, String> environment = Map.of("API_KEY", resolvedKey);
+        return new ConfigRequestHandler(new YamlModelConfigReader(configFile(), environment::get),
+                probe -> new HarnessModelProbe.Outcome(true, ""), () -> List.of("OpenAI", "DeepSeek"));
+    }
+
+    private ConfigRequestHandler handler() {
+        return handler(true, "OK");
+    }
+
     private void write(String text) throws IOException {
         Files.writeString(configFile(), text, StandardCharsets.UTF_8);
     }
@@ -113,7 +125,8 @@ class ConfigRequestHandlerTest {
         write(SAMPLE);
         Map<String, String> environment = Map.of("API_KEY", "key-from-env");
         YamlModelConfigReader reader = new YamlModelConfigReader(configFile(), environment::get);
-        ConfigRequestHandler handler = new ConfigRequestHandler(reader, probe -> new HarnessModelProbe.Outcome(true, ""),
+        ConfigRequestHandler handler = new ConfigRequestHandler(reader,
+                probe -> new HarnessModelProbe.Outcome(true, ""),
                 () -> List.of());
 
         Map<String, Object> result = resultOf(handler.getConfig(request("config.get", Map.of())));
@@ -130,7 +143,8 @@ class ConfigRequestHandlerTest {
         write("preferred_language: en\n");
         Map<String, String> environment = Map.of("LLM_MODEL_NAME", "env-model", "LLM_API_KEY", "env-key");
         YamlModelConfigReader reader = new YamlModelConfigReader(configFile(), environment::get);
-        ConfigRequestHandler handler = new ConfigRequestHandler(reader, probe -> new HarnessModelProbe.Outcome(true, ""),
+        ConfigRequestHandler handler = new ConfigRequestHandler(reader,
+                probe -> new HarnessModelProbe.Outcome(true, ""),
                 () -> List.of());
 
         Map<String, Object> result = resultOf(handler.getConfig(request("config.get", Map.of())));
@@ -146,7 +160,8 @@ class ConfigRequestHandlerTest {
     void configGetAnswersModelKeysFromTheEnvironmentWhenTheFileIsMissing() {
         Map<String, String> environment = Map.of("LLM_MODEL_NAME", "env-model", "LLM_API_KEY", "env-key");
         YamlModelConfigReader reader = new YamlModelConfigReader(configFile(), environment::get);
-        ConfigRequestHandler handler = new ConfigRequestHandler(reader, probe -> new HarnessModelProbe.Outcome(true, ""),
+        ConfigRequestHandler handler = new ConfigRequestHandler(reader,
+                probe -> new HarnessModelProbe.Outcome(true, ""),
                 () -> List.of());
 
         Map<String, Object> result = resultOf(handler.getConfig(request("config.get", Map.of())));
@@ -228,7 +243,8 @@ class ConfigRequestHandlerTest {
         write(SAMPLE);
         Map<String, String> environment = Map.of("API_KEY", "resolved-key");
         YamlModelConfigReader reader = new YamlModelConfigReader(configFile(), environment::get);
-        ConfigRequestHandler handler = new ConfigRequestHandler(reader, probe -> new HarnessModelProbe.Outcome(true, ""),
+        ConfigRequestHandler handler = new ConfigRequestHandler(reader,
+                probe -> new HarnessModelProbe.Outcome(true, ""),
                 () -> List.of());
 
         Map<String, Object> result = resultOf(handler.listModels(request("models.list", Map.of())));
@@ -403,7 +419,15 @@ class ConfigRequestHandlerTest {
 
     // ------------------------------------------------------------------ models.replace_all: validation
 
-    /** A submitted entry as the page sends it after a models.list: every echoed field, back. */
+    /**
+     * A submitted entry as the page sends it after a models.list: every echoed field, back.
+     *
+     * @param model the {@code model_name} of the entry
+     * @param provider the {@code model_provider} of the entry
+     * @param key the {@code api_key} of the entry
+     * @param origin the {@code origin_index} of the entry, or {@code null} to leave the field out
+     * @return the submitted entry
+     */
     private static Map<String, Object> submitted(String model, String provider, String key, Integer origin) {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("model_name", model);
@@ -772,7 +796,11 @@ class ConfigRequestHandlerTest {
 
     // ------------------------------------------------------------------ models.get
 
-    /** The first entry of the file, as the reader reads it. */
+    /**
+     * The first entry of the file, as the reader reads it.
+     *
+     * @return the first entry of the file
+     */
     private Map<String, Object> firstEntry() {
         return reader().entries().get(0).raw();
     }
@@ -806,7 +834,8 @@ class ConfigRequestHandlerTest {
 
     @Test
     void getModelAnswersTheKeyResolvedAndNamesCustomHeadersWriteOnly() throws IOException {
-        write(SAMPLE.replace("        api_key: ${API_KEY}\n", "        api_key: ${API_KEY}\n        custom_headers: {}\n"));
+        write(SAMPLE.replace("        api_key: ${API_KEY}\n",
+                "        api_key: ${API_KEY}\n        custom_headers: {}\n"));
         String id = ConfigRequestHandler.derivedModelId(firstEntry());
 
         Map<String, Object> model = modelOf(handlerWithKey("key-from-env")
@@ -848,7 +877,8 @@ class ConfigRequestHandlerTest {
     void listModelsAnswersTheModelIdOfEveryEntry() throws IOException {
         write(SAMPLE.replace("    - model_client_config:\n", "    - model_id: mdl_named\n      model_client_config:\n")
                 + "    - model_client_config:\n        api_base: https://b.real-domain.test/v1\n"
-                + "        api_key: key-b\n        model_name: model-b\n        client_provider: OpenAI\n      is_default: false\n");
+                + "        api_key: key-b\n        model_name: model-b\n        client_provider: OpenAI\n"
+                + "      is_default: false\n");
 
         Map<String, Object> result = resultOf(handler().listModels(request("models.list", Map.of())));
 
@@ -863,7 +893,8 @@ class ConfigRequestHandlerTest {
 
     @Test
     void getModelFindsAnEntryByItsFileIdBeforeItsDerivedOne() throws IOException {
-        write(SAMPLE.replace("    - model_client_config:\n", "    - model_id: mdl_named\n      model_client_config:\n"));
+        write(SAMPLE.replace("    - model_client_config:\n",
+                "    - model_id: mdl_named\n      model_client_config:\n"));
 
         HandlerResult byFileId = handler().getModel(request("models.get", Map.of("model_id", "mdl_named")));
         String derived = ConfigRequestHandler.derivedModelId(firstEntry());
@@ -877,7 +908,16 @@ class ConfigRequestHandlerTest {
 
     // ------------------------------------------------------------------ models.upsert
 
-    /** A model in the shape the dialog submits: nested, with the optional fields present but blank. */
+    /**
+     * A model in the shape the dialog submits: nested, with the optional fields present but blank.
+     *
+     * @param modelId the {@code model_id} of the model
+     * @param name the {@code model_name} of the model
+     * @param provider the {@code client_provider} of the model
+     * @param key the {@code api_key} of the model
+     * @param alias the alias of the model
+     * @return the model in the shape the dialog submits
+     */
     private static Map<String, Object> dialogModel(String modelId, String name, String provider, String key,
         String alias) {
         Map<String, Object> client = new LinkedHashMap<>();
@@ -979,6 +1019,11 @@ class ConfigRequestHandlerTest {
         assertThat(read()).contains("api_key: ${API_KEY}");
     }
 
+    private static E2ARequestContext request(String method, Map<String, Object> params) {
+        return new E2ARequestContext(method, params, null, "req-1", E2ARequestContext.ANONYMOUS_USER, "web", false,
+                Map.of());
+    }
+
     @Test
     void upsertWritesTheSubmittedKeyWhenItDiffersFromTheResolvedOne() throws IOException {
         write(SAMPLE);
@@ -990,11 +1035,6 @@ class ConfigRequestHandlerTest {
         assertThat(result.isSuccess()).as("%s", result.getMessage()).isTrue();
         assertThat(read()).contains("api_key: key-new").doesNotContain("${API_KEY}");
     }
-
-    /** A second entry after the sample one: name {@code model-b}, alias {@code second}. */
-    private static final String SECOND_ENTRY = "    - model_client_config:\n        api_base: https://b.real-domain.test/v1\n"
-            + "        api_key: key-b\n        model_name: model-b\n        client_provider: OpenAI\n"
-            + "      is_default: false\n      alias: second\n";
 
     @Test
     void upsertOfADefaultModelClearsTheFlagOfEveryOtherEntry() throws IOException {

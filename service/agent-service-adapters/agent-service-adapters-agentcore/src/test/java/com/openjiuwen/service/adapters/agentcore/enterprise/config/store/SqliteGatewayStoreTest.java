@@ -22,7 +22,6 @@ import java.util.Map;
 
 /** Uses a real SQLite file with Python-style JSON text, integer booleans and datetime strings. */
 class SqliteGatewayStoreTest {
-
     @TempDir
     Path directory;
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.skill;
@@ -30,7 +30,6 @@ import java.util.stream.Stream;
  * @since 2026-12-23
  */
 class BuiltinSkillsTest {
-
     @TempDir
     Path home;
 

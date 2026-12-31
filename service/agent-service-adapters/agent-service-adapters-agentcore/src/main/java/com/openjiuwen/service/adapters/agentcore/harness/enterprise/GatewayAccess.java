@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.harness.enterprise;
@@ -19,7 +19,6 @@ import java.util.Optional;
  * @since 2026-12-23
  */
 public interface GatewayAccess extends AutoCloseable {
-
     /** The answer of the personal edition: no policy, no stored usage, nothing written. */
     GatewayAccess NONE = new GatewayAccess() {
         @Override
@@ -117,7 +116,9 @@ public interface GatewayAccess extends AutoCloseable {
     void updateWorkspaceQuotaUsage(String userId, String groupId, String botId, long usedBytes,
             LocalDateTime reportedAt);
 
-    /** Releases the connections the access holds. */
+    /**
+     * Releases the connections the access holds.
+     */
     @Override
     void close();
 }

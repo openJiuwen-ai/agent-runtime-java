@@ -22,7 +22,6 @@ import java.util.Map;
  * by agent id and the rule that a failure never reaches the request.
  */
 class EnterpriseIdentityStoreTest {
-
     @TempDir
     Path agentRoot;
 

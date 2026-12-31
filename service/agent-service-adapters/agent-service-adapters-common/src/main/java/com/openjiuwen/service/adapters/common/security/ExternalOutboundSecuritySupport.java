@@ -93,7 +93,6 @@ public class ExternalOutboundSecuritySupport {
      */
     public record PreparedOutboundSecurity(Optional<TlsMaterial> tlsMaterial, AuthMaterial authMaterial,
         ExternalSecurityContext securityContext, HttpClient jdkHttpClient, OkHttpClient okHttpClient) {
-
         /**
          * Applies auth headers and query params to MCP core config fields.
          *

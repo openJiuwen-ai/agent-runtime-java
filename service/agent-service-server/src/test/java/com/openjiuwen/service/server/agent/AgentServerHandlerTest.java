@@ -6,6 +6,7 @@ package com.openjiuwen.service.server.agent;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.AgentPool;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseAgentOptions;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseIdentityStore;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterprisePaths;
@@ -15,12 +16,16 @@ import com.openjiuwen.service.e2a.bridge.HandlerResult;
 import com.openjiuwen.service.e2a.bridge.ResponseChannel;
 import com.openjiuwen.service.e2a.wire.E2AConstants;
 import com.openjiuwen.service.e2a.wire.E2AResponse;
+import com.openjiuwen.service.heartbeat.HeartbeatJobMethodHandler;
+import com.openjiuwen.service.server.session.FileProjectStore;
 import com.openjiuwen.service.server.session.FileSessionStore;
+import com.openjiuwen.service.server.session.HistoryRecord;
+import com.openjiuwen.service.server.session.ProjectMetadata;
+import com.openjiuwen.service.server.session.ProjectStore;
 import com.openjiuwen.service.server.session.SessionCreateRequest;
 import com.openjiuwen.service.server.session.SessionMetadata;
 import com.openjiuwen.service.server.session.SessionPaths;
 import com.openjiuwen.service.server.session.SessionStore;
-import com.openjiuwen.service.spec.dto.QueryChunk;
 import com.openjiuwen.service.spec.dto.QueryResponse;
 import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.spi.AgentHandler;
@@ -42,6 +47,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 /**
  * Covers the business rules of the request handler (requirement R3): parameter checks and error codes of the
@@ -54,8 +60,9 @@ import java.util.Optional;
  * @since 2026-12-19
  */
 class AgentServerHandlerTest {
-
     private static final String MODEL_NOT_CONFIGURED = "MODEL_NOT_CONFIGURED";
+    private static final java.util.concurrent.atomic.AtomicLong REQUEST_COUNTER =
+            new java.util.concurrent.atomic.AtomicLong();
 
     @TempDir
     Path home;
@@ -288,6 +295,52 @@ class AgentServerHandlerTest {
     }
 
     @Test
+    void deleteSessionReleasesWhatTheSessionLeftInTheAgents() {
+        List<String> released = new ArrayList<>();
+        String sessionId = createSession("t1");
+
+        HandlerResult result = enterpriseHandler(EnterpriseAgentOptions.EMPTY, failingPool(released))
+                .deleteSession(request("session.delete", "session_id", sessionId));
+
+        assertThat(result.getResult().get("session_id")).as("the session is deleted whatever the agents did")
+                .isEqualTo(sessionId);
+        assertThat(released).containsExactly(sessionId);
+        assertThat(store.get(sessionId)).isEmpty();
+    }
+
+    /**
+     * A pool that keeps no agent but answers the session cleanup, which fails as an agent can.
+     *
+     * @param asked the session ids the pool was asked to clean up
+     * @return the pool
+     */
+    private AgentPool failingPool(List<String> asked) {
+        return new AgentPool() {
+            @Override
+            public <T> Lease<T> acquire(String tenantKey, String slot, Object variant,
+                    Supplier<? extends T> factory, Disposer<T> disposer) {
+                return new Lease<>(tenantKey, slot, factory.get(), false);
+            }
+
+            @Override
+            public <T> void release(Lease<T> lease, Disposer<T> disposer) {
+                disposer.dispose(lease.agent());
+            }
+
+            @Override
+            public boolean cleanupSessionRuntime(String sessionId) {
+                asked.add(sessionId);
+                throw new IllegalStateException("adapter busy");
+            }
+
+            @Override
+            public void close() {
+                // Nothing is kept.
+            }
+        };
+    }
+
+    @Test
     void aUserCannotRenameOrDeleteAnotherUsersSession() {
         String sessionId = createSessionAs("user-alice", "alice-token");
 
@@ -338,7 +391,12 @@ class AgentServerHandlerTest {
         assertThat(released).isEmpty();
     }
 
-    /** Rebuilds the handler under test so that a deletion reports the session to the given releaser. */
+    /**
+     * Rebuilds the handler under test so that a deletion reports the session to the given releaser.
+     *
+     * @param releaser the consumer that a session deletion reports the session id to
+     * @return a handler built on the fields of this test
+     */
     private AgentServerHandler handlerWithSessionReleaser(java.util.function.Consumer<String> releaser) {
         return new AgentServerHandler(store, models, routing, orchestrator, home.resolve("workspace"), home, null,
                 new ConfigRequestHandler(models), releaser, EnterpriseAgentOptions.EMPTY, null);
@@ -393,6 +451,8 @@ class AgentServerHandlerTest {
     /**
      * The first request of a tenant in the process clears its stale processing flags once; later requests of
      * the same tenant must not reset again, so a session the user deliberately keeps processing stays so.
+     *
+     * @throws IOException if the test cannot read or write the files of its temporary home
      */
     @Test
     void aTenantIsResetOnlyOnItsFirstRequestInTheProcess() throws IOException {
@@ -413,16 +473,21 @@ class AgentServerHandlerTest {
 
         // The very first tenant request of this process performs the reset (requirement R6, lazy form).
         assertThat(handler.listSessions(forTenant(groupId, botId, userId, "session.list")).isSuccess()).isTrue();
-        assertThat(tenantStore.get(firstStuck).orElseThrow().processing()).isFalse();
-        assertThat(tenantStore.get(secondStuck).orElseThrow().processing()).isFalse();
+        assertThat(tenantStore.get(firstStuck).orElseThrow().isProcessing()).isFalse();
+        assertThat(tenantStore.get(secondStuck).orElseThrow().isProcessing()).isFalse();
 
         // A session that starts processing afterwards is the user's business: no later request may clear it.
         tenantStore.markProcessing(firstStuck, true);
         assertThat(handler.listSessions(forTenant(groupId, botId, userId, "session.list")).isSuccess()).isTrue();
-        assertThat(tenantStore.get(firstStuck).orElseThrow().processing()).isTrue();
+        assertThat(tenantStore.get(firstStuck).orElseThrow().isProcessing()).isTrue();
     }
 
-    /** The session ids of a {@code session.list} answer. */
+    /**
+     * The session ids of a {@code session.list} answer.
+     *
+     * @param listing the {@code result} of a {@code session.list} answer
+     * @return the session ids, in the order of the listing
+     */
     private static List<String> ids(List<Map<?, ?>> listing) {
         return listing.stream().map(entry -> String.valueOf(entry.get("session_id"))).toList();
     }
@@ -447,10 +512,10 @@ class AgentServerHandlerTest {
         assertThat(event(channel.frames.get(0)).get("page_idx")).isEqualTo(1);
         assertThat(message(channel.frames.get(1))).containsEntry("content", "first");
         // Frame numbers are assigned by the dispatcher on the way out, not by the handler.
-        assertThat(channel.frames.get(2).finalFrame()).isTrue();
+        assertThat(channel.frames.get(2).isFinalFrame()).isTrue();
         assertThat(channel.frames.get(2).body().get("result")).isInstanceOfSatisfying(Map.class,
                 event -> assertThat(event.get("status")).isEqualTo("done"));
-        assertThat(channel.closed).isTrue();
+        assertThat(channel.isClosed).isTrue();
     }
 
     @Test
@@ -482,7 +547,7 @@ class AgentServerHandlerTest {
         assertThat(done.get("next_cursor")).isEqualTo(first.get("next_cursor"));
         assertThat(done.get("snapshot_id")).isEqualTo(first.get("snapshot_id"));
         assertThat(done.get("snapshot_end")).isEqualTo(first.get("snapshot_end"));
-        assertThat(channel.closed).isTrue();
+        assertThat(channel.isClosed).isTrue();
     }
 
     @Test
@@ -518,13 +583,13 @@ class AgentServerHandlerTest {
                 channel);
 
         assertThat(channel.frames).hasSize(1);
-        assertThat(channel.frames.get(0).finalFrame()).isTrue();
+        assertThat(channel.frames.get(0).isFinalFrame()).isTrue();
         Map<?, ?> failure = (Map<?, ?>) channel.frames.get(0).body().get("result");
         assertThat(failure.get("event_type")).isEqualTo(E2AResponse.EVENT_HISTORY_MESSAGE);
         assertThat(failure.get("status")).isEqualTo("error");
         assertThat(failure.get("code")).isEqualTo("INVALID_HISTORY_CURSOR");
         assertThat(failure.get("session_id")).isEqualTo(sessionId);
-        assertThat(channel.closed).isTrue();
+        assertThat(channel.isClosed).isTrue();
     }
 
     @Test
@@ -651,8 +716,13 @@ class AgentServerHandlerTest {
     }
 
     private AgentServerHandler enterpriseHandler(EnterpriseAgentOptions options) {
-        return new AgentServerHandler(store, models, routing, orchestrator, home.resolve("workspace"), home, null,
-                new ConfigRequestHandler(models), null, options, null);
+        return enterpriseHandler(options, null);
+    }
+
+    private AgentServerHandler enterpriseHandler(EnterpriseAgentOptions options, AgentPool agentPool) {
+        return new AgentServerHandler(store, models, routing, orchestrator,
+                home.resolve("workspace"), home, null, new ConfigRequestHandler(models), null, options, null,
+                agentPool);
     }
 
     private static EnterpriseAgentOptions templateModel(Duration timeout) {
@@ -752,35 +822,36 @@ class AgentServerHandlerTest {
         // the user message is on disk before the turn starts and the assistant record closes it
         assertThat(store.recentHistory(sessionId, 10)).extracting(record -> record.role())
                 .containsExactly("user", "assistant");
-        assertThat(store.get(sessionId).orElseThrow().processing()).isFalse();
+        assertThat(store.get(sessionId).orElseThrow().isProcessing()).isFalse();
         assertThat(store.get(sessionId).orElseThrow().title()).isEqualTo("hello");
     }
 
     /**
      * The WebUI's session list only leaves "processing" on a {@code chat.processing_status} event whose
      * {@code is_processing} is false, and the personal gateway forwards that event without synthesizing it,
-     * so the turn must end with it right before the closing frame. Whatever else the turn emitted, such as
-     * the context usage event, comes before it.
+     * so the turn must end with it. It must also be the last frame: the enterprise gateway ends its event stream
+     * there. Whatever else the turn emitted, such as the answer or the context usage event, comes before it.
      */
     @Test
-    void chatAnnouncesTheEndOfProcessingRightBeforeTheFinalFrame() {
+    void chatEndsWithTheAnswerAndThenTheEndOfProcessing() {
         String sessionId = createSession("t1");
 
         RecordingChannel channel = new RecordingChannel();
         handler.chat(request("chat.send", "session_id", sessionId, "query", "hello"), channel);
 
         List<Object> types = channel.frames.stream().map(AgentServerHandlerTest::eventType).toList();
-        assertThat(types.subList(types.size() - 2, types.size())).containsExactly("chat.processing_status", "chat.final");
+        assertThat(types.subList(types.size() - 2, types.size()))
+                .containsExactly("chat.final", "chat.processing_status");
         assertThat(types).contains("context.usage");
 
-        E2AResponse statusFrame = channel.frames.get(channel.frames.size() - 2);
+        E2AResponse statusFrame = channel.frames.get(channel.frames.size() - 1);
         Map<String, Object> status = event(statusFrame);
         assertThat(status.get("is_processing")).isEqualTo(false);
         assertThat(status.get("is_complete")).isEqualTo(true);
         assertThat(status.get("session_id")).isEqualTo(sessionId);
         assertThat(status.get("request_id")).isEqualTo(statusFrame.requestId());
-        assertThat(statusFrame.finalFrame()).isFalse();
-        assertThat(channel.frames.get(channel.frames.size() - 1).finalFrame()).isTrue();
+        assertThat(statusFrame.isFinalFrame()).isTrue();
+        assertThat(channel.frames.get(channel.frames.size() - 2).isFinalFrame()).isFalse();
     }
 
     /**
@@ -809,7 +880,7 @@ class AgentServerHandlerTest {
         // The version outlives the request: it is part of the session metadata on disk.
         assertThat(store.get(sessionId).orElseThrow().runtimeStateRevision())
                 .isEqualTo((long) secondStatus.get("runtime_state_revision"));
-        assertThat(store.get(sessionId).orElseThrow().processing()).isFalse();
+        assertThat(store.get(sessionId).orElseThrow().isProcessing()).isFalse();
     }
 
     @Test
@@ -837,11 +908,11 @@ class AgentServerHandlerTest {
         // a failed turn announces the end of processing too, after its error event, and with the version
         // the WebUI requires just the same
         assertThat(channel.frames).extracting(frame -> eventType(frame)).containsExactly("chat.error",
-                "chat.processing_status", "chat.final");
+                "chat.final", "chat.processing_status");
         assertThat(lastStatusEvent(channel).get("is_processing")).isEqualTo(false);
         assertThat(lastStatusEvent(channel).get("runtime_state_revision")).isEqualTo(1L);
-        assertThat(channel.frames).extracting(frame -> frame.finalFrame()).containsExactly(false, false, true);
-        assertThat(store.get(sessionId).orElseThrow().processing()).isFalse();
+        assertThat(channel.frames).extracting(frame -> frame.isFinalFrame()).containsExactly(false, false, true);
+        assertThat(store.get(sessionId).orElseThrow().isProcessing()).isFalse();
     }
 
     @Test
@@ -1163,6 +1234,170 @@ class AgentServerHandlerTest {
         assertThat(orchestrator.requests.get(0).getMetadata().get("permission_selection")).isEqualTo("default");
     }
 
+    // --- cron project binding / session cleanup / history append -----------------------------
+
+    @Test
+    void resolveCronProjectBinding_defaultsAndExplicitDefaults() {
+        HandlerResult work = handler.resolveCronProjectBinding(request("project.cron.resolve_binding"));
+        HandlerResult code = handler.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "work_mode", "code"));
+        HandlerResult explicitCode = handler.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "project_id", "default_code"));
+        HandlerResult invalid = handler.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "work_mode", "chat"));
+
+        assertThat(work.isSuccess()).isTrue();
+        assertThat(work.getResult()).containsEntry("project_id", "default")
+                .containsEntry("work_mode", "work");
+        assertThat(code.getResult()).containsEntry("project_id", "default_code")
+                .containsEntry("work_mode", "code");
+        assertThat(explicitCode.getResult()).containsEntry("project_id", "default_code")
+                .containsEntry("work_mode", "code");
+        assertThat(invalid.getCode()).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+    }
+
+    @Test
+    void resolveCronBinding_realProjectWorkModeHiddenUnknown() throws IOException {
+        ProjectStore projects = new FileProjectStore(home.resolve("projects.json"), home.resolve("workspace"));
+        Path projectDir = home.resolve("code-a").toAbsolutePath().normalize();
+        Files.createDirectories(projectDir);
+        ProjectMetadata created = projects.createOrRestore("code-a", projectDir.toString(), "code").project();
+        AgentServerHandler withProjects = new AgentServerHandler(store, models, routing, orchestrator,
+                home.resolve("workspace"), home, projects);
+        String projectId = created.projectId();
+        assertThat(created.projectId()).isNotBlank();
+
+        HandlerResult byId = withProjects.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "project_id", projectId));
+        assertThat(byId.getResult()).containsEntry("project_id", projectId).containsEntry("work_mode", "code");
+
+        HandlerResult byDir = withProjects.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "project_dir", projectDir.toString(),
+                        "work_mode", "code"));
+        assertThat(byDir.getResult()).containsEntry("project_id", projectId).containsEntry("work_mode", "code");
+
+        HandlerResult byDirOtherMode = withProjects.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "project_dir", projectDir.toString()));
+        assertThat(byDirOtherMode.getResult()).containsEntry("project_id", "default")
+                .containsEntry("work_mode", "work");
+
+        HandlerResult unknown = withProjects.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "project_id", "missing"));
+        assertThat(unknown.getCode()).isEqualTo(E2AConstants.CODE_NOT_FOUND);
+
+        HandlerResult relative = withProjects.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "project_dir", "relative/dir"));
+        assertThat(relative.getCode()).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+
+        HandlerResult unmatched = withProjects.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "project_dir", home.resolve("nowhere").toString(),
+                        "work_mode", "code"));
+        assertThat(unmatched.getResult()).containsEntry("project_id", "default_code")
+                .containsEntry("work_mode", "code");
+
+        projects.hide(projectId);
+        HandlerResult hidden = withProjects.resolveCronProjectBinding(
+                request("project.cron.resolve_binding", "project_id", projectId));
+        assertThat(hidden.getCode()).isEqualTo(E2AConstants.CODE_NOT_FOUND);
+        assertThat(hidden.getMessage()).contains("project is hidden");
+    }
+
+    @Test
+    void zenEntries_returnsEmptyModels() {
+        HandlerResult result = handler.zenEntries(request("models.zen_entries"));
+
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(result.getResult()).containsEntry("models", List.of());
+    }
+
+    @Test
+    void deleteCronSessions_deletesJobSessionsIncludingProcessing() {
+        String owned = sessionId(handler.createSession(request("session.create", "create_token", "t1",
+                "cron_id", "job-1")));
+        String other = sessionId(handler.createSession(request("session.create", "create_token", "t2",
+                "cron_id", "job-2")));
+        String busy = sessionId(handler.createSession(request("session.create", "create_token", "t3",
+                "cron_id", "job-1")));
+        store.markProcessing(busy, true);
+
+        HandlerResult first = handler.deleteCronSessions(request("cron.sessions.delete", "cron_id", "job-1"));
+        HandlerResult second = handler.deleteCronSessions(request("cron.sessions.delete", "cron_id", "job-1"));
+        HandlerResult missing = handler.deleteCronSessions(request("cron.sessions.delete"));
+
+        assertThat(first.isSuccess()).isTrue();
+        assertThat(first.getResult()).containsEntry("succeeded_count", 2).containsEntry("failed_count", 0);
+        assertThat(store.get(owned)).isEmpty();
+        assertThat(store.get(other)).isPresent();
+        assertThat(store.get(busy)).isEmpty();
+        assertThat(second.getResult()).containsEntry("succeeded_count", 0).containsEntry("failed_count", 0);
+        assertThat(missing.getCode()).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+    }
+
+    @Test
+    void heartbeatEnvelope_dispatchesToDottedHandler() {
+        java.util.concurrent.atomic.AtomicReference<String> seenMethod =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<Map<String, Object>> seenParams =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<String> seenSession =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        HeartbeatJobMethodHandler stub = new HeartbeatJobMethodHandler(null) {
+            @Override
+            public Map<String, Object> handle(String method, Map<String, Object> params, String accessSessionId,
+                    boolean isAllowAllVisible) {
+                seenMethod.set(method);
+                seenParams.set(new LinkedHashMap<>(params));
+                seenSession.set(accessSessionId);
+                return Map.of("ok", true, "payload", Map.of("jobs", List.of(Map.of("id", "j-1"))));
+            }
+        };
+        AgentServerHandler withHeartbeat = new AgentServerHandler(store, models, routing, orchestrator,
+                home.resolve("workspace"), home, null, null, null, stub);
+
+        HandlerResult result = withHeartbeat.handleScheduled(request("heartbeat.job",
+                "action", "list", "data", Map.of("job_id", "j-1"), "session_id", "sess-1"));
+
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(seenMethod.get()).isEqualTo("heartbeat.job.list");
+        assertThat(seenParams.get()).containsEntry("id", "j-1").containsEntry("job_id", "j-1");
+        assertThat(seenSession.get()).isEqualTo("sess-1");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> payload = (Map<String, Object>) result.getResult().get("result");
+        assertThat(payload).containsEntry("jobs", List.of(Map.of("id", "j-1")));
+    }
+
+    @Test
+    void appendHistoryRecord_appendsOnceAndBackfillsTitle() {
+        String sessionId = sessionId(handler.createSession(request("session.create", "create_token", "t1")));
+
+        HandlerResult first = handler.appendHistoryRecord(request("history.append_record",
+                "session_id", sessionId, "request_id", "cron-run-1", "channel_id", "web", "role", "assistant",
+                "event_type", "chat.error", "content", "[cron] 任务执行失败", "title", "我的定时任务"));
+        HandlerResult repeat = handler.appendHistoryRecord(request("history.append_record",
+                "session_id", sessionId, "request_id", "cron-run-1", "channel_id", "web", "role", "assistant",
+                "event_type", "chat.error", "content", "[cron] 任务执行失败", "title", "我的定时任务"));
+        HandlerResult missingContent = handler.appendHistoryRecord(request("history.append_record",
+                "session_id", sessionId, "request_id", "cron-run-2"));
+        HandlerResult unknownSession = handler.appendHistoryRecord(request("history.append_record",
+                "session_id", "session-missing", "request_id", "cron-run-3", "content", "x"));
+
+        assertThat(first.isSuccess()).isTrue();
+        assertThat(repeat.isSuccess()).isTrue();
+        List<HistoryRecord> assistant = store.recentHistory(sessionId, 10).stream()
+                .filter(record -> "assistant".equals(record.role())).toList();
+        assertThat(assistant).hasSize(1);
+        assertThat(assistant.get(0).content()).isEqualTo("[cron] 任务执行失败");
+        assertThat(assistant.get(0).eventType()).isEqualTo("chat.error");
+        assertThat(store.get(sessionId).orElseThrow().title()).isEqualTo("我的定时任务");
+        assertThat(missingContent.getCode()).isEqualTo(E2AConstants.CODE_BAD_REQUEST);
+        assertThat(unknownSession.getCode()).isEqualTo(E2AConstants.CODE_SESSION_NOT_FOUND);
+    }
+
+    private static String sessionId(HandlerResult result) {
+        assertThat(result.isSuccess()).isTrue();
+        return String.valueOf(result.getResult().get("session_id"));
+    }
+
     // --- helpers --------------------------------------------------------------------------------
 
     private String createSession(String token) {
@@ -1180,12 +1415,23 @@ class AgentServerHandlerTest {
         return (List<Map<?, ?>>) result.getResult().get("sessions");
     }
 
-    /** The business code of an error frame, which the protocol layer nests under {@code body.details}. */
+    /**
+     * The business code of an error frame, which the protocol layer nests under {@code body.details}.
+     *
+     * @param frame the error frame to read
+     * @return the business code of the frame
+     */
     private static Object businessCode(E2AResponse frame) {
         return ((Map<?, ?>) frame.body().get(E2AResponse.BODY_DETAILS)).get(E2AResponse.BODY_CODE);
     }
 
-    /** The {@code permission_selection} object of an answer; {@code Map.of} refuses the {@code null} revision. */
+    /**
+     * The {@code permission_selection} object of an answer; {@code Map.of} refuses the {@code null} revision.
+     *
+     * @param profile the profile of the selection
+     * @param revision the revision of the selection, or {@code null} when the answer carries none
+     * @return the {@code permission_selection} object of the answer
+     */
     private static Map<String, Object> selection(String profile, Integer revision) {
         Map<String, Object> expected = new LinkedHashMap<>();
         expected.put("profile", profile);
@@ -1193,36 +1439,65 @@ class AgentServerHandlerTest {
         return expected;
     }
 
-    /** The visible event of a {@code custom} chunk frame, which the protocol layer places under {@code body.delta}. */
+    /**
+     * The visible event of a {@code custom} chunk frame, which the protocol layer places under {@code body.delta}.
+     *
+     * @param frame the chunk frame to read
+     * @return the event the frame carries
+     */
     @SuppressWarnings("unchecked")
     private static Map<String, Object> event(E2AResponse frame) {
-        return (Map<String, Object>) frame.body().get(E2AResponse.BODY_DELTA);
+        return (Map<String, Object>) frame.body().get(frame.isFinalFrame() ? E2AResponse.BODY_RESULT
+                : E2AResponse.BODY_DELTA);
     }
 
-    /** The {@code event_type} of any frame: the event under {@code body.delta}, or the closing event under {@code body.result}. */
+    /**
+     * The {@code event_type} of any frame: the event under {@code body.delta}, or the closing event under {@code
+     *     body.result}.
+     *
+     * @param frame the frame to read
+     * @return the event type of the frame
+     */
     private static Object eventType(E2AResponse frame) {
-        Map<?, ?> source = frame.finalFrame()
+        Map<?, ?> source = frame.isFinalFrame()
                 ? (Map<?, ?>) frame.body().get(E2AResponse.BODY_RESULT)
                 : (Map<?, ?>) frame.body().get(E2AResponse.BODY_DELTA);
         return source.get("event_type");
     }
 
-    /** The history record of a {@code history.message} chunk frame, which the handler puts under {@code message}. */
+    /**
+     * The history record of a {@code history.message} chunk frame, which the handler puts under {@code message}.
+     *
+     * @param frame the chunk frame to read
+     * @return the history record the frame carries
+     */
     @SuppressWarnings("unchecked")
     private static Map<String, Object> message(E2AResponse frame) {
         return (Map<String, Object>) event(frame).get("message");
     }
 
-    /** The {@code chat.processing_status} event of a chat stream, which a finished turn sends before its closing frame. */
+    /**
+     * The {@code chat.processing_status} event of a chat stream, which closes a finished turn.
+     *
+     * @param channel the channel that received the stream
+     * @return the last {@code chat.processing_status} event of the stream
+     */
     private static Map<String, Object> lastStatusEvent(RecordingChannel channel) {
-        return event(channel.frames.get(channel.frames.size() - 2));
+        return event(channel.frames.get(channel.frames.size() - 1));
     }
 
     private static E2ARequestContext request(String method, Object... keyValues) {
         return forUser(null, method, keyValues);
     }
 
-    /** A permission request: the envelope and the params carry the same {@code session_id}, as the gateway sends it. */
+    /**
+     * A permission request: the envelope and the params carry the same {@code session_id}, as the gateway sends it.
+     *
+     * @param method the method of the request
+     * @param sessionId the session id that both the envelope and the params carry
+     * @param keyValues additional request parameters, as alternating names and values
+     * @return the permission request
+     */
     private static E2ARequestContext permission(String method, String sessionId, Object... keyValues) {
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("session_id", sessionId);
@@ -1246,6 +1521,13 @@ class AgentServerHandlerTest {
     /**
      * A request that arrived over the enterprise HTTP ingress: it carries the raw identity triple, so the
      * handler resolves the tenant's directories instead of the personal ones (design D11, section 5.15).
+     *
+     * @param groupId the group of the tenant the request belongs to
+     * @param botId the bot of the tenant the request belongs to
+     * @param userId the user the request is made for
+     * @param method the method of the request
+     * @param keyValues additional request parameters, as alternating names and values
+     * @return the request context
      */
     private static E2ARequestContext forTenant(String groupId, String botId, String userId, String method,
             Object... keyValues) {
@@ -1259,12 +1541,10 @@ class AgentServerHandlerTest {
                 new E2ARequestContext.TenantIdentity(groupId, botId, userId));
     }
 
-    private static final java.util.concurrent.atomic.AtomicLong REQUEST_COUNTER = new java.util.concurrent.atomic.AtomicLong();
-
     /** Collects the frames a streaming handler writes. */
     private static final class RecordingChannel implements ResponseChannel {
         private final List<E2AResponse> frames = new ArrayList<>();
-        private boolean closed;
+        private boolean isClosed;
 
         @Override
         public void send(E2AResponse response) {
@@ -1273,7 +1553,7 @@ class AgentServerHandlerTest {
 
         @Override
         public void close() {
-            closed = true;
+            isClosed = true;
         }
     }
 

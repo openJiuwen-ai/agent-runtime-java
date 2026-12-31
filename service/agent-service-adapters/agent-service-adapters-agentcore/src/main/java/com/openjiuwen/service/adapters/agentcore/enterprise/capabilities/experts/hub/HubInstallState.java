@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.experts.hub;
@@ -21,7 +21,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.TimeUnit;
 
 /**
  * The provenance ledger of the packages installed from the Hub (port of the Python
@@ -36,26 +35,33 @@ import java.util.concurrent.TimeUnit;
  * @since 2026-12-23
  */
 public final class HubInstallState {
-
     /** Default source id of the packages that come from the Hub. */
     public static final String DEFAULT_SOURCE_ID = "openjiuwen-hub";
+
+    private static final ObjectMapper JSON = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
+    private static final long LOCK_TIMEOUT_MILLIS = 5_000L;
+
+    private final Path kindRoot;
+
+    /**
+     * Creates the ledger of one package kind.
+     *
+     * @param kindRoot the root directory of one package kind, such as {@code plugins/agent_templates}
+     */
+    public HubInstallState(Path kindRoot) {
+        this.kindRoot = kindRoot.toAbsolutePath().normalize();
+    }
 
     /** One record of the ledger. */
     public record Record(String assetId, String kind, String version, String checksumSha256, String installedAt,
             String packageId, String sourceId, long updateTime) {
     }
 
-    private static final ObjectMapper JSON = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
-    private static final long LOCK_TIMEOUT_MILLIS = 5_000;
-
-    private final Path kindRoot;
-
-    /** @param kindRoot the root directory of one package kind, such as {@code plugins/agent_templates} */
-    public HubInstallState(Path kindRoot) {
-        this.kindRoot = kindRoot.toAbsolutePath().normalize();
-    }
-
-    /** @return the ledger file */
+    /**
+     * Returns the ledger file.
+     *
+     * @return the ledger file
+     */
     public Path path() {
         return kindRoot.resolve("hub_state.json");
     }
@@ -76,7 +82,11 @@ public final class HubInstallState {
         return Optional.empty();
     }
 
-    /** @return every record of the ledger; an unreadable file reads as empty, as in Python */
+    /**
+     * Reads the ledger.
+     *
+     * @return every record of the ledger; an unreadable file reads as empty, as in Python
+     */
     public List<Record> read() {
         Path file = path();
         if (!Files.isRegularFile(file)) {
@@ -147,18 +157,18 @@ public final class HubInstallState {
                 FileLock lock = channel.lock();
                 try {
                     List<Record> kept = new ArrayList<>();
-                    boolean removed = false;
+                    boolean isRemoved = false;
                     for (Record record : read()) {
                         if (record.assetId().equals(wanted) || record.packageId().equals(wanted)) {
-                            removed = true;
+                            isRemoved = true;
                         } else {
                             kept.add(record);
                         }
                     }
-                    if (removed) {
+                    if (isRemoved) {
                         write(kept);
                     }
-                    return removed;
+                    return isRemoved;
                 } finally {
                     lock.release();
                 }
@@ -168,7 +178,12 @@ public final class HubInstallState {
         }
     }
 
-    /** Writes the whole ledger to a temporary file and moves it over the ledger file. */
+    /**
+     * Writes the whole ledger to a temporary file and moves it over the ledger file.
+     *
+     * @param records the records to write, sorted by source and asset id
+     * @throws IOException when the ledger file cannot be replaced
+     */
     private void write(List<Record> records) throws IOException {
         List<Map<String, Object>> packages = new ArrayList<>();
         records.stream().sorted((first, second) -> (first.sourceId() + "\0" + first.assetId())

@@ -42,7 +42,6 @@ import java.util.concurrent.CompletableFuture;
  * Verifies history seeding and resume output shaping in {@link HistoryAwareCoreAgentHandler}.
  */
 class HistoryAwareCoreAgentHandlerTest {
-
     private ReActAgent react;
     private ContextEngine engine;
     private ModelContext context;

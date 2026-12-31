@@ -4,24 +4,36 @@
 
 package com.openjiuwen.service.server.bootstrap;
 
+import com.openjiuwen.runtime.cron.CronJobMethodDispatcher;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessAgentFactory;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessLifecycleConfiguration;
+import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessMcpServers;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessOptions;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.PooledCoreRunnerLifecycle;
-import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermissionRail;
+import com.openjiuwen.service.adapters.agentcore.harness.cron.HarnessCronBackend;
+import com.openjiuwen.service.adapters.agentcore.harness.cron.HarnessCronContext;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.AgentPool;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseAgentOptions;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseEdition;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseIdentityStore;
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseSkillAuthorization;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseWorkspace;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.GatewayAccess;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.LinkMtlsProfile;
 import com.openjiuwen.service.adapters.agentcore.harness.file.FileDownloadTokens;
+import com.openjiuwen.service.adapters.agentcore.harness.hub.ArtifactDownloads;
+import com.openjiuwen.service.adapters.agentcore.harness.hub.HubAccess;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpConnections;
+import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpLease;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpServerSpec;
+import com.openjiuwen.service.adapters.agentcore.harness.rails.ExtensionConfigDebugRail;
+import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermissionRail;
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessQuotaRail;
 import com.openjiuwen.service.adapters.common.llm.LlmModelCatalog;
+import com.openjiuwen.service.e2a.bridge.E2ARequestContext;
 import com.openjiuwen.service.e2a.bridge.E2ARequestHandler;
+import com.openjiuwen.service.e2a.ingress.GatewayInternalToken;
+import com.openjiuwen.service.heartbeat.HeartbeatJobMethodHandler;
 import com.openjiuwen.service.server.agent.AgentServerExtensions;
 import com.openjiuwen.service.server.agent.AgentServerHandler;
 import com.openjiuwen.service.server.agent.ConfigRequestHandler;
@@ -34,13 +46,19 @@ import com.openjiuwen.service.server.agent.PermissionRequestHandler;
 import com.openjiuwen.service.server.agent.PooledTurnFactory;
 import com.openjiuwen.service.server.agent.ProjectRequestHandler;
 import com.openjiuwen.service.server.agent.RoutingAgentHandler;
+import com.openjiuwen.service.server.agent.SilentAgentRun;
+import com.openjiuwen.service.server.agent.SilentAgentRunner;
 import com.openjiuwen.service.server.agent.TenantKey;
 import com.openjiuwen.service.server.agent.TurnEquipmentResolver;
 import com.openjiuwen.service.server.agent.YamlModelConfigReader;
 import com.openjiuwen.service.server.extension.ExtensionPathResolver;
 import com.openjiuwen.service.server.extension.ExtensionPaths;
 import com.openjiuwen.service.server.extension.SkillStores;
+import com.openjiuwen.service.server.extension.SourceConfigs;
 import com.openjiuwen.service.server.extension.TurnEquipment;
+import com.openjiuwen.service.server.mcp.McpMarket;
+import com.openjiuwen.service.server.mcp.McpOAuth;
+import com.openjiuwen.service.server.mcp.McpPackageConnections;
 import com.openjiuwen.service.server.mcp.McpRequestHandler;
 import com.openjiuwen.service.server.mcp.McpServerCatalog;
 import com.openjiuwen.service.server.session.FileProjectStore;
@@ -50,8 +68,15 @@ import com.openjiuwen.service.server.session.SessionMetadata;
 import com.openjiuwen.service.server.session.SessionPaths;
 import com.openjiuwen.service.server.session.SessionStore;
 import com.openjiuwen.service.server.skill.BuiltinSkills;
+import com.openjiuwen.service.server.skill.SkillMethods;
 import com.openjiuwen.service.server.skill.SkillRequestHandler;
 import com.openjiuwen.service.server.skill.SkillStore;
+import com.openjiuwen.service.server.skill.UploadedPackages;
+import com.openjiuwen.service.server.skill.generate.KnowledgeSkillMethods;
+import com.openjiuwen.service.server.skill.generate.RebuildSkillMethods;
+import com.openjiuwen.service.server.skill.market.HubSkillMethods;
+import com.openjiuwen.service.server.skill.market.OnlineSkillMethods;
+import com.openjiuwen.service.server.skill.source.SourceSkillMethods;
 import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.ServeOrchestrator;
@@ -67,10 +92,14 @@ import org.springframework.context.annotation.Import;
 
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 
@@ -91,7 +120,6 @@ import java.util.function.Function;
 @Configuration(proxyBeanMethods = false)
 @Import(HarnessLifecycleConfiguration.class)
 public class AgentServerConfiguration {
-
     private static final Logger log = LoggerFactory.getLogger(AgentServerConfiguration.class);
 
     /**
@@ -311,14 +339,229 @@ public class AgentServerConfiguration {
      * @param stores builds the skill store of a request
      * @param configuration answers the configured language
      * @param tokens resolves the token of a package the agent delivered
+     * @param groups the RPCs of the markets, the sources and the silent runs
      * @return the handler
      */
     @Bean
     @ConditionalOnMissingBean(SkillRequestHandler.class)
     public SkillRequestHandler skillRequestHandler(SkillStores stores, ConfigRequestHandler configuration,
-            FileDownloadTokens tokens) {
+            FileDownloadTokens tokens, List<SkillMethods> groups) {
         return new SkillRequestHandler(request -> stores.of(request).inLanguage(String.valueOf(
-                configuration.getLocale(request).getResult().get("preferred_language"))), tokens);
+                configuration.getLocale(request).getResult().get("preferred_language"))), tokens,
+                UploadedPackages.of(System::getenv), groups);
+    }
+
+    /**
+     * Creates the access to SwarmSkills Hub, the store of the connectors and one of the skill markets.
+     *
+     * @param properties startup parameters, for the {@code .env} file
+     * @return the access
+     */
+    @Bean
+    @ConditionalOnMissingBean(HubAccess.class)
+    public HubAccess hubAccess(AgentServerProperties properties) {
+        return HubAccess.of(environment(properties));
+    }
+
+    /**
+     * Creates the downloader of packages.
+     *
+     * @return the downloader
+     */
+    @Bean
+    @ConditionalOnMissingBean(ArtifactDownloads.class)
+    public ArtifactDownloads artifactDownloads() {
+        return new ArtifactDownloads();
+    }
+
+    /**
+     * Creates the lookup of the sources an administrator configured. The personal edition has none.
+     *
+     * @param options the enterprise configuration source, absent for the personal edition
+     * @return the lookup
+     */
+    @Bean
+    @ConditionalOnMissingBean(SourceConfigs.class)
+    public SourceConfigs sourceConfigs(ObjectProvider<EnterpriseAgentOptions> options) {
+        return request -> optionsOf(options, request)
+                .map(configured -> configured.sourceConfig(request.tenantIdentity().botId())).orElse(List.of());
+    }
+
+    /**
+     * As for a chat turn, a request that names an Agent reads the template past its cache.
+     *
+     * @param options the enterprise configuration source, absent for the personal edition
+     * @param request the request that consults the configuration
+     * @return the configuration source for the request, empty without a source or without a tenant
+     */
+    private static Optional<EnterpriseAgentOptions> optionsOf(ObjectProvider<EnterpriseAgentOptions> options,
+            E2ARequestContext request) {
+        EnterpriseAgentOptions configured = options.getIfAvailable();
+        if (configured == null || request.tenantIdentity() == null) {
+            return Optional.empty();
+        }
+        return Optional.of(EnterpriseIdentityStore.namesAnAgent(request.metadata())
+                ? configured.forAgentIdentity() : configured);
+    }
+
+    /**
+     * Creates the runner of the agent for requests that are no conversation.
+     *
+     * @param handler the request handler, resolved at the first run because it depends on the skill RPCs
+     * @return the runner
+     */
+    @Bean
+    @ConditionalOnMissingBean(SilentAgentRun.class)
+    public SilentAgentRun silentAgentRun(ObjectProvider<AgentServerHandler> handler) {
+        return new SilentAgentRunner(handler::getObject);
+    }
+
+    /**
+     * Creates the RPCs of the skill market of SwarmSkills Hub.
+     *
+     * @param hub access to the hub
+     * @param properties startup parameters, for the {@code .env} file
+     * @return the RPCs
+     */
+    @Bean
+    @ConditionalOnMissingBean(HubSkillMethods.class)
+    public HubSkillMethods hubSkillMethods(HubAccess hub, AgentServerProperties properties) {
+        return new HubSkillMethods(hub, environment(properties));
+    }
+
+    /**
+     * Creates the check of the secret the gateway shows on its connection before it may complete an OAuth login.
+     *
+     * @param properties startup parameters, for the {@code .env} file
+     * @return the check
+     */
+    @Bean
+    @ConditionalOnMissingBean(GatewayInternalToken.class)
+    public GatewayInternalToken gatewayInternalToken(AgentServerProperties properties) {
+        return new GatewayInternalToken(environment(properties));
+    }
+
+    /**
+     * Creates the RPCs of the search over several skill markets.
+     *
+     * @param hub the market of SwarmSkills Hub
+     * @param downloads downloads packages
+     * @param properties startup parameters, for the {@code .env} file
+     * @return the RPCs
+     */
+    @Bean
+    @ConditionalOnMissingBean(OnlineSkillMethods.class)
+    public OnlineSkillMethods onlineSkillMethods(HubSkillMethods hub, ArtifactDownloads downloads,
+            AgentServerProperties properties) {
+        return new OnlineSkillMethods(hub, downloads, environment(properties));
+    }
+
+    /**
+     * Creates the RPCs of the configured skill sources.
+     *
+     * @param configs the sources an administrator configured
+     * @param downloads downloads packages
+     * @param properties startup parameters, for the {@code .env} file
+     * @param edition the edition the process runs
+     * @return the RPCs
+     */
+    @Bean
+    @ConditionalOnMissingBean(SourceSkillMethods.class)
+    public SourceSkillMethods sourceSkillMethods(SourceConfigs configs, ArtifactDownloads downloads,
+            AgentServerProperties properties, EnterpriseEdition edition) {
+        return new SourceSkillMethods(configs, downloads, environment(properties), edition);
+    }
+
+    /**
+     * Creates the RPC that makes a skill from a document.
+     *
+     * @param agent runs the agent without a conversation
+     * @return the RPC
+     */
+    @Bean
+    @ConditionalOnMissingBean(KnowledgeSkillMethods.class)
+    public KnowledgeSkillMethods knowledgeSkillMethods(SilentAgentRun agent) {
+        return new KnowledgeSkillMethods(agent);
+    }
+
+    /**
+     * Creates the RPCs that rebuild a skill with its collected experience.
+     *
+     * @param agent runs the agent without a conversation
+     * @return the RPCs
+     */
+    @Bean
+    @ConditionalOnMissingBean(RebuildSkillMethods.class)
+    public RebuildSkillMethods rebuildSkillMethods(SilentAgentRun agent) {
+        return new RebuildSkillMethods(agent);
+    }
+
+    /**
+     * Creates the login of connectors that use OAuth.
+     *
+     * @param paths resolves the directories of a tenant
+     * @return the login
+     */
+    @Bean
+    @ConditionalOnMissingBean(McpOAuth.class)
+    public McpOAuth mcpOAuth(ExtensionPathResolver paths) {
+        return new McpOAuth(paths, Clock.systemUTC());
+    }
+
+    /**
+     * Creates the part that connects packaged connectors.
+     *
+     * @param connections owner of the MCP connections
+     * @param oauth login of the packages that use OAuth
+     * @param properties startup parameters, for the {@code .env} file
+     * @return the part
+     */
+    @Bean
+    @ConditionalOnMissingBean(McpPackageConnections.class)
+    public McpPackageConnections mcpPackageConnections(McpConnections connections, McpOAuth oauth,
+            AgentServerProperties properties) {
+        return new McpPackageConnections(connections, oauth, environment(properties));
+    }
+
+    /**
+     * Creates the connector store.
+     *
+     * @param hub access to the hub
+     * @param downloads downloads packages
+     * @param sources the sources an administrator configured
+     * @param properties startup parameters, for the {@code .env} file
+     * @param options the enterprise configuration source, absent for the personal edition
+     * @return the store
+     */
+    @Bean
+    @ConditionalOnMissingBean(McpMarket.class)
+    public McpMarket mcpMarket(HubAccess hub, ArtifactDownloads downloads, SourceConfigs sources,
+            AgentServerProperties properties, ObjectProvider<EnterpriseAgentOptions> options) {
+        return new McpMarket(hub, downloads, sources, environment(properties), request -> optionsOf(options, request)
+                .map(configured -> configured.mcpServers(request.tenantIdentity().botId())).orElse(List.of()));
+    }
+
+    /**
+     * What the handler of the MCP RPCs needs for the packages of the connector store.
+     *
+     * @param market the connector store
+     * @param packaged connects packages
+     * @param oauth login of packages that use OAuth
+     */
+    record McpPackageServices(McpMarket market, McpPackageConnections packaged, McpOAuth oauth) {
+    }
+
+    /**
+     * Collects the services for the packages of the connector store.
+     *
+     * @param market the connector store
+     * @param packaged connects packages
+     * @param oauth login of packages that use OAuth
+     * @return the three services
+     */
+    @Bean
+    McpPackageServices mcpPackageServices(McpMarket market, McpPackageConnections packaged, McpOAuth oauth) {
+        return new McpPackageServices(market, packaged, oauth);
     }
 
     /**
@@ -327,13 +570,15 @@ public class AgentServerConfiguration {
      * @param paths resolves the directories of a request
      * @param connections owner of the MCP connections
      * @param properties startup parameters, for the {@code .env} file
+     * @param packages the services for the packages of the connector store
      * @return the handler
      */
     @Bean
     @ConditionalOnMissingBean(McpRequestHandler.class)
     public McpRequestHandler mcpRequestHandler(ExtensionPathResolver paths, McpConnections connections,
-            AgentServerProperties properties) {
-        return new McpRequestHandler(paths, environment(properties), connections);
+            AgentServerProperties properties, McpPackageServices packages) {
+        return new McpRequestHandler(paths, environment(properties), connections, packages.market(),
+                packages.packaged(), packages.oauth());
     }
 
     /**
@@ -343,25 +588,35 @@ public class AgentServerConfiguration {
      * @param stores builds the skill store of a request
      * @param paths resolves the directories of a request
      * @param properties startup parameters, for the {@code .env} file
+     * @param packaged finds the servers and skills of connected packages
      * @return the resolver
      */
     @Bean
     @ConditionalOnMissingBean(TurnEquipmentResolver.class)
     public TurnEquipmentResolver turnEquipmentResolver(SkillStores stores, ExtensionPathResolver paths,
-            AgentServerProperties properties) {
+            AgentServerProperties properties, McpPackageConnections packaged) {
         Function<String, String> environment = environment(properties);
         return (request, mcpNames) -> {
             SkillStore skills = stores.of(request);
             ExtensionPaths own = paths.resolve(request);
-            List<McpServerSpec> servers = mcpNames.isEmpty() ? List.of()
-                    : new McpServerCatalog(own, environment).resolve(mcpNames);
-            return new TurnEquipment(skills.searchDirectories(), skills.disabledNames(), own.scope(), servers);
+            List<McpServerSpec> servers = new ArrayList<>();
+            if (!mcpNames.isEmpty()) {
+                servers.addAll(new McpServerCatalog(own, environment).resolve(mcpNames));
+                servers.addAll(packaged.servers(own, mcpNames));
+            }
+            List<Path> directories = new ArrayList<>(skills.searchDirectories());
+            directories.addAll(packaged.skillDirectories(own));
+            return new TurnEquipment(directories, skills.disabledNames(), own.scope(), servers,
+                    mcpNames);
         };
     }
 
     /**
      * The environment the definitions of MCP servers refer to: that of the process, then the {@code .env} file of the
      * gateway, as for the model configuration.
+     *
+     * @param properties the startup parameters that name the {@code .env} file of the gateway
+     * @return the environment the definitions of MCP servers refer to
      */
     private static Function<String, String> environment(AgentServerProperties properties) {
         DotEnv dotenv = new DotEnv(properties.resolveConfigFile().getParent().resolve(".env"));
@@ -389,13 +644,11 @@ public class AgentServerConfiguration {
 
     /**
      * Creates the process-wide handler the SDK orchestrator talks to.
-     *
-     * <p>Each turn runs on an agent built from the model, the skills and the MCP servers the request resolved to, in the
-     * workspace of its session. The personal edition builds a fresh agent for every turn and releases it when the turn
-     * ends; the enterprise edition borrows one from the {@link AgentPool} unless the turn uses MCP servers of its user,
-     * see {@link PooledTurnFactory}. The command runtime an agent borrows and its use of the MCP connections are released
-     * with the agent.
-     *
+     * <p>Each turn runs on an agent built from the model, the skills and the MCP servers the request resolved to,
+     * in the workspace of its session. The personal edition builds a fresh agent for every turn and releases it when
+     * the turn ends; the enterprise edition borrows one from the {@link AgentPool} unless the turn uses MCP servers of
+     * its user, see {@link PooledTurnFactory}. The command runtime an agent borrows and its use of the MCP connections
+     * are released with the agent.
      * <p>An enterprise request assembles its agent with the configuration the instance resolved to: the MCP
      * servers and the permission policy of its templates replace the local ones, and the timeout of its model
      * template replaces the default request time. The MCP servers a user selected for the session are added to those of
@@ -407,21 +660,83 @@ public class AgentServerConfiguration {
      * @param enterpriseOptions the enterprise configuration source, absent for the personal edition
      * @param pool the pool that lends agents to requests
      * @param workspace the workspace interface, which installs prebuilt skills and checks the write quota
+     * @param permissionLayers the permission layers the agents of the requests are built with
+     * @param sourceSkills access to the skill sources, for prebuilt skills that name one
+     * @param packaged connects the servers of a turn and renews the login of a package once
+     * @param cronBackendProvider provider of the cron tool backend, absent when cron is disabled
      * @return the routing handler
      */
-    @Bean
+    @Bean(destroyMethod = "close")
     @ConditionalOnMissingBean(AgentHandler.class)
     public RoutingAgentHandler routingAgentHandler(PooledCoreRunnerLifecycle lifecycle,
             McpConnections connections, AgentServerProperties properties,
             ObjectProvider<EnterpriseAgentOptions> enterpriseOptions, AgentPool pool, EnterpriseWorkspace workspace,
-            PermissionLayers permissionLayers) {
+            PermissionLayers permissionLayers, SourceSkillMethods sourceSkills, McpPackageConnections packaged,
+            ObjectProvider<HarnessCronBackend> cronBackendProvider) {
         EnterpriseAgentOptions enterprise = enterpriseOptions.getIfAvailable(() -> EnterpriseAgentOptions.EMPTY);
-        return new RoutingAgentHandler(new PooledTurnFactory(pool, new EquippedAgentFactory(connections::acquire,
+        HarnessCronBackend cronBackend = cronBackendProvider.getIfAvailable();
+        return new RoutingAgentHandler(new PooledTurnFactory(pool, new EquippedAgentFactory(packaged::acquire,
+                request -> templateServers(connections, enterprise, request),
                 properties.resolveDataDirectory().resolve("workspace"),
-                (options, request, agentWorkspace) -> applyInstance(options, request, agentWorkspace, enterprise,
-                        workspace, permissionLayers),
+                (options, request, agentWorkspace) -> {
+                    applyInstance(options, request, agentWorkspace, enterprise, workspace, permissionLayers,
+                            sourceSkills, properties.resolveDataDirectory());
+                    if (cronBackend != null) {
+                        options.cronTools(cronBackend, cronContextOf(request));
+                    }
+                },
                 (profile, agentWorkspace, options) ->
-                        HarnessAgentFactory.buildHandler(toDefinition(profile), agentWorkspace, options, lifecycle))));
+                        HarnessAgentFactory.buildHandler(toDefinition(profile), agentWorkspace, options, lifecycle)),
+                request -> settingsOf(request, botIdOf(request), enterprise)));
+    }
+
+    /**
+     * Reads what an agent of a request is built from besides the model, the permission profile and the skills:
+     * the react settings, the advanced switches, the permission policy and the model timeout of the instance the
+     * request belongs to. Python reloads these on the agent in place; here a request whose settings differ from
+     * the ones the agent of its slot was built with gets a rebuilt agent (design A2). MCP servers and skills are
+     * read when the agent is built and are not part of this.
+     *
+     * @param request the request about to be served
+     * @param botId the bot id of the instance, {@code null} for the personal edition
+     * @param enterprise the enterprise configuration source
+     * @return the settings of the instance the request belongs to
+     */
+    private static Map<String, Object> settingsOf(ServeRequest request, String botId,
+            EnterpriseAgentOptions enterprise) {
+        Map<String, Object> settings = new LinkedHashMap<>();
+        if (botId != null) {
+            EnterpriseAgentOptions source = EnterpriseIdentityStore.namesAnAgent(request.getMetadata())
+                    ? enterprise.forAgentIdentity() : enterprise;
+            settings.put("react", source.react(botId).orElse(null));
+            settings.put("advanced", source.advancedConfig(botId));
+            settings.put("permissions", source.permissionPolicy(botId).orElse(null));
+        }
+        settings.put("timeout", modelTimeoutOf(request));
+        return Collections.unmodifiableMap(settings);
+    }
+
+    /**
+     * Connects the MCP servers of the templates an enterprise instance is bound to. They belong to the tenant of the
+     * request: agents of other tenants and instances in this process neither see nor share them.
+     *
+     * @param connections owner of the MCP connections
+     * @param enterprise the enterprise configuration source
+     * @param request the request of the turn
+     * @return the servers that could be connected, none without a bot or without servers in its templates
+     */
+    private static McpLease templateServers(McpConnections connections, EnterpriseAgentOptions enterprise,
+            ServeRequest request) {
+        String botId = botIdOf(request);
+        if (botId == null) {
+            return McpLease.none();
+        }
+        boolean isAgentNamed = EnterpriseIdentityStore.namesAnAgent(request.getMetadata());
+        EnterpriseAgentOptions source = isAgentNamed ? enterprise.forAgentIdentity() : enterprise;
+        List<McpServerSpec> servers = new HarnessMcpServers().specs(source.mcpServers(botId));
+        String tenantKey = textOf(request, AgentServerHandler.TENANT_KEY_KEY);
+        return servers.isEmpty() ? McpLease.none() : connections.acquireAvailable(
+                (isAgentNamed ? "agent-template\n" : "template\n") + tenantKey + "\n" + botId, servers);
     }
 
     /**
@@ -435,50 +750,53 @@ public class AgentServerConfiguration {
      *        personal edition
      * @param workspace the enterprise workspace service
      * @param permissionLayers the permission layers of the personal edition
+     * @param sourceSkills access to the skill sources, for prebuilt skills that name one
+     * @param dataDirectory the data directory of the process, which holds the sessions of the tenants
      */
     private static void applyInstance(HarnessOptions.Builder options, ServeRequest request, Path agentWorkspace,
-            EnterpriseAgentOptions enterprise, EnterpriseWorkspace workspace, PermissionLayers permissionLayers) {
+            EnterpriseAgentOptions enterprise, EnterpriseWorkspace workspace, PermissionLayers permissionLayers,
+            SourceSkillMethods sourceSkills, Path dataDirectory) {
+        // An enterprise request keeps the default profile, as Python does: its permissions come from its
+        // templates, not from a session-level full-access switch.
         boolean isFullAccess = SessionMetadata.PermissionSelection.PROFILE_FULL_ACCESS
-                .equals(permissionProfileOf(request));
+                .equals(effectivePermissionProfile(request));
         String botId = botIdOf(request);
         String tenantKey = textOf(request, AgentServerHandler.TENANT_KEY_KEY);
         if (botId == null) {
-            // The personal edition composes the policy of every tool call from the three layers, so a change to
-            // one of the files applies without a rebuild. A session that chose full access runs with the engine
-            // off, whatever the layers say: the choice is the session's and nothing below it lifts it.
-            options.permissionPolicyFactory(sessionId -> {
-                Map<String, Object> effective = new LinkedHashMap<>(permissionLayers.effective(sessionId));
-                if (!isFullAccess) {
-                    return effective;
-                }
-                effective.put("enabled", false);
-                return effective;
-            });
-            // A decision the user asked to be remembered is written to the layer it belongs to at the moment
-            // the allowed call resumes, so the next call of the same tool is not asked about again.
-            options.permissionDecisionSink(remembered -> remember(remembered, permissionLayers));
+            applyPersonalPermissions(options, permissionLayers, isFullAccess);
         } else {
-            // The permission engine asks before a restricted tool runs unless the session chose full access;
-            // the E2A handler writes the choice of the session into the request.
+            // The permission engine asks before a restricted tool runs. A session of the enterprise edition cannot
+            // switch it off with a full-access choice: the permissions come from the templates of its instance.
             options.permissionPolicy(!isFullAccess);
-            // The scope keeps the server ids of two instances apart that name a server alike.
             EnterpriseAgentOptions source = EnterpriseIdentityStore.namesAnAgent(request.getMetadata())
                     ? enterprise.forAgentIdentity() : enterprise;
-            options.addMcpServers("enterprise-" + botId, source.mcpServers(botId));
             source.permissionPolicy(botId).ifPresent(options::externalPermissionPolicy);
-            // The react template's data carries the harness settings the Java side has: the iteration cap
-            // and the task loop switch. The remaining react keys, the advanced switches and the execution
-            // guard have no Java harness config item yet and stay loaded but unapplied.
+            // The react template's data carries the harness settings the Java side has: the iteration cap,
+            // the task loop switch and the limit after which an active skill expires. The remaining react keys
+            // and the execution guard have no Java harness config item yet and stay loaded but unapplied.
             source.react(botId).ifPresent(react -> applyReact(options, react));
-            if (tenantKey != null && !tenantKey.isBlank()) {
-                workspace.syncPrebuiltSkills(tenantKey, source.skillPrebuilt(botId));
+            options.extensionConfig(() -> source.extensionConfig(botId));
+            if (ExtensionConfigDebugRail.isEnabled(System::getenv)) {
+                options.addRail(new ExtensionConfigDebugRail());
             }
+            applyAdvancedSwitches(options, source, botId);
+            if (tenantKey != null && !tenantKey.isBlank() && source.hasConfig(botId)) {
+                workspace.syncPrebuiltSkills(tenantKey, source.skillPrebuilt(botId),
+                        sourceSkills.prebuiltDownload(source.sourceConfig(botId)));
+            }
+        }
+        if (tenantKey != null && !tenantKey.isBlank()) {
+            // The skill grants of an enterprise session live in the file of the session, where every process
+            // that serves the tenant reads them; the gate itself is mounted only when the policy asks for it.
+            options.skillGrantStore(EnterpriseSkillAuthorization.store(
+                    () -> SessionPaths.enterprise(dataDirectory, tenantKey).sessionsRoot(),
+                    () -> dataDirectory));
         }
         Duration modelTimeout = modelTimeoutOf(request);
         if (modelTimeout != null) {
             options.timeout(modelTimeout);
         }
-        if (tenantKey != null && workspace.quota().enabled()) {
+        if (tenantKey != null && workspace.quota().isEnabled()) {
             // The write quota runs after the permission rail, the way the Python guard runs inside the write
             // entry: an approved write is still refused when the profile is full.
             Map<?, ?> routing = routingOf(request);
@@ -488,6 +806,52 @@ public class AgentServerConfiguration {
             options.addRail(new HarnessQuotaRail(agentWorkspace,
                     (agentWorkspaceDirectory, arguments) -> workspace.refusalForWrite(tenantKey, identity,
                             agentWorkspaceDirectory, arguments)));
+        }
+    }
+
+    /**
+     * Applies the three permission layers of the personal edition to the options of an agent.
+     *
+     * @param options the options of the agent about to be built
+     * @param permissionLayers the permission layers of the personal edition
+     * @param isFullAccess whether the session chose full access
+     */
+    private static void applyPersonalPermissions(HarnessOptions.Builder options, PermissionLayers permissionLayers,
+            boolean isFullAccess) {
+        // The personal edition composes the policy of every tool call from the three layers, so a change to
+        // one of the files applies without a rebuild. A session that chose full access runs with the engine
+        // off, whatever the layers say: the choice is the session's and nothing below it lifts it.
+        options.permissionPolicyFactory(sessionId -> {
+            Map<String, Object> effective = new LinkedHashMap<>(permissionLayers.effective(sessionId));
+            if (!isFullAccess) {
+                return effective;
+            }
+            effective.put("enabled", false);
+            return effective;
+        });
+        // A decision the user asked to be remembered is written to the layer it belongs to at the moment
+        // the allowed call resumes, so the next call of the same tool is not asked about again.
+        options.permissionDecisionSink(remembered -> remember(remembered, permissionLayers));
+    }
+
+    /**
+     * Applies the advanced switches the Java harness has consumers for: the progressive tool rail and KV cache
+     * affinity. The optimize and A4P switches stay loaded in the resolved result but have no harness consumer yet.
+     *
+     * @param options the options of the agent about to be built
+     * @param source the enterprise configuration source
+     * @param botId the bot id of the enterprise instance
+     */
+    private static void applyAdvancedSwitches(HarnessOptions.Builder options, EnterpriseAgentOptions source,
+            String botId) {
+        Map<String, Boolean> advanced = source.advancedConfig(botId);
+        Boolean isProgressiveToolEnabled = advanced.get("progressive_tool_enabled");
+        if (isProgressiveToolEnabled != null) {
+            options.progressiveToolEnabled(isProgressiveToolEnabled);
+        }
+        Boolean isKvCacheAffinityEnabled = advanced.get("enable_kv_cache_affinity");
+        if (isKvCacheAffinityEnabled != null) {
+            options.kvCacheAffinityEnabled(isKvCacheAffinityEnabled);
         }
     }
 
@@ -520,30 +884,55 @@ public class AgentServerConfiguration {
         }
     }
 
-    /** Applies the react keys the harness has: the iteration cap and the task loop switch. */
+    /**
+     * Applies the react keys the harness has: the iteration cap and the task loop switch.
+     *
+     * @param options the builder that receives the react keys
+     * @param react the react block of the configuration
+     */
     private static void applyReact(HarnessOptions.Builder options, Map<String, Object> react) {
         Object maxIterations = react.get("max_iterations");
         if (maxIterations instanceof Number number && number.intValue() > 0) {
             options.maxIterations(number.intValue());
         }
         Object taskLoop = react.get("enable_task_loop");
-        if (taskLoop instanceof Boolean enabled) {
-            options.taskLoop(enabled);
+        if (taskLoop instanceof Boolean isEnabled) {
+            options.taskLoop(isEnabled);
+        }
+        Object staleInvokeLimit = react.get("skill_stale_invoke_limit");
+        if (staleInvokeLimit instanceof Number limit) {
+            options.skillStaleInvokeLimit(limit.intValue());
         }
     }
 
-    /** @return the routing block the E2A handler put into the metadata, or {@code null} */
+    /**
+     * Returns the routing block the E2A handler put into the metadata, or {@code null}.
+     *
+     * @param request the request whose metadata is read
+     * @return the routing block the E2A handler put into the metadata, or {@code null}
+     */
     private static Map<?, ?> routingOf(ServeRequest request) {
         return request.getMetadata() == null ? null
                 : request.getMetadata().get("routing") instanceof Map<?, ?> values ? values : null;
     }
 
-    /** A metadata value of any shape as text, empty when it carries none. */
+    /**
+     * A metadata value of any shape as text, empty when it carries none.
+     *
+     * @param value the metadata value that is read
+     * @return the value as text, empty when it carries none
+     */
     private static String textOfObject(Object value) {
         return value instanceof String text ? text : "";
     }
 
-    /** A metadata value of the request as text, empty when the request carries none. */
+    /**
+     * A metadata value of the request as text, empty when the request carries none.
+     *
+     * @param request the request whose metadata is read
+     * @param key the key of the metadata value
+     * @return the metadata value as text, empty when the request carries none
+     */
     private static String textOf(ServeRequest request, String key) {
         Object value = request.getMetadata() == null ? null : request.getMetadata().get(key);
         return value instanceof String text ? text : "";
@@ -561,6 +950,35 @@ public class AgentServerConfiguration {
                 : request.getMetadata().get(SessionMetadata.PermissionSelection.KEY);
         return value instanceof String text && !text.isBlank() ? text
                 : SessionMetadata.PermissionSelection.PROFILE_DEFAULT;
+    }
+
+    /**
+     * Builds the cron tool context of one chat turn: the ingress channel, the session, the routing identity
+     * and the execution mode the turn runs with.
+     *
+     * @param request the turn's serve request
+     * @return cron tool context
+     */
+    private static HarnessCronContext cronContextOf(ServeRequest request) {
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        if (request.getMetadata() != null) {
+            metadata.putAll(request.getMetadata());
+        }
+        String userId = request.getUserId() == null ? "" : request.getUserId().trim();
+        if ("anonymous".equals(userId)) {
+            userId = "";
+        }
+        metadata.put("user_id", userId);
+        String channel = String.valueOf(metadata.getOrDefault("channel_id", "web")).trim();
+        if (channel.isEmpty() || "default".equals(channel)) {
+            channel = "web";
+        }
+        String mode = String.valueOf(metadata.getOrDefault("mode", "")).trim();
+        if (mode.isEmpty()) {
+            mode = "agent";
+        }
+        String sessionId = request.getConversationId() == null ? "" : request.getConversationId();
+        return new HarnessCronContext(channel, sessionId, metadata, mode);
     }
 
     /**
@@ -608,6 +1026,22 @@ public class AgentServerConfiguration {
     }
 
     /**
+     * The permission profile an agent is built with. A request of the enterprise edition keeps the default
+     * profile: Python's enterprise runtime does not let a session select {@code full_access}, so the
+     * permissions of its templates always apply. A personal-edition request keeps its session choice.
+     *
+     * @param request the request about to be processed
+     * @return the effective profile
+     */
+    static String effectivePermissionProfile(ServeRequest request) {
+        String tenantKey = textOf(request, AgentServerHandler.TENANT_KEY_KEY);
+        if (tenantKey != null && !tenantKey.isBlank()) {
+            return SessionMetadata.PermissionSelection.PROFILE_DEFAULT;
+        }
+        return permissionProfileOf(request);
+    }
+
+    /**
      * Creates the E2A request handler. Its presence switches the protocol layer on.
      *
      * <p>The handler resolves the session storage per request: the identity triple of an HTTP request points
@@ -626,6 +1060,9 @@ public class AgentServerConfiguration {
      * @param workspace the workspace interface the {@code workspace.*} methods run on
      * @param permissionRequestHandler handler of the thirteen permission configuration RPCs
      * @param extensions skills and MCP servers
+     * @param pool the pool that lends agents to the requests of the enterprise edition
+     * @param cronDispatcher dispatcher of {@code cron.job.*}, absent when cron is disabled
+     * @param heartbeatHandler handler of {@code heartbeat.job.*}, absent when heartbeat is disabled
      * @return the request handler
      */
     @Bean
@@ -634,33 +1071,19 @@ public class AgentServerConfiguration {
             RoutingAgentHandler routing, ServeOrchestrator orchestrator,
             ProjectStore projects, AgentServerProperties properties, PooledCoreRunnerLifecycle lifecycle,
             ObjectProvider<EnterpriseAgentOptions> enterpriseOptions, EnterpriseWorkspace workspace,
-            PermissionRequestHandler permissionRequestHandler, AgentServerExtensions extensions) {
+            PermissionRequestHandler permissionRequestHandler, AgentServerExtensions extensions, AgentPool pool,
+            ObjectProvider<CronJobMethodDispatcher> cronDispatcher,
+            ObjectProvider<HeartbeatJobMethodHandler> heartbeatHandler) {
         Path agentHome = properties.resolveDataDirectory();
+
         // A deleted session also drops its Core checkpoints, which Core keeps after a run ends.
         return new AgentServerHandler(store, models, routing, orchestrator,
                 agentHome.resolve("workspace"), agentHome, projects, new ConfigRequestHandler(models),
                 lifecycle::releaseSession, enterpriseOptions.getIfAvailable(), workspace,
-                permissionRequestHandler, extensions);
+                permissionRequestHandler, extensions, pool, cronDispatcher.getIfAvailable(),
+                heartbeatHandler.getIfAvailable());
     }
 
-    /**
-     * Creates the workspace interface the {@code workspace.*} methods run on. It serves the personal profile
-     * of requests without an identity and the profile of the tenant of every other request; the quota and the
-     * usage reporting are on for the enterprise edition only.
-     *
-     * @param edition the edition the process runs
-     * @param gateway the gateway database access, which receives the usage reports
-     * @param properties startup parameters, for the data directory
-     * @return the workspace interface
-     */
-    /**
-     * Applies the gateway's logging configuration to this process while the context assembles, so the level
-     * the console set survives a Pod rebuild. The personal edition keeps its configured level.
-     *
-     * @param edition the edition the process runs
-     * @param gateway the gateway database access
-     * @return the applier, applied once the bean is initialised
-     */
     /**
      * Registers the filter that identifies the TLS peer by its certificate fingerprint, when the deployment
      * enables the link mTLS (design D9). It runs first over the protocol paths of the e2a ingress; with the
@@ -678,12 +1101,45 @@ public class AgentServerConfiguration {
         return registration;
     }
 
+    /**
+     * Applies the gateway's logging configuration to this process while the context assembles, so the level
+     * the console set survives a Pod rebuild. The personal edition keeps its configured level.
+     *
+     * @param edition the edition the process runs
+     * @param gateway the gateway database access
+     * @return the applier, applied once the bean is initialised
+     */
     @Bean(initMethod = "applyNow")
     @ConditionalOnMissingBean(EnterpriseLoggingApplier.class)
     public EnterpriseLoggingApplier enterpriseLoggingApplier(EnterpriseEdition edition, GatewayAccess gateway) {
         return new EnterpriseLoggingApplier(edition, gateway);
     }
 
+    /**
+     * Reads the workspace quota policies when the process starts, so that the first request does not wait
+     * for the read.
+     *
+     * @param edition the edition the process runs
+     * @param workspace the workspace whose quota reads the policies
+     * @return the loader
+     */
+    @Bean(initMethod = "applyNow")
+    @ConditionalOnMissingBean(EnterpriseQuotaPolicyLoader.class)
+    public EnterpriseQuotaPolicyLoader enterpriseQuotaPolicyLoader(EnterpriseEdition edition,
+            EnterpriseWorkspace workspace) {
+        return new EnterpriseQuotaPolicyLoader(edition, workspace);
+    }
+
+    /**
+     * Creates the workspace interface the {@code workspace.*} methods run on. It serves the personal profile
+     * of requests without an identity and the profile of the tenant of every other request; the quota and the
+     * usage reporting are on for the enterprise edition only.
+     *
+     * @param edition the edition the process runs
+     * @param gateway the gateway database access, which receives the usage reports
+     * @param properties startup parameters, for the data directory
+     * @return the workspace interface
+     */
     @Bean(destroyMethod = "close")
     @ConditionalOnMissingBean(EnterpriseWorkspace.class)
     public EnterpriseWorkspace enterpriseWorkspace(EnterpriseEdition edition, GatewayAccess gateway,
@@ -693,6 +1149,6 @@ public class AgentServerConfiguration {
 
     private static LlmModelCatalog.ModelDefinition toDefinition(ModelProfile profile) {
         return new LlmModelCatalog.ModelDefinition(profile.provider(), profile.apiKey(), profile.apiBase(),
-                profile.modelName(), profile.verifySsl());
+                profile.modelName(), profile.isVerifySsl());
     }
 }

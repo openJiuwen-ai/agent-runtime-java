@@ -1,11 +1,12 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.session;
 
 import java.util.List;
 import java.util.Optional;
+
 /**
  * Durable storage of sessions and their history.
  *
@@ -16,7 +17,6 @@ import java.util.Optional;
  * @since 2026-12-18
  */
 public interface SessionStore {
-
     /**
      * Creates a session, or returns the one an earlier request created with the same token.
      *
@@ -67,11 +67,11 @@ public interface SessionStore {
      * the execution state version; the returned version is the one the turn reports when it ends.
      *
      * @param sessionId session identifier
-     * @param processing whether a request is running
+     * @param isProcessing whether a request is running
      * @return the execution state version after the update
      * @throws IllegalArgumentException when the session does not exist
      */
-    long markProcessing(String sessionId, boolean processing);
+    long markProcessing(String sessionId, boolean isProcessing);
 
     /**
      * Appends one record to the history and advances the session counters in the same lock.
@@ -156,6 +156,19 @@ public interface SessionStore {
     }
 
     /**
+     * Updates the pin state of a session.
+     *
+     * @param sessionId session identifier
+     * @param isPinned whether the session is pinned
+     * @param pinOrder position among pinned sessions, 0 when unpinned
+     * @return the metadata after the write, or an empty optional when the session does not exist
+     * @since 2026-12-25
+     */
+    default Optional<SessionMetadata> updatePin(String sessionId, boolean isPinned, int pinOrder) {
+        throw new UnsupportedOperationException("session pin is not supported by this store");
+    }
+
+    /**
      * Replaces the recorded equipment of a session.
      *
      * @param sessionId session identifier
@@ -188,10 +201,11 @@ public interface SessionStore {
      * @since 2026-12-21
      */
     final class RevisionMismatchException extends RuntimeException {
-
         private static final long serialVersionUID = 1L;
 
-        /** Creates the exception. */
+        /**
+         * Creates the exception.
+         */
         public RevisionMismatchException() {
             super("permission revision does not match the current revision");
         }

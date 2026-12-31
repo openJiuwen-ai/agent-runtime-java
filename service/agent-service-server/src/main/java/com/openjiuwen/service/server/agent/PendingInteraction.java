@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.server.agent;
@@ -26,10 +26,16 @@ import java.util.Map;
  * @since 2026-12-18
  */
 public record PendingInteraction(String requestId, List<String> toolCallIds, String toolName, String message) {
-
     private static final String DEFAULT_TOOL_NAME = "tool";
 
-    /** Freezes the ids and applies the defaults. */
+    /**
+     * Freezes the ids and applies the defaults.
+     *
+     * @param requestId the identifier of the request that paused
+     * @param toolCallIds the identifiers of the tool calls that wait for the user
+     * @param toolName the name of the tool that asked
+     * @param message the message that is shown to the user
+     */
     public PendingInteraction(final String requestId, final List<String> toolCallIds, final String toolName,
             final String message) {
         List<String> frozenIds = toolCallIds == null ? List.of() : List.copyOf(toolCallIds);

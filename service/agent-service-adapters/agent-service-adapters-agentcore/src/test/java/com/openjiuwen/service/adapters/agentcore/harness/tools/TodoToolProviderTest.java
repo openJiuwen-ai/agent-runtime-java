@@ -25,7 +25,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Unit tests for the session-scoped todo tools and their path-confined storage.
  */
 class TodoToolProviderTest {
-
     @TempDir
     Path root;
 

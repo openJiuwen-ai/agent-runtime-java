@@ -1,6 +1,7 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
+
 package com.openjiuwen.service.adapters.agentcore.harness.agent;
 
 import com.openjiuwen.core.context.ModelContext;
@@ -16,6 +17,7 @@ import com.openjiuwen.core.singleagent.agents.ReActAgent;
 import com.openjiuwen.harness.deep_agent.DeepAgent;
 import com.openjiuwen.service.adapters.agentcore.agentfw.JiuwenCoreAgentHandler;
 import com.openjiuwen.service.adapters.agentcore.external.ExternalSvcAdapterRegistrar;
+import com.openjiuwen.service.adapters.agentcore.harness.rails.ExtensionConfig;
 import com.openjiuwen.service.spec.dto.QueryResponse;
 import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
@@ -26,6 +28,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
 /**
  * Seeds a newly created Core conversation from the persisted history carried by a request.
@@ -39,6 +42,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class HistoryAwareCoreAgentHandler extends JiuwenCoreAgentHandler {
     private final DeepAgent agent;
     private final AtomicBoolean closed = new AtomicBoolean();
+    private final Supplier<List<Map<String, Object>>> extensionConfig;
 
     /**
      * Creates a handler that restores history and registers no external services.
@@ -58,6 +62,7 @@ public final class HistoryAwareCoreAgentHandler extends JiuwenCoreAgentHandler {
     public HistoryAwareCoreAgentHandler(DeepAgent agent, ExternalSvcAdapterRegistrar registrar) {
         super(agent, registrar);
         this.agent = agent;
+        this.extensionConfig = List::of;
     }
 
     /**
@@ -67,20 +72,36 @@ public final class HistoryAwareCoreAgentHandler extends JiuwenCoreAgentHandler {
      * @param lifecycle process owner, shared across pool generations
      */
     public HistoryAwareCoreAgentHandler(DeepAgent agent, PooledCoreRunnerLifecycle lifecycle) {
+        this(agent, lifecycle, List::of);
+    }
+
+    /**
+     * Creates a pool-owned agent whose rails can read the extension templates of its instance.
+     *
+     * @param agent independently owned agent and tools
+     * @param lifecycle process owner, shared across pool generations
+     * @param extensionConfig source of the extension templates, asked before every turn
+     * @since 2026-12-29
+     */
+    public HistoryAwareCoreAgentHandler(DeepAgent agent, PooledCoreRunnerLifecycle lifecycle,
+            Supplier<List<Map<String, Object>>> extensionConfig) {
         super(agent);
         this.agent = agent;
-        boolean attached = false;
+        this.extensionConfig = extensionConfig;
+        boolean isAttached = false;
         try {
             lifecycle.attach(this);
-            attached = true;
+            isAttached = true;
         } finally {
-            if (!attached) {
+            if (!isAttached) {
                 agent.close();
             }
         }
     }
 
-    /** Releases only this agent's tools; hosted Runner shutdown belongs to the process owner. */
+    /**
+     * Releases only this agent's tools; hosted Runner shutdown belongs to the process owner.
+     */
     @Override
     public void stop() {
         if (closed.compareAndSet(false, true)) {
@@ -113,7 +134,12 @@ public final class HistoryAwareCoreAgentHandler extends JiuwenCoreAgentHandler {
             // Invoke owns the current state; Rail events still use the resume bridge.
             return resumedOutput(executeAgent(inputs, session));
         }
-        return super.executeAgentStreaming(inputs, session, streamModes);
+        return super.executeAgentStreaming(ExtensionConfig.addTo(inputs, extensionConfig.get()), session, streamModes);
+    }
+
+    @Override
+    protected Object executeAgent(Map<String, Object> inputs, Object session) {
+        return super.executeAgent(ExtensionConfig.addTo(inputs, extensionConfig.get()), session);
     }
 
     static Iterator<Object> resumedOutput(Object result) {
@@ -151,6 +177,8 @@ public final class HistoryAwareCoreAgentHandler extends JiuwenCoreAgentHandler {
         // Core consumes lastUserQuery separately; adding it here would duplicate the current turn.
         for (Map<String, Object> message : messages.subList(0, messages.size() - 1)) {
             String content = String.valueOf(message.getOrDefault("content", ""));
+            // Roles other than user, assistant and tool are skipped: persisted history cannot replace the runtime
+            // system prompt.
             switch (String.valueOf(message.get("role"))) {
                 case "user" -> history.add(new UserMessage(content));
                 case "assistant" -> {
@@ -165,7 +193,6 @@ public final class HistoryAwareCoreAgentHandler extends JiuwenCoreAgentHandler {
                 }
                 case "tool" -> history.add(new ToolMessage(content,
                         String.valueOf(message.get("tool_call_id"))));
-                default -> { /* Persisted history cannot replace the runtime system prompt. */ }
             }
         }
         if (context == null) {

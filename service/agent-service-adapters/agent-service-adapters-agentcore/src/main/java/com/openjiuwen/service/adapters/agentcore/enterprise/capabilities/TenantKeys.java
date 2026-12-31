@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.capabilities;
@@ -18,11 +18,12 @@ import java.util.HexFormat;
  * @since 2026-12-23
  */
 public final class TenantKeys {
-
     private TenantKeys() {
     }
 
     /**
+     * Derives the tenant key of a request identity from the group, bot and user ids.
+     *
      * @param identity the identity of a request
      * @return the tenant key, 32 lower-case hex digits
      */

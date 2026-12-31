@@ -21,7 +21,6 @@ import java.nio.file.Path;
  * tenant root for the duration of the request, and the thread is restored afterwards (design D4).
  */
 class TenantScopeTest {
-
     @AfterEach
     void restoreCwdContext() {
         CwdContext.reset();

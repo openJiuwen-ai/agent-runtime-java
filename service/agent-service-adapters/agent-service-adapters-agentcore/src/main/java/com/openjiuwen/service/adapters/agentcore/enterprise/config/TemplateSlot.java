@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
 package com.openjiuwen.service.adapters.agentcore.enterprise.config;
@@ -18,7 +18,6 @@ package com.openjiuwen.service.adapters.agentcore.enterprise.config;
  * @since 2026-12-22
  */
 public enum TemplateSlot {
-
     /** The default chat model; also carries the video, audio, vision and image-gen rows of one instance. */
     DEFAULT_MODEL("default_model", "model_template", "template_id"),
 
@@ -46,7 +45,7 @@ public enum TemplateSlot {
     /** The data source configuration; loaded for later use, no Java consumer yet. */
     SOURCE_CONFIG("source_config", "source_config_template", "template_id"),
 
-    /** The extension configuration; loaded for later use, no Java consumer yet. */
+    /** The extension configuration, handed to the rails of every turn. */
     EXTENSION_CONFIG("extension_config", "extension_config_template", "template_id"),
 
     /** The A2A access policy; a single literal policy id only, as in the Python loader. */
@@ -62,17 +61,29 @@ public enum TemplateSlot {
         this.idColumn = idColumn;
     }
 
-    /** @return the JSON key inside {@code agent_template.template_ref} */
+    /**
+     * Returns the JSON key inside {@code agent_template.template_ref}.
+     *
+     * @return the JSON key inside {@code agent_template.template_ref}
+     */
     public String wireName() {
         return wireName;
     }
 
-    /** @return the entity table the slot references point at */
+    /**
+     * Returns the entity table the slot references point at.
+     *
+     * @return the entity table the slot references point at
+     */
     public String table() {
         return table;
     }
 
-    /** @return the column that carries the referenced template ids */
+    /**
+     * Returns the column that carries the referenced template ids.
+     *
+     * @return the column that carries the referenced template ids
+     */
     public String idColumn() {
         return idColumn;
     }
