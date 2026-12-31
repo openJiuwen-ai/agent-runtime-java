@@ -34,6 +34,9 @@ public record ContentPart(String type, Map<String, Object> content) {
 
     /**
      * Creates a text part.
+     *
+     * @param text text to send
+     * @return content part with the plain text media type
      */
     public static ContentPart text(String text) {
         return new ContentPart(TYPE_TEXT, Map.of("text", Objects.toString(text, "")));
@@ -41,6 +44,8 @@ public record ContentPart(String type, Map<String, Object> content) {
 
     /**
      * Returns the text of a text part, or an empty string for any other part.
+     *
+     * @return text content, or an empty string for other media types
      */
     public String asText() {
         if (!TYPE_TEXT.equals(type)) {

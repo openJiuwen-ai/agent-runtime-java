@@ -73,9 +73,6 @@ final class GoalRecord {
     private boolean isStreaming;
     private volatile String currentMessageId;
 
-    private record State(GoalStatus status, GoalWaitReason waiting, GoalSuspendReason suspended) {
-    }
-
     GoalRecord(String goalId, String runIdForRunWithoutGoal, String sessionId, String agentId, TrustedSubject subject,
             Instant firstRunAt) {
         this.goalId = goalId;
@@ -87,8 +84,18 @@ final class GoalRecord {
         this.events = new EventLog(goalId);
     }
 
+    private record State(GoalStatus status, GoalWaitReason waiting, GoalSuspendReason suspended) {
+    }
+
     /**
      * Creates the record of a goal.
+     *
+     * @param goalId identifier of the goal
+     * @param sessionId identifier of the conversation
+     * @param agentId identifier of the addressed agent
+     * @param subject authenticated caller
+     * @param now time the execution record was created
+     * @return execution record associated with the goal
      */
     static GoalRecord forGoal(String goalId, String sessionId, String agentId, TrustedSubject subject, Instant now) {
         return new GoalRecord(goalId, null, sessionId, agentId, subject, now);
@@ -96,6 +103,13 @@ final class GoalRecord {
 
     /**
      * Creates the record of a run that has no goal.
+     *
+     * @param runId identifier of the standalone run
+     * @param sessionId identifier of the conversation
+     * @param agentId identifier of the addressed agent
+     * @param subject authenticated caller
+     * @param now time the execution record was created
+     * @return execution record for a standalone run
      */
     static GoalRecord forRun(String runId, String sessionId, String agentId, TrustedSubject subject, Instant now) {
         return new GoalRecord(null, runId, sessionId, agentId, subject, now);
@@ -111,6 +125,8 @@ final class GoalRecord {
 
     /**
      * The identifier used to address the record: the goal identifier, or the run identifier.
+     *
+     * @return goal identifier or, for a standalone run, its run identifier
      */
     String id() {
         return goalId == null ? runIdForRunWithoutGoal : goalId;
@@ -153,6 +169,8 @@ final class GoalRecord {
 
     /**
      * Keep the remote request content but return its next public response to the answering turn.
+     *
+     * @param messageId identifier of the input message
      */
     void replyToRemote(String messageId) {
         InboundMessage origin = remoteOrigin;
@@ -184,6 +202,8 @@ final class GoalRecord {
 
     /**
      * What the goal last asked the user; {@code null} when it asks nothing.
+     *
+     * @return last outstanding question, or {@code null} if none
      */
     String lastQuestion() {
         return lastQuestion;
@@ -197,6 +217,9 @@ final class GoalRecord {
 
     /**
      * Both commit notifications and run-boundary snapshots pass through the same transition.
+     *
+     * @param context latest snapshot of the goal
+     * @return whether the observed goal state changed
      */
     synchronized boolean observe(GoalContext context) {
         State next = new State(context.getStatus(), context.getWaitReason(), context.getSuspendReason());
@@ -227,6 +250,8 @@ final class GoalRecord {
 
     /**
      * Takes the mark that the creation of the goal is still to be told.
+     *
+     * @return whether a creation notification was pending before this call
      */
     synchronized boolean takeCreationPending() {
         boolean isPending = isCreationPending;
@@ -252,6 +277,8 @@ final class GoalRecord {
 
     /**
      * Identifier of the remote operation for which the goal waits for a user answer; may be null.
+     *
+     * @return operation awaiting the reply, or {@code null} if none
      */
     String remoteAwaitingAnswer() {
         return remoteAwaitingAnswer;
@@ -263,6 +290,8 @@ final class GoalRecord {
 
     /**
      * Accessed only by the worker holding this goal's execution slot.
+     *
+     * @return handler held by the current worker, if initialized
      */
     AgentHandler handler() {
         return handler;
@@ -297,6 +326,8 @@ final class GoalRecord {
 
     /**
      * Only an idle goal needs a new scheduling grant to finish closing.
+     *
+     * @return whether closing needs a new scheduling grant
      */
     synchronized boolean requestClose() {
         if (isClosing || isClosed) {
@@ -339,6 +370,8 @@ final class GoalRecord {
 
     /**
      * The identifier of the run that is in progress, or of the most recent one.
+     *
+     * @return current or most recent run identifier
      */
     String currentRunId() {
         synchronized (this) {
@@ -351,6 +384,8 @@ final class GoalRecord {
 
     /**
      * Allocates the identifier of the next run.
+     *
+     * @return identifier allocated for the next run
      */
     String newRunId() {
         synchronized (this) {
@@ -388,6 +423,8 @@ final class GoalRecord {
 
     /**
      * A closing goal receives a cleanup turn without consuming any remaining input.
+     *
+     * @return input to process, or {@code null} for a cleanup turn
      */
     synchronized InboundMessage beginExecution() {
         isCancelled = false;
@@ -402,6 +439,8 @@ final class GoalRecord {
 
     /**
      * Hand off to the next turn atomically with respect to incoming messages.
+     *
+     * @return whether another turn is needed for input or cleanup
      */
     synchronized boolean endExecution() {
         isExecuting = false;

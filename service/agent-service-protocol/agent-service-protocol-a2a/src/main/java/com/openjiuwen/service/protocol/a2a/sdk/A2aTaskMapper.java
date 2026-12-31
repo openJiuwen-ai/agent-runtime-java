@@ -49,6 +49,10 @@ public final class A2aTaskMapper {
 
     /**
      * Builds the agent card for an advertised endpoint.
+     *
+     * @param agent identifier of the selected agent
+     * @param baseUrl public address of the A2A endpoint
+     * @return discovery card advertising the agent endpoint
      */
     public static AgentCard card(String agent, String baseUrl) {
         return AgentCard.builder().name(agent).description("Runtime agent " + agent).version("1.0")
@@ -59,6 +63,12 @@ public final class A2aTaskMapper {
 
     /**
      * Resolve session and target only from the authenticated request and its authorized snapshot.
+     *
+     * @param agent identifier of the selected agent
+     * @param subject authenticated caller
+     * @param params parameters of the A2A request
+     * @param previous task snapshot used for admission, or {@code null} for a new task
+     * @return engine input for a new or continued task
      */
     static InboundMessage inbound(String agent, TrustedSubject subject, MessageSendParams params, Task previous) {
         Message message = params.message();

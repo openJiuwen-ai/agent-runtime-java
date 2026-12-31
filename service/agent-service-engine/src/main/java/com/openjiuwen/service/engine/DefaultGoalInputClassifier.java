@@ -133,6 +133,12 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
 
     /**
      * Builds what the model reads: the goals, the conversation and the input.
+     *
+     * @param input user message to classify
+     * @param openGoals goals available to the caller
+     * @param history recent conversation entries
+     * @param shared agent-owned data from the session
+     * @return user prompt containing the input and available session context
      */
     static String userPart(String input, List<GoalView> openGoals, List<SessionEntry> history,
             Map<String, Object> shared) {
@@ -187,6 +193,9 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
     /**
      * What the agents of the session wrote into the shared part of the context, as text; empty when nothing was
      * written.
+     *
+     * @param shared agent-owned data from the session
+     * @return serialized shared fields, or an empty string when absent
      */
     static String sharedText(Map<String, Object> shared) {
         StringBuilder text = new StringBuilder();
@@ -205,6 +214,9 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
 
     /**
      * Writes a value as one line of JSON.
+     *
+     * @param value object to encode
+     * @return JSON representation for the classifier prompt
      */
     private static String oneLine(Object value) {
         try {
@@ -285,6 +297,9 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
 
     /**
      * Asks the user to choose among the open goals.
+     *
+     * @param openGoals goals available to the caller
+     * @return question listing the candidate goals
      */
     private static Clarification clarify(List<GoalView> openGoals) {
         StringBuilder question = new StringBuilder("请说明这条输入针对哪一个事项（回复编号）：");
@@ -297,6 +312,9 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
 
     /**
      * The open goals as the choices of a clarification.
+     *
+     * @param openGoals goals available to the caller
+     * @return choices representing the candidate goals
      */
     private static List<Clarification.Choice> choices(List<GoalView> openGoals) {
         return openGoals.stream().map(goal -> new Clarification.Choice(goal.goal().goalId(), goal.goal().description()))
@@ -305,6 +323,9 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
 
     /**
      * Takes the JSON object out of an answer that may be wrapped in text or a code block.
+     *
+     * @param answer raw classifier response
+     * @return extracted object text, or the original answer if no object is delimited
      */
     private static String objectOf(String answer) {
         int start = answer.indexOf('{');

@@ -22,6 +22,8 @@ public record Target(String goalId, String runId, String interactionId, String o
 
     /**
      * An empty target.
+     *
+     * @return target without an explicit destination
      */
     public static Target none() {
         return NONE;
@@ -29,6 +31,9 @@ public record Target(String goalId, String runId, String interactionId, String o
 
     /**
      * A target that addresses a goal.
+     *
+     * @param goalId identifier of the goal
+     * @return target identifying only the goal
      */
     public static Target goal(String goalId) {
         return new Target(goalId, null, null, null);
@@ -36,6 +41,9 @@ public record Target(String goalId, String runId, String interactionId, String o
 
     /**
      * A target that addresses a run that has no goal.
+     *
+     * @param runId identifier of the standalone run
+     * @return target identifying only the run
      */
     public static Target run(String runId) {
         return new Target(null, runId, null, null);

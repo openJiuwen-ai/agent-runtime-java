@@ -114,6 +114,9 @@ final class GoalRules {
 
     /**
      * Outcomes that count as achieved in the achievement rate.
+     *
+     * @param outcome reported outcome
+     * @return whether the outcome is achieved or partially achieved
      */
     static boolean isAchieved(GoalOutcome outcome) {
         return outcome == GoalOutcome.ACHIEVED || outcome == GoalOutcome.PARTIAL;

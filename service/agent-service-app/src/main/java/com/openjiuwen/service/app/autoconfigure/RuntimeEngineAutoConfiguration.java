@@ -54,6 +54,9 @@ public class RuntimeEngineAutoConfiguration {
 
     /**
      * Only a host that explicitly provides a resolver may authenticate via gateway headers.
+     *
+     * @param resolver host resolver for trusted REST identities
+     * @return interceptor that resolves the caller for REST requests
      */
     @Bean
     @ConditionalOnBean(RestSubjectResolver.class)

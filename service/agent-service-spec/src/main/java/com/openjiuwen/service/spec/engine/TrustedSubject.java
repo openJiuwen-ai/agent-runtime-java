@@ -28,6 +28,10 @@ public record TrustedSubject(String tenantId, String userId, String spaceId, Str
 
     /**
      * Scope the client-supplied session to its authenticated owner.
+     *
+     * @param agentId identifier of the addressed agent
+     * @param sessionId identifier of the conversation
+     * @return session key scoped to this caller and agent
      */
     public SessionKey sessionKey(String agentId, String sessionId) {
         return new SessionKey(agentId, sessionId, userId, tenantId, spaceId, projectId);

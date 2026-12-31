@@ -30,6 +30,11 @@ public record SubscriptionRequest(String agentId, String goalId, String runId, L
 
     /**
      * Observes a goal from the retained window.
+     *
+     * @param agentId identifier of the addressed agent
+     * @param goalId identifier of the goal
+     * @param subject authenticated caller
+     * @return subscription to the goal's available events
      */
     public static SubscriptionRequest goal(String agentId, String goalId, TrustedSubject subject) {
         return new SubscriptionRequest(agentId, goalId, null, null, subject);
@@ -37,6 +42,11 @@ public record SubscriptionRequest(String agentId, String goalId, String runId, L
 
     /**
      * Observes a run without a goal from the retained window.
+     *
+     * @param agentId identifier of the addressed agent
+     * @param runId identifier of the standalone run
+     * @param subject authenticated caller
+     * @return subscription to the run's available events
      */
     public static SubscriptionRequest run(String agentId, String runId, TrustedSubject subject) {
         return new SubscriptionRequest(agentId, null, runId, null, subject);

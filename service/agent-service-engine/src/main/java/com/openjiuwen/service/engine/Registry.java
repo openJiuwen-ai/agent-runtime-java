@@ -38,14 +38,18 @@ final class Registry {
     /** How many records of closed goals and ended runs are kept, for their history and their events. */
     static final int CLOSED_RECORD_LIMIT = 2000;
 
+    /** Says that a reply is not an answer to a clarification of the runtime engine. */
+    static final Choice NO_CLARIFICATION = new Choice(null, null, null);
+
     private final ConcurrentMap<SessionId, Session> sessions = new ConcurrentHashMap<>();
     private final Clock clock;
 
     private final ConcurrentMap<String, GoalRecord> goals = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, GoalRecord> runsWithoutGoal = new ConcurrentHashMap<>();
 
-    /** Says that a reply is not an answer to a clarification of the runtime engine. */
-    static final Choice NO_CLARIFICATION = new Choice(null, null, null);
+    Registry(Clock clock) {
+        this.clock = clock;
+    }
 
     /** What the engine keeps for one session. */
     static final class Session {
@@ -66,6 +70,8 @@ final class Registry {
 
         /**
          * The goals that wait for their turn. Guarded by the engine scheduling lock.
+         *
+         * @return queue of goals awaiting a scheduling grant
          */
         ArrayDeque<GoalRecord> pending() {
             return pending;
@@ -74,6 +80,9 @@ final class Registry {
         /**
          * The recent history of one subject of the session, oldest first. Only to be used while holding the
          * monitor.
+         *
+         * @param subject authenticated caller
+         * @return history of this subject in chronological order
          */
         Deque<SessionEntry> history(TrustedSubject subject) {
             return histories.computeIfAbsent(subject, key -> new ArrayDeque<>());
@@ -100,10 +109,6 @@ final class Registry {
     }
 
     private record SessionId(String agentId, String sessionId) {
-    }
-
-    Registry(Clock clock) {
-        this.clock = clock;
     }
 
     /**
@@ -138,6 +143,8 @@ final class Registry {
 
     /**
      * Called after the engine workers have stopped, including for goals waiting for input.
+     *
+     * @param release callback for releasing each goal handler
      */
     void releaseHandlers(Consumer<GoalRecord> release) {
         goals.values().forEach(release);

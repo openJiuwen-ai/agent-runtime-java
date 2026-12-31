@@ -97,6 +97,10 @@ public interface GoalService {
 
     /**
      * Apply visibility before projection and pagination. Stores without scoped reads fail closed.
+     *
+     * @param query filters for selecting goals
+     * @param visible predicate restricting the caller's view
+     * @return summaries of the visible matching goals
      */
     default List<GoalSummary> query(GoalQuery query, Predicate<GoalContext> visible) {
         throw new UnsupportedOperationException("scoped goal queries are unavailable");
@@ -104,6 +108,10 @@ public interface GoalService {
 
     /**
      * Apply the same visibility rule before every count and aggregate.
+     *
+     * @param query filters for selecting goals
+     * @param visible predicate restricting the caller's view
+     * @return statistics over the visible matching goals
      */
     default GoalStatistics statistics(GoalQuery query, Predicate<GoalContext> visible) {
         throw new UnsupportedOperationException("scoped goal statistics are unavailable");
@@ -159,6 +167,9 @@ public interface GoalService {
 
     /**
      * Apply agent fields to the owning session without reconstructing its identity.
+     *
+     * @param goalId identifier of the goal
+     * @param fields agent-owned fields to merge
      */
     default void writeSharedContext(String goalId, Map<String, Object> fields) {
         if (fields.keySet().stream().anyMatch(name -> name.startsWith(SessionContext.RUNTIME_PREFIX))) {

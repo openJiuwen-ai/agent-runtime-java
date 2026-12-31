@@ -36,6 +36,9 @@ public final class GoalSessionIds {
 
     /**
      * The conversation is opaque and may itself contain the reserved goal separator.
+     *
+     * @param sessionId identifier of the conversation
+     * @return conversation prefix, or the original identifier when no separator is present
      */
     public static String conversationOf(String sessionId) {
         int at = sessionId == null ? -1 : sessionId.lastIndexOf(SEPARATOR);
@@ -44,6 +47,9 @@ public final class GoalSessionIds {
 
     /**
      * Only the root session receives conversation history. Child tool sessions have a suffix.
+     *
+     * @param sessionId identifier of the conversation
+     * @return whether the session is the root of a goal
      */
     public static boolean isRoot(String sessionId) {
         String goalId = goalIdOf(sessionId);
@@ -85,6 +91,9 @@ public final class GoalSessionIds {
 
     /**
      * A goal identifier is made of letters, digits, hyphens and underscores.
+     *
+     * @param character candidate character in the goal identifier
+     * @return whether the character is valid within the goal identifier
      */
     private static boolean partOfGoalId(char character) {
         return Character.isLetterOrDigit(character) || character == '-' || character == '_';

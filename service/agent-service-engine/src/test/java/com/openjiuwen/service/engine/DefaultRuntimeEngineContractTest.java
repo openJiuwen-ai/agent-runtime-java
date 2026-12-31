@@ -774,6 +774,9 @@ class DefaultRuntimeEngineContractTest {
 
     /**
      * The agent as the engine hosts it: with goals only when the test turned them on.
+     *
+     * @param agent test agent to register
+     * @return registration backed by the supplied test agent
      */
     private static GoalAgentRegistration registration(Agent agent) {
         return new GoalAgentRegistration(agent.hasGoals ? agent : null, () -> agent);

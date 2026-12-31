@@ -38,6 +38,10 @@ public record InputDecision(String goalId, boolean modification, String descript
 
     /**
      * Route an explicit instruction to pause or cancel an existing goal.
+     *
+     * @param goalId identifier of the goal
+     * @param action requested operation
+     * @return decision targeting the selected goal with the requested action
      */
     public static InputDecision controlGoal(String goalId, ControlAction action) {
         return new InputDecision(goalId, false, null, null, java.util.Objects.requireNonNull(action));
@@ -45,6 +49,10 @@ public record InputDecision(String goalId, boolean modification, String descript
 
     /**
      * Ask which goal to control, retaining the action until the user chooses.
+     *
+     * @param question question awaiting an answer
+     * @param action requested operation
+     * @return decision asking the user to select a goal for the action
      */
     public static InputDecision clarifyControl(Clarification question, ControlAction action) {
         return new InputDecision(null, false, null, question, java.util.Objects.requireNonNull(action));

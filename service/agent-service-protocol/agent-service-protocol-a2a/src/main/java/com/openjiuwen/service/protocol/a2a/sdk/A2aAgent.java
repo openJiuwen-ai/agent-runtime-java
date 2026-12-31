@@ -72,6 +72,9 @@ public final class A2aAgent implements AutoCloseable {
 
     /**
      * Checks the requested action against the task owner.
+     *
+     * @param owner authenticated owner of the task
+     * @param action requested operation
      */
     public void check(TrustedSubject owner, String action) {
         if (!EntryAccess.allowed(policy, owner, "agent", action, Map.of("agentId", agent))) {
@@ -85,6 +88,11 @@ public final class A2aAgent implements AutoCloseable {
 
     /**
      * Checks ownership and permission before returning a stored task.
+     *
+     * @param subject authenticated caller
+     * @param id identifier of the A2A task
+     * @param action requested operation
+     * @return stored snapshot after the access check
      */
     public Task authorize(TrustedSubject subject, String id, String action) {
         A2aTaskUpdates task;
@@ -130,6 +138,10 @@ public final class A2aAgent implements AutoCloseable {
 
     /**
      * Reads a task with the requested history limit.
+     *
+     * @param params parameters of the A2A request
+     * @param subject authenticated caller
+     * @return authorized task snapshot with the requested history limit
      */
     public Task get(TaskQueryParams params, TrustedSubject subject) {
         return history(authorize(subject, params.id(), "read"), params.historyLength());
@@ -145,6 +157,10 @@ public final class A2aAgent implements AutoCloseable {
 
     /**
      * Sends a message and returns a task snapshot.
+     *
+     * @param params parameters of the A2A request
+     * @param subject authenticated caller
+     * @return snapshot returned for the submitted message
      */
     public Mono<Task> send(MessageSendParams params, TrustedSubject subject) {
         return invoke(params, subject, false).cast(Task.class).single();
@@ -152,6 +168,10 @@ public final class A2aAgent implements AutoCloseable {
 
     /**
      * Sends a message and streams the events for this turn.
+     *
+     * @param params parameters of the A2A request
+     * @param subject authenticated caller
+     * @return events for the submitted turn
      */
     public Flux<StreamingEventKind> stream(MessageSendParams params, TrustedSubject subject) {
         return invoke(params, subject, true);
@@ -167,6 +187,10 @@ public final class A2aAgent implements AutoCloseable {
 
     /**
      * Observes an existing task starting with its current snapshot.
+     *
+     * @param params parameters of the A2A request
+     * @param subject authenticated caller
+     * @return current task and subsequent updates
      */
     public Flux<StreamingEventKind> subscribe(TaskIdParams params, TrustedSubject subject) {
         return Flux.defer(() -> {
@@ -190,6 +214,8 @@ public final class A2aAgent implements AutoCloseable {
 
     /**
      * The same bound goal may progress through a different entry while every HTTP client is offline.
+     *
+     * @param event event to process
      */
     private void project(OutputEvent event) {
         A2aTaskUpdates task = active.get(event.goalId());

@@ -38,6 +38,11 @@ public record GoalInteraction(String interactionId, String type, Object request,
 
     /**
      * Creates an interaction that has no answer yet.
+     *
+     * @param interactionId identifier used to correlate the answer
+     * @param type kind of interaction
+     * @param request prompt or data presented to the user
+     * @return interaction awaiting its first answer
      */
     public static GoalInteraction open(String interactionId, String type, Object request) {
         return new GoalInteraction(interactionId, type, request, null);
@@ -45,6 +50,9 @@ public record GoalInteraction(String interactionId, String type, Object request,
 
     /**
      * Returns a copy of the interaction with the given answer.
+     *
+     * @param newAnswer answer to associate with this interaction
+     * @return copy of the interaction containing the answer
      */
     public GoalInteraction withAnswer(Object newAnswer) {
         return new GoalInteraction(interactionId, type, request, newAnswer);

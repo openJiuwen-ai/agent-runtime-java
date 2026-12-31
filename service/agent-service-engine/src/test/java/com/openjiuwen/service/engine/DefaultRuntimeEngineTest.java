@@ -19,7 +19,6 @@ import com.openjiuwen.service.spec.engine.EngineRequestException;
 import com.openjiuwen.service.spec.engine.EventType;
 import com.openjiuwen.service.spec.engine.GoalAgentRegistration;
 import com.openjiuwen.service.spec.engine.GoalInputClassifier;
-import com.openjiuwen.service.spec.engine.GoalRunObserver;
 import com.openjiuwen.service.spec.engine.GoalSessionIds;
 import com.openjiuwen.service.spec.engine.GoalStateChange;
 import com.openjiuwen.service.spec.engine.InboundMessage;
@@ -112,6 +111,9 @@ class DefaultRuntimeEngineTest {
 
     /**
      * Waits until the agent was called the given number of times, then returns the retained events.
+     *
+     * @param agentCalls minimum number of calls to await
+     * @return events retained after the expected calls
      */
     private List<OutputEvent> retainedAfter(int agentCalls) {
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
@@ -135,6 +137,9 @@ class DefaultRuntimeEngineTest {
 
     /**
      * Whether an event reports that a run ended.
+     *
+     * @param event event to process
+     * @return whether the event ends a run
      */
     private static boolean isRunEnd(OutputEvent event) {
         return event.type() == EventType.RUN_STATE && event.payload() instanceof RunState state && state.isFinal();
@@ -153,6 +158,8 @@ class DefaultRuntimeEngineTest {
 
     /**
      * The handler as the engine hosts it: with goals only when the test turned them on.
+     *
+     * @return registration backed by the test handler
      */
     private GoalAgentRegistration registration() {
         return new GoalAgentRegistration(handler.hasGoals ? handler : null, () -> handler);

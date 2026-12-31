@@ -38,6 +38,9 @@ public final class RestProjection {
 
     /**
      * A past execution failure is retained history on GET, not a failure of the new subscription.
+     *
+     * @param event event to process
+     * @return observation event, or {@code null} for a hidden event
      */
     public RestEvent observation(OutputEvent event) {
         if (event.type() == EventType.ERROR || event.type() == EventType.RUN_STATE
@@ -53,6 +56,9 @@ public final class RestProjection {
 
     /**
      * Returns null for hidden events. Mandatory interactions must be renderable.
+     *
+     * @param event event to process
+     * @return visible REST event, or {@code null} if filtered out
      */
     public RestEvent project(OutputEvent event) {
         DisplayContext context = new DisplayContext(agent, session, event.goalId(), event.runId(), event.messageId());

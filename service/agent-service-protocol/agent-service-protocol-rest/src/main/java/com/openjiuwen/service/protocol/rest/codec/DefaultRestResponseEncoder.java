@@ -22,6 +22,9 @@ public final class DefaultRestResponseEncoder {
 
     /**
      * Encodes the accumulated result for a non-streaming call.
+     *
+     * @param result accumulated non-streaming reply
+     * @return JSON fields for the completed response
      */
     public static Map<String, Object> encodeResult(CallResult result) {
         RestEvent event = result.event();
@@ -34,6 +37,9 @@ public final class DefaultRestResponseEncoder {
 
     /**
      * Builds the public response envelope for one event.
+     *
+     * @param event event to process
+     * @return fields of the event envelope
      */
     public static Map<String, Object> envelope(RestEvent event) {
         Map<String, Object> custom = new LinkedHashMap<>(event.fields());

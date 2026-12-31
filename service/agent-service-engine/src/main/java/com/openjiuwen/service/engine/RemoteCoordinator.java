@@ -36,20 +36,25 @@ import java.util.concurrent.ConcurrentMap;
  * @since 0.1.6
  */
 final class RemoteCoordinator {
-    private final RemoteInvoker remote;
-    private final Listener listener;
-    private final ConcurrentMap<String, Operation> operationById = new ConcurrentHashMap<>();
-    private final ConcurrentMap<String, Batch> batchByGoal = new ConcurrentHashMap<>();
-
-    private static final Logger log = LoggerFactory.getLogger(RemoteCoordinator.class);
-
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-
     /** Why a call counts as failed while another remote capability of the goal asks the user. */
     static final String ONLY_ONE_QUESTION = "another remote capability of this goal is waiting for the user";
 
     /** What a failed remote call says when no reason is known. */
     static final String NO_REASON = "the remote call failed";
+
+    private static final Logger log = LoggerFactory.getLogger(RemoteCoordinator.class);
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private final RemoteInvoker remote;
+    private final Listener listener;
+    private final ConcurrentMap<String, Operation> operationById = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, Batch> batchByGoal = new ConcurrentHashMap<>();
+
+    RemoteCoordinator(RemoteInvoker remote, Listener listener) {
+        this.remote = remote;
+        this.listener = listener;
+    }
 
     /** Keeps response fields separate from tool text while the input waits in the goal queue. */
     record Results(Map<String, String> text, Map<String, Object> responseMetadata) {
@@ -100,6 +105,8 @@ final class RemoteCoordinator {
 
         /**
          * Marks the batch as reported when every call is settled; {@code false} when it is not or was already.
+         *
+         * @return whether this call claimed the settled batch for reporting
          */
         private synchronized boolean takeReported() {
             if (!isSettled() || isReported) {
@@ -112,11 +119,6 @@ final class RemoteCoordinator {
 
     /** One remote operation and what waits for it. */
     private record Operation(String toolCallId, Batch batch) {
-    }
-
-    RemoteCoordinator(RemoteInvoker remote, Listener listener) {
-        this.remote = remote;
-        this.listener = listener;
     }
 
     /**
@@ -244,6 +246,11 @@ final class RemoteCoordinator {
 
     /**
      * Tells the question of a remote capability to the listener; {@code false} when another one is open.
+     *
+     * @param goal goal to inspect
+     * @param operationId identifier of the remote operation
+     * @param question question awaiting an answer
+     * @return whether the remote question was accepted
      */
     private boolean ask(GoalRecord goal, String operationId, Object question) {
         String waiting = goal.remoteAwaitingAnswer();
@@ -317,6 +324,10 @@ final class RemoteCoordinator {
 
     /**
      * Writes a value as JSON, or returns the fallback when it cannot be written.
+     *
+     * @param value object to serialize
+     * @param fallback text to use if serialization fails
+     * @return serialized value or the supplied fallback
      */
     private static String json(Object value, String fallback) {
         try {

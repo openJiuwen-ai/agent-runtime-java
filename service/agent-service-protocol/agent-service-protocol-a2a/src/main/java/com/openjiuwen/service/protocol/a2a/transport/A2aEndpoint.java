@@ -93,6 +93,10 @@ public final class A2aEndpoint implements AutoCloseable {
 
     /**
      * Returns the discovery card for an advertised agent.
+     *
+     * @param agentId identifier of the addressed agent
+     * @param request incoming HTTP request
+     * @return serialized agent card and HTTP response metadata
      */
     @GetMapping(path = BASE + "/.well-known/agent-card.json", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<String> card(@PathVariable String agentId, HttpServletRequest request) {
@@ -110,6 +114,11 @@ public final class A2aEndpoint implements AutoCloseable {
 
     /**
      * Dispatches an authenticated JSON-RPC request to the selected agent.
+     *
+     * @param agentId identifier of the addressed agent
+     * @param request incoming HTTP request
+     * @param response HTTP response to write
+     * @return completion of the asynchronous JSON-RPC exchange
      */
     @PostMapping(path = BASE, consumes = MediaType.APPLICATION_JSON_VALUE)
     public DeferredResult<Void> rpc(@PathVariable String agentId, HttpServletRequest request,

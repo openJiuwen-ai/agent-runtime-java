@@ -144,6 +144,10 @@ final class GoalInputRouter {
 
     /**
      * Addressing a suspended goal does not authorize resuming it.
+     *
+     * @param goal goal to inspect
+     * @param input message being routed
+     * @return applicable control action, or {@code null} for ordinary input
      */
     ControlAction action(GoalRecord goal, InboundMessage input) {
         if (input.trigger() == Trigger.CONTROL) {

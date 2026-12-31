@@ -146,6 +146,11 @@ final class GoalContextKvStore extends BaseKVStore {
 
     /**
      * Everything Core stored for the goal, by key.
+     *
+     * @param service service containing the goal
+     * @param goalId identifier of the goal
+     * @return values stored for the goal, indexed by checkpoint key
+     * @throws GoalNotFoundException if the goal cannot be found
      */
     @SuppressWarnings("unchecked")
     private Map<String, Object> entries(GoalService service, String goalId) throws GoalNotFoundException {
@@ -155,6 +160,10 @@ final class GoalContextKvStore extends BaseKVStore {
 
     /**
      * The goal service that knows the goal; the one told last is asked first.
+     *
+     * @param goalId identifier of the goal
+     * @return service that owns the goal
+     * @throws GoalNotFoundException if the goal cannot be found
      */
     private GoalService service(String goalId) throws GoalNotFoundException {
         GoalService service = known.get(goalId);

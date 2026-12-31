@@ -50,6 +50,15 @@ public final class GoalQueryController {
 
     /**
      * Applies the owner and policy restrictions inside the query, before any pagination.
+     *
+     * @param agentId identifier of the addressed agent
+     * @param request incoming HTTP request
+     * @param sessionId identifier of the conversation
+     * @param userId optional user filter
+     * @param status optional goal status filter
+     * @param closedFrom optional lower bound on the closing time
+     * @param closedTo optional upper bound on the closing time
+     * @return matching goal summaries visible to the caller
      */
     @GetMapping(BASE)
     public List<GoalSummary> list(@PathVariable String agentId, HttpServletRequest request,
@@ -80,6 +89,11 @@ public final class GoalQueryController {
 
     /**
      * Returns a whitelist of public fields. Never serializes the agent's working data.
+     *
+     * @param agentId identifier of the addressed agent
+     * @param goalId identifier of the goal
+     * @param request incoming HTTP request
+     * @return public view of the requested goal
      */
     @GetMapping(BASE + "/{goalId}")
     public PublicGoal goal(@PathVariable String agentId, @PathVariable String goalId, HttpServletRequest request) {
@@ -92,6 +106,11 @@ public final class GoalQueryController {
 
     /**
      * Returns committed transitions, independent of a client's event cursor.
+     *
+     * @param agentId identifier of the addressed agent
+     * @param goalId identifier of the goal
+     * @param request incoming HTTP request
+     * @return history visible to the caller for this goal
      */
     @GetMapping(BASE + "/{goalId}/history")
     public History history(@PathVariable String agentId, @PathVariable String goalId, HttpServletRequest request) {
@@ -100,6 +119,15 @@ public final class GoalQueryController {
 
     /**
      * Statistics use the same visibility predicate as the list.
+     *
+     * @param agentId identifier of the addressed agent
+     * @param request incoming HTTP request
+     * @param sessionId identifier of the conversation
+     * @param userId optional user filter
+     * @param status optional goal status filter
+     * @param closedFrom optional lower bound on the closing time
+     * @param closedTo optional upper bound on the closing time
+     * @return statistics for the matching visible goals
      */
     @GetMapping(BASE + "/statistics")
     public GoalStatistics statistics(@PathVariable String agentId, HttpServletRequest request,

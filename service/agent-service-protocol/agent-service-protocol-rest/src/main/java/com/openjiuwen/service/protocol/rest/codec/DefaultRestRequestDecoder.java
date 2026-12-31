@@ -32,6 +32,10 @@ public final class DefaultRestRequestDecoder {
 
     /**
      * Validates and decodes a REST request after optional customization.
+     *
+     * @param request inbound request with the original body
+     * @param customizer optional hook for adapting the request body
+     * @return validated input for the engine
      */
     public DecodedInput decode(InboundRequest request, RestMessageCustomizer customizer) {
         JsonNode body;

@@ -77,9 +77,9 @@ class RestAgentControllerTest {
     private static final String QUERY = """
             {"conversation_id":"C1","message_id":"M1","input":{"query":"暂停一下"}}""";
     private static final String SYNC = QUERY.replace("\"input\"", "\"stream\":false,\"input\"");
-    private static final String CONTROL = """
-            {"conversation_id":"C1","message_id":"M3",\
-            "edp.control":{"goal_id":"G2","action":"pause"},"stream":false}""";
+    private static final String CONTROL =
+            "{\"conversation_id\":\"C1\",\"message_id\":\"M3\","
+                    + "\"edp.control\":{\"goal_id\":\"G2\",\"action\":\"pause\"},\"stream\":false}";
     private static final TrustedSubject OWNER = new TrustedSubject("trusted", "user", "space", "p");
 
     private MockMvc mvc;

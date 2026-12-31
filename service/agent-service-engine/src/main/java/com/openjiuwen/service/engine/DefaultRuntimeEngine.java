@@ -128,12 +128,6 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
     private final Set<Registry.Session> ready = new LinkedHashSet<>();
     private int running;
 
-    private record Recorded(Receipt receipt, ControlAction control) {
-    }
-
-    private record MessageKey(SessionKey session, String messageId) {
-    }
-
     /**
      * Creates an engine.
      *
@@ -186,6 +180,14 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
 
     /**
      * Applies the optional host policy in addition to the engine's immutable ownership checks.
+     *
+     * @param agents lookup of agent registrations by identifier
+     * @param remoteInvoker adapter for calls to remote capabilities
+     * @param goalService service providing goal storage
+     * @param newMaxConcurrentRuns maximum number of simultaneous runs
+     * @param clock time source for the engine
+     * @param newMaxConcurrentGoalsPerSession concurrency limit for goals in one session
+     * @param authorizer optional host policy for access checks
      */
     public DefaultRuntimeEngine(Function<String, GoalAgentRegistration> agents, RemoteInvoker remoteInvoker,
             GoalService goalService, int newMaxConcurrentRuns, Clock clock, int newMaxConcurrentGoalsPerSession,
@@ -229,6 +231,12 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         this.remote = new RemoteCoordinator(invoker, new RemoteListener());
         this.transitions = new GoalTransitions(goalService, sessions, registry, this::schedule);
         invoker.bind(remote::deliver);
+    }
+
+    private record Recorded(Receipt receipt, ControlAction control) {
+    }
+
+    private record MessageKey(SessionKey session, String messageId) {
     }
 
     /**
@@ -515,6 +523,8 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
 
     /**
      * Starts the goals of a session that have their turn.
+     *
+     * @param record execution record to schedule
      */
     private void schedule(GoalRecord record) {
         Registry.Session session = registry.session(record.agentId(), record.sessionId());
@@ -526,6 +536,8 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
 
     /**
      * Called under the scheduling lock. Rotate eligible sessions after each grant.
+     *
+     * @param changed session whose scheduling eligibility may have changed
      */
     private void dispatch(Registry.Session changed) {
         if (!changed.pending().isEmpty() && changed.running() < maxConcurrentGoalsPerSession) {
@@ -651,6 +663,9 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
 
     /**
      * Only a user continuation can release a parked result or reopen the original question.
+     *
+     * @param record goal with a pending remote interaction
+     * @param session session owning the remote operation
      */
     private void resumeRemote(GoalRecord record, Registry.Session session) {
         transitions.sync(record, GoalStatus.ACTIVE, null);
@@ -886,6 +901,9 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
 
     /**
      * Says that the engine cannot take more inputs now; the caller can retry.
+     *
+     * @param rejection executor failure that prevented admission
+     * @return retryable overload rejection
      */
     private static EngineRequestException overloaded(RejectedExecutionException rejection) {
         return new EngineRequestException(RuntimeError.of(RuntimeErrorCode.OVERLOADED,

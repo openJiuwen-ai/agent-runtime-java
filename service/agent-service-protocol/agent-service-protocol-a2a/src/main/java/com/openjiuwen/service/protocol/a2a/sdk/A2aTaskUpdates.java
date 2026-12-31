@@ -106,6 +106,8 @@ final class A2aTaskUpdates {
 
     /**
      * Register at exactly the sequence represented by the snapshot. No transport work under the lock.
+     *
+     * @return current task snapshot followed by subsequent updates
      */
     synchronized Flux<StreamingEventKind> observe() {
         Task current = snapshot();
@@ -154,6 +156,10 @@ final class A2aTaskUpdates {
 
     /**
      * Called only after admission. No question or history is mutated on a rejected input.
+     *
+     * @param message admitted user message
+     * @param previous task snapshot used for admission, or {@code null} for a new task
+     * @param stream sink for the current sender
      */
     synchronized void begin(Message message, Task previous, Sinks.Many<StreamingEventKind> stream) {
         Task current = store.get(id);

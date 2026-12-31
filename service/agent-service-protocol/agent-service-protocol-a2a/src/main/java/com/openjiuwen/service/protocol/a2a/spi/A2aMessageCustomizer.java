@@ -17,6 +17,11 @@ import org.a2aproject.sdk.spec.StreamingEventKind;
 public interface A2aMessageCustomizer {
     /**
      * Called once per send before the effective task is authorized and mapped.
+     *
+     * @param agentId identifier of the addressed agent
+     * @param caller authenticated caller
+     * @param request SDK message parameters before decoding
+     * @return message parameters to pass to the A2A adapter
      */
     default MessageSendParams onRequest(String agentId, TrustedSubject caller, MessageSendParams request) {
         return request;
@@ -24,6 +29,11 @@ public interface A2aMessageCustomizer {
 
     /**
      * Return a compatible SDK object for this delivery. The supplied copy is isolated from the task store.
+     *
+     * @param agentId identifier of the addressed agent
+     * @param caller authenticated caller
+     * @param response isolated SDK object for this delivery
+     * @return SDK object to encode for this delivery
      */
     default StreamingEventKind onResponse(String agentId, TrustedSubject caller, StreamingEventKind response) {
         return response;

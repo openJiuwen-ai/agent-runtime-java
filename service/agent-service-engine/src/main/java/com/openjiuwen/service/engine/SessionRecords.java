@@ -190,6 +190,10 @@ final class SessionRecords {
 
     /**
      * Whether an entry is what was said in the goal itself; the run carries that already.
+     *
+     * @param entry conversation entry to inspect
+     * @param goalId identifier of the goal
+     * @return whether the entry belongs to the given goal
      */
     private static boolean isOwn(Object entry, String goalId) {
         return entry instanceof Map<?, ?> map && goalId.equals(map.get("goalId"));
@@ -257,6 +261,9 @@ final class SessionRecords {
 
     /**
      * The steps of the latest plan of a goal, as the session tells them: what each step is and how it stands.
+     *
+     * @param context goal whose latest plan supplies the steps
+     * @return capabilities and statuses in the latest plan
      */
     private static List<Map<String, Object>> stepsOf(GoalContext context) {
         List<GoalPlan> plans = context.getPlans();

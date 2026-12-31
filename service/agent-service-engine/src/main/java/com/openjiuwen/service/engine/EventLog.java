@@ -43,6 +43,8 @@ final class EventLog {
 
     /**
      * One passive projection per bound goal. No worker or subscriber is kept alive between turns.
+     *
+     * @param receiver consumer of projected output events
      */
     synchronized void project(Consumer<OutputEvent> receiver) {
         if (projection == null && !isClosed) {
@@ -80,6 +82,9 @@ final class EventLog {
 
     /**
      * Caller subscribes once. A missing cursor starts at the beginning of the available window.
+     *
+     * @param afterSequence last received sequence, or {@code null} for the retained window
+     * @return retained events after the cursor followed by live events
      */
     Flux<OutputEvent> stream(Long afterSequence) {
         return Flux.defer(() -> attach(afterSequence));
@@ -108,6 +113,9 @@ final class EventLog {
 
     /**
      * Attach before dispatch so even an immediately completed turn delivers its first event.
+     *
+     * @param messageId identifier of the input message
+     * @return turn collecting output for this message
      */
     synchronized Turn openTurn(String messageId) {
         return new Turn(messageId);

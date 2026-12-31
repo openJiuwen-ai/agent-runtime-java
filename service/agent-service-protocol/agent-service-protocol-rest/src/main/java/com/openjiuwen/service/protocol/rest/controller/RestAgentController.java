@@ -66,6 +66,11 @@ public final class RestAgentController {
 
     /**
      * Submits one message or control and delivers the selected response format.
+     *
+     * @param agentId identifier of the addressed agent
+     * @param request incoming HTTP request
+     * @param response HTTP response to write
+     * @return completion of the asynchronous HTTP exchange
      */
     @PostMapping(path = "/v1/agents/{agentId}/messages", consumes = MediaType.APPLICATION_JSON_VALUE)
     public DeferredResult<Void> send(@PathVariable String agentId, HttpServletRequest request,
@@ -149,6 +154,8 @@ public final class RestAgentController {
 
     /**
      * No implicit fallback to a new goal.
+     *
+     * @param input decoded message or control to validate
      */
     private static void validate(DecodedInput input) {
         if (input == null || blank(input.conversationId()) || input.target() == null

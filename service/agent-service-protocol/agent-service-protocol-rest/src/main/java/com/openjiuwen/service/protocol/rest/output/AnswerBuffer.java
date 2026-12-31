@@ -32,6 +32,8 @@ public final class AnswerBuffer {
 
     /**
      * Accumulates the next public event for a non-streaming response.
+     *
+     * @param event event to process
      */
     public void accept(RestEvent event) {
         last = event;
@@ -72,6 +74,8 @@ public final class AnswerBuffer {
 
     /**
      * Builds the response after the turn ends.
+     *
+     * @return accumulated reply and any service suggestions
      */
     public CallResult finish() {
         if (answer != null && (!"result".equals(answer.name()) || !answer.text().isEmpty())) {
@@ -82,6 +86,8 @@ public final class AnswerBuffer {
 
     /**
      * A partial answer must never be represented as a completed one.
+     *
+     * @return reply indicating that completion could not be confirmed
      */
     public CallResult unconfirmed() {
         if (last == null || last.context().goalId() == null && last.context().runId() == null) {
@@ -93,6 +99,9 @@ public final class AnswerBuffer {
 
     /**
      * SSE sends a result marker when an identical body was already delivered incrementally.
+     *
+     * @param event event to process
+     * @return event to send with duplicate final text removed
      */
     public RestEvent stream(RestEvent event) {
         if ("run_started".equals(event.name())) {

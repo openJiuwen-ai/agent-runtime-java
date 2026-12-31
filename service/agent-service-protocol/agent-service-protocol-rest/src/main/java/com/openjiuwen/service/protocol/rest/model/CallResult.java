@@ -14,6 +14,8 @@ public record CallResult(RestEvent event, List<String> recommendations) {
 
     /**
      * HTTP status is determined by the result, independent of the selected encoder.
+     *
+     * @return HTTP status of the accumulated response
      */
     public int status() {
         return switch (event.name()) {

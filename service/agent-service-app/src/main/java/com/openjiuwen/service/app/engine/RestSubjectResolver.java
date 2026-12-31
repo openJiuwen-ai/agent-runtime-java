@@ -17,6 +17,9 @@ import java.util.Map;
 public interface RestSubjectResolver {
     /**
      * Return a verified subject or reject the request. Never return null.
+     *
+     * @param headers request headers supplied to the host resolver
+     * @return verified identity for the REST call
      */
     TrustedSubject resolve(Map<String, String> headers);
 }

@@ -89,6 +89,9 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
 
     /**
      * Whether results of the remote agent can arrive through the callback.
+     *
+     * @param agentName name used to look up the remote agent
+     * @return whether the provider can deliver results by callback
      */
     private boolean callbackPossible(String agentName) {
         if (callbackUrl == null || catalog == null) {
@@ -263,6 +266,9 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
 
     /**
      * Reads a task that a remote agent delivered from its outcome.
+     *
+     * @param task task returned by the remote agent
+     * @return outcome derived from the terminal or waiting task state
      */
     private static RemoteCallOutcome outcomeOf(Task task) {
         TaskState state = task.status() == null || task.status().state() == null ? TaskState.TASK_STATE_FAILED
@@ -324,6 +330,8 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
 
         /**
          * What was produced, as text; empty when the remote agent produced nothing.
+         *
+         * @return accumulated artifact text, possibly empty
          */
         String text() {
             return text.toString();
@@ -345,6 +353,9 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
 
     /**
      * The text to send: the message of the request, or the request itself.
+     *
+     * @param call outbound remote operation
+     * @return text of the outbound request
      */
     private static String messageOf(com.openjiuwen.service.spec.engine.RemoteCall call) {
         Object request = call.payload();
@@ -356,6 +367,9 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
 
     /**
      * The context of the request, sent as metadata of the A2A message.
+     *
+     * @param call outbound remote operation
+     * @return metadata to include with the remote message
      */
     private static Map<String, Object> contextOf(com.openjiuwen.service.spec.engine.RemoteCall call) {
         if (call.payload() instanceof Map<?, ?> map && map.get("context") instanceof Map<?, ?> context) {
@@ -368,6 +382,9 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
 
     /**
      * The A2A context of an operation: one per goal, so that a remote agent sees one conversation.
+     *
+     * @param call outbound remote operation
+     * @return conversation identifier for the remote operation
      */
     private static String contextIdOf(com.openjiuwen.service.spec.engine.RemoteCall call) {
         return call.goalId() == null || call.goalId().isBlank() ? call.operationId() : call.goalId() + '_'

@@ -43,6 +43,12 @@ public final class RestEventController {
 
     /**
      * Replays retained events and follows the authorized goal until the stream ends.
+     *
+     * @param agentId identifier of the addressed agent
+     * @param goalId identifier of the goal
+     * @param request incoming HTTP request
+     * @param response HTTP response to write
+     * @return completion of the HTTP event subscription
      */
     @GetMapping("/v1/agents/{agentId}/goals/{goalId}/events")
     public DeferredResult<Void> subscribe(@PathVariable String agentId, @PathVariable String goalId,

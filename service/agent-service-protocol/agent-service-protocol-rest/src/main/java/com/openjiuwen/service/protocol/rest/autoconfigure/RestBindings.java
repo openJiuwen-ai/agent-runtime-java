@@ -52,6 +52,10 @@ public final class RestBindings {
 
     /**
      * Resolves the agent binding and checks whether observation is enabled when requested.
+     *
+     * @param agent identifier of the selected agent
+     * @param isObservation whether access to the event stream is required
+     * @return resolved settings for the agent
      */
     public Binding get(String agent, boolean isObservation) {
         Binding binding = byAgent.getOrDefault(agent, DEFAULT);

@@ -36,6 +36,8 @@ public interface GoalRunObserver extends QueryStreamObserver {
 
     /**
      * Returns the publisher bound to this call, when supported by the host.
+     *
+     * @return publisher for this run, if available
      */
     default Optional<OutputPublisher> outputPublisher() {
         return Optional.empty();

@@ -157,7 +157,6 @@ class DefaultRuntimeEngineSharedPartTest {
 
     /** A handler whose answers the tests set, which keeps what it was asked. */
     private static final class Handler implements AgentHandler {
-
         private static volatile java.util.function.Function<ServeRequest, String> answer = request -> "done";
 
         private static volatile boolean shouldAsk;

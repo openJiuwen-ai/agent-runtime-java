@@ -124,6 +124,8 @@ public final class GoalContext {
 
     /**
      * Space in the authenticated creation scope.
+     *
+     * @return space identifier of the goal
      */
     public String getSpaceId() {
         return spaceId;
@@ -131,6 +133,8 @@ public final class GoalContext {
 
     /**
      * Set by the goal service when creating or restoring the record.
+     *
+     * @param newSpaceId space associated with the goal
      */
     public void setSpaceId(String newSpaceId) {
         this.spaceId = newSpaceId;
@@ -138,6 +142,8 @@ public final class GoalContext {
 
     /**
      * Optional project in the authenticated creation scope.
+     *
+     * @return project identifier of the goal
      */
     public String getProjectId() {
         return projectId;
@@ -145,6 +151,8 @@ public final class GoalContext {
 
     /**
      * Set by the goal service when creating or restoring the record.
+     *
+     * @param newProjectId project associated with the goal
      */
     public void setProjectId(String newProjectId) {
         this.projectId = newProjectId;
@@ -152,6 +160,8 @@ public final class GoalContext {
 
     /**
      * The session boundary is fixed at goal creation.
+     *
+     * @return session scope established when the goal was created
      */
     public SessionKey sessionKey() {
         return new SessionKey(agentId, sessionId, userId, tenantId, spaceId, projectId);
@@ -528,6 +538,8 @@ public final class GoalContext {
 
     /**
      * Version of the committed goal snapshot, independent of the business plan revision.
+     *
+     * @return revision used for the next conditional write
      */
     public long getRevision() {
         return revision;
@@ -535,6 +547,8 @@ public final class GoalContext {
 
     /**
      * For the store and serializers. A caller must retain the revision it read.
+     *
+     * @param value revision read from storage
      */
     public void setRevision(long value) {
         revision = value;

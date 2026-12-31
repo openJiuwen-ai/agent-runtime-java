@@ -27,6 +27,8 @@ public record GoalResumeInfo(String pendingTodoId, String pendingInteractionId, 
 
     /**
      * Resume information for a goal that waits for nothing.
+     *
+     * @return resume information with no pending operation
      */
     public static GoalResumeInfo none() {
         return NONE;

@@ -51,6 +51,10 @@ final class AgentRunner {
 
     private final AgentHandler handler;
 
+    AgentRunner(AgentHandler handler) {
+        this.handler = handler;
+    }
+
     /** How a call to the agent ended. */
     enum Outcome {
         /** The agent needs the user to answer. */
@@ -75,10 +79,6 @@ final class AgentRunner {
          * @param messageId message the event belongs to
          */
         void emit(EventType type, Object payload, String messageId);
-    }
-
-    AgentRunner(AgentHandler handler) {
-        this.handler = handler;
     }
 
     /**
@@ -230,6 +230,9 @@ final class AgentRunner {
 
     /**
      * Reads what the run is about from the request the engine built.
+     *
+     * @param request invocation prepared by the engine
+     * @return run context reconstructed from request metadata
      */
     private static RunContext contextOf(ServeRequest request) {
         Map<String, Object> metadata = request.getMetadata();
@@ -261,6 +264,10 @@ final class AgentRunner {
 
     /**
      * Unwrap known handler envelopes without interpreting already published text as another envelope.
+     *
+     * @param answer final response supplied by the handler
+     * @param chunks answer text already delivered in fragments
+     * @return answer text extracted from the handler response
      */
     private static String publicAnswer(Object answer, StringBuilder chunks) {
         Object value = answer;

@@ -56,6 +56,8 @@ public final class GoalContextCheckpointer extends Checkpointer {
 
     /**
      * Also keeps the state of the sessions of goals that the given goal service knows.
+     *
+     * @param goalService service providing goal storage
      */
     void keepIn(com.openjiuwen.service.spec.goal.GoalService goalService) {
         if (!services.contains(goalService)) {
@@ -66,6 +68,8 @@ public final class GoalContextCheckpointer extends Checkpointer {
 
     /**
      * The checkpointer used for sessions that belong to no goal.
+     *
+     * @return delegate for sessions without a goal
      */
     Checkpointer others() {
         return other;
@@ -73,6 +77,8 @@ public final class GoalContextCheckpointer extends Checkpointer {
 
     /**
      * Uses the given checkpointer for sessions that belong to no goal from now on.
+     *
+     * @param checkpointer delegate for sessions outside the goal engine
      */
     void useForOtherSessions(Checkpointer checkpointer) {
         other = checkpointer;
@@ -201,6 +207,8 @@ public final class GoalContextCheckpointer extends Checkpointer {
 
     /**
      * The goal of the session the current thread works on for the checkpointer; {@code null} for none.
+     *
+     * @return current thread's goal identifier, or {@code null} outside a goal
      */
     static String currentGoal() {
         return GOAL.get();

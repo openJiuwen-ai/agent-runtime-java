@@ -58,16 +58,6 @@ public class DefaultGoalService implements GoalService {
     private final List<Consumer<GoalChange>> listeners = new CopyOnWriteArrayList<>();
 
     /**
-     * A change of the state of a goal, told to the listeners of the service.
-     *
-     * @param goalId identifier of the goal
-     * @param previous the state before the change; {@code null} when the goal was just created
-     * @param context the goal after the change
-     */
-    public record GoalChange(String goalId, GoalStatus previous, GoalContext context) {
-    }
-
-    /**
      * Creates a service that keeps its contexts in memory and uses the system clock.
      */
     public DefaultGoalService() {
@@ -92,6 +82,16 @@ public class DefaultGoalService implements GoalService {
     public DefaultGoalService(GoalStore store, Clock clock) {
         this.store = store;
         this.clock = clock;
+    }
+
+    /**
+     * A change of the state of a goal, told to the listeners of the service.
+     *
+     * @param goalId identifier of the goal
+     * @param previous the state before the change; {@code null} when the goal was just created
+     * @param context the goal after the change
+     */
+    public record GoalChange(String goalId, GoalStatus previous, GoalContext context) {
     }
 
     /**
@@ -369,6 +369,9 @@ public class DefaultGoalService implements GoalService {
 
     /**
      * Returns a copy so that the stored context changes only through a commit.
+     *
+     * @param source context to copy
+     * @return independent copy of the supplied context
      */
     private static GoalContext copyOf(GoalContext source) {
         GoalContext copy = new GoalContext();

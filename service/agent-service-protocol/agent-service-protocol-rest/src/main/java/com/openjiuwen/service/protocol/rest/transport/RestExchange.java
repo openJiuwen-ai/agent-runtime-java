@@ -56,6 +56,13 @@ public final class RestExchange {
 
     /**
      * The operation is evaluated exactly once, including when the caller chooses one JSON response.
+     *
+     * @param request incoming HTTP request
+     * @param response HTTP response to write
+     * @param agent identifier of the selected agent
+     * @param isObserving whether the request observes an existing goal
+     * @param operation asynchronous action for the current call
+     * @return completion handle for the asynchronous exchange
      */
     public DeferredResult<Void> execute(HttpServletRequest request, HttpServletResponse response,
             String agent, boolean isObserving, Function<Call, Mono<Void>> operation) {
@@ -98,6 +105,9 @@ public final class RestExchange {
 
         /**
          * Resolves the caller using the configured REST binding.
+         *
+         * @param binding REST settings for the selected agent
+         * @return verified subject of the request
          */
         public TrustedSubject authenticate(Binding binding) {
             customizer = binding.customizer();
@@ -108,6 +118,10 @@ public final class RestExchange {
 
         /**
          * Checks access to the requested operation and validates the response media type.
+         *
+         * @param action requested operation
+         * @param scope resource identifiers for the access check
+         * @param isStream whether the response uses server-sent events
          */
         public void authorize(String action, Map<String, Object> scope, boolean isStream) {
             this.action = action;
@@ -135,6 +149,9 @@ public final class RestExchange {
 
         /**
          * Writes the authorized events to the SSE connection.
+         *
+         * @param events events to deliver in order
+         * @return completion signal for the event stream
          */
         public Mono<Void> stream(Flux<RestEvent> events) {
             Flux<RestEvent> source = isObserving ? events : events.timeout(timeout);
@@ -146,6 +163,9 @@ public final class RestExchange {
 
         /**
          * Writes one response after checking that the caller still has access.
+         *
+         * @param result completed reply to serialize
+         * @return completion signal for the response write
          */
         public Mono<Void> json(Mono<CallResult> result) {
             return result.publishOn(Schedulers.boundedElastic()).doOnNext(value -> {

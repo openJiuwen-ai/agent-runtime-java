@@ -33,6 +33,9 @@ public record GoalSummary(String goalId, String sessionId, String userId, String
 
     /**
      * Creates a summary of a goal.
+     *
+     * @param goal goal to inspect
+     * @return summary of the supplied goal
      */
     public static GoalSummary of(GoalContext goal) {
         return new GoalSummary(goal.getGoalId(), goal.getSessionId(), goal.getUserId(),

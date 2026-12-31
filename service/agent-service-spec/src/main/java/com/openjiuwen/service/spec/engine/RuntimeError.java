@@ -23,6 +23,10 @@ public record RuntimeError(String code, String message) {
 
     /**
      * Creates an error.
+     *
+     * @param code public error code
+     * @param message client-visible error description
+     * @return error carrying the supplied code and message
      */
     public static RuntimeError of(String code, String message) {
         return new RuntimeError(code, message);

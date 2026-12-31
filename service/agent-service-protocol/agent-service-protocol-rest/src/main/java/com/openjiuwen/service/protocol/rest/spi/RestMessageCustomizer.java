@@ -19,6 +19,11 @@ import java.util.Map;
 public interface RestMessageCustomizer {
     /**
      * Return the body to decode and authorize. Only selected bodyFields reach the agent as metadata.body.
+     *
+     * @param request metadata of the incoming REST call
+     * @param body JSON body for the current delivery
+     * @param bodyFields destination for additional request metadata
+     * @return request body for the standard decoder
      */
     default ObjectNode onRequest(InboundRequest request, ObjectNode body, Map<String, String> bodyFields) {
         return body;
@@ -26,6 +31,10 @@ public interface RestMessageCustomizer {
 
     /**
      * Return one JSON body for this delivery. The object is private to this response or SSE event.
+     *
+     * @param context display identifiers for this response
+     * @param body JSON body for the current delivery
+     * @return body to encode for this response or event
      */
     default ObjectNode onResponse(DisplayContext context, ObjectNode body) {
         return body;

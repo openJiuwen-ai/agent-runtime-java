@@ -27,6 +27,9 @@ public record GoalQuery(String agentId, String sessionId, String userId, List<Go
 
     /**
      * A query for the open goals of a session.
+     *
+     * @param sessionId identifier of the conversation
+     * @return query covering active, waiting and suspended goals in the session
      */
     public static GoalQuery openGoalsOf(String sessionId) {
         return new GoalQuery(null, sessionId, null,

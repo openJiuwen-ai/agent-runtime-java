@@ -37,6 +37,9 @@ public record OutputEvent(String goalId, String runId, String messageId, long se
 
     /**
      * Extract formal MESSAGE text without losing whitespace or treating display notices as answers.
+     *
+     * @param payload message payload to inspect
+     * @return answer text including whitespace, or {@code null} for other content
      */
     public static String answerChunk(Object payload) {
         if (payload instanceof Map<?, ?> fields && "final_answer_chunk".equals(fields.get("event"))) {
