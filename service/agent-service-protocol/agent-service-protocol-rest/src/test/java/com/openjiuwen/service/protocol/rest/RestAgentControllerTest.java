@@ -274,6 +274,7 @@ class RestAgentControllerTest {
             assertThat(perform(observe().param("after", "1").header("Last-Event-ID", "2")).getStatus())
                     .isEqualTo(400);
             assertThat(perform(observe().param("after", "-1")).getStatus()).isEqualTo(400);
+            assertThat(perform(observe().param("after", "9223372036854775808")).getStatus()).isEqualTo(400);
             assertThat(engine.subscriptions).isEmpty();
             engine.events = Flux.error(new EngineRequestException(RuntimeError.of(RuntimeErrorCode.EVENT_GAP, "gap")));
             assertThat(perform(observe().header("Last-Event-ID", "100")).getStatus()).isEqualTo(409);
@@ -281,6 +282,17 @@ class RestAgentControllerTest {
                     .containsExactly(new SubscriptionRequest("travel", "G1", null, 100L, OWNER));
             assertThat(engine.sent).isEmpty();
             assertThat(engine.controls).isEmpty();
+        }
+
+        @Test
+        void missingCursorAndExplicitZeroRemainDistinct() throws Exception {
+            engine.events = Flux.just(event(1, EventType.RESULT, "done"));
+            assertThat(perform(observe()).getStatus()).isEqualTo(200);
+            assertThat(perform(observe().param("after", "0").header("Last-Event-ID", "0")).getStatus())
+                    .isEqualTo(200);
+            assertThat(engine.subscriptions).containsExactly(
+                    new SubscriptionRequest("travel", "G1", null, null, OWNER),
+                    new SubscriptionRequest("travel", "G1", null, 0L, OWNER));
         }
 
         @Test

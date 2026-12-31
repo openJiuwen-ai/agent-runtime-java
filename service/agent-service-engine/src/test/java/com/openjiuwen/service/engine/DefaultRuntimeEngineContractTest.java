@@ -56,6 +56,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -105,14 +106,6 @@ class DefaultRuntimeEngineContractTest {
         List<OutputEvent> events = engine.stream(message).collectList().block(TIMEOUT);
         assertThat(events).as("events of the turn").isNotNull();
         return events;
-    }
-
-    private static void awaitRelease(CountDownLatch release) {
-        try {
-            release.await(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-        }
     }
 
     @Nested
@@ -294,15 +287,15 @@ class DefaultRuntimeEngineContractTest {
         void queuedGoalRunsBeforeTheNextInputOfTheActiveGoal() throws Exception {
             agent.hasGoals = true;
             CountDownLatch started = new CountDownLatch(1);
-            CountDownLatch release = new CountDownLatch(1);
+            var release = new CompletableFuture<Void>();
             CountDownLatch calls = new CountDownLatch(3);
             agent.blocked = () -> {
                 started.countDown();
-                awaitRelease(release);
+                release.orTimeout(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS).join();
                 calls.countDown();
             };
-            try {
             DefaultRuntimeEngine engine = engine(1);
+            try {
                 Receipt first = engine.submit(user("s", "m1", "hotel", USER)).block(TIMEOUT);
                 assertThat(started.await(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)).isTrue();
                 engine.submit(user("s", "m2", "flight", USER)).block(TIMEOUT);
@@ -310,8 +303,9 @@ class DefaultRuntimeEngineContractTest {
                         user("s", "m3", "add breakfast", USER).content(), Target.goal(first.goalId()),
                         Trigger.USER_INPUT, Map.of())).block(TIMEOUT);
             } finally {
-                release.countDown();
+                release.complete(null);
             }
+            release.join();
             assertThat(calls.await(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)).isTrue();
             assertThat(agent.requests).extracting(request -> request.getMessages().get(0).get("content"))
                     .containsExactly("hotel", "flight", "add breakfast");
@@ -321,19 +315,25 @@ class DefaultRuntimeEngineContractTest {
         void threeSessions_atCapacityOne_allRun() throws Exception {
             // Given: one run at a time; the first run blocks until the others are submitted
             DefaultRuntimeEngine engine = engine(1);
-            CountDownLatch release = new CountDownLatch(1);
+            var release = new CompletableFuture<Void>();
             CountDownLatch firstStarted = new CountDownLatch(1);
             agent.blocked = () -> {
                 firstStarted.countDown();
-                awaitRelease(release);
+                release.orTimeout(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS).join();
             };
 
             // When
-            engine.submit(user("a", "a1", "first", USER)).block(TIMEOUT);
-            assertThat(firstStarted.await(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)).isTrue();
-            Receipt second = engine.submit(user("b", "b1", "second", USER)).block(TIMEOUT);
-            Receipt third = engine.submit(user("c", "c1", "third", USER)).block(TIMEOUT);
-            release.countDown();
+            Receipt second;
+            Receipt third;
+            try {
+                engine.submit(user("a", "a1", "first", USER)).block(TIMEOUT);
+                assertThat(firstStarted.await(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)).isTrue();
+                second = engine.submit(user("b", "b1", "second", USER)).block(TIMEOUT);
+                third = engine.submit(user("c", "c1", "third", USER)).block(TIMEOUT);
+            } finally {
+                release.complete(null);
+            }
+            release.join();
 
             // Then: every accepted input runs, also the one of the session that queued last
             long deadline = System.nanoTime() + TIMEOUT.toNanos();
@@ -389,10 +389,10 @@ class DefaultRuntimeEngineContractTest {
             // Given: placing the input takes as long as the test wants
             agent.hasGoals = true;
             CountDownLatch started = new CountDownLatch(1);
-            CountDownLatch release = new CountDownLatch(1);
+            var release = new CompletableFuture<Void>();
             agent.decision = context -> {
                 started.countDown();
-                awaitRelease(release);
+                release.orTimeout(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS).join();
                 return InputDecision.newGoal();
             };
 
@@ -401,10 +401,15 @@ class DefaultRuntimeEngineContractTest {
             agent.answer = request -> "done";
             DefaultRuntimeEngine engine = engine(4);
             Flux<OutputEvent> stream = engine.stream(user("s", "m1", "hi", USER));
-            stream.subscribe();
-            long returned = System.nanoTime() - before;
-            assertThat(started.await(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)).isTrue();
-            release.countDown();
+            long returned;
+            try {
+                stream.subscribe();
+                returned = System.nanoTime() - before;
+                assertThat(started.await(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)).isTrue();
+            } finally {
+                release.complete(null);
+            }
+            release.join();
 
             // Then: subscribing returned at once; the placement runs on a thread of the engine
             assertThat(Duration.ofNanos(returned)).isLessThan(Duration.ofSeconds(2));

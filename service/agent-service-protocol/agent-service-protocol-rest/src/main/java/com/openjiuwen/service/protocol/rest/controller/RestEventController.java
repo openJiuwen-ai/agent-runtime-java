@@ -23,7 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.request.async.DeferredResult;
 
 import java.util.Map;
-import java.util.Optional;
+import java.util.OptionalLong;
 
 /**
  * Read an existing goal's retained and live events. Ownership is checked by the engine.
@@ -58,7 +58,9 @@ public final class RestEventController {
             Binding binding = bindings.get(agentId, true);
             TrustedSubject subject = call.authenticate(binding);
             call.authorize("subscribe", Map.of("agentId", agentId, "goalId", goalId), true);
-            SubscriptionRequest subscription = new SubscriptionRequest(agentId, goalId, null, after(request), subject);
+            OptionalLong cursor = after(request);
+            Long sequence = cursor.isPresent() ? cursor.getAsLong() : null;
+            SubscriptionRequest subscription = new SubscriptionRequest(agentId, goalId, null, sequence, subject);
             RestProjection projection = new RestProjection(agentId, null);
             AnswerBuffer buffer = new AnswerBuffer();
             return call.stream(engine.subscribe(subscription)
@@ -66,25 +68,25 @@ public final class RestEventController {
         });
     }
 
-    private static Long after(HttpServletRequest request) {
+    private static OptionalLong after(HttpServletRequest request) {
         String[] values = request.getParameterValues("after");
-        Optional<Long> query = cursor(request.getParameter("after"));
-        Optional<Long> header = cursor(request.getHeader("Last-Event-ID"));
+        OptionalLong query = cursor(request.getParameter("after"));
+        OptionalLong header = cursor(request.getHeader("Last-Event-ID"));
         if (values != null && values.length > 1 || query.isPresent() && header.isPresent() && !query.equals(header)) {
             throw new ProtocolDecodeException("conflicting cursors");
         }
-        return query.or(() -> header).orElse(null);
+        return query.isPresent() ? query : header;
     }
 
-    private static Optional<Long> cursor(String value) {
+    private static OptionalLong cursor(String value) {
         if (value == null) {
-            return Optional.empty();
+            return OptionalLong.empty();
         }
         try {
             if (!value.matches("[0-9]{1,19}")) {
                 throw new ProtocolDecodeException("invalid cursor");
             }
-            return Optional.of(Long.valueOf(value));
+            return OptionalLong.of(Long.parseLong(value));
         } catch (NumberFormatException overflow) {
             throw new ProtocolDecodeException("invalid cursor", overflow);
         }
