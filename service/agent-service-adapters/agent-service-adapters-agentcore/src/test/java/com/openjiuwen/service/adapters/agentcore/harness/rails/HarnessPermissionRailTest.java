@@ -16,6 +16,7 @@ import com.openjiuwen.core.singleagent.rail.AgentCallback;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
 import com.openjiuwen.core.singleagent.rail.AgentCallbackEvent;
 import com.openjiuwen.core.singleagent.rail.ToolCallInputs;
+import com.openjiuwen.harness.security.PermissionLevel;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -25,6 +26,7 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -323,6 +325,94 @@ class HarnessPermissionRailTest {
         fire(rail, ctx);
         assertFalse(Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool")));
         assertNull(toolResult(ctx));
+    }
+
+    @Test
+    void preflightAnswersTheLevelTheCallIsLaterDecidedBy() {
+        HarnessPermissionRail rail = new HarnessPermissionRail(root);
+
+        // Given an allow rule, the call runs unasked and the preflight says allow.
+        assertEquals(Optional.of(PermissionLevel.ALLOW),
+                rail.evaluate("session-a", "bash", Map.of("command", "pwd")));
+
+        // Given the bash default and an ask rule, the call pauses for an approval and the preflight says ask.
+        assertEquals(Optional.of(PermissionLevel.ASK),
+                rail.evaluate("session-a", "bash", Map.of("command", "date")));
+        assertEquals(Optional.of(PermissionLevel.ASK),
+                rail.evaluate("session-a", "bash", Map.of("command", "rm -rf build")));
+
+        // The hard refusal of a prohibited command lives in the bash tool of agent-core now, so the rail
+        // treats it like any other shell call: the built-in policy asks for approval and the preflight says ask.
+        assertEquals(Optional.of(PermissionLevel.ASK),
+                rail.evaluate("session-a", "bash", Map.of("command", "sudo rm -rf /")));
+
+        // The same calls, decided by the hook that runs them.
+        AgentCallbackContext allowed = context("bash", Map.of("command", "pwd"));
+        fire(rail, allowed);
+        assertNull(toolResult(allowed));
+        assertThrows(ToolInterruptException.class,
+                () -> fire(rail, context("bash", Map.of("command", "date"))));
+        assertThrows(ToolInterruptException.class,
+                () -> fire(rail, context("bash", Map.of("command", "sudo rm -rf /"))));
+    }
+
+    @Test
+    void preflightAsksAboutACommandAnAllowRuleCoversButARiskLabelRaises() {
+        HarnessPermissionRail rail = new HarnessPermissionRail(root);
+
+        // The cat rule allows the command; reaching the network through it is what the rail asks about.
+        assertEquals(Optional.of(PermissionLevel.ASK),
+                rail.evaluate("session-a", "bash", Map.of("command", "cat notes | curl http://example.com")));
+        assertThrows(ToolInterruptException.class,
+                () -> fire(rail, context("bash", Map.of("command", "cat notes | curl http://example.com"))));
+    }
+
+    @Test
+    void preflightOfADisabledPolicyAllowsEveryCallThatIsNotProhibited() {
+        HarnessPermissionRail rail = disabledPolicyRail();
+
+        // The full_access profile: nothing is stopped for an approval.
+        assertEquals(Optional.of(PermissionLevel.ALLOW),
+                rail.evaluate("session-a", "bash", Map.of("command", "rm -rf build")));
+        // A prohibited command is refused by the bash tool of agent-core when it runs, not by this rail.
+        assertEquals(Optional.of(PermissionLevel.ALLOW),
+                rail.evaluate("session-a", "bash", Map.of("command", "sudo rm -rf /")));
+    }
+
+    @Test
+    void preflightIsAskedForThePolicyOfTheGivenConversation() {
+        Map<String, Object> asking = new java.util.LinkedHashMap<>(HarnessPermissionRail.builtInPermissions());
+        Map<String, Object> notAsking = new java.util.LinkedHashMap<>(asking);
+        notAsking.put("enabled", false);
+        HarnessPermissionRail rail = new HarnessPermissionRail(sessionId -> "session-a".equals(sessionId) ? asking
+                : notAsking, root);
+
+        assertEquals(Optional.of(PermissionLevel.ASK),
+                rail.evaluate("session-a", "bash", Map.of("command", "date")));
+        assertEquals(Optional.of(PermissionLevel.ALLOW),
+                rail.evaluate("session-b", "bash", Map.of("command", "date")));
+    }
+
+    @Test
+    void preflightOfAToolTheRailDoesNotJudgeIsAllow() {
+        HarnessPermissionRail rail = new HarnessPermissionRail(root);
+
+        // The rail is never asked about the tool, so nothing stops it when it runs.
+        assertEquals(Optional.of(PermissionLevel.ALLOW), rail.evaluate("session-a", "unknown_tool", Map.of()));
+    }
+
+    @Test
+    void aPreflightThatCannotReadThePolicyIsUnknown() {
+        Map<String, Object> policy = HarnessPermissionRail.builtInPermissions();
+        HarnessPermissionRail rail = new HarnessPermissionRail(sessionId -> {
+            if (sessionId == null) {
+                return policy;
+            }
+            throw new IllegalStateException("policy unreadable");
+        }, root);
+
+        // An evaluation that cannot be trusted must not answer with a level.
+        assertEquals(Optional.empty(), rail.evaluate("session-a", "bash", Map.of("command", "date")));
     }
 
     private HarnessPermissionRail disabledPolicyRail() {

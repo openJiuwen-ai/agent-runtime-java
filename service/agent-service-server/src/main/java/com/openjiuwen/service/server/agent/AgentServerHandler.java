@@ -5,6 +5,10 @@
 package com.openjiuwen.service.server.agent;
 
 import com.openjiuwen.runtime.cron.CronJobMethodDispatcher;
+import com.openjiuwen.service.adapters.agentcore.harness.a4p.A4PExecutionData;
+import com.openjiuwen.service.adapters.agentcore.harness.a4p.A4PExecutionRegistry;
+import com.openjiuwen.service.adapters.agentcore.harness.a4p.A4PRuntime;
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseAgentOptions;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.AgentPool;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseAgentOptions;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseCapabilityException;
@@ -105,6 +109,8 @@ public final class AgentServerHandler implements E2ARequestHandler {
     private static final Set<String> WORK_MODES = Set.of("work", "code");
     private static final int HISTORY_PAGE_SIZE = 50;
     private static final int HISTORY_WINDOW = 200;
+    private static final Duration DELETED_SESSION_RETENTION = Duration.ofMinutes(5);
+    private static final int MAX_DELETED_SESSION_TOMBSTONES = 1024;
     private static final String DEFAULT_CHANNEL = "web";
     private static final String DEFAULT_LANGUAGE = "zh-CN";
     private static final String PROFILE_AUTOMATIC = "automatic";
@@ -119,6 +125,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
     private final Path workspaceRoot;
     private final Path agentHome;
     private final ConcurrentHashMap<String, PausedTurn> pausedTurns = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Instant> recentlyDeletedSessions = new ConcurrentHashMap<>();
 
     /**
      * The session storage the personal edition and the tests use: fixed paths, built once at construction
@@ -155,6 +162,9 @@ public final class AgentServerHandler implements E2ARequestHandler {
     /** Optional scheduled-task dispatchers wired by the instance; may be {@code null}. */
     private final CronJobMethodDispatcher cronDispatcher;
     private final HeartbeatJobMethodHandler heartbeatHandler;
+
+    /** Handler of the A4P User Authorizer RPCs; {@code null} leaves A4P out. */
+    private final A4PRequestHandler a4pHandler;
 
     /**
      * Creates the handler.
@@ -347,6 +357,43 @@ public final class AgentServerHandler implements E2ARequestHandler {
             EnterpriseWorkspace workspace, PermissionRequestHandler permissionHandler,
             AgentServerExtensions extensions, AgentPool agentPool,
             CronJobMethodDispatcher cronDispatcher, HeartbeatJobMethodHandler heartbeatHandler) {
+        this(store, models, routing, orchestrator, workspaceRoot, agentHome, projects,
+                configHandler, sessionResourcesReleaser, enterpriseOptions, workspace, permissionHandler,
+                extensions, agentPool, cronDispatcher, heartbeatHandler, null);
+    }
+
+    /**
+     * Creates the handler with every optional part plus the A4P User Authorizer RPC handler.
+     *
+     * @param store session storage of the personal edition
+     * @param models the reader of config.yaml
+     * @param routing the process-wide handler that cancels or clears a conversation
+     * @param orchestrator the orchestrator that runs the turns
+     * @param workspaceRoot the root directory of the workspace
+     * @param agentHome the home directory of the agent
+     * @param projects project registry of the personal edition, may be {@code null}
+     * @param configHandler handler of the configuration RPCs, may be {@code null}
+     * @param sessionResourcesReleaser called with the session identifier when a session is deleted; {@code null}
+     *                                when the runtime has nothing to drop
+     * @param enterpriseOptions the enterprise configuration source, {@code EMPTY} for the personal edition
+     * @param workspace the workspace interface, may be {@code null} for the personal edition
+     * @param permissionHandler handler of the permission configuration RPCs, may be {@code null}
+     * @param extensions skills and MCP servers, may be {@code null}
+     * @param agentPool the pool that lends agents, which clears what a deleted session left in them;
+     *                  {@code null} when the runtime keeps no agents
+     * @param cronDispatcher dispatcher of {@code cron.job.*}, may be {@code null}
+     * @param heartbeatHandler handler of {@code heartbeat.*}, may be {@code null}
+     * @param a4pHandler handler of the A4P RPCs, may be {@code null}
+     * @since 2026-12-30
+     */
+    public AgentServerHandler(SessionStore store, YamlModelConfigReader models, RoutingAgentHandler routing,
+            ServeOrchestrator orchestrator, Path workspaceRoot,
+            Path agentHome, ProjectStore projects, ConfigRequestHandler configHandler,
+            Consumer<String> sessionResourcesReleaser, EnterpriseAgentOptions enterpriseOptions,
+            EnterpriseWorkspace workspace, PermissionRequestHandler permissionHandler,
+            AgentServerExtensions extensions, AgentPool agentPool,
+            CronJobMethodDispatcher cronDispatcher, HeartbeatJobMethodHandler heartbeatHandler,
+            A4PRequestHandler a4pHandler) {
         this.personalStore = store;
         this.models = models;
         this.routing = routing;
@@ -361,6 +408,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         this.agentPool = agentPool;
         this.cronDispatcher = cronDispatcher;
         this.heartbeatHandler = heartbeatHandler;
+        this.a4pHandler = a4pHandler;
         this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
         this.agentHome = agentHome.toAbsolutePath().normalize();
     }
@@ -786,21 +834,109 @@ public final class AgentServerHandler implements E2ARequestHandler {
 
     @Override
     public HandlerResult deleteSession(E2ARequestContext request) {
-        return authorizedSession(request).map(metadata -> {
-            // Only asks the runtime to drop its state for the session. The outcome does not decide the
-            // deletion: the session is its files, and the checkpoints kept for it expire on their own, so a
-            // checkpointer that is slow or down must not keep a session from being deleted.
-            releaseSessionResources(metadata.sessionId());
-            storesOf(request).sessions().delete(metadata.sessionId());
-            pausedTurns.remove(metadata.sessionId());
-            releaseSessionRuntime(metadata.sessionId());
-            // The session goes for good: its skill approvals are tombstoned, so a late answer cannot revive them.
-            EnterpriseSkillAuthorization.clearDeleted(metadata.sessionId(), sessionsRootOf(request), agentHome);
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("session_id", metadata.sessionId());
-            return HandlerResult.ok(payload);
-        }).orElseGet(() -> HandlerResult.fail(E2AConstants.CODE_SESSION_NOT_FOUND,
-                "Session not found: " + request.sessionId()));
+        Optional<SessionMetadata> authorized = authorizedSession(request);
+        if (authorized.isEmpty()) {
+            if (sessionById(request).isPresent()) {
+                return HandlerResult.fail(E2AConstants.CODE_SESSION_NOT_FOUND,
+                        "Session not found: " + request.sessionId());
+            }
+            if (isRecentlyDeleted(request.sessionId())) {
+                // Python accepts a repeated delete while the session's cleanup is still finalizing. The Java
+                // implementation removes the files synchronously, so a recent tombstone keeps the same
+                // idempotent receipt for callers that delete a cron execution session after its job.
+                return HandlerResult.ok(deletedSessionReceipt(request.sessionId()));
+            }
+            return HandlerResult.fail(E2AConstants.CODE_NOT_FOUND,
+                    "Session not found: " + request.sessionId());
+        }
+        SessionMetadata metadata = authorized.get();
+        // Only asks the runtime to drop its state for the session. The outcome does not decide the
+        // deletion: the session is its files, and the checkpoints kept for it expire on their own, so a
+        // checkpointer that is slow or down must not keep a session from being deleted.
+        releaseSessionResources(metadata.sessionId());
+        storesOf(request).sessions().delete(metadata.sessionId());
+        rememberDeletedSession(metadata.sessionId());
+        pausedTurns.remove(metadata.sessionId());
+        releaseSessionRuntime(metadata.sessionId());
+        // The session goes for good: its skill approvals are tombstoned, so a late answer cannot revive them.
+        EnterpriseSkillAuthorization.clearDeleted(metadata.sessionId(), sessionsRootOf(request), agentHome);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("session_id", metadata.sessionId());
+        return HandlerResult.ok(payload);
+    }
+
+    /**
+     * Reads a session without applying the ownership rule, to tell a missing session from another user's.
+     *
+     * @param request the request naming the session
+     * @return the stored session, or empty when absent or the identifier is malformed
+     */
+    private Optional<SessionMetadata> sessionById(E2ARequestContext request) {
+        String sessionId = request.sessionId();
+        if (sessionId == null || sessionId.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            return storesOf(request).sessions().get(sessionId);
+        } catch (IllegalArgumentException malformed) {
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * Records a session whose files this handler has just removed, so a repeated cleanup delete is idempotent.
+     *
+     * @param sessionId identifier of the deleted session
+     */
+    private void rememberDeletedSession(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return;
+        }
+        Instant now = Instant.now();
+        if (recentlyDeletedSessions.size() >= MAX_DELETED_SESSION_TOMBSTONES) {
+            Instant cutoff = now.minus(DELETED_SESSION_RETENTION);
+            recentlyDeletedSessions.entrySet().removeIf(entry -> entry.getValue().isBefore(cutoff));
+        }
+        if (recentlyDeletedSessions.size() < MAX_DELETED_SESSION_TOMBSTONES) {
+            recentlyDeletedSessions.put(sessionId, now);
+        }
+    }
+
+    /**
+     * Tells whether this handler recently deleted the session.
+     *
+     * @param sessionId identifier of the session
+     * @return true while the tombstone is fresh
+     */
+    private boolean isRecentlyDeleted(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return false;
+        }
+        Instant deletedAt = recentlyDeletedSessions.get(sessionId);
+        if (deletedAt == null) {
+            return false;
+        }
+        if (deletedAt.plus(DELETED_SESSION_RETENTION).isBefore(Instant.now())) {
+            recentlyDeletedSessions.remove(sessionId, deletedAt);
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Builds the accepted-delete receipt Python returns while a session's delete is finalizing.
+     *
+     * @param sessionId identifier of the deleted session
+     * @return the receipt payload
+     */
+    private static Map<String, Object> deletedSessionReceipt(String sessionId) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("session_id", sessionId);
+        payload.put("accepted", true);
+        payload.put("finalizing", false);
+        payload.put("stop_pending", false);
+        payload.put("project_id", "");
+        return payload;
     }
 
     /**
@@ -990,10 +1126,16 @@ public final class AgentServerHandler implements E2ARequestHandler {
 
     @Override
     public HandlerResult interrupt(E2ARequestContext request) {
+        String intent = interruptIntent(request.params().get("intent"));
         Optional<SessionMetadata> session = authorizedSession(request);
         if (session.isEmpty()) {
-            return HandlerResult.fail(E2AConstants.CODE_SESSION_NOT_FOUND,
-                    "Session not found: " + request.sessionId());
+            if (sessionById(request).isPresent()) {
+                return HandlerResult.fail(E2AConstants.CODE_SESSION_NOT_FOUND,
+                        "Session not found: " + request.sessionId());
+            }
+            // Python cancel_request answers an already ended or absent session with success instead of an
+            // error: there is no live execution left to stop, and the caller treats that as an idle stop.
+            return HandlerResult.ok(interruptAlreadyIdlePayload(request.sessionId(), intent));
         }
         String sessionId = session.get().sessionId();
         // The dispatcher has already cancelled the stream and owns the pending-approval rollback. What is
@@ -1001,12 +1143,28 @@ public final class AgentServerHandler implements E2ARequestHandler {
         // model loop.
         boolean isCancelled = stopAgent(sessionId);
         pausedTurns.remove(sessionId);
-        String intent = interruptIntent(request.params().get("intent"));
         if (!"supplement".equals(intent)) {
             // A cancelled task releases the temporary permissions its skills were granted.
             EnterpriseSkillAuthorization.revoke(sessionId, "task_cancelled", sessionsRootOf(request), agentHome);
         }
         return HandlerResult.ok(interruptPayload(sessionId, intent, isCancelled));
+    }
+
+    /**
+     * Builds the Python-compatible {@code already_idle} answer for a session that has no live execution.
+     *
+     * @param sessionId the session named by the request
+     * @param intent the intent of the interrupt, {@code cancel} or {@code supplement}
+     * @return the payload of the interrupt answer
+     */
+    private static Map<String, Object> interruptAlreadyIdlePayload(String sessionId, String intent) {
+        Map<String, Object> payload = interruptPayload(sessionId, intent, false);
+        payload.put("has_active_task", false);
+        payload.put("work_stopped", true);
+        payload.put("resumable", false);
+        payload.put("outcome", "already_idle");
+        payload.put("message", "当前会话任务已终止");
+        return payload;
     }
 
     /**
@@ -1656,24 +1814,47 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * @param execution the execution that reports the turn to its channel
      * @param serve the request for the orchestrator
      */
-    private static void execute(ChatTurn turn, ChatExecution execution, ServeRequest serve) {
-        E2ARequestContext.TenantIdentity tenant = turn.request().tenantIdentity();
-        if (tenant == null) {
-            // The personal edition has no tenant to confine to: the agent works in its own workspace.
-            execution.run(serve);
-            return;
+    private void execute(ChatTurn turn, ChatExecution execution, ServeRequest serve) {
+        E2ARequestContext request = turn.request();
+        String sessionId = turn.sessionId();
+        boolean hasA4p = a4pHandler != null;
+        if (hasA4p) {
+            Object profileRaw = serve.getMetadata().get(SessionMetadata.PermissionSelection.KEY);
+            String profile = profileRaw == null ? SessionMetadata.PermissionSelection.PROFILE_DEFAULT
+                    : String.valueOf(profileRaw);
+            A4PExecutionRegistry.TurnInput input = new A4PExecutionRegistry.TurnInput(request.requestId(),
+                    sessionId, channel(request), "", request.userId(), request.metadata(), request.params(),
+                    request.method());
+            A4PExecutionData data = A4PExecutionRegistry.build(input);
+            A4PRuntime runtime = a4pHandler.runtime();
+            runtime.activate(data);
+            A4PRequestHandler.TurnConfig config = a4pHandler.resolveTurnConfig(request, sessionId, profile);
+            runtime.bindSessionConfig(sessionId, config.a4p(), config.permissions(), request.requestId());
         }
-        // The tenant workspace is bound for the whole turn: the tools the agent runs on this thread confine to
-        // the tenant's directories, and the binding is restored before the thread serves the next request.
-        Path agentRoot = turn.stores().agentRoot();
-        String agentId = "";
-        if (serve.getMetadata().get("agent_identity") instanceof Map<?, ?> identity
-                && identity.get("agent_id") instanceof String text) {
-            agentId = text;
-        }
-        try (EnterpriseRequestScope scope = EnterpriseRequestScope.open(tenant.groupId(), tenant.botId(),
-                tenant.userId(), agentId, agentRoot.resolve("workspace"))) {
-            execution.run(serve);
+        try {
+            E2ARequestContext.TenantIdentity tenant = request.tenantIdentity();
+            if (tenant == null) {
+                // The personal edition has no tenant to confine to: the agent works in its own workspace.
+                execution.run(serve);
+                return;
+            }
+            // The tenant workspace is bound for the whole turn: the tools the agent runs on this thread confine to
+            // the tenant's directories, and the binding is restored before the thread serves the next request.
+            Path agentRoot = turn.stores().agentRoot();
+            String agentId = "";
+            if (serve.getMetadata().get("agent_identity") instanceof Map<?, ?> identity
+                    && identity.get("agent_id") instanceof String text) {
+                agentId = text;
+            }
+            try (EnterpriseRequestScope scope = EnterpriseRequestScope.open(tenant.groupId(), tenant.botId(),
+                    tenant.userId(), agentId, agentRoot.resolve("workspace"))) {
+                execution.run(serve);
+            }
+        } finally {
+            if (hasA4p) {
+                a4pHandler.runtime().unbindSessionConfig(sessionId, request.requestId());
+                a4pHandler.runtime().release(sessionId, request.requestId());
+            }
         }
     }
 
@@ -1810,15 +1991,21 @@ public final class AgentServerHandler implements E2ARequestHandler {
         }
         // The agent of this turn is assembled from the profile recorded at this moment, which is why the profile
         // cannot change while a turn runs. Only the name travels to the assembly, never an agent-core type.
-        // Scheduled runs are unattended: Python resolves cron execution sessions outside the interactive
-        // permission flow, so tools must not wait for a human approval that can never arrive.
+        // Scheduled runs are unattended. In the personal edition a run without A4P preauthorization goes
+        // outside the interactive permission flow, so no tool waits for a human approval that can never arrive.
+        // A run that keeps the profile relies on the A4P gate: a call an A4P token covers is let through and any
+        // other call the policy asks about fails closed. An enterprise run always keeps the profile, because its
+        // guardrail does not depend on A4P.
         boolean isCronSession = (session.cronId() != null && !session.cronId().isBlank())
                 || (session.sessionId() != null && session.sessionId().startsWith("cron-"));
-        metadata.put(SessionMetadata.PermissionSelection.KEY, isCronSession
+        boolean shouldKeepDefaultForA4p = isCronSession && a4pHandler != null
+                && a4pHandler.shouldKeepDefaultPermissionForCron(source, session.sessionId());
+        String profile = isCronSession && !shouldKeepDefaultForA4p
                 ? SessionMetadata.PermissionSelection.PROFILE_FULL_ACCESS
                 : session.permissionSelection() == null
                         ? SessionMetadata.PermissionSelection.PROFILE_DEFAULT
-                        : session.permissionSelection().profile());
+                        : session.permissionSelection().profile();
+        metadata.put(SessionMetadata.PermissionSelection.KEY, profile);
         request.setMetadata(metadata);
     }
 
@@ -2080,7 +2267,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         // malformed id alike, so a malformed id is NOT_FOUND here too, not BAD_REQUEST.
         Optional<ProjectMetadata> found = findProject(stores.projects(), rawProjectId);
         if (found.isEmpty()) {
-            return HandlerResult.fail(E2AConstants.CODE_NOT_FOUND, "project not found: " + rawProjectId);
+            return HandlerResult.fail(E2AConstants.CODE_NOT_FOUND, "project not found: '" + rawProjectId + "'");
         }
         ProjectMetadata project = found.get();
         if (project.isHidden()) {
@@ -2192,6 +2379,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         for (SessionMetadata metadata : matching) {
             Map<String, Object> item = deleteCronSession(stores.sessions(), metadata);
             if (Boolean.TRUE.equals(item.get("ok"))) {
+                rememberDeletedSession(metadata.sessionId());
                 succeeded++;
             } else {
                 failed++;
@@ -2349,6 +2537,14 @@ public final class AgentServerHandler implements E2ARequestHandler {
         HistoryRecord record = new HistoryRecord(recordId, role, requestId, channelId, timestamp,
                 content, eventType, status, "", 0.0D, payload);
         sessions.appendHistory(sessionId, record);
+    }
+
+    @Override
+    public HandlerResult handleA4P(E2ARequestContext request) {
+        if (a4pHandler == null) {
+            return E2ARequestHandler.super.handleA4P(request);
+        }
+        return a4pHandler.handle(request);
     }
 
     @Override

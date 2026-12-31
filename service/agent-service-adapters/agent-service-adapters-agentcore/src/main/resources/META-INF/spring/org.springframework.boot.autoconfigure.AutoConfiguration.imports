@@ -2,3 +2,4 @@ com.openjiuwen.service.adapters.agentcore.autoconfigure.MiddlewareAdaptersAutoCo
 com.openjiuwen.service.adapters.agentcore.autoconfigure.MemoryAdaptersAutoConfiguration
 com.openjiuwen.service.adapters.agentcore.autoconfigure.AgentCoreAdaptersAutoConfiguration
 com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseConfiguration
+com.openjiuwen.service.adapters.agentcore.harness.enterprise.GatewayDataSourceAutoConfiguration

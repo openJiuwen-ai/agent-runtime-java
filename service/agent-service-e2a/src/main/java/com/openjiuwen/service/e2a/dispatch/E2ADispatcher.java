@@ -166,6 +166,9 @@ public final class E2ADispatcher {
                 case "models.zen_entries" -> unary(channel, request, handler.zenEntries(request));
                 case "cron.sessions.delete" -> unary(channel, request, handler.deleteCronSessions(request));
                 case "history.append_record" -> unary(channel, request, handler.appendHistoryRecord(request));
+                case "a4p.config.get", "a4p.config.update", "a4p.authorization.pending",
+                        "a4p.authorization.complete", "a4p.authorization.reject",
+                        "a4p.authorization.reprepare" -> unary(channel, request, handler.handleA4P(request));
                 case "workspace.tree" -> unary(channel, request, handler.workspaceTree(request));
                 case "agent_templates.list" -> unary(channel, request, handler.listAgentTemplates(request));
                 case "agent_templates.show" -> unary(channel, request, handler.showAgentTemplate(request));

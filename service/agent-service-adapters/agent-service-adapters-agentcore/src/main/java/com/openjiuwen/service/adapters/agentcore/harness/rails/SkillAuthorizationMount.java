@@ -13,6 +13,7 @@ import com.openjiuwen.harness.rails.skills.SkillLifecycleEvents;
 import com.openjiuwen.harness.security.PermissionEngine;
 import com.openjiuwen.harness.security.skillauthorization.SkillGrantStore;
 import com.openjiuwen.harness.security.skillauthorization.SkillPermissionSchema;
+import com.openjiuwen.service.adapters.agentcore.harness.a4p.A4PPermissionGate;
 import com.openjiuwen.service.adapters.agentcore.enterprise.capabilities.skills.FileSkillGrantStore;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessOptions.RememberedPermission;
 
@@ -65,11 +66,12 @@ public final class SkillAuthorizationMount {
      *        fixed policy
      * @param decisionSink receives the permission decisions the user asked to be remembered, {@code null}
      *        for none
+     * @param a4pGate the A4P gate the permission rail consults before asking the user, {@code null} for none
      */
     public record MountRequest(SkillGrantStore store, Map<String, Object> policy, Path workspaceRoot,
             Supplier<List<?>> registry, Supplier<Object> skillDirectories, Collection<String> registeredTools,
             Integer staleInvokeLimit, Function<String, Map<String, Object>> policyProvider,
-            Consumer<RememberedPermission> decisionSink) {
+            Consumer<RememberedPermission> decisionSink, A4PPermissionGate a4pGate) {
     }
 
     /**
@@ -124,10 +126,12 @@ public final class SkillAuthorizationMount {
                 .build();
         // The permission rail follows the policy provider of the instance when there is one, and otherwise the
         // policy the gate decides against.
+        // The rail keeps the A4P gate it has without the feature: a call an A4P token covers must not be
+        // asked about again because an active skill projects its overlay into the policy.
         HarnessPermissionRail permission = request.policyProvider() == null
-                ? new HarnessPermissionRail(policy, root, gate, request.registeredTools())
+                ? new HarnessPermissionRail(policy, root, gate, request.registeredTools(), request.a4pGate())
                 : new HarnessPermissionRail(request.policyProvider(), root, request.decisionSink(), gate,
-                        request.registeredTools());
+                        request.registeredTools(), request.a4pGate());
 
         // Only a store that persists its state in session files carries the active skill and needs to be
         // brought in step with the switch.

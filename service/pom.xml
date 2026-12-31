@@ -76,7 +76,6 @@
         <module>agent-service-e2a</module>
         <module>agent-service-server</module>
         <module>agent-service-heartbeat</module>
-        <module>agent-service-cron-verify</module>
         <module>agent-service-demo</module>
         <module>agent-service-demo/example/support</module>
         <module>agent-service-demo/example/redis</module>

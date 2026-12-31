@@ -12,7 +12,7 @@ Location. Flip `Coverage: [ ]` to `[x]` when a test exists.
 | 004 | Thread pool creation discipline |
 | 005 | Enterprise cron multi-replica claim and 5/7-field cron parity |
 | 006 | Heartbeat job control plane limits, policies and scheduler state machine |
-| 007 | Enterprise cron Redis permission hold and team round completion state |
+| 007 | Enterprise cron Redis permission hold and cross-replica coordination |
 | 008 | Personal-edition cron on the Java AgentServer (file store, E2A execution, server push) |
 
 Scenario vs case: a scenario is a hazard that *might* break (upfront

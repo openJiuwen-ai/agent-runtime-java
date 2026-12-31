@@ -503,6 +503,12 @@ License: Apache License Version 2.0
 Copyright (c) Alibaba Group
 Please see above for the full Apache License Version 2.0 text.
 
+Software: HikariCP 7.0.2
+
+License: Apache License Version 2.0
+Copyright (c) 2013-2025 Brett Wooldridge
+Please see above for the full Apache License Version 2.0 text.
+
 Software: SQLite JDBC 3.50.3.0
 
 License: Apache License Version 2.0

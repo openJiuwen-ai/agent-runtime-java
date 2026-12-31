@@ -60,6 +60,16 @@
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
         </dependency>
+        <!--
+          HikariCP 通过 spring-boot-starter-jdbc 引入，用于为企业版网关数据库提供统一的 DataSource Bean。
+          保持 optional：只有运行企业版 AgentServer 的宿主模块（agent-service-server）声明该 starter，
+          演示模块不额外引入 JDBC 自动配置。
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-jdbc</artifactId>
+            <optional>true</optional>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-autoconfigure</artifactId>
