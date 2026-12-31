@@ -66,7 +66,7 @@ class DefaultRuntimeEngineSharedPartTest {
 
     private static com.openjiuwen.service.spec.engine.InboundMessage input(String text) {
         return com.openjiuwen.service.spec.engine.InboundMessage.userInput("agent-1", "session-1", "m-" + text,
-                new com.openjiuwen.service.spec.engine.TrustedSubject("tenant-1", "user-1", "default"),
+                new com.openjiuwen.service.spec.engine.TrustedSubject("tenant-1", "user-1", "default", null),
                 List.of(com.openjiuwen.service.spec.engine.ContentPart.text(text)));
     }
 

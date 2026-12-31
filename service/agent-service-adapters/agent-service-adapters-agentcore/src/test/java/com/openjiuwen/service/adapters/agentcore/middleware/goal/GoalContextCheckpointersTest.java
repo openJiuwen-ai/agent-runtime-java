@@ -31,6 +31,9 @@ class GoalContextCheckpointersTest {
 
     private static final String NAME = "__core_checkpoint__";
 
+    private static final CreateGoal CREATE_GOAL =
+            new CreateGoal("agent-1", "session-1", "tenant-1", "user-1", "book a hotel", null, null);
+
     private GoalService goals;
 
     @BeforeEach
@@ -44,8 +47,7 @@ class GoalContextCheckpointersTest {
     @Test
     void setAndGet_bytesAreKeptWithTheGoalAndReadBack() {
         // Given
-        String goalId = goals.create(new CreateGoal("agent-1", "session-1", "tenant-1", "user-1", "book a hotel"))
-                .getGoalId();
+        String goalId = goals.create(CREATE_GOAL).getGoalId();
         BaseKVStore store = new GoalContextKvStore(List.of(goals));
         String key = "tenant-1:" + GoalSessionIds.ofGoal("session-1", goalId) + ":agent_state_blobs";
         byte[] state = "the conversation".getBytes(StandardCharsets.UTF_8);
@@ -72,8 +74,7 @@ class GoalContextCheckpointersTest {
     @Test
     void pipeline_readsAndWritesAsOneStep() {
         // Given
-        String goalId = goals.create(new CreateGoal("agent-1", "session-1", "tenant-1", "user-1", "book a hotel"))
-                .getGoalId();
+        String goalId = goals.create(CREATE_GOAL).getGoalId();
         BaseKVStore store = new GoalContextKvStore(List.of(goals));
         String key = "tenant-1:" + GoalSessionIds.ofGoal("session-1", goalId) + ":agent_state_blobs";
 
@@ -105,8 +106,7 @@ class GoalContextCheckpointersTest {
     void use_secondGoalService_goalIsKeptByTheServiceThatKnowsIt() {
         // Given
         GoalService other = new InMemoryGoalService();
-        String goalId = other.create(new CreateGoal("agent-1", "session-1", "tenant-1", "user-1", "book a hotel"))
-                .getGoalId();
+        String goalId = other.create(CREATE_GOAL).getGoalId();
         BaseKVStore store = new GoalContextKvStore(List.of(other, goals));
         String key = "tenant-1:" + GoalSessionIds.ofGoal("session-1", goalId) + ":agent_state_blobs";
 
@@ -153,8 +153,7 @@ class GoalContextCheckpointersTest {
     @Test
     void keyNamesNoGoal_theGoalOfTheSessionTheThreadWorksOnIsUsed() {
         // Given: Core keeps some state under a key that names no session.
-        String goalId = goals.create(new CreateGoal("agent-1", "session-1", "tenant-1", "user-1", "book a hotel"))
-                .getGoalId();
+        String goalId = goals.create(CREATE_GOAL).getGoalId();
         BaseKVStore store = new GoalContextKvStore(List.of(goals));
         String key = "agent_state_blobs";
 

@@ -72,7 +72,7 @@ class InMemoryGoalServiceTest {
     }
 
     private GoalContext newGoal() {
-        return service.create(new CreateGoal("agent-1", "session-1", "tenant-1", "user-1", "book a hotel"));
+        return service.create(new CreateGoal("agent-1", "session-1", "tenant-1", "user-1", "book a hotel", null, null));
     }
 
     private static GoalContext closed(GoalContext goal, GoalOutcome outcome) {
@@ -89,7 +89,7 @@ class InMemoryGoalServiceTest {
         @Test
         void create_validCommand_startsActiveWithOneStatusChange() {
             // Given
-            CreateGoal command = new CreateGoal("agent-1", "session-1", "tenant-1", "user-1", "book");
+            CreateGoal command = new CreateGoal("agent-1", "session-1", "tenant-1", "user-1", "book", null, null);
 
             // When
             GoalContext goal = service.create(command);
@@ -279,7 +279,8 @@ class InMemoryGoalServiceTest {
             GoalContext achieved = service.read(newGoal().getGoalId());
             service.commit(closed(achieved, GoalOutcome.ACHIEVED));
             GoalContext open = newGoal();
-            GoalContext other = service.create(new CreateGoal("agent-1", "session-2", null, "user-1", "x"));
+            GoalContext other = service.create(
+                    new CreateGoal("agent-1", "session-2", null, "user-1", "x", null, null));
 
             // When
             List<GoalSummary> summaries = service.query(GoalQuery.openGoalsOf("session-1"));
@@ -345,7 +346,7 @@ class InMemoryGoalServiceTest {
         @Test
         void writeSessionRecord_secondWriteMergesEntries() {
             // Given
-            SessionKey key = new SessionKey("agent-1", "session-1", "user-1");
+            SessionKey key = new SessionKey("agent-1", "session-1", "user-1", null, null, null);
             service.writeSessionRecord(key, Map.of("choice", "book-hotel"));
 
             // When
@@ -359,7 +360,8 @@ class InMemoryGoalServiceTest {
         @Test
         void readSessionRecord_nothingWritten_returnsEmpty() {
             // Given + When + Then
-            assertThat(service.readSessionRecord(new SessionKey("agent-1", "session-1", "user-1"))).isEmpty();
+            SessionKey key = new SessionKey("agent-1", "session-1", "user-1", null, null, null);
+            assertThat(service.readSessionRecord(key)).isEmpty();
         }
     }
 
@@ -456,7 +458,7 @@ class InMemoryGoalServiceTest {
         InMemoryGoalStore store = new InMemoryGoalStore();
         DefaultGoalService first = new DefaultGoalService(store);
         DefaultGoalService second = new DefaultGoalService(store);
-        SessionKey key = new SessionKey("agent", "session", "user");
+        SessionKey key = new SessionKey("agent", "session", "user", null, null, null);
         IntStream.range(0, 200).parallel().forEach(i -> {
             DefaultGoalService writer = i % 2 == 0 ? first : second;
             writer.updateSessionRecord(key, current -> Map.of("count", (int) current.getOrDefault("count", 0) + 1));
