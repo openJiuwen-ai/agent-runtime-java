@@ -8,7 +8,6 @@ import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessOptions;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpLease;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpServerSpec;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpUnavailableException;
-import com.openjiuwen.service.adapters.agentcore.harness.tools.ManagedCommandRuntime;
 import com.openjiuwen.service.server.extension.TurnEquipment;
 import com.openjiuwen.service.server.session.SessionMetadata;
 import com.openjiuwen.service.spec.dto.ServeRequest;
@@ -19,7 +18,7 @@ import java.util.Collection;
 import java.util.List;
 
 /**
- * Assembles the agent of one turn: connects its MCP servers, borrows its command runtime, then builds it.
+ * Assembles the agent of one turn: connects its MCP servers, then builds it.
  *
  * <p>The MCP servers come first because they are the step most likely to fail, and a turn that cannot have them must
  * not start. When a step fails, everything the earlier steps acquired is released before the failure is reported.
@@ -29,7 +28,6 @@ import java.util.List;
 public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedFactory {
     private final LeaseSource leases;
     private final InstanceServers instanceServers;
-    private final CommandRuntimeRegistry runtimes;
     private final Path fallbackWorkspace;
     private final InstanceOptions instanceOptions;
     private final AgentBuilder builder;
@@ -38,14 +36,13 @@ public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedF
      * Creates the factory.
      *
      * @param leases source of the MCP servers; not asked for a turn without servers
-     * @param runtimes owner of the command runtimes
      * @param fallbackWorkspace the directory an agent works in when its request names none
      * @param instanceOptions adds the options of the instance a request names
      * @param builder builds the agent
      */
-    public EquippedAgentFactory(LeaseSource leases, CommandRuntimeRegistry runtimes, Path fallbackWorkspace,
+    public EquippedAgentFactory(LeaseSource leases, Path fallbackWorkspace,
             InstanceOptions instanceOptions, AgentBuilder builder) {
-        this(leases, request -> McpLease.none(), runtimes, fallbackWorkspace, instanceOptions, builder);
+        this(leases, request -> McpLease.none(), fallbackWorkspace, instanceOptions, builder);
     }
 
     /**
@@ -53,16 +50,14 @@ public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedF
      *
      * @param leases source of the MCP servers; not asked for a turn without servers
      * @param instanceServers source of the MCP servers of the instance a request names
-     * @param runtimes owner of the command runtimes
      * @param fallbackWorkspace the directory an agent works in when its request names none
      * @param instanceOptions adds the options of the instance a request names
      * @param builder builds the agent
      */
-    public EquippedAgentFactory(LeaseSource leases, InstanceServers instanceServers, CommandRuntimeRegistry runtimes,
+    public EquippedAgentFactory(LeaseSource leases, InstanceServers instanceServers,
             Path fallbackWorkspace, InstanceOptions instanceOptions, AgentBuilder builder) {
         this.leases = leases;
         this.instanceServers = instanceServers;
-        this.runtimes = runtimes;
         this.fallbackWorkspace = fallbackWorkspace;
         this.instanceOptions = instanceOptions;
         this.builder = builder;
@@ -135,7 +130,7 @@ public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedF
             if (!refused.isEmpty()) {
                 throw new McpUnavailableException(refused, true);
             }
-            agent = buildWithRuntime(profile, equipment, request, workspace, lease);
+            agent = buildWithLease(profile, equipment, request, workspace, lease);
         } finally {
             if (agent == null) {
                 lease.close();
@@ -144,28 +139,19 @@ public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedF
         return agent;
     }
 
-    private AgentHandler buildWithRuntime(ModelProfile profile, TurnEquipment equipment, ServeRequest request,
+    private AgentHandler buildWithLease(ModelProfile profile, TurnEquipment equipment, ServeRequest request,
             Path workspace, McpLease lease) {
-        ManagedCommandRuntime runtime = runtimes.acquire(workspace);
-        AgentHandler agent = null;
-        try {
-            HarnessOptions.Builder options = HarnessOptions.builder()
-                    .commandRuntime(runtime)
-                    .disableSkills(equipment.disabledSkills())
-                    .mcpLease(lease)
-                    // The permission engine asks before a restricted tool runs unless the session chose
-                    // full access; the E2A handler writes the choice of the session into the request.
-                    .permissionPolicy(!SessionMetadata.PermissionSelection.PROFILE_FULL_ACCESS
-                            .equals(permissionProfileOf(request)));
-            equipment.skillDirectories().forEach(directory -> options.addSkillDirectory(directory.toString()));
-            instanceOptions.apply(options, request, workspace);
-            agent = builder.build(profile, workspace, options.build());
-        } finally {
-            if (agent == null) {
-                runtimes.release(workspace);
-            }
-        }
-        return new CommandScopedAgentHandler(agent, runtimes, workspace, lease);
+        HarnessOptions.Builder options = HarnessOptions.builder()
+                .disableSkills(equipment.disabledSkills())
+                .mcpLease(lease)
+                // The permission engine asks before a restricted tool runs unless the session chose
+                // full access; the E2A handler writes the choice of the session into the request.
+                .permissionPolicy(!SessionMetadata.PermissionSelection.PROFILE_FULL_ACCESS
+                        .equals(permissionProfileOf(request)));
+        equipment.skillDirectories().forEach(directory -> options.addSkillDirectory(directory.toString()));
+        instanceOptions.apply(options, request, workspace);
+        AgentHandler agent = builder.build(profile, workspace, options.build());
+        return new LeaseScopedAgentHandler(agent, lease);
     }
 
     /**

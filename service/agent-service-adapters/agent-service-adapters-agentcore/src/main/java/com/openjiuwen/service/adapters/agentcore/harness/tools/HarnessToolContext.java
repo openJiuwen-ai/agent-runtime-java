@@ -18,17 +18,16 @@ import java.util.Objects;
  *
  * @param workspaceRoot the directory the file tools may read and write
  * @param environment the process environment the web tools read their configuration from
- * @param commandRuntime the owner of the command tool's processes, {@code null} leaves the command tool out
  */
-public record HarnessToolContext(Path workspaceRoot, Map<String, String> environment,
-        ManagedCommandRuntime commandRuntime) {
+public record HarnessToolContext(Path workspaceRoot, Map<String, String> environment) {
+
     /**
-     * Create a context from the workspace layout and the process environment, without a command runtime.
+     * Create a context from the workspace layout and the process environment.
      *
      * @param workspaceRoot the workspace directory
      */
     public HarnessToolContext(Path workspaceRoot) {
-        this(workspaceRoot, System.getenv(), null);
+        this(workspaceRoot, System.getenv());
     }
 
     /**
@@ -36,22 +35,11 @@ public record HarnessToolContext(Path workspaceRoot, Map<String, String> environ
      *
      * @param workspaceRoot the workspace directory, required
      * @param environment the process environment, {@code null} means none
-     * @param commandRuntime the command process owner, {@code null} leaves the command tool out
      * @throws IllegalArgumentException when the workspace root is missing
      */
     public HarnessToolContext {
         Objects.requireNonNull(workspaceRoot, "workspaceRoot is required");
         workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
         environment = environment == null ? Map.of() : Map.copyOf(environment);
-    }
-
-    /**
-     * Return a copy of this context bound to one command runtime.
-     *
-     * @param runtime the command process owner of one agent
-     * @return the bound context
-     */
-    public HarnessToolContext withCommandRuntime(ManagedCommandRuntime runtime) {
-        return new HarnessToolContext(workspaceRoot, environment, runtime);
     }
 }

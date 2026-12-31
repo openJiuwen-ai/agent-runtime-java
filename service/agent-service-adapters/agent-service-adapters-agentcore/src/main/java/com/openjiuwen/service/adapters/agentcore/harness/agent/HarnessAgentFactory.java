@@ -18,6 +18,7 @@ import com.openjiuwen.harness.rails.security.SecurityRail;
 import com.openjiuwen.harness.rails.skills.SkillUseRail;
 import com.openjiuwen.harness.rails.SysOperationRail;
 import com.openjiuwen.harness.schema.config.DeepAgentConfig;
+import com.openjiuwen.harness.security.HostGuard;
 import com.openjiuwen.harness.workspace.Workspace;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.HarnessPromptTemplates;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.ResponsePromptRail;
@@ -29,8 +30,6 @@ import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessStreamEven
 import com.openjiuwen.service.adapters.agentcore.harness.cron.HarnessCronTools;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessToolContext;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessToolRegistry;
-import com.openjiuwen.service.adapters.agentcore.harness.tools.ManagedCommandRuntime;
-import com.openjiuwen.service.adapters.agentcore.harness.tools.WorkspacePaths;
 import com.openjiuwen.service.adapters.common.llm.LlmModelCatalog.ModelDefinition;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 
@@ -43,6 +42,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Builds the {@link DeepAgent} the AgentServer runs.
@@ -90,47 +90,13 @@ public final class HarnessAgentFactory {
         Objects.requireNonNull(options, "options");
         Path resolvedWorkspace = workspace(workspaceRoot);
         HarnessToolContext toolContext = new HarnessToolContext(resolvedWorkspace);
-        ManagedCommandRuntime commandRuntime = resolveCommandRuntime(options, resolvedWorkspace);
-        if (commandRuntime != null) {
-            toolContext = toolContext.withCommandRuntime(commandRuntime);
-        }
+
         List<Object> tools = new ArrayList<>(HarnessToolRegistry.defaults().build(toolContext));
         if (options.cronBackend() != null) {
             tools.addAll(HarnessCronTools.create(options.cronBackend(), options.cronContext(), LANGUAGE,
                     HARNESS_AGENT_ID));
         }
         return buildWithPrompt(model, resolvedWorkspace, options, tools);
-    }
-
-    /**
-     * Resolves the command runtime of the agent about to be built.
-     *
-     * <p>A fixed runtime, set through {@link HarnessOptions.Builder#commandRuntime(ManagedCommandRuntime)}, must
-     * be confined to the workspace the agent works in: the command tool runs every process in the runtime's
-     * directory and binds only that directory writable, so a runtime of another directory would make the agent
-     * execute in the wrong place. A runtime factory, set through
-     * {@link HarnessOptions.Builder#commandRuntimeFactory(Function)}, receives the workspace and is
-     * expected to return a runtime confined to it.
-     *
-     * <p>Both spellings of one directory are the same workspace: the runtime reports its directory resolved,
-     * the options may name it through a link, see {@link WorkspacePaths#sameDirectory(Path, Path)}.
-     *
-     * @param options the options carrying the runtime or the factory
-     * @param resolvedWorkspace the workspace the agent works in
-     * @return the runtime for the tool context, {@code null} leaves the command tool out
-     * @throws IllegalArgumentException when a fixed runtime belongs to another workspace
-     */
-    private static ManagedCommandRuntime resolveCommandRuntime(HarnessOptions options, Path resolvedWorkspace) {
-        ManagedCommandRuntime fixed = options.commandRuntime();
-        if (fixed != null) {
-            if (!WorkspacePaths.sameDirectory(fixed.workspaceRoot(), resolvedWorkspace)) {
-                throw new IllegalArgumentException("command runtime workspace " + fixed.workspaceRoot()
-                        + " does not match agent workspace " + resolvedWorkspace);
-            }
-            return fixed;
-        }
-        Function<Path, ManagedCommandRuntime> factory = options.commandRuntimeFactory();
-        return factory == null ? null : factory.apply(resolvedWorkspace);
     }
 
     /**
@@ -427,12 +393,14 @@ public final class HarnessAgentFactory {
     private static HarnessPermissionRail permissionRail(Path workspaceRoot, HarnessOptions options) {
         Function<String, Map<String, Object>> policyFactory = options.permissionPolicyFactory();
         if (policyFactory != null) {
-            return new HarnessPermissionRail(policyFactory, workspaceRoot, options.permissionDecisionSink());
+            return new HarnessPermissionRail(policyFactory, workspaceRoot, options.permissionDecisionSink(),
+                    guardOf(options));
         }
         boolean isEnabled = options.isPermissionPolicyEnabled();
         Map<String, Object> policyBody = options.permissionPolicyBody();
         if (isEnabled && policyBody == null) {
-            return new HarnessPermissionRail(workspaceRoot);
+            return new HarnessPermissionRail(HarnessPermissionRail.builtInPermissions(), workspaceRoot,
+                    guardOf(options));
         }
         return new HarnessPermissionRail(permissionPolicy(isEnabled, policyBody), workspaceRoot);
     }
@@ -491,6 +459,18 @@ public final class HarnessAgentFactory {
             policy.put("enabled", false);
         }
         return policy;
+    }
+
+    /**
+     * Gives the host process guard the options name, or {@code null} when the agent uses the guard of the
+     * process it runs in.
+     *
+     * @param options the options carrying the guard factory
+     * @return the guard, {@code null} for the one of the current process
+     */
+    private static HostGuard guardOf(HarnessOptions options) {
+        Supplier<HostGuard> factory = options.hostGuardFactory();
+        return factory == null ? null : factory.get();
     }
 
     private static Path workspace(Path workspaceRoot) {

@@ -17,13 +17,17 @@ import com.openjiuwen.harness.rails.interrupt.InterruptDecision;
 import com.openjiuwen.harness.rails.interrupt.RejectResult;
 import com.openjiuwen.harness.rails.skills.SkillAuthorizationRail;
 import com.openjiuwen.harness.rails.skills.SkillLifecycleEvents;
+import com.openjiuwen.harness.security.DeletionCountGuard;
+import com.openjiuwen.harness.security.HostGuard;
+import com.openjiuwen.harness.security.PermissionComponent;
 import com.openjiuwen.harness.security.PermissionEngine;
 import com.openjiuwen.harness.security.PermissionLevel;
 import com.openjiuwen.harness.security.PermissionResult;
 import com.openjiuwen.harness.security.skillauthorization.SkillPermissionComposer;
 import com.openjiuwen.harness.security.skillauthorization.SkillPermissionSchema;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessOptions.RememberedPermission;
-import com.openjiuwen.service.adapters.agentcore.harness.tools.CommandRiskClassifier;
+import com.openjiuwen.harness.tools.shell.bash.CommandRiskClassifier;
+import com.openjiuwen.harness.tools.shell.bash.CommandStructureGuard;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessJson;
 
 import org.slf4j.Logger;
@@ -35,6 +39,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HexFormat;
@@ -47,6 +52,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Permission rail that honors resumed approval answers before re-evaluating policy.
@@ -135,6 +141,7 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
     private final Function<AgentCallbackContext, Map<String, Object>> permissionsSupplier;
     private final Path workspaceRoot;
     private final Consumer<RememberedPermission> decisionSink;
+    private final Supplier<HostGuard> hostGuard;
     private final SkillAuthorizationRail skillGate;
 
     /**
@@ -145,7 +152,21 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
      * @param workspaceRoot directory the agent works in
      */
     public HarnessPermissionRail(Map<String, Object> permissions, Path workspaceRoot) {
-        this(permissions, workspaceRoot, null, List.of());
+        this(FixedPolicy.of(permissions), permissions, workspaceRoot, null, null, null, null);
+    }
+
+    /**
+     * Create a rail with an explicit policy snapshot and the host process guard the agent runs with. The guard
+     * refuses a command that would terminate the process the agent runs in or one it started; see
+     * {@link HostGuard}. A {@code null} guard means the one of the process the rail is built in.
+     *
+     * @param permissions the policy body, in the shape of the built-in {@code harness-permissions.yaml}
+     * @param workspaceRoot directory the agent works in
+     * @param hostGuard the guard asked with the other components, {@code null} for the one of this process
+     */
+    public HarnessPermissionRail(Map<String, Object> permissions, Path workspaceRoot, HostGuard hostGuard) {
+        this(FixedPolicy.of(permissions), permissions, workspaceRoot, null,
+                hostGuard == null ? null : () -> hostGuard, null, null);
     }
 
     /**
@@ -158,7 +179,8 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
      */
     public HarnessPermissionRail(Map<String, Object> permissions, Path workspaceRoot, SkillAuthorizationRail skillGate,
             Collection<String> registeredTools) {
-        this(FixedPolicy.of(permissions), permissions, workspaceRoot, null, skillGate, registeredTools);
+        this(FixedPolicy.of(permissions), permissions, workspaceRoot, null, null, skillGate,
+                registeredTools);
     }
 
     /**
@@ -183,7 +205,7 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
      * @param workspaceRoot directory the agent works in
      */
     public HarnessPermissionRail(Function<String, Map<String, Object>> policyProvider, Path workspaceRoot) {
-        this(policyProvider, workspaceRoot, null);
+        this(policyProvider, workspaceRoot, null, null, null, null);
     }
 
     /**
@@ -197,7 +219,23 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
      */
     public HarnessPermissionRail(Function<String, Map<String, Object>> policyProvider, Path workspaceRoot,
             Consumer<RememberedPermission> decisionSink) {
-        this(policyProvider, workspaceRoot, decisionSink, null, List.of());
+        this(policyProvider, workspaceRoot, decisionSink, null, null, null);
+    }
+
+    /**
+     * Create a rail with the host process guard the agent runs with. The guard refuses a command that would
+     * terminate the process the agent runs in or one it started; see {@link HostGuard}. A {@code null} guard
+     * means the one of the process the rail is built in.
+     *
+     * @param policyProvider gives the effective policy of a conversation
+     * @param workspaceRoot directory the agent works in
+     * @param decisionSink receives the remembered decisions, {@code null} for none
+     * @param hostGuard the guard asked with the other components, {@code null} for the one of this process
+     */
+    public HarnessPermissionRail(Function<String, Map<String, Object>> policyProvider, Path workspaceRoot,
+            Consumer<RememberedPermission> decisionSink, HostGuard hostGuard) {
+        this(policyProvider, workspaceRoot, decisionSink, hostGuard == null ? null : () -> hostGuard,
+                null, null);
     }
 
     /**
@@ -214,21 +252,30 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
     public HarnessPermissionRail(Function<String, Map<String, Object>> policyProvider, Path workspaceRoot,
             Consumer<RememberedPermission> decisionSink, SkillAuthorizationRail skillGate,
             Collection<String> registeredTools) {
+        this(policyProvider, workspaceRoot, decisionSink, null, skillGate, registeredTools);
+    }
+
+    private HarnessPermissionRail(Function<String, Map<String, Object>> policyProvider, Path workspaceRoot,
+            Consumer<RememberedPermission> decisionSink, Supplier<HostGuard> hostGuard,
+            SkillAuthorizationRail skillGate, Collection<String> registeredTools) {
         super(interceptedTools(policyProvider == null ? null : policyProvider.apply(null), registeredTools));
         this.permissionsSupplier = context -> policyProvider == null ? Map.of()
                 : normalize(policyProvider.apply(sessionIdOf(context)));
         this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
         this.decisionSink = decisionSink;
+        this.hostGuard = hostGuard;
         this.skillGate = skillGate;
     }
 
     private HarnessPermissionRail(Function<AgentCallbackContext, Map<String, Object>> supplier,
             Map<String, Object> interceptedFrom, Path workspaceRoot, Consumer<RememberedPermission> decisionSink,
-            SkillAuthorizationRail skillGate, Collection<String> registeredTools) {
+            Supplier<HostGuard> hostGuard, SkillAuthorizationRail skillGate,
+            Collection<String> registeredTools) {
         super(interceptedTools(interceptedFrom, registeredTools));
         this.permissionsSupplier = supplier;
         this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
         this.decisionSink = decisionSink;
+        this.hostGuard = hostGuard;
         this.skillGate = skillGate;
     }
 
@@ -329,11 +376,6 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
         if (skillGate != null && gateHandled(context, toolCall)) {
             // The skill gate settled this call; a second evaluation would ask for the skill tool itself.
             return approve();
-        }
-        String prohibited = prohibitedReason(toolCall);
-        if (!prohibited.isEmpty()) {
-            // The hard refusal is checked before the policy, so it does not depend on the policy being enabled.
-            return rejectWithMessage(toolCall, prohibited);
         }
         if (allows(action)) {
             // The user allowed this call when it was paused; the approval is not asked for again.
@@ -600,15 +642,6 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
                         .orElse(policy)
                 : policy;
     }
-
-    private static String prohibitedReason(ToolCall toolCall) {
-        if (!COMMAND_TOOL.equals(toolCall.getName())) {
-            return "";
-        }
-        return CommandRiskClassifier.prohibitedReason(String.valueOf(
-                toolArguments(toolCall.getArguments()).getOrDefault("command", "")));
-    }
-
     private static RejectResult rejectWithMessage(ToolCall toolCall, String message) {
         Map<String, Object> result = Map.of("success", false,
                 "error", Map.of("code", "PERMISSION_DENIED", "message", message));
@@ -683,6 +716,23 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
         String scopedRoot = CwdContext.getTenantRoot();
         Path root = scopedRoot == null || scopedRoot.isBlank()
                 ? workspaceRoot : Path.of(scopedRoot).toAbsolutePath().normalize();
-        return new PermissionEngine(permissions, null, null, root, null);
+
+        // The engine asks its components when the policy is on, so the guards are added to them here. The
+        // batch-deletion guard asks before a large removal; the structure guard refuses the shell forms that hide
+        // a command from a static read; the host guard refuses a command that would terminate the agent process
+        // or one it started. The reference implementation refuses the latter two only while its policy is on,
+        // and so does this rail, because the engine asks its components only then.
+        // The threshold is read inside the override: the engine builds its components in its constructor, before
+        // any field of a subclass is set.
+        return new PermissionEngine(permissions, null, null, root, null) {
+            @Override
+            protected List<PermissionComponent> buildComponents() {
+                List<PermissionComponent> components = new ArrayList<>(super.buildComponents());
+                components.add(new DeletionCountGuard(root, DeletionCountGuard.thresholdOf(getConfig())));
+                components.add(new CommandStructureGuard());
+                components.add(hostGuard == null ? new HostGuard() : hostGuard.get());
+                return List.copyOf(components);
+            }
+        };
     }
 }

@@ -125,7 +125,7 @@ class PackageSkillToolProviderTest {
 
     @SuppressWarnings("unchecked")
     private static Map<String, Object> invoke(Path workspace, Map<String, Object> input) throws Exception {
-        Tool tool = new PackageSkillToolProvider().createTools(new HarnessToolContext(workspace, Map.of(), null))
+        Tool tool = new PackageSkillToolProvider().createTools(new HarnessToolContext(workspace, Map.of()))
                 .get(0);
         return (Map<String, Object>) tool.invoke(input);
     }

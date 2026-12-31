@@ -22,7 +22,6 @@ import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -56,7 +55,6 @@ class SilentAgentRunnerTest {
     private final List<String> released = new ArrayList<>();
     private Work work = (workspace, observer) -> observer.onComplete();
     private FileSessionStore store;
-    private CommandRuntimeRegistry runtimes;
     private AgentServerHandler handler;
     private Path shared;
 
@@ -76,21 +74,15 @@ class SilentAgentRunnerTest {
                         api_key: key-b
                 """);
         store = new FileSessionStore(home.resolve("sessions"));
-        runtimes = new CommandRuntimeRegistry();
         RoutingAgentHandler routing = new RoutingAgentHandler((profile, request) -> {
             models.add(profile.modelName());
             return new FakeAgent();
         });
         handler = new AgentServerHandler(store, new YamlModelConfigReader(config, name -> null), routing,
-                new DefaultServeOrchestrator(routing, new ActiveStreamRegistry()), runtimes, home.resolve("workspace"),
+                new DefaultServeOrchestrator(routing, new ActiveStreamRegistry()), home.resolve("workspace"),
                 home, null, null, released::add, EnterpriseAgentOptions.EMPTY, null);
         shared = Files.createDirectories(home.resolve("shared/my skill"));
         Files.writeString(shared.resolve("old.md"), "old");
-    }
-
-    @AfterEach
-    void tearDown() {
-        runtimes.close();
     }
 
     @Test
