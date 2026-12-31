@@ -72,7 +72,6 @@ class AgentServerHandlerTest {
     private YamlModelConfigReader models;
     private RoutingAgentHandler routing;
     private RecordingOrchestrator orchestrator;
-    private CommandRuntimeRegistry commandRuntimes;
     private AgentServerHandler handler;
 
     @BeforeEach
@@ -84,14 +83,11 @@ class AgentServerHandlerTest {
         models = new YamlModelConfigReader(configFile, name -> null);
         routing = new RoutingAgentHandler((profile, request) -> new NoopHandler());
         orchestrator = new RecordingOrchestrator();
-        commandRuntimes = new CommandRuntimeRegistry();
-        handler = new AgentServerHandler(store, models, routing, orchestrator, commandRuntimes,
-                home.resolve("workspace"), home);
+        handler = new AgentServerHandler(store, models, routing, orchestrator, home.resolve("workspace"), home);
     }
 
     @AfterEach
     void tearDown() {
-        commandRuntimes.close();
     }
 
     private void writeModels(String modelName, String apiKey) throws IOException {
@@ -402,9 +398,8 @@ class AgentServerHandlerTest {
      * @return a handler built on the fields of this test
      */
     private AgentServerHandler handlerWithSessionReleaser(java.util.function.Consumer<String> releaser) {
-        return new AgentServerHandler(store, models, routing, orchestrator, commandRuntimes,
-                home.resolve("workspace"), home, null, new ConfigRequestHandler(models), releaser,
-                EnterpriseAgentOptions.EMPTY, null);
+        return new AgentServerHandler(store, models, routing, orchestrator, home.resolve("workspace"), home, null,
+                new ConfigRequestHandler(models), releaser, EnterpriseAgentOptions.EMPTY, null);
     }
 
     // --- tenant resolution (design D11, section 5.15) --------------------------------------------
@@ -725,7 +720,7 @@ class AgentServerHandlerTest {
     }
 
     private AgentServerHandler enterpriseHandler(EnterpriseAgentOptions options, AgentPool agentPool) {
-        return new AgentServerHandler(store, models, routing, orchestrator, commandRuntimes,
+        return new AgentServerHandler(store, models, routing, orchestrator,
                 home.resolve("workspace"), home, null, new ConfigRequestHandler(models), null, options, null,
                 agentPool);
     }
@@ -1268,7 +1263,7 @@ class AgentServerHandlerTest {
         Files.createDirectories(projectDir);
         ProjectMetadata created = projects.createOrRestore("code-a", projectDir.toString(), "code").project();
         AgentServerHandler withProjects = new AgentServerHandler(store, models, routing, orchestrator,
-                commandRuntimes, home.resolve("workspace"), home, projects);
+                home.resolve("workspace"), home, projects);
         String projectId = created.projectId();
         assertThat(created.projectId()).isNotBlank();
 
@@ -1357,7 +1352,7 @@ class AgentServerHandlerTest {
             }
         };
         AgentServerHandler withHeartbeat = new AgentServerHandler(store, models, routing, orchestrator,
-                commandRuntimes, home.resolve("workspace"), home, null, null, null, stub);
+                home.resolve("workspace"), home, null, null, null, stub);
 
         HandlerResult result = withHeartbeat.handleScheduled(request("heartbeat.job",
                 "action", "list", "data", Map.of("job_id", "j-1"), "session_id", "sess-1"));

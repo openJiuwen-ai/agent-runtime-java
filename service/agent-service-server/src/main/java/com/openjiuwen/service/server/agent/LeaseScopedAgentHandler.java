@@ -10,52 +10,33 @@ import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
 
-import java.nio.file.Path;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Pairs the request agent with what it borrowed for the turn: the command runtime of a {@link CommandRuntimeRegistry}
- * and the lease on its MCP servers.
+ * Pairs the request agent with the lease on its MCP servers.
  *
- * <p>Both are acquired when the agent is built and released when the agent stops, which the routing
+ * <p>The lease is acquired when the agent is built and released when the agent stops, which the routing
  * handler guarantees to do exactly once per built agent, whether the request ran to its end, failed or was
  * refused before it started. Stopping twice is harmless.
  *
  * @since 2026-12-19
  */
-public final class CommandScopedAgentHandler implements AgentHandler, ReusableAgent {
+public final class LeaseScopedAgentHandler implements AgentHandler, ReusableAgent {
     private final AgentHandler delegate;
-    private final CommandRuntimeRegistry runtimes;
-    private final Path workspace;
     private final McpLease lease;
     private final AtomicBoolean released = new AtomicBoolean();
 
     /**
-     * Wraps an agent with the runtime it uses.
+     * Wraps an agent with the lease on the MCP servers it uses.
      *
      * @param delegate the agent handler
-     * @param runtimes the registry the runtime was acquired from
-     * @param workspace the workspace the runtime is confined to
-     */
-    public CommandScopedAgentHandler(AgentHandler delegate, CommandRuntimeRegistry runtimes, Path workspace) {
-        this(delegate, runtimes, workspace, McpLease.none());
-    }
-
-    /**
-     * Wraps an agent with the runtime and the MCP servers it uses.
-     *
-     * @param delegate the agent handler
-     * @param runtimes the registry the runtime was acquired from
-     * @param workspace the workspace the runtime is confined to
      * @param lease the MCP servers of the agent
      */
-    CommandScopedAgentHandler(AgentHandler delegate, CommandRuntimeRegistry runtimes, Path workspace, McpLease lease) {
+    LeaseScopedAgentHandler(AgentHandler delegate, McpLease lease) {
         this.delegate = delegate;
-        this.runtimes = runtimes;
-        this.workspace = workspace;
         this.lease = lease;
     }
 
@@ -101,7 +82,7 @@ public final class CommandScopedAgentHandler implements AgentHandler, ReusableAg
     }
 
     /**
-     * Stops the agent, then releases the runtime, then the MCP servers; a failure of one does not skip the others.
+     * Stops the agent, then releases the MCP servers; a failure of the first does not skip the second.
      */
     @Override
     public void stop() {
@@ -109,11 +90,7 @@ public final class CommandScopedAgentHandler implements AgentHandler, ReusableAg
             delegate.stop();
         } finally {
             if (released.compareAndSet(false, true)) {
-                try {
-                    runtimes.release(workspace);
-                } finally {
-                    lease.close();
-                }
+                lease.close();
             }
         }
     }

@@ -16,9 +16,10 @@ import java.util.Map;
  * Deterministically assembles the harness-owned tools and rejects ambiguous names.
  *
  * <p>Migrated from the private repository's {@code jiuwenswarm-agents} module, {@code agents/tools} package,
- * where it is named {@code SwarmToolRegistry}. {@link #defaults()} registers the six migrated providers and the
+ * where it is named {@code SwarmToolRegistry}. {@link #defaults()} registers the five migrated providers and the
  * one for {@code package_skill}; the cron, browser, multimodal, team and external-script providers stay in the
- * private repository.
+ * private repository. The bash tool is not among them: agent-core-java registers it, with the hard refusal of
+ * prohibited commands built in.
  *
  * @since 2026-12-21
  */
@@ -34,7 +35,6 @@ public final class HarnessToolRegistry {
         return new HarnessToolRegistry()
                 .register(new WorkspaceToolProvider())
                 .register(new SendFileToolProvider())
-                .register(new CommandToolProvider())
                 .register(new WebToolProvider())
                 .register(new TodoToolProvider())
                 .register(new MemoryToolProvider())

@@ -11,11 +11,15 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.openjiuwen.core.foundation.tool.Tool;
 import com.openjiuwen.core.foundation.tool.ToolCard;
+import com.openjiuwen.core.foundation.llm.schema.ToolCall;
 import com.openjiuwen.core.runner.Runner;
+import com.openjiuwen.core.singleagent.AbilityManager.ExecutionResult;
+import com.openjiuwen.core.singleagent.rail.AgentCallbackContext;
+import com.openjiuwen.core.singleagent.rail.AgentCallbackEvent;
+import com.openjiuwen.core.singleagent.rail.ToolCallInputs;
 import com.openjiuwen.harness.deep_agent.DeepAgent;
 import com.openjiuwen.harness.rails.DeepAgentRail;
 import com.openjiuwen.harness.rails.SysOperationRail;
@@ -24,23 +28,23 @@ import com.openjiuwen.harness.rails.security.AgentGuardConfig;
 import com.openjiuwen.harness.rails.security.AgentGuardRail;
 import com.openjiuwen.harness.rails.security.DefenseMode;
 import com.openjiuwen.harness.rails.security.SecurityRail;
+import com.openjiuwen.harness.security.HostGuard;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpLease;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpUnavailableException;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.ResponsePromptRail;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.RuntimePromptRail;
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermissionRail;
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessStreamEventRail;
-import com.openjiuwen.service.adapters.agentcore.harness.tools.ManagedCommandRuntime;
 import com.openjiuwen.service.adapters.common.llm.LlmModelCatalog.ModelDefinition;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Builds real agents through {@link HarnessAgentFactory} and inspects what was wired.
@@ -82,80 +86,41 @@ class HarnessAgentFactoryTest {
     }
 
     @Test
-    void theCommandToolIsAbsentWithoutACommandRuntime() {
+    void theBashToolIsTheOneOfAgentCore() {
+        // The runtime registers no tool named bash. The one the agent reaches is registered by the
+        // sys-operation rail of agent-core and is the bash tool of agent-core, which refuses a prohibited
+        // command itself; the two never compete for the name.
         try (DeepAgent agent = HarnessAgentFactory.build(MODEL, workspace)) {
-            List<String> names = agent.getTools().keySet().stream().toList();
-            assertFalse(names.contains("bash"), "tools: " + names);
+            SysOperationRail sysOperation = agent.getRails().stream().filter(SysOperationRail.class::isInstance)
+                    .map(SysOperationRail.class::cast).findFirst().orElseThrow();
+            Tool bash = sysOperation.getTools().stream()
+                    .filter(tool -> "bash".equals(tool.getCard().getName())).findFirst().orElseThrow();
+            assertEquals("com.openjiuwen.harness.tools.shell.bash.BashTool", bash.getClass().getName());
+            assertFalse(agent.getTools().containsKey("bash"), "tools: " + agent.getTools().keySet());
+            assertFalse(agent.getTools().containsKey("process_status"), "tools: " + agent.getTools().keySet());
+            assertFalse(agent.getTools().containsKey("process_stop"), "tools: " + agent.getTools().keySet());
         }
     }
 
     @Test
-    void aRuntimeFactoryReceivesTheWorkspaceAndItsRuntimeRegistersTheCommandTool() throws IOException {
-        Path project = Files.createDirectories(workspace.resolve("projects/session-1"));
-        List<Path> seen = new ArrayList<>();
-        ManagedCommandRuntime[] created = new ManagedCommandRuntime[1];
-        HarnessOptions options = HarnessOptions.builder().commandRuntimeFactory(directory -> {
-            seen.add(directory);
-            created[0] = new ManagedCommandRuntime(directory, Map.of());
-            return created[0];
-        }).build();
+    void aCommandThatNamesNoDirectoryRunsInTheWorkspace() throws Exception {
+        // The body of the bash tool runs on a shared worker thread, whose current directory is the start
+        // directory of the process, not the workspace of the session. The runtime registers no command
+        // tool of its own any more, so the one of agent-core must run a command in the workspace when the
+        // call names no directory; otherwise an "ls" shows the agent the wrong files.
+        try (DeepAgent agent = HarnessAgentFactory.build(MODEL, workspace)) {
+            agent.ensureInitialized();
+            ToolCall call = new ToolCall();
+            call.setName("bash");
+            call.setArguments("{\"command\":\"echo x > written-by-bash.txt\"}");
 
-        DeepAgent agent;
-        try (DeepAgent built = HarnessAgentFactory.build(MODEL, project, options)) {
-            agent = built;
-            List<String> names = built.getTools().keySet().stream().toList();
-            assertTrue(names.contains("bash"), "tools: " + names);
-            assertTrue(seen.contains(project.toAbsolutePath().normalize()), "factory saw: " + seen);
-        } finally {
-            if (created[0] != null) {
-                created[0].close();
-            }
-        }
-    }
+            List<ExecutionResult> results = agent.getAbilityManager().execute(call);
 
-    @Test
-    void aFixedRuntimeOfAnotherWorkspaceIsRejectedBeforeTheAgentIsBuilt() throws IOException {
-        Path other = Files.createDirectories(workspace.resolve("elsewhere"));
-        ManagedCommandRuntime runtime = new ManagedCommandRuntime(other, Map.of());
-        try {
-            IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
-                    () -> HarnessAgentFactory.build(MODEL, workspace, HarnessOptions.builder()
-                            .commandRuntime(runtime).build()));
-
-            // the message names both directories so the assembly mistake can be located
-            assertTrue(error.getMessage().contains(other.toRealPath().toString()), error.getMessage());
-            assertTrue(error.getMessage().contains(workspace.toRealPath().toString()), error.getMessage());
-        } finally {
-            runtime.close();
-        }
-    }
-
-    @Test
-    void aFixedRuntimeOfTheSameWorkspaceRegistersTheCommandTool() {
-        ManagedCommandRuntime runtime = new ManagedCommandRuntime(workspace, Map.of());
-        try (DeepAgent agent = HarnessAgentFactory.build(MODEL, workspace,
-                HarnessOptions.builder().commandRuntime(runtime).build())) {
-            assertTrue(agent.getTools().containsKey("bash"), "tools: " + agent.getTools().keySet());
-        } finally {
-            runtime.close();
-        }
-    }
-
-    @Test
-    void aWorkspaceNamedThroughAJunctionRegistersTheCommandTool() throws IOException {
-        assumeTrue(isWindows(), "junctions exist on Windows only");
-        // the personal edition's layout: <data dir>\workspace is a junction to <data dir>\profile
-        Files.createDirectories(workspace.resolve("profile/projects/session-1"));
-        createJunction(workspace.resolve("workspace"), workspace.resolve("profile"));
-        Path throughLink = workspace.resolve("workspace").resolve("projects").resolve("session-1");
-        assertTrue(throughLink.toRealPath().toString().contains("profile"), throughLink.toRealPath().toString());
-
-        // the production factory: the runtime resolves its directory itself and reports it without the junction
-        HarnessOptions options = HarnessOptions.builder()
-                .commandRuntimeFactory(directory -> new ManagedCommandRuntime(directory, Map.of())).build();
-
-        try (DeepAgent agent = HarnessAgentFactory.build(MODEL, throughLink, options)) {
-            assertTrue(agent.getTools().containsKey("bash"), "tools: " + agent.getTools().keySet());
+            assertEquals(1, results.size());
+            assertTrue(String.valueOf(results.get(0).result()).contains("\"success\":true"),
+                    "result: " + results.get(0).result());
+            assertTrue(Files.exists(workspace.resolve("written-by-bash.txt")),
+                    "the command did not run in " + workspace + ", result: " + results.get(0).result());
         }
     }
 
@@ -180,25 +145,6 @@ class HarnessAgentFactoryTest {
                 HarnessOptions.builder().mcpLease(failing).build()));
 
         assertNull(Runner.resourceMgr().getTool(registered.get(0)));
-    }
-
-    private static boolean isWindows() {
-        return System.getProperty("os.name", "").toLowerCase().startsWith("windows");
-    }
-
-    private static void createJunction(Path link, Path target) throws IOException {
-        Process mklink = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toString(), target.toString())
-                .redirectErrorStream(true).start();
-        String output;
-        int exit;
-        try {
-            output = new String(mklink.getInputStream().readAllBytes());
-            exit = mklink.waitFor();
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException(interrupted);
-        }
-        assumeTrue(exit == 0 && Files.isDirectory(link), "mklink failed: " + output);
     }
 
     @Test
@@ -303,6 +249,33 @@ class HarnessAgentFactoryTest {
                     .map(HarnessPermissionRail.class::cast).findFirst().orElseThrow();
             assertTrue(rail.getTools().contains("a_restricted_tool"), "intercepted: " + rail.getTools());
             assertTrue(rail.getTools().contains("bash"), "intercepted: " + rail.getTools());
+        }
+    }
+
+    @Test
+    void aHostGuardFactoryOfTheOptionsIsGivenToThePermissionRail() {
+        // The guard is asked for once when the agent is built, and the rail asks it on every shell call.
+        boolean[] asked = {false};
+        HarnessOptions options = HarnessOptions.builder()
+                .permissionPolicyFactory(sessionId -> Map.of("enabled", true, "tools", Map.of("bash", "allow")))
+                .hostGuardFactory(() -> {
+                    asked[0] = true;
+                    return new HostGuard(() -> Set.of(4242L), () -> "java");
+                })
+                .build();
+        try (DeepAgent agent = HarnessAgentFactory.build(MODEL, workspace, options)) {
+            HarnessPermissionRail rail = agent.getRails().stream().filter(HarnessPermissionRail.class::isInstance)
+                    .map(HarnessPermissionRail.class::cast).findFirst().orElseThrow();
+
+            assertTrue(asked[0], "the factory was not asked");
+            ToolCall call = new ToolCall("call-1", "function", "bash", "{\"command\":\"kill 4242\"}", 0);
+            ToolCallInputs inputs = new ToolCallInputs();
+            inputs.setToolCall(call);
+            inputs.setToolName("bash");
+            inputs.setToolArgs(Map.of("command", "kill 4242"));
+            AgentCallbackContext refused = AgentCallbackContext.builder().inputs(inputs).build();
+            rail.getCallbacks().get(AgentCallbackEvent.BEFORE_TOOL_CALL).handle(refused).toCompletableFuture().join();
+            assertTrue(Boolean.TRUE.equals(refused.getExtra().get("_skip_tool")), "the guard was not asked");
         }
     }
 
