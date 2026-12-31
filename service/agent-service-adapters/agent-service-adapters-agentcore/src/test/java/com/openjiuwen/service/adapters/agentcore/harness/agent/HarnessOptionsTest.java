@@ -7,22 +7,18 @@ package com.openjiuwen.service.adapters.agentcore.harness.agent;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
-import com.openjiuwen.service.adapters.agentcore.harness.tools.ManagedCommandRuntime;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Function;
 
 /**
  * Verifies the option defaults, validation and immutability of {@link HarnessOptions}.
@@ -100,27 +96,6 @@ class HarnessOptionsTest {
                 .build();
         HarnessOptions options = HarnessOptions.builder().addMcp(first).addMcp(second).build();
         assertEquals(List.of(first, second), options.mcps());
-    }
-
-    @Test
-    void aFixedRuntimeAndARuntimeFactoryAreExclusive() {
-        Function<Path, ManagedCommandRuntime> factory = dir -> null;
-        ManagedCommandRuntime runtime = new ManagedCommandRuntime(directory, Map.of());
-        try {
-            assertThrows(IllegalArgumentException.class, () -> HarnessOptions.builder()
-                    .commandRuntime(runtime).commandRuntimeFactory(factory).build());
-        } finally {
-            runtime.close();
-        }
-    }
-
-    @Test
-    void theRuntimeFactoryReceivesWhateverItIsGiven() {
-        Function<Path, ManagedCommandRuntime> factory = dir -> null;
-        HarnessOptions options = HarnessOptions.builder().commandRuntimeFactory(factory).build();
-        assertSame(factory, options.commandRuntimeFactory());
-        assertNull(options.commandRuntime());
-        assertThrows(NullPointerException.class, () -> HarnessOptions.builder().commandRuntimeFactory(null));
     }
 
     @Test

@@ -69,7 +69,6 @@ class E2AEnterpriseFlowTest {
 
     private MockMvc mvc;
     private RecordingOrchestrator orchestrator;
-    private CommandRuntimeRegistry commandRuntimes;
     private EnterpriseWorkspace workspace;
     private Path tenantProfile;
 
@@ -84,11 +83,10 @@ class E2AEnterpriseFlowTest {
         YamlModelConfigReader models = new YamlModelConfigReader(configFile, name -> null);
         RoutingAgentHandler routing = new RoutingAgentHandler((profile, request) -> new NoopHandler());
         orchestrator = new RecordingOrchestrator();
-        commandRuntimes = new CommandRuntimeRegistry();
         workspace = new EnterpriseWorkspace(home, EnterpriseEdition.resolve("enterprise", name -> null),
                 GatewayAccess.NONE, name -> null);
         AgentServerHandler handler = new AgentServerHandler(store, models, routing, orchestrator,
-                commandRuntimes, home.resolve("workspace"), home, null, new ConfigRequestHandler(models),
+                home.resolve("workspace"), home, null, new ConfigRequestHandler(models),
                 null, templateModel(), workspace);
         Executor executor = Executors.newSingleThreadExecutor();
         E2ADispatcher dispatcher = new E2ADispatcher(handler, executor::execute);
@@ -109,7 +107,6 @@ class E2AEnterpriseFlowTest {
 
     @AfterEach
     void tearDown() {
-        commandRuntimes.close();
         workspace.close();
     }
 

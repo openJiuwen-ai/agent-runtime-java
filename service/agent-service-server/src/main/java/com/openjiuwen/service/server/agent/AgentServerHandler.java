@@ -138,7 +138,6 @@ public final class AgentServerHandler implements E2ARequestHandler {
     private final Path workspaceRoot;
     private final Path agentHome;
     private final ConcurrentHashMap<String, PausedTurn> pausedTurns = new ConcurrentHashMap<>();
-    private final CommandRuntimeRegistry commandRuntimes;
     /**
      * The session storage the personal edition and the tests use: fixed paths, built once at construction
      * (design D9). The enterprise edition resolves per request instead, see {@link #storesOf(E2ARequestContext)}.
@@ -174,15 +173,13 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * @param routing process-wide handler the orchestrator talks to; it builds the agent of each request from
      *                the model this handler binds before the request is handed over
      * @param orchestrator the SDK orchestrator that drives every chat turn
-     * @param commandRuntimes owner of the command runtimes of every agent; an interrupt terminates the
-     *                       foreground commands of the session through it
      * @param workspaceRoot directory the agent works in when the session names no project
      * @param agentHome directory holding configuration and skills
      */
     public AgentServerHandler(SessionStore store, YamlModelConfigReader models, RoutingAgentHandler routing,
-            ServeOrchestrator orchestrator, CommandRuntimeRegistry commandRuntimes, Path workspaceRoot,
+            ServeOrchestrator orchestrator, Path workspaceRoot,
             Path agentHome) {
-        this(store, models, routing, orchestrator, commandRuntimes, workspaceRoot, agentHome, null);
+        this(store, models, routing, orchestrator, workspaceRoot, agentHome, null);
     }
 
     /**
@@ -192,9 +189,9 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * @param projects project registry shared with the Python kernel, may be {@code null}
      */
     public AgentServerHandler(SessionStore store, YamlModelConfigReader models, RoutingAgentHandler routing,
-            ServeOrchestrator orchestrator, CommandRuntimeRegistry commandRuntimes, Path workspaceRoot,
+            ServeOrchestrator orchestrator, Path workspaceRoot,
             Path agentHome, ProjectStore projects) {
-        this(store, models, routing, orchestrator, commandRuntimes, workspaceRoot, agentHome, projects,
+        this(store, models, routing, orchestrator, workspaceRoot, agentHome, projects,
                 new ConfigRequestHandler(models));
     }
 
@@ -209,9 +206,9 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * @param configHandler handler of the five configuration RPCs, may be {@code null}
      */
     public AgentServerHandler(SessionStore store, YamlModelConfigReader models, RoutingAgentHandler routing,
-            ServeOrchestrator orchestrator, CommandRuntimeRegistry commandRuntimes, Path workspaceRoot,
+            ServeOrchestrator orchestrator, Path workspaceRoot,
             Path agentHome, ProjectStore projects, ConfigRequestHandler configHandler) {
-        this(store, models, routing, orchestrator, commandRuntimes, workspaceRoot, agentHome, projects,
+        this(store, models, routing, orchestrator, workspaceRoot, agentHome, projects,
                 configHandler, null, EnterpriseAgentOptions.EMPTY, null);
     }
 
@@ -227,11 +224,11 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * @param workspace the workspace interface the {@code workspace.*} methods run on, may be {@code null}
      */
     public AgentServerHandler(SessionStore store, YamlModelConfigReader models, RoutingAgentHandler routing,
-            ServeOrchestrator orchestrator, CommandRuntimeRegistry commandRuntimes, Path workspaceRoot,
+            ServeOrchestrator orchestrator, Path workspaceRoot,
             Path agentHome, ProjectStore projects, ConfigRequestHandler configHandler,
             Consumer<String> sessionResourcesReleaser, EnterpriseAgentOptions enterpriseOptions,
             EnterpriseWorkspace workspace) {
-        this(store, models, routing, orchestrator, commandRuntimes, workspaceRoot, agentHome, projects,
+        this(store, models, routing, orchestrator, workspaceRoot, agentHome, projects,
                 configHandler, sessionResourcesReleaser, enterpriseOptions, workspace, null, null);
     }
 
@@ -245,7 +242,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * @param extensions skills and MCP servers, may be {@code null}
      */
     public AgentServerHandler(SessionStore store, YamlModelConfigReader models, RoutingAgentHandler routing,
-            ServeOrchestrator orchestrator, CommandRuntimeRegistry commandRuntimes, Path workspaceRoot,
+            ServeOrchestrator orchestrator, Path workspaceRoot,
             Path agentHome, ProjectStore projects, ConfigRequestHandler configHandler,
             Consumer<String> sessionResourcesReleaser, EnterpriseAgentOptions enterpriseOptions,
             EnterpriseWorkspace workspace, PermissionRequestHandler permissionHandler,
@@ -254,7 +251,6 @@ public final class AgentServerHandler implements E2ARequestHandler {
         this.models = models;
         this.routing = routing;
         this.orchestrator = orchestrator;
-        this.commandRuntimes = commandRuntimes;
         this.personalProjects = projects;
         this.configHandler = configHandler;
         this.sessionResourcesReleaser = sessionResourcesReleaser;
@@ -691,9 +687,8 @@ public final class AgentServerHandler implements E2ARequestHandler {
         String sessionId = session.get().sessionId();
         // The dispatcher has already cancelled the stream and owns the pending-approval rollback. What is
         // left for this handler is to make the execution itself stop: interrupt the thread that runs the
-        // model loop and terminate the foreground commands the agent started for this session.
+        // model loop.
         boolean cancelled = routing.interrupt(sessionId);
-        commandRuntimes.cancelActive(sessionId);
         pausedTurns.remove(sessionId);
         String intent = interruptIntent(request.params().get("intent"));
         // The gateway decides whether an interrupt succeeded from the event type alone, and reads accepted

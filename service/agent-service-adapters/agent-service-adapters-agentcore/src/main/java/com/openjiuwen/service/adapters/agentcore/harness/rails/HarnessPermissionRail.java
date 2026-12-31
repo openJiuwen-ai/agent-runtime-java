@@ -23,9 +23,8 @@ import com.openjiuwen.harness.security.PermissionEngine;
 import com.openjiuwen.harness.security.PermissionLevel;
 import com.openjiuwen.harness.security.PermissionResult;
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessOptions.RememberedPermission;
-import com.openjiuwen.service.adapters.agentcore.harness.tools.CommandGuard;
-import com.openjiuwen.service.adapters.agentcore.harness.tools.CommandRiskClassifier;
-import com.openjiuwen.service.adapters.agentcore.harness.tools.CommandStructureGuard;
+import com.openjiuwen.harness.tools.shell.bash.CommandRiskClassifier;
+import com.openjiuwen.harness.tools.shell.bash.CommandStructureGuard;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessJson;
 
 import org.slf4j.Logger;
@@ -321,11 +320,6 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
         if (REJECT.equals(action)) {
             return reject("Rejected by user");
         }
-        String prohibited = prohibitedReason(toolCall);
-        if (!prohibited.isEmpty()) {
-            // The hard refusal is checked before the policy, so it does not depend on the policy being enabled.
-            return rejectWithMessage(toolCall, prohibited);
-        }
         if (allows(action)) {
             // The user allowed this call when it was paused; the approval is not asked for again.
             if (remembers(action)) {
@@ -543,16 +537,6 @@ public final class HarnessPermissionRail extends BaseInterruptRail {
             return "";
         }
         return text.replaceAll("[\\s_\\-]+", "_");
-    }
-
-    private static String prohibitedReason(ToolCall toolCall) {
-        if (!COMMAND_TOOL.equals(toolCall.getName())) {
-            return "";
-        }
-        // The guard judges the outer text with the classifier and then every command nested in it, so the hard
-        // refusal holds when a command wraps another command.
-        return CommandGuard.prohibitedReason(String.valueOf(
-                toolArguments(toolCall.getArguments()).getOrDefault("command", "")));
     }
 
     private static RejectResult rejectWithMessage(ToolCall toolCall, String message) {

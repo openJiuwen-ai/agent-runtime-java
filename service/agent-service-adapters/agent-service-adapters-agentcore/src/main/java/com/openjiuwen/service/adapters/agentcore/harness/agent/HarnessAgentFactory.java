@@ -29,8 +29,6 @@ import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermission
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessStreamEventRail;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessToolContext;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessToolRegistry;
-import com.openjiuwen.service.adapters.agentcore.harness.tools.ManagedCommandRuntime;
-import com.openjiuwen.service.adapters.agentcore.harness.tools.WorkspacePaths;
 import com.openjiuwen.service.adapters.common.llm.LlmModelCatalog.ModelDefinition;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 
@@ -93,49 +91,9 @@ public final class HarnessAgentFactory {
         Path resolvedWorkspace = workspace(workspaceRoot);
         HarnessToolContext toolContext = new HarnessToolContext(resolvedWorkspace);
 
-        // While an external sandbox service is connected, the command tools of this module stay out of the
-        // agent: the bash tool of agent-core runs the command through the sandbox, and it reaches the model
-        // only when no tool of this module holds the name first.
-        if (!options.isExternalSandboxEnabled()) {
-            ManagedCommandRuntime commandRuntime = resolveCommandRuntime(options, resolvedWorkspace);
-            if (commandRuntime != null) {
-                toolContext = toolContext.withCommandRuntime(commandRuntime);
-            }
-        }
         List<Object> tools = new ArrayList<>(HarnessToolRegistry.defaults().build(toolContext));
         return buildWithPrompt(HARNESS_AGENT_ID, DEFAULT_NAME, "Harness Deep agent", model, resolvedWorkspace,
                 options, tools);
-    }
-
-    /**
-     * Resolves the command runtime of the agent about to be built.
-     *
-     * <p>A fixed runtime, set through {@link HarnessOptions.Builder#commandRuntime(ManagedCommandRuntime)}, must
-     * be confined to the workspace the agent works in: the command tool runs every process in the runtime's
-     * directory and binds only that directory writable, so a runtime of another directory would make the agent
-     * execute in the wrong place. A runtime factory, set through
-     * {@link HarnessOptions.Builder#commandRuntimeFactory(Function)}, receives the workspace and is
-     * expected to return a runtime confined to it.
-     *
-     * <p>Both spellings of one directory are the same workspace: the runtime reports its directory resolved,
-     * the options may name it through a link, see {@link WorkspacePaths#sameDirectory(Path, Path)}.
-     *
-     * @param options the options carrying the runtime or the factory
-     * @param resolvedWorkspace the workspace the agent works in
-     * @return the runtime for the tool context, {@code null} leaves the command tool out
-     * @throws IllegalArgumentException when a fixed runtime belongs to another workspace
-     */
-    private static ManagedCommandRuntime resolveCommandRuntime(HarnessOptions options, Path resolvedWorkspace) {
-        ManagedCommandRuntime fixed = options.commandRuntime();
-        if (fixed != null) {
-            if (!WorkspacePaths.sameDirectory(fixed.workspaceRoot(), resolvedWorkspace)) {
-                throw new IllegalArgumentException("command runtime workspace " + fixed.workspaceRoot()
-                        + " does not match agent workspace " + resolvedWorkspace);
-            }
-            return fixed;
-        }
-        Function<Path, ManagedCommandRuntime> factory = options.commandRuntimeFactory();
-        return factory == null ? null : factory.apply(resolvedWorkspace);
     }
 
     /**

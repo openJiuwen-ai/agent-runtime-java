@@ -9,9 +9,7 @@ import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
 import com.openjiuwen.harness.security.HostGuard;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpLease;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessJson;
-import com.openjiuwen.service.adapters.agentcore.harness.tools.ManagedCommandRuntime;
 
-import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -41,9 +39,6 @@ public final class HarnessOptions {
     private final boolean isTaskLoopEnabled;
     private final int maxIterations;
     private final Duration timeout;
-    private final ManagedCommandRuntime commandRuntime;
-    private final Function<Path, ManagedCommandRuntime> commandRuntimeFactory;
-    private final boolean externalSandboxEnabled;
     private final boolean permissionPolicyEnabled;
     private final List<String> disabledSkills;
     private final McpLease mcpLease;
@@ -60,9 +55,6 @@ public final class HarnessOptions {
         this.isTaskLoopEnabled = builder.isTaskLoopEnabled;
         this.maxIterations = builder.maxIterations;
         this.timeout = builder.timeout;
-        this.commandRuntime = builder.commandRuntime;
-        this.commandRuntimeFactory = builder.commandRuntimeFactory;
-        this.externalSandboxEnabled = builder.externalSandboxEnabled;
         this.permissionPolicyEnabled = builder.permissionPolicyEnabled;
         this.disabledSkills = List.copyOf(builder.disabledSkills);
         this.mcpLease = builder.mcpLease;
@@ -178,44 +170,6 @@ public final class HarnessOptions {
     }
 
     /**
-     * Returns the runtime that executes shell commands for the agent, or {@code null} when the agent must not
-     * run commands. Without a runtime the command tools are not registered.
-     *
-     * @return the command runtime, or {@code null}
-     */
-    public ManagedCommandRuntime commandRuntime() {
-        return commandRuntime;
-    }
-
-    /**
-     * Returns the factory that creates the runtime executing shell commands for the agent, or {@code null} when
-     * the runtime is fixed by {@link #commandRuntime()} or the agent must not run commands. The factory is
-     * called once per built agent with the workspace the agent works in, so the runtime can be confined to
-     * that workspace. Without a runtime the command tools are not registered.
-     *
-     * @return the command runtime factory, or {@code null}
-     */
-    public Function<Path, ManagedCommandRuntime> commandRuntimeFactory() {
-        return commandRuntimeFactory;
-    }
-
-    /**
-     * Reports whether an external sandbox service is connected to the deployment. The command runtime of this
-     * module is the protection in use while no sandbox service is connected. While one is connected the
-     * {@code bash} tool is the one of agent-core, which runs the command through the sandbox, so the command
-     * tools of this module stay out of the agent and leave the tool name to it. A command runtime set through
-     * {@link Builder#commandRuntime(ManagedCommandRuntime)} or
-     * {@link Builder#commandRuntimeFactory(Function)} is then not registered with the agent either. The
-     * default is {@code false}.
-     *
-     * @return whether an external sandbox service is connected
-     * @since 2026-12-29
-     */
-    public boolean isExternalSandboxEnabled() {
-        return externalSandboxEnabled;
-    }
-
-    /**
      * Reports whether the permission engine of the built agent is enabled. When it is disabled, the permission
      * rail lets every tool call through without asking the user. The default is {@code true}, which applies the
      * built-in permission policy.
@@ -303,9 +257,6 @@ public final class HarnessOptions {
         private boolean isTaskLoopEnabled = true;
         private int maxIterations = DEFAULT_MAX_ITERATIONS;
         private Duration timeout = DEFAULT_TIMEOUT;
-        private ManagedCommandRuntime commandRuntime;
-        private Function<Path, ManagedCommandRuntime> commandRuntimeFactory;
-        private boolean externalSandboxEnabled;
         private boolean permissionPolicyEnabled = true;
         private final List<String> disabledSkills = new ArrayList<>();
         private McpLease mcpLease = McpLease.none();
@@ -412,50 +363,6 @@ public final class HarnessOptions {
                 throw new IllegalArgumentException("timeout must be positive");
             }
             this.timeout = value;
-            return this;
-        }
-
-        /**
-         * Sets the runtime that executes shell commands for the agent. The runtime is owned by the caller: the
-         * factory registers it with the tools but never closes it.
-         *
-         * @param runtime the command runtime, or {@code null} to leave command tools unregistered
-         * @return this builder
-         */
-        public Builder commandRuntime(ManagedCommandRuntime runtime) {
-            this.commandRuntime = runtime;
-            return this;
-        }
-
-        /**
-         * Sets the factory that creates, for every built agent, the runtime executing its shell commands. The
-         * factory is called with the workspace the agent works in; it must return a runtime confined to that
-         * workspace, or {@code null} to leave command tools unregistered for that agent. The runtime is owned by
-         * the caller: the factory registers it with the tools but never closes it. Cannot be combined with
-         * {@link #commandRuntime(ManagedCommandRuntime)}.
-         *
-         * @param factory the command runtime factory
-         * @return this builder
-         * @throws NullPointerException when the factory is missing
-         */
-        public Builder commandRuntimeFactory(Function<Path, ManagedCommandRuntime> factory) {
-            this.commandRuntimeFactory = Objects.requireNonNull(factory, "commandRuntimeFactory");
-            return this;
-        }
-
-        /**
-         * Sets whether an external sandbox service is connected to the deployment. While one is connected the
-         * command tools of this module stay out of the agent, so that the {@code bash} tool of agent-core is
-         * the one the model reaches; see {@link HarnessOptions#isExternalSandboxEnabled()}. This method does
-         * not connect a sandbox: it only decides whether the tool name is left free. The default is
-         * {@code false}.
-         *
-         * @param enabled whether an external sandbox service is connected
-         * @return this builder
-         * @since 2026-12-29
-         */
-        public Builder externalSandboxEnabled(boolean enabled) {
-            this.externalSandboxEnabled = enabled;
             return this;
         }
 
@@ -567,12 +474,8 @@ public final class HarnessOptions {
          * Builds the options.
          *
          * @return the immutable options
-         * @throws IllegalArgumentException when both a fixed runtime and a runtime factory are set
          */
         public HarnessOptions build() {
-            if (commandRuntime != null && commandRuntimeFactory != null) {
-                throw new IllegalArgumentException("commandRuntime and commandRuntimeFactory are exclusive");
-            }
             return new HarnessOptions(this);
         }
     }

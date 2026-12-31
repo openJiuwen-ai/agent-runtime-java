@@ -11,7 +11,6 @@ import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessOptions;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpLease;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpServerSpec;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpUnavailableException;
-import com.openjiuwen.service.adapters.agentcore.harness.tools.ManagedCommandRuntime;
 import com.openjiuwen.service.server.extension.TurnEquipment;
 import com.openjiuwen.service.spec.dto.QueryResponse;
 import com.openjiuwen.service.spec.dto.ServeRequest;
@@ -22,15 +21,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * Covers the assembly of a turn: the order of its steps, and that whatever was acquired is released exactly once,
- * whichever step fails.
+ * Covers the assembly of a turn: the order of its steps, and that the lease on the MCP servers is released
+ * exactly once, whichever step fails.
  *
  * @since 2026-12-23
  */
@@ -40,34 +38,22 @@ class EquippedAgentFactoryTest {
     Path home;
 
     private final List<String> steps = new ArrayList<>();
-    private final List<ManagedCommandRuntime> created = new ArrayList<>();
     private RuntimeException leaseFailure;
-    private RuntimeException runtimeFailure;
     private RuntimeException buildFailure;
     private RuntimeException stopFailure;
     private HarnessOptions options;
     private EquippedAgentFactory.InstanceOptions instanceOptions = (options, request, workspace) -> { };
 
-    private final CommandRuntimeRegistry runtimes = new CommandRuntimeRegistry(workspace -> {
-        steps.add("runtime");
-        throwIfSet(runtimeFailure);
-        ManagedCommandRuntime runtime = new ManagedCommandRuntime(workspace, Map.of());
-        created.add(runtime);
-        return runtime;
-    });
-
     @Test
     void build_allStepsSucceed_runsThemInOrderAndReleasesOnStop() {
         AgentHandler agent = factory().build(profile(), equipment(), request("default"));
 
-        assertThat(steps).containsExactly("lease tenant-a [amap]", "runtime", "build");
-        assertThat(isOpen(created.get(0))).isTrue();
+        assertThat(steps).containsExactly("lease tenant-a [amap]", "build");
 
         agent.stop();
         agent.stop();
 
-        assertThat(steps).containsExactly("lease tenant-a [amap]", "runtime", "build", "stop", "lease closed", "stop");
-        assertThat(isOpen(created.get(0))).isFalse();
+        assertThat(steps).containsExactly("lease tenant-a [amap]", "build", "stop", "lease closed", "stop");
     }
 
     @Test
@@ -77,8 +63,6 @@ class EquippedAgentFactoryTest {
         assertThat(options.skillDirectories()).containsExactly(home.resolve("builtin").toString(),
                 home.resolve("managed").toString(), home.resolve("legacy").toString());
         assertThat(options.disabledSkills()).containsExactly("pdf");
-        assertThat(options.commandRuntime()).isSameAs(created.get(0));
-        assertThat(options.isExternalSandboxEnabled()).isFalse();
         assertThat(options.isPermissionPolicyEnabled()).isTrue();
         // agent-core shares servers configured this way between all agents.
         assertThat(options.mcps()).isEmpty();
@@ -96,7 +80,7 @@ class EquippedAgentFactoryTest {
 
         factory().build(profile(), equipment(), request("default")).stop();
 
-        assertThat(steps).containsSequence("runtime", "instance workspace", "build");
+        assertThat(steps).containsSequence("instance workspace", "build");
         assertThat(options.maxIterations()).isEqualTo(7);
         assertThat(options.disabledSkills()).containsExactly("pdf");
     }
@@ -110,8 +94,7 @@ class EquippedAgentFactoryTest {
 
         assertThatThrownBy(() -> factory().build(profile(), equipment(), request("default"))).isSameAs(failure);
 
-        assertThat(steps).containsExactly("lease tenant-a [amap]", "runtime", "lease closed");
-        assertThat(isOpen(created.get(0))).isFalse();
+        assertThat(steps).containsExactly("lease tenant-a [amap]", "lease closed");
     }
 
     @Test
@@ -120,36 +103,17 @@ class EquippedAgentFactoryTest {
 
         factory().build(profile(), TurnEquipment.NONE, request("default")).stop();
 
-        assertThat(steps).containsExactly("runtime", "build", "stop");
+        assertThat(steps).containsExactly("build", "stop");
     }
 
     @Test
-    void build_externalSandboxConnected_borrowsNoRuntimeAndPassesTheSwitchToTheAgent() {
-        // The adapter leaves its command tools out while the switch is on, so a borrowed runtime would have
-        // no user; the registry is not asked at all.
-        runtimeFailure = new IllegalStateException("must not be asked");
-
-        AgentHandler agent = factory(true).build(profile(), equipment(), request("default"));
-
-        assertThat(options.isExternalSandboxEnabled()).isTrue();
-        assertThat(options.commandRuntime()).isNull();
-        assertThat(options.commandRuntimeFactory()).isNull();
-        assertThat(options.isPermissionPolicyEnabled()).isTrue();
-        agent.stop();
-
-        assertThat(steps).containsExactly("lease tenant-a [amap]", "build", "stop", "lease closed");
-        assertThat(created).isEmpty();
-    }
-
-    @Test
-    void build_externalSandboxConnected_andTheAgentFails_releasesTheLeaseOnce() {
+    void build_agentFails_releasesTheLeaseOnce() {
         buildFailure = new IllegalStateException("bad model");
 
-        assertThatThrownBy(() -> factory(true).build(profile(), equipment(), request("default")))
+        assertThatThrownBy(() -> factory().build(profile(), equipment(), request("default")))
                 .isSameAs(buildFailure);
 
         assertThat(steps).containsExactly("lease tenant-a [amap]", "build", "lease closed");
-        assertThat(created).isEmpty();
     }
 
     @Test
@@ -162,51 +126,21 @@ class EquippedAgentFactoryTest {
     }
 
     @Test
-    void build_runtimeFails_releasesTheLeaseOnce() {
-        runtimeFailure = new IllegalStateException("no directory");
-
-        assertThatThrownBy(() -> factory().build(profile(), equipment(), request("default")))
-                .isSameAs(runtimeFailure);
-
-        assertThat(steps).containsExactly("lease tenant-a [amap]", "runtime", "lease closed");
-    }
-
-    @Test
-    void build_agentFails_releasesRuntimeAndLeaseOnce() {
-        Path workspace = home.resolve("workspace");
-        ManagedCommandRuntime shared = runtimes.acquire(workspace);
-        buildFailure = new IllegalStateException("bad model");
-
-        assertThatThrownBy(() -> factory().build(profile(), equipment(), request("default"))).isSameAs(buildFailure);
-
-        assertThat(steps).containsExactly("runtime", "lease tenant-a [amap]", "build", "lease closed");
-        // The other user of the workspace still holds the runtime, so it was released once and not twice.
-        assertThat(isOpen(shared)).isTrue();
-        runtimes.release(workspace);
-        assertThat(isOpen(shared)).isFalse();
-    }
-
-    @Test
-    void stop_agentFails_stillReleasesRuntimeAndLease() {
+    void stop_agentFails_stillReleasesTheLease() {
         stopFailure = new IllegalStateException("stop failed");
         AgentHandler agent = factory().build(profile(), equipment(), request("default"));
 
         assertThatThrownBy(agent::stop).isSameAs(stopFailure);
 
-        assertThat(isOpen(created.get(0))).isFalse();
         assertThat(steps).endsWith("stop", "lease closed");
     }
 
     private EquippedAgentFactory factory() {
-        return factory(false);
-    }
-
-    private EquippedAgentFactory factory(boolean externalSandboxEnabled) {
         return new EquippedAgentFactory((scope, servers) -> {
             steps.add("lease " + scope + " " + servers.stream().map(McpServerSpec::name).toList());
             throwIfSet(leaseFailure);
             return new RecordingLease();
-        }, runtimes, home.resolve("fallback"), externalSandboxEnabled, instanceOptions, (profile, workspace, built) -> {
+        }, home.resolve("fallback"), instanceOptions, (profile, workspace, built) -> {
             steps.add("build");
             options = built;
             throwIfSet(buildFailure);
@@ -236,16 +170,6 @@ class EquippedAgentFactoryTest {
     private static void throwIfSet(RuntimeException failure) {
         if (failure != null) {
             throw failure;
-        }
-    }
-
-    /** A closed runtime refuses to execute before it looks for bubblewrap. */
-    private static boolean isOpen(ManagedCommandRuntime runtime) {
-        try {
-            runtime.execute("probe", "true", Duration.ofSeconds(1), 1_024, List.of());
-            return true;
-        } catch (IllegalStateException error) {
-            return !"command runtime is closed".equals(error.getMessage());
         }
     }
 

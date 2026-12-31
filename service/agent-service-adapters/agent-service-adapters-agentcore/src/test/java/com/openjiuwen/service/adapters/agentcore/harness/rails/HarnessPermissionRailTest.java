@@ -84,13 +84,14 @@ class HarnessPermissionRailTest {
     }
 
     @Test
-    void prohibitedShellCommandIsRejectedWithoutAsking() {
+    void aProhibitedShellCommandIsLeftToTheBashToolAndToThePolicy() {
+        // The hard refusal of a prohibited command lives in the bash tool of agent-core, which refuses it
+        // whatever this rail decides. The rail has no refusal of its own ahead of the policy any more, so a
+        // prohibited command is handled like any other call: here the built-in policy asks for approval.
         HarnessPermissionRail rail = new HarnessPermissionRail(root);
         AgentCallbackContext ctx = context("bash", Map.of("command", "sudo rm -rf /"));
-        rail.getCallbacks().get(AgentCallbackEvent.BEFORE_TOOL_CALL).handle(ctx).toCompletableFuture().join();
-        assertTrue(Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool")));
-        assertEquals("PERMISSION_DENIED", error(ctx).get("code"));
-        assertEquals("privilege escalation commands are disabled", error(ctx).get("message"));
+        ToolInterruptException interrupt = interruptThrownBy(rail, ctx);
+        assertEquals("Permission approval required for tool: bash", interrupt.getRequest().getMessage());
     }
 
     @Test
@@ -192,35 +193,49 @@ class HarnessPermissionRailTest {
     }
 
     @Test
-    void aDisabledPolicyStillRejectsProhibitedShellCommands() {
+    void aDisabledPolicyLetsAProhibitedShellCommandThroughToTheBashTool() {
+        // With the policy off this rail stops nothing. A prohibited command is still refused, by the bash tool
+        // of agent-core when it is invoked; that refusal is verified in the tests of that tool.
         HarnessPermissionRail rail = disabledPolicyRail();
-
-        // The hard refusal is checked before the policy, so it does not depend on the policy being enabled.
         AgentCallbackContext ctx = context("bash", Map.of("command", "sudo rm -rf /"));
         fire(rail, ctx);
-        assertEquals("privilege escalation commands are disabled", error(ctx).get("message"));
+        assertNull(ctx.getExtra().get("_skip_tool"), "the rail refused it");
     }
 
     @Test
-    void aProhibitedCommandWrappedInAnotherCommandIsRejected() {
+    void aWrappedProhibitedCommandIsJudgedByTheRailLikeAnyOtherShellCall() {
+        // The hard refusal of a prohibited command lives in the bash tool of agent-core now, which reads the
+        // wrapping and refuses the command there. The rail has no such refusal of its own: it judges the outer
+        // text like that of any shell call. A shell started with -c is not a form the rail refuses, so the policy
+        // is asked, and here it asks for approval.
         HarnessPermissionRail rail = new HarnessPermissionRail(root);
         for (String command : List.of("bash -c \"sudo apt-get install x\"",
-                "bash -c 'systemctl stop nginx'", "bash -c \"rm -rf / --no-preserve-root\"", "echo $(sudo id)")) {
+                "bash -c 'systemctl stop nginx'", "bash -c \"rm -rf / --no-preserve-root\"")) {
             AgentCallbackContext ctx = context("bash", Map.of("command", command));
-            rail.getCallbacks().get(AgentCallbackEvent.BEFORE_TOOL_CALL).handle(ctx).toCompletableFuture().join();
-            assertTrue(Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool")), command);
-            assertNotNull(error(ctx).get("message"), command);
+            ToolInterruptException interrupt = interruptThrownBy(rail, ctx);
+            assertEquals("Permission approval required for tool: bash", interrupt.getRequest().getMessage(),
+                    command);
         }
     }
 
     @Test
-    void aDisabledPolicyStillRejectsAWrappedProhibitedCommand() {
-        HarnessPermissionRail rail = disabledPolicyRail();
+    void aSubstitutionIsRefusedByTheStructureGuardWhileThePolicyIsOn() {
+        // A command substitution is a form that hides a command from a static read. The structure guard, a
+        // component of the permission engine, refuses it while the policy is on -- for the form, whatever the
+        // command inside it is. The refusal is the one of the policy, so its message is the one of a denied tool.
+        HarnessPermissionRail rail = new HarnessPermissionRail(root);
+        AgentCallbackContext ctx = context("bash", Map.of("command", "echo $(sudo id)"));
+        fire(rail, ctx);
+        assertTrue(Boolean.TRUE.equals(ctx.getExtra().get("_skip_tool")));
+        assertEquals("Permission denied for tool: bash", error(ctx).get("message"));
+    }
 
-        // The guard sits where the classifier sat, ahead of the policy, so wrapping gains nothing when off.
+    @Test
+    void aDisabledPolicyLetsAWrappedProhibitedCommandThroughToTheBashTool() {
+        HarnessPermissionRail rail = disabledPolicyRail();
         AgentCallbackContext ctx = context("bash", Map.of("command", "bash -c \"sudo apt-get install x\""));
         fire(rail, ctx);
-        assertEquals("system-level or global dependency installation is disabled", error(ctx).get("message"));
+        assertNull(ctx.getExtra().get("_skip_tool"), "the rail refused it");
     }
 
     @Test
@@ -509,8 +524,10 @@ class HarnessPermissionRailTest {
     }
 
     @Test
-    void aRememberedDecisionDoesNotOverrideAProhibitedCommand() {
-        // The hard refusal is checked before the user's answer is applied, so no answer lets it through.
+    void aRememberedDecisionIsAppliedToAProhibitedCommandAndTheBashToolStillRefusesIt() {
+        // The rail has no refusal of its own any more, so the user's answer is applied as for any call. The
+        // command is still refused: by the bash tool of agent-core when it is invoked, whatever was answered
+        // here. That refusal is verified in the tests of that tool.
         HarnessPermissionRail rail = new HarnessPermissionRail(root);
         AgentCallbackContext resumed = resumedWith("always_allow");
         ToolCall call = assertInstanceOf(ToolCall.class,
@@ -519,8 +536,8 @@ class HarnessPermissionRailTest {
 
         fire(rail, resumed);
 
-        assertTrue(Boolean.TRUE.equals(resumed.getExtra().get("_skip_tool")));
-        assertNull(resumed.getExtra().get(HarnessPermissionRail.REMEMBER_KEY));
+        assertNull(resumed.getExtra().get("_skip_tool"), "the rail refused it");
+        assertEquals("always_allow", resumed.getExtra().get(HarnessPermissionRail.REMEMBER_KEY));
     }
 
     @Test

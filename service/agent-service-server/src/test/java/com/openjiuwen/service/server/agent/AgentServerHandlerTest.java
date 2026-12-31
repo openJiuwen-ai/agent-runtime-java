@@ -65,7 +65,6 @@ class AgentServerHandlerTest {
     private YamlModelConfigReader models;
     private RoutingAgentHandler routing;
     private RecordingOrchestrator orchestrator;
-    private CommandRuntimeRegistry commandRuntimes;
     private AgentServerHandler handler;
 
     @BeforeEach
@@ -77,14 +76,11 @@ class AgentServerHandlerTest {
         models = new YamlModelConfigReader(configFile, name -> null);
         routing = new RoutingAgentHandler((profile, request) -> new NoopHandler());
         orchestrator = new RecordingOrchestrator();
-        commandRuntimes = new CommandRuntimeRegistry();
-        handler = new AgentServerHandler(store, models, routing, orchestrator, commandRuntimes,
-                home.resolve("workspace"), home);
+        handler = new AgentServerHandler(store, models, routing, orchestrator, home.resolve("workspace"), home);
     }
 
     @AfterEach
     void tearDown() {
-        commandRuntimes.close();
     }
 
     private void writeModels(String modelName, String apiKey) throws IOException {
@@ -344,9 +340,8 @@ class AgentServerHandlerTest {
 
     /** Rebuilds the handler under test so that a deletion reports the session to the given releaser. */
     private AgentServerHandler handlerWithSessionReleaser(java.util.function.Consumer<String> releaser) {
-        return new AgentServerHandler(store, models, routing, orchestrator, commandRuntimes,
-                home.resolve("workspace"), home, null, new ConfigRequestHandler(models), releaser,
-                EnterpriseAgentOptions.EMPTY, null);
+        return new AgentServerHandler(store, models, routing, orchestrator, home.resolve("workspace"), home, null,
+                new ConfigRequestHandler(models), releaser, EnterpriseAgentOptions.EMPTY, null);
     }
 
     // --- tenant resolution (design D11, section 5.15) --------------------------------------------
@@ -656,8 +651,8 @@ class AgentServerHandlerTest {
     }
 
     private AgentServerHandler enterpriseHandler(EnterpriseAgentOptions options) {
-        return new AgentServerHandler(store, models, routing, orchestrator, commandRuntimes,
-                home.resolve("workspace"), home, null, new ConfigRequestHandler(models), null, options, null);
+        return new AgentServerHandler(store, models, routing, orchestrator, home.resolve("workspace"), home, null,
+                new ConfigRequestHandler(models), null, options, null);
     }
 
     private static EnterpriseAgentOptions templateModel(Duration timeout) {

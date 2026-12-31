@@ -75,7 +75,6 @@ class AgentServerHandlerExtensionsTest {
     private RuntimeException resolveFailure;
     private boolean askForApproval;
     private FileSessionStore store;
-    private CommandRuntimeRegistry runtimes;
     private AgentServerHandler handler;
 
     @BeforeEach
@@ -90,7 +89,6 @@ class AgentServerHandlerExtensionsTest {
                         api_key: key-a
                 """, StandardCharsets.UTF_8);
         store = new FileSessionStore(home.resolve("sessions"));
-        runtimes = new CommandRuntimeRegistry();
         YamlModelConfigReader models = new YamlModelConfigReader(config, name -> null);
         RoutingAgentHandler routing = new RoutingAgentHandler((profile, equipment, request) -> {
             List<String> unavailable = equipment.mcpServers().stream().map(McpServerSpec::name)
@@ -115,13 +113,12 @@ class AgentServerHandlerExtensionsTest {
                     names.stream().map(AgentServerHandlerExtensionsTest::spec).toList());
         }, tokens);
         handler = new AgentServerHandler(store, models, routing,
-                new DefaultServeOrchestrator(routing, new ActiveStreamRegistry()), runtimes, home.resolve("workspace"),
+                new DefaultServeOrchestrator(routing, new ActiveStreamRegistry()), home.resolve("workspace"),
                 home, null, null, null, EnterpriseAgentOptions.EMPTY, null, null, extensions);
     }
 
     @AfterEach
     void tearDown() {
-        runtimes.close();
     }
 
     @Test
@@ -302,7 +299,7 @@ class AgentServerHandlerExtensionsTest {
 
     @Test
     void skillsAndMcp_withoutExtensions_areNotImplemented() {
-        AgentServerHandler plain = new AgentServerHandler(store, null, null, null, runtimes, home, home);
+        AgentServerHandler plain = new AgentServerHandler(store, null, null, null, home, home);
 
         assertThat(List.of(plain.skills(request("skills.list")), plain.mcp(request("mcp.list"))))
                 .extracting(HandlerResult::getCode).containsOnly(E2AConstants.CODE_METHOD_NOT_FOUND);
