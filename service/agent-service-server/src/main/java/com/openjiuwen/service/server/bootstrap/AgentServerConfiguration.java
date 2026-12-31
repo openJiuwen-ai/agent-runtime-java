@@ -23,6 +23,8 @@ import com.openjiuwen.service.adapters.agentcore.harness.enterprise.LinkMtlsProf
 import com.openjiuwen.service.adapters.agentcore.harness.file.FileDownloadTokens;
 import com.openjiuwen.service.adapters.agentcore.harness.hub.ArtifactDownloads;
 import com.openjiuwen.service.adapters.agentcore.harness.hub.HubAccess;
+import com.openjiuwen.service.adapters.agentcore.harness.heartbeat.HarnessHeartbeatBackend;
+import com.openjiuwen.service.adapters.agentcore.harness.heartbeat.HarnessHeartbeatContext;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpConnections;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpLease;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpServerSpec;
@@ -689,9 +691,11 @@ public class AgentServerConfiguration {
             McpConnections connections, AgentServerProperties properties,
             ObjectProvider<EnterpriseAgentOptions> enterpriseOptions, AgentPool pool, EnterpriseWorkspace workspace,
             PermissionLayers permissionLayers, SourceSkillMethods sourceSkills, McpPackageConnections packaged,
-            ObjectProvider<HarnessCronBackend> cronBackendProvider) {
+            ObjectProvider<HarnessCronBackend> cronBackendProvider,
+            ObjectProvider<HarnessHeartbeatBackend> heartbeatBackendProvider) {
         EnterpriseAgentOptions enterprise = enterpriseOptions.getIfAvailable(() -> EnterpriseAgentOptions.EMPTY);
         HarnessCronBackend cronBackend = cronBackendProvider.getIfAvailable();
+        HarnessHeartbeatBackend heartbeatBackend = heartbeatBackendProvider.getIfAvailable();
         return new RoutingAgentHandler(new PooledTurnFactory(pool, new EquippedAgentFactory(packaged::acquire,
                 request -> templateServers(connections, enterprise, request), runtimes,
                 properties.resolveDataDirectory().resolve("workspace"),
@@ -700,6 +704,9 @@ public class AgentServerConfiguration {
                             sourceSkills, properties.resolveDataDirectory());
                     if (cronBackend != null) {
                         options.cronTools(cronBackend, cronContextOf(request));
+                    }
+                    if (heartbeatBackend != null) {
+                        options.heartbeatTools(heartbeatBackend, heartbeatContextOf(request));
                     }
                 },
                 (profile, agentWorkspace, options) ->
@@ -996,6 +1003,19 @@ public class AgentServerConfiguration {
         }
         String sessionId = request.getConversationId() == null ? "" : request.getConversationId();
         return new HarnessCronContext(channel, sessionId, metadata, mode);
+    }
+
+    /**
+     * Builds the heartbeat tool context of one chat turn. The channel, the session, the routing metadata and
+     * the execution mode are resolved the same way as for the cron tools; the heartbeat tools additionally
+     * read the {@code user_id} routing metadata.
+     *
+     * @param request the turn's serve request
+     * @return heartbeat tool context
+     */
+    private static HarnessHeartbeatContext heartbeatContextOf(ServeRequest request) {
+        HarnessCronContext cron = cronContextOf(request);
+        return new HarnessHeartbeatContext(cron.channelId(), cron.sessionId(), cron.metadata(), cron.mode());
     }
 
     /**

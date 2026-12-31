@@ -1,1 +1,2 @@
 com.openjiuwen.service.server.cron.AgentServerCronAutoConfiguration
+com.openjiuwen.service.server.heartbeat.AgentServerHeartbeatAutoConfiguration

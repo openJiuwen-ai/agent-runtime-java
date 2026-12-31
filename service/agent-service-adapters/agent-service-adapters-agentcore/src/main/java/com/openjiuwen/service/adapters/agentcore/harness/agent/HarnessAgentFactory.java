@@ -28,6 +28,7 @@ import com.openjiuwen.service.adapters.agentcore.harness.rails.SkillAuthorizatio
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermissionRail;
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessStreamEventRail;
 import com.openjiuwen.service.adapters.agentcore.harness.cron.HarnessCronTools;
+import com.openjiuwen.service.adapters.agentcore.harness.heartbeat.HarnessHeartbeatTools;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessToolContext;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessToolRegistry;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.ManagedCommandRuntime;
@@ -99,6 +100,9 @@ public final class HarnessAgentFactory {
         if (options.cronBackend() != null) {
             tools.addAll(HarnessCronTools.create(options.cronBackend(), options.cronContext(), LANGUAGE,
                     HARNESS_AGENT_ID));
+        }
+        if (options.heartbeatBackend() != null) {
+            tools.addAll(HarnessHeartbeatTools.create(options.heartbeatBackend(), options.heartbeatContext()));
         }
         return buildWithPrompt(model, resolvedWorkspace, options, tools);
     }

@@ -10,6 +10,8 @@ import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
 import com.openjiuwen.harness.security.skillauthorization.SkillGrantStore;
 import com.openjiuwen.service.adapters.agentcore.harness.cron.HarnessCronBackend;
 import com.openjiuwen.service.adapters.agentcore.harness.cron.HarnessCronContext;
+import com.openjiuwen.service.adapters.agentcore.harness.heartbeat.HarnessHeartbeatBackend;
+import com.openjiuwen.service.adapters.agentcore.harness.heartbeat.HarnessHeartbeatContext;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpLease;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessJson;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.ManagedCommandRuntime;
@@ -59,6 +61,8 @@ public final class HarnessOptions {
     private final Boolean isKvCacheAffinityEnabled;
     private final HarnessCronBackend cronBackend;
     private final HarnessCronContext cronContext;
+    private final HarnessHeartbeatBackend heartbeatBackend;
+    private final HarnessHeartbeatContext heartbeatContext;
 
     private HarnessOptions(Builder builder) {
         this.additionalRails = List.copyOf(builder.additionalRails);
@@ -83,6 +87,8 @@ public final class HarnessOptions {
         this.isKvCacheAffinityEnabled = builder.isKvCacheAffinityEnabled;
         this.cronBackend = builder.cronBackend;
         this.cronContext = builder.cronContext;
+        this.heartbeatBackend = builder.heartbeatBackend;
+        this.heartbeatContext = builder.heartbeatContext;
     }
 
     /**
@@ -348,6 +354,27 @@ public final class HarnessOptions {
     }
 
     /**
+     * Returns the backend that reaches the heartbeat job service for this agent, or {@code null} when the agent
+     * has no heartbeat tools.
+     *
+     * @return the heartbeat backend, or {@code null}
+     * @since 2026-12-31
+     */
+    public HarnessHeartbeatBackend heartbeatBackend() {
+        return heartbeatBackend;
+    }
+
+    /**
+     * Returns the request context the heartbeat tools run in.
+     *
+     * @return the heartbeat context, or {@code null} when {@link #heartbeatBackend()} is {@code null}
+     * @since 2026-12-31
+     */
+    public HarnessHeartbeatContext heartbeatContext() {
+        return heartbeatContext;
+    }
+
+    /**
      * Builder for {@link HarnessOptions}.
      *
      * @since 0.1.0
@@ -375,6 +402,8 @@ public final class HarnessOptions {
         private Boolean isKvCacheAffinityEnabled;
         private HarnessCronBackend cronBackend;
         private HarnessCronContext cronContext;
+        private HarnessHeartbeatBackend heartbeatBackend;
+        private HarnessHeartbeatContext heartbeatContext;
 
         private Builder() {
         }
@@ -390,6 +419,20 @@ public final class HarnessOptions {
         public Builder cronTools(HarnessCronBackend backend, HarnessCronContext context) {
             this.cronBackend = backend;
             this.cronContext = context;
+            return this;
+        }
+
+        /**
+         * Enables the heartbeat tools backed by the given heartbeat job backend.
+         *
+         * @param backend the heartbeat backend, or {@code null} to leave heartbeat tools out
+         * @param context request context of this agent's chat turn
+         * @return this builder
+         * @since 2026-12-31
+         */
+        public Builder heartbeatTools(HarnessHeartbeatBackend backend, HarnessHeartbeatContext context) {
+            this.heartbeatBackend = backend;
+            this.heartbeatContext = context;
             return this;
         }
 
