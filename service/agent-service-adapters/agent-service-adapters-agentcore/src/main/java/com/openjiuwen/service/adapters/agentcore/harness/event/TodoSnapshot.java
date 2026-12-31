@@ -18,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -31,12 +32,11 @@ import java.util.Set;
  * @since 0.3.0
  */
 public final class TodoSnapshot {
-    private static final Logger LOG = LoggerFactory.getLogger(TodoSnapshot.class);
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-
     /** Directory under the agent workspace that holds one {@code todo.json} per session. */
     public static final String TODO_DIRECTORY = ".todos";
 
+    private static final Logger LOG = LoggerFactory.getLogger(TodoSnapshot.class);
+    private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String TODO_FILE = "todo.json";
 
     /** Status values considered "cancelled" — omitted from frontend output. */
@@ -62,42 +62,42 @@ public final class TodoSnapshot {
      * counterpart of {@code load_todo_snapshot_for_frontend}.
      *
      * <p>A session without a todo file yields an empty list so the frontend clears
-     * the panel it has; a file that cannot be read yields {@code null} so the caller
-     * keeps the panel as it is, as the Python kernel does.
+     * the panel it has; a file that cannot be read yields an empty {@link Optional}
+     * so the caller keeps the panel as it is, as the Python kernel does.
      *
      * @param workspaceRoot the workspace the todo tools of the session write into
      * @param sessionId the session whose todo file is read
-     * @return the formatted items, or {@code null} when the file cannot be read
+     * @return the formatted items, or an empty {@link Optional} when the file cannot be read
      */
-    public static List<Map<String, Object>> loadForFrontend(Path workspaceRoot, String sessionId) {
+    public static Optional<List<Map<String, Object>>> loadForFrontend(Path workspaceRoot, String sessionId) {
         Path root = todoRoot(workspaceRoot);
-        Path file = todoFile(root, sessionId);
-        if (file == null) {
-            return null;
+        Optional<Path> file = todoFile(root, sessionId);
+        if (file.isEmpty()) {
+            return Optional.empty();
         }
-        if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
-            return new ArrayList<>();
+        if (!Files.exists(file.get(), LinkOption.NOFOLLOW_LINKS)) {
+            return Optional.of(new ArrayList<>());
         }
         try {
-            if (Files.isSymbolicLink(file) || !file.toRealPath().startsWith(root.toRealPath())) {
+            if (Files.isSymbolicLink(file.get()) || !file.get().toRealPath().startsWith(root.toRealPath())) {
                 LOG.debug("[TodoSnapshot] todo file of session {} leaves the todo directory", sessionId);
-                return null;
+                return Optional.empty();
             }
-            List<?> raw = MAPPER.readValue(file.toFile(), List.class);
-            return formatTodosForFrontend(raw);
+            List<?> raw = MAPPER.readValue(file.get().toFile(), List.class);
+            return Optional.of(formatTodosForFrontend(raw));
         } catch (IOException | IllegalArgumentException error) {
             LOG.debug("[TodoSnapshot] todo file of session {} cannot be read: {}", sessionId, error.getMessage());
-            return null;
+            return Optional.empty();
         }
     }
 
-    private static Path todoFile(Path root, String sessionId) {
+    private static Optional<Path> todoFile(Path root, String sessionId) {
         if (sessionId == null || sessionId.isBlank() || sessionId.indexOf('/') >= 0
                 || sessionId.indexOf('\\') >= 0 || ".".equals(sessionId) || "..".equals(sessionId)) {
-            return null;
+            return Optional.empty();
         }
         Path file = root.resolve(sessionId).resolve(TODO_FILE).normalize();
-        return file.startsWith(root) ? file : null;
+        return file.startsWith(root) ? Optional.of(file) : Optional.empty();
     }
 
     /**

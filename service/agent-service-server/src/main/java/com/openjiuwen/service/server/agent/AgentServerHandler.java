@@ -973,24 +973,24 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * @param request the request
      * @param channel the response channel
      * @param session the authorized session
-     * @param initialBatch whether this is the first batch of the history
+     * @param isInitialBatch whether this is the first batch of the history
      */
     private void sendTodoSnapshot(E2ARequestContext request, ResponseChannel channel, SessionMetadata session,
-            boolean initialBatch) {
-        if (!initialBatch) {
+            boolean isInitialBatch) {
+        if (!isInitialBatch) {
             return;
         }
         String sessionId = session.sessionId();
         // The todo tools of the session write under the project directory of the session, the same directory
         // the agent of a turn is given as its workspace.
         Path projectDirectory = Path.of(projectDirectory(session.projectDir(), sessionId, request));
-        List<Map<String, Object>> todos = TodoSnapshot.loadForFrontend(projectDirectory, sessionId);
-        if (todos == null) {
+        Optional<List<Map<String, Object>>> todos = TodoSnapshot.loadForFrontend(projectDirectory, sessionId);
+        if (todos.isEmpty()) {
             return;
         }
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("event_type", E2AResponse.EVENT_TODO_UPDATED);
-        event.put("todos", todos);
+        event.put("todos", todos.get());
         event.put("session_id", sessionId);
         channel.send(E2AResponse.chunk(request.requestId(), event, request.channel(), 0));
     }

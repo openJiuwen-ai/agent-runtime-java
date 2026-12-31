@@ -16,7 +16,6 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -53,7 +52,8 @@ class TodoSnapshotTest {
 
     @Test
     void aSessionWithoutATodoFileRestoresAnEmptyList() {
-        assertTrue(TodoSnapshot.loadForFrontend(workspace, "s1").isEmpty());
+        // Present and empty: the frontend clears the panel, which differs from "no snapshot".
+        assertEquals(List.of(), TodoSnapshot.loadForFrontend(workspace, "s1").orElseThrow());
     }
 
     @Test
@@ -68,7 +68,7 @@ class TodoSnapshotTest {
                 ]
                 """, StandardCharsets.UTF_8);
 
-        List<Map<String, Object>> todos = TodoSnapshot.loadForFrontend(workspace, "s1");
+        List<Map<String, Object>> todos = TodoSnapshot.loadForFrontend(workspace, "s1").orElseThrow();
 
         assertEquals(2, todos.size());
         assertEquals("todo-1", todos.get(0).get("id"));
@@ -76,16 +76,16 @@ class TodoSnapshotTest {
         assertEquals("writing", todos.get(1).get("activeForm"));
         assertEquals("in_progress", todos.get(1).get("status"));
         // Another session has its own file.
-        assertTrue(TodoSnapshot.loadForFrontend(workspace, "s2").isEmpty());
+        assertEquals(List.of(), TodoSnapshot.loadForFrontend(workspace, "s2").orElseThrow());
     }
 
     @Test
-    void anUnreadableFileYieldsNullSoTheCallerKeepsItsPanel() throws IOException {
+    void anUnreadableFileYieldsNoSnapshotSoTheCallerKeepsItsPanel() throws IOException {
         Path todoFile = workspace.resolve(".todos").resolve("s1").resolve("todo.json");
         Files.createDirectories(todoFile.getParent());
         Files.writeString(todoFile, "not json", StandardCharsets.UTF_8);
 
-        assertNull(TodoSnapshot.loadForFrontend(workspace, "s1"));
+        assertTrue(TodoSnapshot.loadForFrontend(workspace, "s1").isEmpty());
     }
 
     @Test
@@ -94,9 +94,9 @@ class TodoSnapshotTest {
         Files.createDirectories(todoFile.getParent());
         Files.writeString(todoFile, "[]", StandardCharsets.UTF_8);
 
-        assertNull(TodoSnapshot.loadForFrontend(workspace, "../escape"));
-        assertNull(TodoSnapshot.loadForFrontend(workspace, "s1/todo.json"));
-        assertNull(TodoSnapshot.loadForFrontend(workspace, " "));
+        assertTrue(TodoSnapshot.loadForFrontend(workspace, "../escape").isEmpty());
+        assertTrue(TodoSnapshot.loadForFrontend(workspace, "s1/todo.json").isEmpty());
+        assertTrue(TodoSnapshot.loadForFrontend(workspace, " ").isEmpty());
     }
 
     private static Map<String, Object> item(String id, String content, String status, String... activeForm) {
