@@ -7,14 +7,13 @@ package com.openjiuwen.service.adapters.agentcore.harness.agent;
 import com.fasterxml.jackson.core.type.TypeReference;
 
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
+import com.openjiuwen.harness.security.HostGuard;
 import com.openjiuwen.harness.security.skillauthorization.SkillGrantStore;
 import com.openjiuwen.service.adapters.agentcore.harness.cron.HarnessCronBackend;
 import com.openjiuwen.service.adapters.agentcore.harness.cron.HarnessCronContext;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpLease;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessJson;
-import com.openjiuwen.service.adapters.agentcore.harness.tools.ManagedCommandRuntime;
 
-import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -43,8 +42,6 @@ public final class HarnessOptions {
     private final boolean isTaskLoopEnabled;
     private final int maxIterations;
     private final Duration timeout;
-    private final ManagedCommandRuntime commandRuntime;
-    private final Function<Path, ManagedCommandRuntime> commandRuntimeFactory;
     private final boolean isPermissionPolicyOn;
     private final List<String> disabledSkills;
     private final McpLease mcpLease;
@@ -52,6 +49,7 @@ public final class HarnessOptions {
     private final Function<String, Map<String, Object>> permissionPolicyFactory;
     private final String agentGuardMode;
     private final Consumer<RememberedPermission> permissionDecisionSink;
+    private final Supplier<HostGuard> hostGuardFactory;
     private final Supplier<List<Map<String, Object>>> extensionConfig;
     private final SkillGrantStore skillGrantStore;
     private final Integer skillStaleInvokeLimit;
@@ -67,8 +65,6 @@ public final class HarnessOptions {
         this.isTaskLoopEnabled = builder.isTaskLoopEnabled;
         this.maxIterations = builder.maxIterations;
         this.timeout = builder.timeout;
-        this.commandRuntime = builder.commandRuntime;
-        this.commandRuntimeFactory = builder.commandRuntimeFactory;
         this.isPermissionPolicyOn = builder.isPermissionPolicyOn;
         this.disabledSkills = List.copyOf(builder.disabledSkills);
         this.mcpLease = builder.mcpLease;
@@ -76,6 +72,7 @@ public final class HarnessOptions {
         this.permissionPolicyFactory = builder.permissionPolicyFactory;
         this.agentGuardMode = builder.agentGuardMode;
         this.permissionDecisionSink = builder.permissionDecisionSink;
+        this.hostGuardFactory = builder.hostGuardFactory;
         this.extensionConfig = builder.extensionConfig;
         this.skillGrantStore = builder.skillGrantStore;
         this.skillStaleInvokeLimit = builder.skillStaleInvokeLimit;
@@ -190,28 +187,6 @@ public final class HarnessOptions {
     }
 
     /**
-     * Returns the runtime that executes shell commands for the agent, or {@code null} when the agent must not
-     * run commands. Without a runtime the command tools are not registered.
-     *
-     * @return the command runtime, or {@code null}
-     */
-    public ManagedCommandRuntime commandRuntime() {
-        return commandRuntime;
-    }
-
-    /**
-     * Returns the factory that creates the runtime executing shell commands for the agent, or {@code null} when
-     * the runtime is fixed by {@link #commandRuntime()} or the agent must not run commands. The factory is
-     * called once per built agent with the workspace the agent works in, so the runtime can be confined to
-     * that workspace. Without a runtime the command tools are not registered.
-     *
-     * @return the command runtime factory, or {@code null}
-     */
-    public Function<Path, ManagedCommandRuntime> commandRuntimeFactory() {
-        return commandRuntimeFactory;
-    }
-
-    /**
      * Reports whether the permission engine of the built agent is enabled. When it is disabled, the permission
      * rail lets every tool call through without asking the user. The default is {@code true}, which applies the
      * built-in permission policy.
@@ -271,6 +246,20 @@ public final class HarnessOptions {
      */
     public Consumer<RememberedPermission> permissionDecisionSink() {
         return permissionDecisionSink;
+    }
+
+    /**
+     * Gives the factory of the host process guard, or {@code null} when the agent uses the guard of the process
+     * it runs in. The guard refuses a command that would terminate the process the agent runs in or one it
+     * started; see {@link HostGuard}. A deployment that runs the agent inside another process, or that starts
+     * processes outside the tree of the agent, hands a factory that gives a guard built around its own process
+     * set.
+     *
+     * @return the factory of the host process guard, {@code null} for the guard of the current process
+     * @since 2026-12-29
+     */
+    public Supplier<HostGuard> hostGuardFactory() {
+        return hostGuardFactory;
     }
 
     /**
@@ -361,8 +350,6 @@ public final class HarnessOptions {
         private boolean isTaskLoopEnabled = true;
         private int maxIterations = DEFAULT_MAX_ITERATIONS;
         private Duration timeout = DEFAULT_TIMEOUT;
-        private ManagedCommandRuntime commandRuntime;
-        private Function<Path, ManagedCommandRuntime> commandRuntimeFactory;
         private boolean isPermissionPolicyOn = true;
         private final List<String> disabledSkills = new ArrayList<>();
         private McpLease mcpLease = McpLease.none();
@@ -370,6 +357,7 @@ public final class HarnessOptions {
         private Function<String, Map<String, Object>> permissionPolicyFactory;
         private String agentGuardMode = HarnessAgentGuardMode.fromEnvironment();
         private Consumer<RememberedPermission> permissionDecisionSink;
+        private Supplier<HostGuard> hostGuardFactory;
         private Supplier<List<Map<String, Object>>> extensionConfig = List::of;
         private SkillGrantStore skillGrantStore;
         private Integer skillStaleInvokeLimit;
@@ -514,34 +502,6 @@ public final class HarnessOptions {
             return this;
         }
 
-        /**
-         * Sets the runtime that executes shell commands for the agent. The runtime is owned by the caller: the
-         * factory registers it with the tools but never closes it.
-         *
-         * @param runtime the command runtime, or {@code null} to leave command tools unregistered
-         * @return this builder
-         */
-        public Builder commandRuntime(ManagedCommandRuntime runtime) {
-            this.commandRuntime = runtime;
-            return this;
-        }
-
-        /**
-         * Sets the factory that creates, for every built agent, the runtime executing its shell commands. The
-         * factory is called with the workspace the agent works in; it must return a runtime confined to that
-         * workspace, or {@code null} to leave command tools unregistered for that agent. The runtime is owned by
-         * the caller: the factory registers it with the tools but never closes it. Cannot be combined with
-         * {@link #commandRuntime(ManagedCommandRuntime)}.
-         *
-         * @param factory the command runtime factory
-         * @return this builder
-         * @throws NullPointerException when the factory is missing
-         */
-        public Builder commandRuntimeFactory(Function<Path, ManagedCommandRuntime> factory) {
-            this.commandRuntimeFactory = Objects.requireNonNull(factory, "commandRuntimeFactory");
-            return this;
-        }
-
     /**
      * Sets whether the permission engine of the built agent is enabled. When it is disabled, every tool call
      * runs without asking the user. The default is {@code true}.
@@ -632,6 +592,20 @@ public final class HarnessOptions {
     }
 
     /**
+     * Sets the factory of the host process guard; see {@link HarnessOptions#hostGuardFactory()}. The factory is
+     * asked once, when the permission engine of an agent is rebuilt, so it should give a guard around a process
+     * set the deployment keeps current.
+     *
+     * @param factory gives the host process guard; {@code null} for the guard of the current process
+     * @return this builder
+     * @since 2026-12-29
+     */
+    public Builder hostGuardFactory(Supplier<HostGuard> factory) {
+        this.hostGuardFactory = factory;
+        return this;
+    }
+
+    /**
      * Sets the number of turns without a skill tool call after which the skill active in a session expires.
      *
      * @param limit the limit, {@code null} for the default of {@code 5}, {@code 0} or less to turn it off
@@ -679,12 +653,8 @@ public final class HarnessOptions {
          * Builds the options.
          *
          * @return the immutable options
-         * @throws IllegalArgumentException when both a fixed runtime and a runtime factory are set
          */
         public HarnessOptions build() {
-            if (commandRuntime != null && commandRuntimeFactory != null) {
-                throw new IllegalArgumentException("commandRuntime and commandRuntimeFactory are exclusive");
-            }
             return new HarnessOptions(this);
         }
     }

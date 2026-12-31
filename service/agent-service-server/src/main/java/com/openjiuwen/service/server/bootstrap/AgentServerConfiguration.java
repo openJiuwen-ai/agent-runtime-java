@@ -36,7 +36,6 @@ import com.openjiuwen.service.e2a.ingress.GatewayInternalToken;
 import com.openjiuwen.service.heartbeat.HeartbeatJobMethodHandler;
 import com.openjiuwen.service.server.agent.AgentServerExtensions;
 import com.openjiuwen.service.server.agent.AgentServerHandler;
-import com.openjiuwen.service.server.agent.CommandRuntimeRegistry;
 import com.openjiuwen.service.server.agent.ConfigRequestHandler;
 import com.openjiuwen.service.server.agent.DotEnv;
 import com.openjiuwen.service.server.agent.EquippedAgentFactory;
@@ -109,8 +108,8 @@ import java.util.function.Function;
  *
  * <p>The SDK's own auto-configurations, reached through the {@code agent-service-app} dependency, provide the
  * orchestrator, the stream registry and the lifecycle management; this class only adds what is specific to the
- * instance: the session store, the model configuration, the registry of the agents' command runtimes, the skills
- * and the MCP connections, the routing handler and the E2A request handler. The REST ingress of the SDK is switched
+ * instance: the session store, the model configuration, the skills and the MCP connections, the routing
+ * handler and the E2A request handler. The REST ingress of the SDK is switched
  * off by this application's {@code application.yml}, so the only ingress is the E2A protocol layer.
  *
  * <p>Nothing in this module names an agent-core type (design R7, invariant I7): the agent of each request is
@@ -262,21 +261,6 @@ public class AgentServerConfiguration {
     @ConditionalOnMissingBean(LifecycleInterruptHandler.class)
     public LifecycleInterruptHandler lifecycleInterruptHandler(RoutingAgentHandler routing) {
         return new LifecycleInterruptHandler(routing);
-    }
-
-    /**
-     * Creates the owner of the command runtimes of every agent of this process.
-     *
-     * <p>A command runtime is confined to one directory, so each request agent gets a runtime for its own
-     * workspace rather than sharing one. The registry creates them on demand, terminates the commands of a
-     * session on interrupt and closes everything that is still open when the context shuts down.
-     *
-     * @return the registry
-     */
-    @Bean(destroyMethod = "close")
-    @ConditionalOnMissingBean(CommandRuntimeRegistry.class)
-    public CommandRuntimeRegistry commandRuntimeRegistry() {
-        return new CommandRuntimeRegistry();
     }
 
     /**
@@ -671,7 +655,6 @@ public class AgentServerConfiguration {
      * the templates. A request without an enterprise configuration assembles the agent as before.
      *
      * @param lifecycle process owner of the Runner, provided by {@link HarnessLifecycleConfiguration}
-     * @param runtimes owner of the command runtimes
      * @param connections owner of the MCP connections
      * @param properties startup parameters, for the process workspace
      * @param enterpriseOptions the enterprise configuration source, absent for the personal edition
@@ -685,7 +668,7 @@ public class AgentServerConfiguration {
      */
     @Bean(destroyMethod = "close")
     @ConditionalOnMissingBean(AgentHandler.class)
-    public RoutingAgentHandler routingAgentHandler(PooledCoreRunnerLifecycle lifecycle, CommandRuntimeRegistry runtimes,
+    public RoutingAgentHandler routingAgentHandler(PooledCoreRunnerLifecycle lifecycle,
             McpConnections connections, AgentServerProperties properties,
             ObjectProvider<EnterpriseAgentOptions> enterpriseOptions, AgentPool pool, EnterpriseWorkspace workspace,
             PermissionLayers permissionLayers, SourceSkillMethods sourceSkills, McpPackageConnections packaged,
@@ -693,7 +676,7 @@ public class AgentServerConfiguration {
         EnterpriseAgentOptions enterprise = enterpriseOptions.getIfAvailable(() -> EnterpriseAgentOptions.EMPTY);
         HarnessCronBackend cronBackend = cronBackendProvider.getIfAvailable();
         return new RoutingAgentHandler(new PooledTurnFactory(pool, new EquippedAgentFactory(packaged::acquire,
-                request -> templateServers(connections, enterprise, request), runtimes,
+                request -> templateServers(connections, enterprise, request),
                 properties.resolveDataDirectory().resolve("workspace"),
                 (options, request, agentWorkspace) -> {
                     applyInstance(options, request, agentWorkspace, enterprise, workspace, permissionLayers,
@@ -1071,7 +1054,6 @@ public class AgentServerConfiguration {
      * @param models model configuration reader
      * @param routing process-wide handler
      * @param orchestrator the SDK orchestrator
-     * @param runtimes owner of the command runtimes whose foreground commands the interrupt RPC terminates
      * @param projects project registry a {@code session.create} consults to bind the session
      * @param properties startup parameters
      * @param lifecycle process owner of the Runner; drops the checkpoints of a deleted session
@@ -1087,7 +1069,7 @@ public class AgentServerConfiguration {
     @Bean
     @ConditionalOnMissingBean(E2ARequestHandler.class)
     public AgentServerHandler agentServerHandler(SessionStore store, YamlModelConfigReader models,
-            RoutingAgentHandler routing, ServeOrchestrator orchestrator, CommandRuntimeRegistry runtimes,
+            RoutingAgentHandler routing, ServeOrchestrator orchestrator,
             ProjectStore projects, AgentServerProperties properties, PooledCoreRunnerLifecycle lifecycle,
             ObjectProvider<EnterpriseAgentOptions> enterpriseOptions, EnterpriseWorkspace workspace,
             PermissionRequestHandler permissionRequestHandler, AgentServerExtensions extensions, AgentPool pool,
@@ -1096,7 +1078,7 @@ public class AgentServerConfiguration {
         Path agentHome = properties.resolveDataDirectory();
 
         // A deleted session also drops its Core checkpoints, which Core keeps after a run ends.
-        return new AgentServerHandler(store, models, routing, orchestrator, runtimes,
+        return new AgentServerHandler(store, models, routing, orchestrator,
                 agentHome.resolve("workspace"), agentHome, projects, new ConfigRequestHandler(models),
                 lifecycle::releaseSession, enterpriseOptions.getIfAvailable(), workspace,
                 permissionRequestHandler, extensions, pool, cronDispatcher.getIfAvailable(),
