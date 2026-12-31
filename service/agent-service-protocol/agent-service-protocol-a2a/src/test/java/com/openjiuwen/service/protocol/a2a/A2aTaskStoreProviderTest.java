@@ -4,6 +4,9 @@
 
 package com.openjiuwen.service.protocol.a2a;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+
 import com.openjiuwen.service.protocol.a2a.autoconfigure.A2aProtocolAutoConfiguration;
 import com.openjiuwen.service.protocol.a2a.spi.A2aTaskStoreProvider;
 import com.openjiuwen.service.protocol.a2a.spi.TaskStoreContext;
@@ -23,11 +26,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
-
+/**
+ * Checks per-agent task store selection and resource cleanup.
+ *
+ * @since 0.1.6
+ */
 class A2aTaskStoreProviderTest {
     private static final String PREFIX = "openjiuwen.service.engine.a2a.";
+
     private final List<String> created = new ArrayList<>();
     private final List<String> closed = new ArrayList<>();
     private final WebApplicationContextRunner host = new WebApplicationContextRunner()
@@ -75,12 +81,12 @@ class A2aTaskStoreProviderTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void partialCreationCleansBothStores(boolean throwsException) {
+    void partialCreationCleansBothStores(boolean shouldThrow) {
         factory = id -> {
             if ("travel".equals(id)) {
                 return new InMemoryTaskStore();
             }
-            if (throwsException) {
+            if (shouldThrow) {
                 throw new IllegalStateException("injected failure");
             }
             return null;

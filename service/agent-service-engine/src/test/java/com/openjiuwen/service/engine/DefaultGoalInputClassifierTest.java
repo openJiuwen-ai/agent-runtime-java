@@ -4,11 +4,14 @@
 
 package com.openjiuwen.service.engine;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
 import com.openjiuwen.service.spec.engine.Clarification;
 import com.openjiuwen.service.spec.engine.GoalExecutionView;
 import com.openjiuwen.service.spec.engine.GoalView;
-import com.openjiuwen.service.spec.engine.InputDecision;
 import com.openjiuwen.service.spec.engine.InputContext;
+import com.openjiuwen.service.spec.engine.InputDecision;
 import com.openjiuwen.service.spec.engine.InputDecisionException;
 import com.openjiuwen.service.spec.engine.SessionEntry;
 import com.openjiuwen.service.spec.goal.GoalPlan;
@@ -22,9 +25,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-
 /**
  * Unit tests for the answer of the model in {@link DefaultGoalInputClassifier}.
  *
@@ -33,7 +33,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class DefaultGoalInputClassifierTest {
     private static final GoalPlan PLAN = new GoalPlan(1, true, List.of());
 
-    private static final GoalView HOTEL = view("goal-1", "预订上海的酒店", GoalStatus.WAITING, GoalWaitReason.USER_INPUT,
+    private static final GoalView HOTEL = view("goal-1", "预订上海的酒店", GoalStatus.WAITING,
+            GoalWaitReason.USER_INPUT,
             "确认按此价格预订吗？");
 
     private static final GoalView FLIGHT = view("goal-2", "查询北京到上海的航班", GoalStatus.ACTIVE, null, null);
@@ -47,7 +48,8 @@ class DefaultGoalInputClassifierTest {
         var suspended = view("goal-3", "订机票", GoalStatus.SUSPENDED, null, null);
         assertThat(DefaultGoalInputClassifier.parse("""
                 {"action":"RESUME","goalId":"goal-3"}
-                """, List.of(suspended)).control()).isEqualTo(com.openjiuwen.service.spec.engine.ControlAction.RESUME_GOAL);
+                """, List.of(suspended)).control())
+                        .isEqualTo(com.openjiuwen.service.spec.engine.ControlAction.RESUME_GOAL);
         assertThatThrownBy(() -> DefaultGoalInputClassifier.parse("""
                 {"action":"CANCEL","goalId":"wrong"}
                 """, List.of(HOTEL))).isInstanceOf(InputDecisionException.class);
@@ -70,7 +72,7 @@ class DefaultGoalInputClassifierTest {
                 "```json\n{\"action\": \"CONTINUE\", \"goalId\": \"goal-1\"}\n```", List.of(HOTEL));
 
         assertThat(decision.goalId()).isEqualTo("goal-1");
-        assertThat(decision.modification()).isFalse();
+        assertThat(decision.isModification()).isFalse();
     }
 
     @Test
@@ -79,7 +81,7 @@ class DefaultGoalInputClassifierTest {
                 "{\"action\":\"modify\",\"goalId\":\"goal-2\",\"description\":\"\"}", List.of(HOTEL, FLIGHT));
 
         assertThat(decision.goalId()).isEqualTo("goal-2");
-        assertThat(decision.modification()).isTrue();
+        assertThat(decision.isModification()).isTrue();
     }
 
     @Test
@@ -112,7 +114,7 @@ class DefaultGoalInputClassifierTest {
                 List.of(HOTEL));
 
         assertThat(decision.goalId()).isEqualTo("goal-1");
-        assertThat(decision.modification()).isFalse();
+        assertThat(decision.isModification()).isFalse();
     }
 
     @Test
@@ -134,11 +136,12 @@ class DefaultGoalInputClassifierTest {
         // When
         String text = DefaultGoalInputClassifier.userPart("确认", List.of(HOTEL),
                 List.of(new SessionEntry(Instant.EPOCH, "goal-1", true, "订酒店"),
-                        new SessionEntry(Instant.EPOCH, "goal-1", false, "确认吗？")), Map.of());;
+                        new SessionEntry(Instant.EPOCH, "goal-1", false, "确认吗？")), Map.of());
 
         // Then
         assertThat(text).contains("goalId: goal-1").contains("预订上海的酒店").contains("正在等待用户答复")
-                .contains("向用户提出的问题: 确认按此价格预订吗？").contains("1. 用户：订酒店").contains("2. 系统：确认吗？")
+                .contains("向用户提出的问题: 确认按此价格预订吗？").contains("1. 用户：订酒店")
+                        .contains("2. 系统：确认吗？")
                 .endsWith("最新输入：确认");
     }
 

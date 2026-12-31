@@ -10,7 +10,11 @@ import com.openjiuwen.service.protocol.a2a.spi.TaskStoreContext;
 import org.a2aproject.sdk.server.tasks.InMemoryTaskStore;
 import org.a2aproject.sdk.server.tasks.TaskStore;
 
-/** Process-local SDK task snapshots. */
+/**
+ * Process-local SDK task snapshots.
+ *
+ * @since 0.1.6
+ */
 public final class MemoryTaskStoreProvider implements A2aTaskStoreProvider {
     @Override
     public String type() {

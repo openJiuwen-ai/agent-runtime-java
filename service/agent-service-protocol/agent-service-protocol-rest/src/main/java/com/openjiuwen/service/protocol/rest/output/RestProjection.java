@@ -13,16 +13,23 @@ import com.openjiuwen.service.spec.engine.OutputEvent;
 import com.openjiuwen.service.spec.engine.RunState;
 import com.openjiuwen.service.spec.engine.RuntimeErrorCode;
 
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
-/** Select public fields before invoking extensions. Unrecognized agent envelopes are private. */
+/**
+ * Select public fields before invoking extensions. Unrecognized agent envelopes are private.
+ *
+ * @since 0.1.6
+ */
 public final class RestProjection {
     private static final Set<String> DISPLAY = Set.of("message", "progress");
+
     private final String agent;
     private final String session;
 
@@ -31,10 +38,17 @@ public final class RestProjection {
         this.session = session;
     }
 
-    /** A past execution failure is retained history on GET, not a failure of the new subscription. */
+    /**
+     * A past execution failure is retained history on GET, not a failure of the new subscription.
+     *
+     * @param event event to process
+     * @return observation event, or {@code null} for a hidden event
+     */
     public RestEvent observation(OutputEvent event) {
-        if (event.type() == EventType.ERROR || event.type() == EventType.RUN_STATE && event.payload() == RunState.FAILED) {
-            DisplayContext context = new DisplayContext(agent, session, event.goalId(), event.runId(), event.messageId());
+        if (event.type() == EventType.ERROR || event.type() == EventType.RUN_STATE
+                && event.payload() == RunState.FAILED) {
+            DisplayContext context = new DisplayContext(agent, session, event.goalId(), event.runId(),
+                    event.messageId());
             var error = RestErrors.safe(RuntimeErrorCode.EXECUTION_FAILED);
             return new RestEvent(context, event.sequence(), "error", error.message(),
                     Map.of("code", error.code()));
@@ -42,36 +56,42 @@ public final class RestProjection {
         return project(event);
     }
 
-    /** Returns null for hidden events. Mandatory interactions must be renderable. */
+    /**
+     * Returns null for hidden events. Mandatory interactions must be renderable.
+     *
+     * @param event event to process
+     * @return visible REST event, or {@code null} if filtered out
+     */
     public RestEvent project(OutputEvent event) {
         DisplayContext context = new DisplayContext(agent, session, event.goalId(), event.runId(), event.messageId());
         Long cursor = event.isRetained() ? event.sequence() : null;
         Object raw = event.payload();
         return switch (event.type()) {
-            case PROGRESS, MESSAGE, CUSTOM -> display(context, event.type(), raw);
+            case PROGRESS, MESSAGE, CUSTOM -> display(context, event.type(), raw).orElse(null);
             case ARTIFACT -> raw instanceof String text
                     ? new RestEvent(context, cursor, "artifact", text, Map.of()) : null;
             case RESULT -> new RestEvent(context, cursor, "result", raw instanceof String text ? text : "", Map.of());
-            case RUN_STATE -> run(context, cursor, (RunState) raw);
+            case RUN_STATE -> run(context, cursor, RunState.class.cast(raw));
             case ERROR -> throw RestErrors.failure(RuntimeErrorCode.EXECUTION_FAILED);
-            case GOAL_STATE -> goal(context, cursor, (GoalStateChange) raw);
+            case GOAL_STATE -> goal(context, cursor, GoalStateChange.class.cast(raw));
             case INTERACTION_REQUIRED -> question(context, cursor, raw);
-            case CLARIFICATION_REQUIRED -> clarify(context, cursor, (Clarification) raw);
+            case CLARIFICATION_REQUIRED -> clarify(context, cursor, Clarification.class.cast(raw));
             case REMOTE_CALL -> null;
         };
     }
 
-    private static RestEvent display(DisplayContext context, EventType type, Object payload) {
+    private static Optional<RestEvent> display(DisplayContext context, EventType type, Object payload) {
         if (type == EventType.MESSAGE) {
-            String chunk = OutputEvent.answerChunk(payload);
-            if (chunk != null) {
-                return new RestEvent(context, null, "final_answer_chunk", chunk, Map.of());
+            Optional<String> chunk = OutputEvent.answerChunk(payload);
+            if (chunk.isPresent()) {
+                return Optional.of(new RestEvent(context, null, "final_answer_chunk", chunk.get(), Map.of()));
             }
-        } else if (type == EventType.PROGRESS && payload instanceof String text) {
-            return new RestEvent(context, null, "progress", text, Map.of());
+        }
+        if (type == EventType.PROGRESS && payload instanceof String text) {
+            return Optional.of(new RestEvent(context, null, "progress", text, Map.of()));
         }
         if (!(payload instanceof Map<?, ?> outer)) {
-            return null;
+            return Optional.empty();
         }
         Map<?, ?> body = outer.get("payload") instanceof Map<?, ?> nested ? nested : outer;
         String name = string(outer, "event", "type");
@@ -79,20 +99,22 @@ public final class RestProjection {
             name = string(body, "event", "type");
         }
         if (name == null) {
-            return null;
+            return Optional.empty();
         }
         String text = string(body, "content", "text", "message");
         if ("service_lead_out".equals(name) || "service_recommendation".equals(name)) {
             List<String> items = body.get("items") instanceof List<?> list ? list.stream()
                     .filter(String.class::isInstance).map(String.class::cast).filter(s -> !s.isBlank()).toList()
                     : text == null ? List.of() : List.of(text);
-            return items.isEmpty() ? null : new RestEvent(context, null, "service_lead_out", "",
-                    Map.of("items", items));
+            if (items.isEmpty()) {
+                return Optional.empty();
+            }
+            return Optional.of(new RestEvent(context, null, "service_lead_out", "", Map.of("items", items)));
         }
         if (!DISPLAY.contains(name) && !"final_answer_chunk".equals(name)) {
-            return null;
+            return Optional.empty();
         }
-        return new RestEvent(context, null, name, Objects.toString(text, ""), Map.of());
+        return Optional.of(new RestEvent(context, null, name, Objects.toString(text, ""), Map.of()));
     }
 
     private static RestEvent run(DisplayContext context, Long cursor, RunState state) {
@@ -153,11 +175,10 @@ public final class RestProjection {
     }
 
     private static String string(Map<?, ?> map, String... names) {
-        for (String name : names) {
-            if (map.get(name) instanceof String text && !text.isBlank()) {
-                return text;
-            }
-        }
-        return null;
+        return Arrays.stream(names).map(map::get)
+                .filter(String.class::isInstance)
+                .map(String.class::cast)
+                .filter(value -> !value.isBlank())
+                .findFirst().orElse(null);
     }
 }

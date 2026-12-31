@@ -5,6 +5,7 @@
 package com.openjiuwen.service.spec.engine;
 
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * One event the runtime emits while it works on a goal or a run.
@@ -35,12 +36,17 @@ public record OutputEvent(String goalId, String runId, String messageId, long se
         }
     }
 
-    /** Extract formal MESSAGE text without losing whitespace or treating display notices as answers. */
-    public static String answerChunk(Object payload) {
+    /**
+     * Extract formal MESSAGE text without losing whitespace or treating display notices as answers.
+     *
+     * @param payload message payload to inspect
+     * @return answer text including whitespace, or an empty optional for other content
+     */
+    public static Optional<String> answerChunk(Object payload) {
         if (payload instanceof Map<?, ?> fields && "final_answer_chunk".equals(fields.get("event"))) {
             payload = fields.get("content");
         }
-        return payload instanceof String text ? text : null;
+        return payload instanceof String text ? Optional.of(text) : Optional.empty();
     }
 
     /**

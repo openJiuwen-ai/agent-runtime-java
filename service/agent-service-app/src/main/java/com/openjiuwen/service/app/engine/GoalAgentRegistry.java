@@ -21,7 +21,6 @@ import java.util.function.Supplier;
  * @since 0.1.6
  */
 public class GoalAgentRegistry {
-
     private final Map<String, GoalAgentRegistration> agents = new ConcurrentHashMap<>();
 
     /**

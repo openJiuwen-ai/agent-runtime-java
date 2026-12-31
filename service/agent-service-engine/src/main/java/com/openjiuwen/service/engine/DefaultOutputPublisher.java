@@ -5,6 +5,7 @@
 package com.openjiuwen.service.engine;
 
 import com.openjiuwen.service.spec.engine.EventType;
+import com.openjiuwen.service.spec.internal.CallbackInvoker;
 import com.openjiuwen.service.spec.output.OutputPublisher;
 import com.openjiuwen.service.spec.output.PublishReceipt;
 
@@ -38,7 +39,7 @@ final class DefaultOutputPublisher implements OutputPublisher, AutoCloseable {
         if (!allowed(type, publicPayload)) {
             return CompletableFuture.completedFuture(PublishReceipt.REJECTED);
         }
-        try {
+        return CallbackInvoker.call(() -> {
             Object content = switch (type) {
                 case MESSAGE -> Map.of("event", "message", "content", publicPayload);
                 case CUSTOM -> Map.copyOf((Map<?, ?>) publicPayload);
@@ -46,10 +47,10 @@ final class DefaultOutputPublisher implements OutputPublisher, AutoCloseable {
             };
             emitter.emit(type, content, messageId);
             return CompletableFuture.completedFuture(PublishReceipt.ACCEPTED);
-        } catch (RuntimeException error) {
+        }, error -> {
             log.warn("Optional display output unavailable: {}", error.getClass().getSimpleName());
             return CompletableFuture.completedFuture(PublishReceipt.UNAVAILABLE);
-        }
+        });
     }
 
     private static boolean allowed(EventType type, Object payload) {

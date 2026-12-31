@@ -11,11 +11,21 @@ import com.openjiuwen.service.spec.engine.RuntimeErrorCode;
 
 import java.util.concurrent.TimeoutException;
 
-/** Public errors use fixed descriptions. Engine and codec exceptions may include private details. */
+/**
+ * Public errors use fixed descriptions. Engine and codec exceptions may include private details.
+ *
+ * @since 0.1.6
+ */
 public final class RestErrors {
     private RestErrors() {
     }
 
+    /**
+     * Maps a failure to a public error without exposing the underlying exception.
+     *
+     * @param cause failure to translate
+     * @return error suitable for delivery to the caller
+     */
     public static RuntimeError safe(Throwable cause) {
         if (cause instanceof EngineRequestException request) {
             return safe(request.getError().code());
@@ -26,10 +36,22 @@ public final class RestErrors {
         return safe(cause instanceof TimeoutException ? "TIMEOUT" : RuntimeErrorCode.EXECUTION_FAILED);
     }
 
+    /**
+     * Creates a request failure with a safe public description.
+     *
+     * @param code public error code
+     * @return exception carrying the public error
+     */
     public static EngineRequestException failure(String code) {
         return new EngineRequestException(safe(code));
     }
 
+    /**
+     * Looks up a public error description by code.
+     *
+     * @param code public error code
+     * @return public error with the standard description for the code
+     */
     public static RuntimeError safe(String code) {
         return switch (code) {
             case RuntimeErrorCode.INVALID_INPUT -> RuntimeError.of(code, "Invalid request");
@@ -50,6 +72,12 @@ public final class RestErrors {
         };
     }
 
+    /**
+     * Maps a public error to its HTTP status.
+     *
+     * @param error public error to map
+     * @return HTTP status associated with the error
+     */
     public static int status(RuntimeError error) {
         return switch (error.code()) {
             case RuntimeErrorCode.INVALID_INPUT, RuntimeErrorCode.UNSUPPORTED -> 400;

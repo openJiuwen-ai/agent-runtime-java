@@ -6,6 +6,7 @@ package com.openjiuwen.service.goal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 import com.openjiuwen.service.spec.goal.CreateGoal;
 import com.openjiuwen.service.spec.goal.GoalCloseReason;
@@ -14,10 +15,10 @@ import com.openjiuwen.service.spec.goal.GoalNotFoundException;
 import com.openjiuwen.service.spec.goal.GoalOutcome;
 import com.openjiuwen.service.spec.goal.GoalPlan;
 import com.openjiuwen.service.spec.goal.GoalQuery;
-import com.openjiuwen.service.spec.goal.GoalStatus;
-import com.openjiuwen.service.spec.goal.GoalSuspendReason;
 import com.openjiuwen.service.spec.goal.GoalStatistics;
+import com.openjiuwen.service.spec.goal.GoalStatus;
 import com.openjiuwen.service.spec.goal.GoalSummary;
+import com.openjiuwen.service.spec.goal.GoalSuspendReason;
 import com.openjiuwen.service.spec.goal.GoalTodo;
 import com.openjiuwen.service.spec.goal.GoalValidationException;
 import com.openjiuwen.service.spec.goal.GoalViolation;
@@ -45,7 +46,6 @@ import java.util.stream.IntStream;
  * @since 0.1.6
  */
 class InMemoryGoalServiceTest {
-
     private final AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-01-01T00:00:00Z"));
 
     private InMemoryGoalService service;
@@ -85,7 +85,6 @@ class InMemoryGoalServiceTest {
     @Nested
     @DisplayName("create and read")
     class CreateAndRead {
-
         @Test
         void create_validCommand_startsActiveWithOneStatusChange() {
             // Given
@@ -124,7 +123,6 @@ class InMemoryGoalServiceTest {
     @Nested
     @DisplayName("state changes")
     class StateChanges {
-
         @Test
         void commit_activeToWaiting_recordsChange() {
             // Given
@@ -148,7 +146,8 @@ class InMemoryGoalServiceTest {
 
             // When + Then
             assertThatThrownBy(() -> service.commit(goal)).isInstanceOf(GoalValidationException.class)
-                    .satisfies(error -> assertThat(((GoalValidationException) error).getViolations())
+                    .satisfies(error -> assertThat(assertInstanceOf(GoalValidationException.class, error)
+                            .getViolations())
                             .extracting(GoalViolation::field).contains("waitReason"));
         }
 
@@ -177,7 +176,8 @@ class InMemoryGoalServiceTest {
 
             // When + Then
             assertThatThrownBy(() -> service.commit(goal)).isInstanceOf(GoalValidationException.class)
-                    .satisfies(error -> assertThat(((GoalValidationException) error).getViolations())
+                    .satisfies(error -> assertThat(assertInstanceOf(GoalValidationException.class, error)
+                            .getViolations())
                             .extracting(GoalViolation::field).contains("outcome"));
         }
 
@@ -243,7 +243,6 @@ class InMemoryGoalServiceTest {
     @Nested
     @DisplayName("structure")
     class Structure {
-
         @Test
         void commit_planVersionSkipped_rejected() {
             // Given
@@ -252,7 +251,8 @@ class InMemoryGoalServiceTest {
 
             // When + Then
             assertThatThrownBy(() -> service.commit(goal)).isInstanceOf(GoalValidationException.class)
-                    .satisfies(error -> assertThat(((GoalValidationException) error).getViolations())
+                    .satisfies(error -> assertThat(assertInstanceOf(GoalValidationException.class, error)
+                            .getViolations())
                             .extracting(GoalViolation::field).contains("plans"));
         }
 
@@ -272,7 +272,6 @@ class InMemoryGoalServiceTest {
     @Nested
     @DisplayName("query and statistics")
     class QueryAndStatistics {
-
         @Test
         void query_openGoalsOfSession_returnsOnlyOpenGoals() {
             // Given
@@ -342,7 +341,6 @@ class InMemoryGoalServiceTest {
     @Nested
     @DisplayName("session record")
     class SessionRecord {
-
         @Test
         void writeSessionRecord_secondWriteMergesEntries() {
             // Given
@@ -368,7 +366,6 @@ class InMemoryGoalServiceTest {
     @Nested
     @DisplayName("suspend reason, agent data and listeners")
     class Extensions {
-
         @Test
         void commit_suspendedWithoutReason_rejected() {
             // Given
@@ -454,7 +451,7 @@ class InMemoryGoalServiceTest {
     }
 
     @Test
-    void concurrentSessionPatches_preserveOtherFieldsAndReadModifyWriteAcrossServices() {
+    void concurrentSessionPatchesPreserveFieldsAcrossServices() {
         InMemoryGoalStore store = new InMemoryGoalStore();
         DefaultGoalService first = new DefaultGoalService(store);
         DefaultGoalService second = new DefaultGoalService(store);

@@ -4,8 +4,8 @@
 
 package com.openjiuwen.service.protocol.rest.controller;
 
-import com.openjiuwen.service.protocol.rest.autoconfigure.RestBindings;
 import com.openjiuwen.service.protocol.rest.autoconfigure.RestBindings.Binding;
+import com.openjiuwen.service.protocol.rest.autoconfigure.RestBindings;
 import com.openjiuwen.service.protocol.rest.codec.DefaultRestRequestDecoder;
 import com.openjiuwen.service.protocol.rest.codec.ProtocolDecodeException;
 import com.openjiuwen.service.protocol.rest.model.CallResult;
@@ -31,6 +31,8 @@ import com.openjiuwen.service.spec.engine.TrustedSubject;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -38,16 +40,17 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.request.async.DeferredResult;
 
-import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
-
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeoutException;
 
-/** Ordinary messages use exactly one engine stream. Explicit controls use only control. */
+/**
+ * Ordinary messages use exactly one engine stream. Explicit controls use only control.
+ *
+ * @since 0.1.6
+ */
 @RestController
 public final class RestAgentController {
     private final DefaultRestRequestDecoder decoder = new DefaultRestRequestDecoder();
@@ -61,6 +64,14 @@ public final class RestAgentController {
         this.exchange = exchange;
     }
 
+    /**
+     * Submits one message or control and delivers the selected response format.
+     *
+     * @param agentId identifier of the addressed agent
+     * @param request incoming HTTP request
+     * @param response HTTP response to write
+     * @return completion of the asynchronous HTTP exchange
+     */
     @PostMapping(path = "/v1/agents/{agentId}/messages", consumes = MediaType.APPLICATION_JSON_VALUE)
     public DeferredResult<Void> send(@PathVariable String agentId, HttpServletRequest request,
             HttpServletResponse response) {
@@ -73,20 +84,20 @@ public final class RestAgentController {
             String action = input.control() == null ? "send" : input.control().name();
             String goal = input.target().goalId();
             call.authorize(action, goal == null ? Map.of("agentId", agentId, "sessionId", session)
-                    : Map.of("agentId", agentId, "sessionId", session, "goalId", goal), input.stream());
+                    : Map.of("agentId", agentId, "sessionId", session, "goalId", goal), input.isStreaming());
             if (input.control() != null) {
                 return control(call, new ControlCommand(agentId, session, input.messageId(), input.target(),
-                        input.control(), subject), input.stream());
+                        input.control(), subject), input.isStreaming());
             }
             String id = input.messageId() == null ? UUID.randomUUID().toString() : input.messageId();
             InboundMessage message = new InboundMessage(agentId, session, id, subject,
                     List.of(ContentPart.text(input.query())), input.target(), Trigger.USER_INPUT,
                     input.bodyFields().isEmpty() ? Map.of() : Map.of("body", input.bodyFields()));
-            return answer(call, message, input.stream());
+            return answer(call, message, input.isStreaming());
         });
     }
 
-    private Mono<Void> answer(RestExchange.Call call, InboundMessage message, boolean streaming) {
+    private Mono<Void> answer(RestExchange.Call call, InboundMessage message, boolean isStreaming) {
         RestProjection projection = new RestProjection(message.agentId(), message.sessionId());
         AnswerBuffer buffer = new AnswerBuffer();
         Flux<RestEvent> events = engine.stream(message)
@@ -94,7 +105,7 @@ public final class RestAgentController {
                 .switchIfEmpty(Flux.error(RestErrors.failure("UNCONFIRMED")))
                 .takeUntil(event -> "task_input_required".equals(event.name())
                         || "goal_clarification".equals(event.name()) || "cancelled".equals(event.name()));
-        if (streaming) {
+        if (isStreaming) {
             return call.stream(events.map(buffer::stream));
         }
         Mono<CallResult> answer = events.doOnNext(buffer::accept).then(Mono.fromCallable(buffer::finish))
@@ -103,18 +114,18 @@ public final class RestAgentController {
         return call.json(answer);
     }
 
-    private Mono<Void> control(RestExchange.Call call, ControlCommand command, boolean stream) {
+    private Mono<Void> control(RestExchange.Call call, ControlCommand command, boolean isStream) {
         Mono<RestEvent> result = engine.control(command).timeout(exchange.timeout())
                 .switchIfEmpty(Mono.error(RestErrors.failure("UNCONFIRMED")))
                 .map(receipt -> receipt(command, receipt));
-        return stream ? call.stream(result.flux()) : call.json(result.map(value -> new CallResult(value, List.of())));
+        return isStream ? call.stream(result.flux()) : call.json(result.map(value -> new CallResult(value, List.of())));
     }
 
     private static RestEvent receipt(ControlCommand command, Receipt receipt) {
-        boolean accepted = receipt.status() == ReceiptStatus.ACCEPTED;
+        boolean isAccepted = receipt.status() == ReceiptStatus.ACCEPTED;
         String goal = command.target().goalId();
         if (!command.messageId().equals(receipt.messageId())
-                || (accepted || receipt.goalId() != null) && !goal.equals(receipt.goalId())) {
+                || (isAccepted || receipt.goalId() != null) && !goal.equals(receipt.goalId())) {
             throw RestErrors.failure("UNCONFIRMED");
         }
         String name = switch (command.action()) {
@@ -125,8 +136,8 @@ public final class RestAgentController {
         };
         DisplayContext context = new DisplayContext(command.agentId(), command.sessionId(), goal, null,
                 receipt.messageId());
-        return new RestEvent(context, null, accepted ? name : "control_rejected",
-                accepted ? "" : "Control rejected for this target", Map.of("status", receipt.status().name()));
+        return new RestEvent(context, null, isAccepted ? name : "control_rejected",
+                isAccepted ? "" : "Control rejected for this target", Map.of("status", receipt.status().name()));
     }
 
     private static InboundRequest inbound(HttpServletRequest request, String agent, TrustedSubject subject) {
@@ -141,7 +152,11 @@ public final class RestAgentController {
         }
     }
 
-    /** No implicit fallback to a new goal. */
+    /**
+     * No implicit fallback to a new goal.
+     *
+     * @param input decoded message or control to validate
+     */
     private static void validate(DecodedInput input) {
         if (input == null || blank(input.conversationId()) || input.target() == null
                 || input.messageId() != null && blank(input.messageId())) {
@@ -152,18 +167,26 @@ public final class RestAgentController {
             throw new ProtocolDecodeException("invalid target");
         }
         if (input.control() != null) {
-            if (blank(input.messageId()) || blank(target.goalId()) || input.control() == ControlAction.CANCEL_RUN
-                    || input.query() != null || input.purpose() != null || !input.bodyFields().isEmpty()
+            if (blank(input.messageId()) || blank(target.goalId()) || input.control() == ControlAction.CANCEL_RUN) {
+                throw new ProtocolDecodeException("invalid control");
+            }
+            if (input.query() != null || input.purpose() != null || !input.bodyFields().isEmpty()
                     || target.interactionId() != null || target.operationId() != null) {
                 throw new ProtocolDecodeException("invalid control");
             }
-        } else if (blank(input.query()) || (input.purpose() != null || target.interactionId() != null
-                || target.operationId() != null) && (!"reply".equals(input.purpose()) || blank(target.goalId())
-                || blank(target.interactionId()) || target.operationId() != null && blank(target.operationId()))) {
-            throw new ProtocolDecodeException("invalid message or reply");
-        } else if (input.purpose() != null) {
-            throw RestErrors.failure(RuntimeErrorCode.UNSUPPORTED);
+            return;
         }
+        if (blank(input.query())) {
+            throw new ProtocolDecodeException("invalid message or reply");
+        }
+        if (input.purpose() == null && target.interactionId() == null && target.operationId() == null) {
+            return;
+        }
+        if (!"reply".equals(input.purpose()) || blank(target.goalId()) || blank(target.interactionId())
+                || target.operationId() != null && blank(target.operationId())) {
+            throw new ProtocolDecodeException("invalid message or reply");
+        }
+        throw RestErrors.failure(RuntimeErrorCode.UNSUPPORTED);
     }
 
     private static boolean blank(String value) {

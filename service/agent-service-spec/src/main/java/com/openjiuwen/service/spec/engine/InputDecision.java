@@ -12,36 +12,48 @@ package com.openjiuwen.service.spec.engine;
  *
  * @param goalId identifier of the goal the input belongs to; {@code null} for a new goal or a
  *     clarification
- * @param modification whether the input changes what the goal is about, instead of answering it
+ * @param isModification whether the input changes what the goal is about, instead of answering it
  * @param description what a new goal is about; {@code null} lets the runtime engine use the text of
  *     the input
  * @param clarification the question to ask the user; {@code null} unless the input is clarified
  * @param control explicit goal control, never a transaction answer or plan modification
  * @since 0.1.6
  */
-public record InputDecision(String goalId, boolean modification, String description, Clarification clarification,
+public record InputDecision(String goalId, boolean isModification, String description, Clarification clarification,
         ControlAction control) {
 
     public InputDecision {
         if (control != null) {
-            boolean addressed = goalId != null && !goalId.isBlank();
-            if (control == ControlAction.CANCEL_RUN || modification || description != null
-                    || addressed == (clarification != null)) {
+            boolean isAddressed = goalId != null && !goalId.isBlank();
+            if (control == ControlAction.CANCEL_RUN || isModification || description != null
+                    || isAddressed == (clarification != null)) {
                 throw new IllegalArgumentException("a control requires a goal or a clarification");
             }
         }
     }
 
-    public InputDecision(String goalId, boolean modification, String description, Clarification clarification) {
-        this(goalId, modification, description, clarification, null);
+    public InputDecision(String goalId, boolean isModification, String description, Clarification clarification) {
+        this(goalId, isModification, description, clarification, null);
     }
 
-    /** Route an explicit instruction to pause or cancel an existing goal. */
+    /**
+     * Route an explicit instruction to pause or cancel an existing goal.
+     *
+     * @param goalId identifier of the goal
+     * @param action requested operation
+     * @return decision targeting the selected goal with the requested action
+     */
     public static InputDecision controlGoal(String goalId, ControlAction action) {
         return new InputDecision(goalId, false, null, null, java.util.Objects.requireNonNull(action));
     }
 
-    /** Ask which goal to control, retaining the action until the user chooses. */
+    /**
+     * Ask which goal to control, retaining the action until the user chooses.
+     *
+     * @param question question awaiting an answer
+     * @param action requested operation
+     * @return decision asking the user to select a goal for the action
+     */
     public static InputDecision clarifyControl(Clarification question, ControlAction action) {
         return new InputDecision(null, false, null, question, java.util.Objects.requireNonNull(action));
     }

@@ -4,6 +4,12 @@
 
 package com.openjiuwen.service.protocol.a2a.sdk;
 
+import static com.openjiuwen.service.protocol.a2a.sdk.A2aProtocolIntegrationTest.input;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+
 import com.openjiuwen.service.engine.DefaultRuntimeEngine;
 import com.openjiuwen.service.goal.InMemoryGoalService;
 import com.openjiuwen.service.spec.dto.QueryResponse;
@@ -46,14 +52,15 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
-import static com.openjiuwen.service.protocol.a2a.sdk.A2aProtocolIntegrationTest.input;
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.awaitility.Awaitility.await;
-
+/**
+ * Exercises A2A task updates against the runtime engine.
+ *
+ * @since 0.1.6
+ */
 class A2aEngineTest {
     private static final TrustedSubject USER = new TrustedSubject("tenant", "user", "space", "project");
     private static final Duration TIMEOUT = Duration.ofSeconds(6);
+
     private final InMemoryGoalService goals = new InMemoryGoalService();
     private final AtomicInteger calls = new AtomicInteger();
     private Consumer<GoalRunObserver> action = observer -> { };
@@ -61,7 +68,7 @@ class A2aEngineTest {
         @Override
         public void streamQuery(ServeRequest request, QueryStreamObserver observer) {
             calls.incrementAndGet();
-            action.accept((GoalRunObserver) observer);
+            action.accept(assertInstanceOf(GoalRunObserver.class, observer));
             observer.onComplete(new QueryResponse(Map.of("payload", "{\"output\":\"booked\"}", "token", "private"),
                     request.getConversationId()));
         }
@@ -89,7 +96,7 @@ class A2aEngineTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void continuationChecksReplyPermissionBeforeAdmissionAndKeepsBothArtifacts(boolean explicit) {
+    void continuationChecksPermissionAndKeepsArtifacts(boolean isExplicit) {
         denied = "goal.subscribe";
         Task first = agent.send(input(null, "M1"), USER).block(TIMEOUT);
         String goal = A2aTaskMapper.binding(first).goalId();
@@ -99,7 +106,7 @@ class A2aEngineTest {
         assertThat(first.id()).isEqualTo(goal);
         assertThat(first.artifacts().get(0).parts()).containsExactly(new TextPart("booked"));
         decision = InputDecision.continueGoal(goal);
-        var continuation = input(explicit ? goal : null, "M2");
+        var continuation = input(isExplicit ? goal : null, "M2");
         denied = "task.reply";
         assertThatThrownBy(() -> agent.send(continuation, USER).block(TIMEOUT)).isInstanceOf(TaskNotFoundError.class);
         assertThat(calls).hasValue(1);
@@ -117,7 +124,8 @@ class A2aEngineTest {
         assertThat(current.artifacts()).hasSize(2);
         assertThat(agent.get(new TaskQueryParams(goal, 0), USER).history()).isEmpty();
         assertThat(agent.get(new TaskQueryParams(goal, 1), USER).history()).containsExactly(current.history().get(1));
-        assertThatThrownBy(() -> agent.send(input(goal, "M3"), USER).block(TIMEOUT)).isInstanceOf(InvalidParamsError.class);
+        assertThatThrownBy(() -> agent.send(input(goal, "M3"), USER).block(TIMEOUT))
+                .isInstanceOf(InvalidParamsError.class);
         assertThat(calls).hasValue(2);
     }
 
@@ -135,7 +143,7 @@ class A2aEngineTest {
     }
 
     @Test
-    void immediateReturnHasConfirmedIdentityBeforeExecutionCapacityIsAvailable() throws Exception {
+    void immediateReturnIncludesIdentityBeforeCapacityIsAvailable() throws Exception {
         CountDownLatch entered = new CountDownLatch(1);
         var release = new CompletableFuture<Void>();
         action = observer -> {
@@ -162,16 +170,16 @@ class A2aEngineTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void failedSaveDoesNotReplayInputOrExposeUncommittedResults(boolean firstWrite) {
+    void failedSaveDoesNotReplayInputOrExposeUncommittedResults(boolean isFirstWrite) {
         var writes = new AtomicInteger();
         var broken = new InMemoryTaskStore() {
             @Override
-            public void save(Task task, boolean replicated) {
+            public void save(Task task, boolean isReplicated) {
                 int attempt = writes.incrementAndGet();
-                if (firstWrite ? attempt == 1 : !task.artifacts().isEmpty()) {
+                if (isFirstWrite ? attempt == 1 : !task.artifacts().isEmpty()) {
                     throw new IllegalStateException("store unavailable");
                 }
-                super.save(task, replicated);
+                super.save(task, isReplicated);
             }
         };
         var goal = new CompletableFuture<String>();
@@ -183,7 +191,7 @@ class A2aEngineTest {
             assertThatThrownBy(() -> isolated.send(input(null, "m"), USER).block(TIMEOUT))
                     .isInstanceOf(IllegalStateException.class);
             var read = new TaskQueryParams(goal.orTimeout(5, TimeUnit.SECONDS).join());
-            if (firstWrite) {
+            if (isFirstWrite) {
                 assertThat(writes).hasValue(1);
                 assertThatThrownBy(() -> isolated.get(read, USER)).isInstanceOf(TaskNotFoundError.class);
             } else {
@@ -204,7 +212,7 @@ class A2aEngineTest {
     }
 
     @Test
-    void standaloneRunKeepsAQueryableProtocolIdentityWithoutInventingAGoal() {
+    void standaloneRunIsQueryableWithoutAGoal() {
         try (A2aAgent plain = new A2aAgent("plain", store, engine, null, null)) {
             Task result = plain.send(input(null, "single"), USER).block(TIMEOUT);
             assertThat(result.id()).isNotBlank();

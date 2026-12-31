@@ -40,8 +40,8 @@ class InputDecisionTest {
     @Test
     void continueGoal_andModifyGoal_nameTheGoal() {
         // When + Then
-        assertThat(InputDecision.continueGoal("goal-1").modification()).isFalse();
-        assertThat(InputDecision.modifyGoal("goal-1").modification()).isTrue();
+        assertThat(InputDecision.continueGoal("goal-1").isModification()).isFalse();
+        assertThat(InputDecision.modifyGoal("goal-1").isModification()).isTrue();
         assertThat(InputDecision.modifyGoal("goal-1").isNewGoal()).isFalse();
         assertThatThrownBy(() -> InputDecision.continueGoal(" ")).isInstanceOf(IllegalArgumentException.class);
     }

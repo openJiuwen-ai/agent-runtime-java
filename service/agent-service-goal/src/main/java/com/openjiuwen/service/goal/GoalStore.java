@@ -58,7 +58,12 @@ public interface GoalStore {
      */
     Map<String, Object> findSession(SessionKey key);
 
-    /** Atomically replace a session from its current snapshot. Shared backends must use a transaction or CAS. */
+    /**
+     * Atomically replace a session from its current snapshot. Shared backends must use a transaction or CAS.
+     *
+     * @param key session scope to update
+     * @param update function computing the updated session data
+     */
     default void updateSession(SessionKey key, UnaryOperator<Map<String, Object>> update) {
         synchronized (this) {
             Map<String, Object> current = findSession(key);

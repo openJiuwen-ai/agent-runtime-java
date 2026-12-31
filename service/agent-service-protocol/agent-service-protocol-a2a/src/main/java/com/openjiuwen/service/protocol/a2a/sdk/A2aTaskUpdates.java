@@ -4,6 +4,13 @@
 
 package com.openjiuwen.service.protocol.a2a.sdk;
 
+import static org.a2aproject.sdk.spec.TaskState.TASK_STATE_CANCELED;
+import static org.a2aproject.sdk.spec.TaskState.TASK_STATE_COMPLETED;
+import static org.a2aproject.sdk.spec.TaskState.TASK_STATE_FAILED;
+import static org.a2aproject.sdk.spec.TaskState.TASK_STATE_INPUT_REQUIRED;
+import static org.a2aproject.sdk.spec.TaskState.TASK_STATE_SUBMITTED;
+import static org.a2aproject.sdk.spec.TaskState.TASK_STATE_WORKING;
+
 import com.openjiuwen.service.spec.engine.Clarification;
 import com.openjiuwen.service.spec.engine.GoalStateChange;
 import com.openjiuwen.service.spec.engine.OutputEvent;
@@ -13,6 +20,12 @@ import com.openjiuwen.service.spec.engine.RuntimeErrorCode;
 import com.openjiuwen.service.spec.engine.Target;
 import com.openjiuwen.service.spec.engine.TrustedSubject;
 import com.openjiuwen.service.spec.goal.GoalWaitReason;
+import com.openjiuwen.service.spec.internal.CallbackInvoker;
+
+import reactor.core.Exceptions;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Sinks;
+import reactor.core.scheduler.Schedulers;
 
 import org.a2aproject.sdk.server.tasks.TaskManager;
 import org.a2aproject.sdk.server.tasks.TaskStore;
@@ -27,24 +40,12 @@ import org.a2aproject.sdk.spec.TaskStatus;
 import org.a2aproject.sdk.spec.TaskStatusUpdateEvent;
 import org.a2aproject.sdk.spec.UnsupportedOperationError;
 
-import reactor.core.Exceptions;
-import reactor.core.publisher.Flux;
-import reactor.core.publisher.Sinks;
-import reactor.core.scheduler.Schedulers;
-
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.function.Consumer;
-
-import static org.a2aproject.sdk.spec.TaskState.TASK_STATE_CANCELED;
-import static org.a2aproject.sdk.spec.TaskState.TASK_STATE_COMPLETED;
-import static org.a2aproject.sdk.spec.TaskState.TASK_STATE_FAILED;
-import static org.a2aproject.sdk.spec.TaskState.TASK_STATE_INPUT_REQUIRED;
-import static org.a2aproject.sdk.spec.TaskState.TASK_STATE_SUBMITTED;
-import static org.a2aproject.sdk.spec.TaskState.TASK_STATE_WORKING;
 
 /** One serial writer per live task. Only the SDK store holds the actual snapshot. */
 final class A2aTaskUpdates {
@@ -61,14 +62,14 @@ final class A2aTaskUpdates {
     private String messageId;
     private String run;
     private long last = -1;
-    private boolean external;
-    private boolean failed;
-    private boolean terminal;
+    private boolean isExternal;
+    private boolean isFailed;
+    private boolean isTerminal;
     private TaskState closing;
     private StringBuilder chunks;
     private Sinks.Many<StreamingEventKind> sender;
-    private boolean replying = true;
-    private boolean reserved;
+    private boolean isReplying = true;
+    private boolean isReserved;
     private int readers;
 
     A2aTaskUpdates(String id, String session, TrustedSubject owner, String goal, TaskStore store,
@@ -93,7 +94,7 @@ final class A2aTaskUpdates {
     }
 
     synchronized boolean failed() {
-        return failed;
+        return isFailed;
     }
 
     synchronized Task snapshot() {
@@ -104,15 +105,19 @@ final class A2aTaskUpdates {
         return current;
     }
 
-    /** Register at exactly the sequence represented by the snapshot. No transport work under the lock. */
+    /**
+     * Register at exactly the sequence represented by the snapshot. No transport work under the lock.
+     *
+     * @return current task snapshot followed by subsequent updates
+     */
     synchronized Flux<StreamingEventKind> observe() {
         Task current = snapshot();
-        if (current.status().state().isFinal() || failed) {
+        if (current.status().state().isFinal() || isFailed) {
             throw new UnsupportedOperationError();
         }
         var observer = channel();
         observers.add(observer);
-        return Flux.just((StreamingEventKind) current)
+        return Flux.<StreamingEventKind>just(current)
                 .concatWith(observer.asFlux().publishOn(Schedulers.parallel(), 1))
                 .doFinally(signal -> detach(observer));
     }
@@ -123,14 +128,14 @@ final class A2aTaskUpdates {
     }
 
     synchronized void reserve(Task expected) {
-        if (reserved || closing != null || external || terminal || failed || !snapshot().equals(expected)) {
+        if (isReserved || closing != null || isExternal || isTerminal || isFailed || !snapshot().equals(expected)) {
             throw new InvalidParamsError("Task has changed. Read GetTask");
         }
-        reserved = true;
+        isReserved = true;
     }
 
     synchronized void release() {
-        reserved = false;
+        isReserved = false;
         sender = null;
         releaseIfIdle();
     }
@@ -145,20 +150,26 @@ final class A2aTaskUpdates {
     }
 
     private void releaseIfIdle() {
-        if ((terminal || failed) && observers.isEmpty() && readers == 0 && !reserved) {
+        if ((isTerminal || isFailed) && observers.isEmpty() && readers == 0 && !isReserved) {
             retire.accept(this);
         }
     }
 
-    /** Called only after admission. No question or history is mutated on a rejected input. */
+    /**
+     * Called only after admission. No question or history is mutated on a rejected input.
+     *
+     * @param message admitted user message
+     * @param previous task snapshot used for admission, or {@code null} for a new task
+     * @param stream sink for the current sender
+     */
     synchronized void begin(Message message, Task previous, Sinks.Many<StreamingEventKind> stream) {
         Task current = store.get(id);
-        if (failed || terminal || !Objects.equals(previous, current)) {
+        if (isFailed || isTerminal || !Objects.equals(previous, current)) {
             throw new InvalidParamsError("Task has changed. Read GetTask");
         }
-        reserved = true;
+        isReserved = true;
         sender = stream;
-        external = false;
+        isExternal = false;
         chunks = null;
         if (current == null) {
             TaskStatusUpdateEvent submitted = A2aTaskMapper.status(id, session, TASK_STATE_SUBMITTED, target, null);
@@ -170,23 +181,23 @@ final class A2aTaskUpdates {
             Task working = Task.builder(current)
                     .status(new TaskStatus(TASK_STATE_WORKING, current.status().message(), null))
                     .metadata(resumed.metadata()).build();
-            try {
+            CallbackInvoker.run(() -> {
                 new TaskManager(id, session, store, null).updateWithMessage(message, working);
-            } catch (RuntimeException failure) {
+            }, failure -> {
                 fail(failure);
                 throw failure;
-            }
+            });
             publish(resumed);
         }
         messageId = message.messageId();
     }
 
     synchronized Task finish() {
-        if (failed) {
+        if (isFailed) {
             throw new IllegalStateException("Task update unconfirmed");
         }
-        try {
-            if (!terminal && closing != null) {
+        return CallbackInvoker.call(() -> {
+            if (!isTerminal && closing != null) {
                 throw new IllegalStateException("Run output not confirmed");
             }
             Task current = snapshot();
@@ -196,33 +207,31 @@ final class A2aTaskUpdates {
                 return snapshot();
             }
             return current;
-        } catch (RuntimeException failure) {
+        }, failure -> {
             fail(failure);
             throw failure;
-        }
+        });
     }
 
     synchronized void accept(OutputEvent event) {
-        if (failed || terminal || event.sequence() <= last || !Objects.equals(target.goalId(), event.goalId())) {
+        if (isFailed || isTerminal || event.sequence() <= last || !Objects.equals(target.goalId(), event.goalId())) {
             return;
         }
         last = event.sequence();
         // The snapshot and its observers follow the whole goal. A send stream follows one input only.
-        replying = messageId.equals(event.messageId());
+        isReplying = messageId.equals(event.messageId());
         try {
-            apply(event);
-        } catch (RuntimeException failure) {
-            fail(failure);
+            CallbackInvoker.run(() -> apply(event), this::fail);
         } finally {
-            replying = true;
+            isReplying = true;
         }
     }
 
     private void apply(OutputEvent event) {
         Object value = event.payload();
         switch (event.type()) {
-            case RUN_STATE -> run(event, (RunState) value);
-            case GOAL_STATE -> goal((GoalStateChange) value);
+            case RUN_STATE -> run(event, RunState.class.cast(value));
+            case GOAL_STATE -> goal(GoalStateChange.class.cast(value));
             case PROGRESS -> {
                 if (value instanceof String text) {
                     status(TASK_STATE_WORKING, text);
@@ -241,18 +250,22 @@ final class A2aTaskUpdates {
                 }
             }
             case INTERACTION_REQUIRED -> question(value);
-            case CLARIFICATION_REQUIRED -> status(TASK_STATE_INPUT_REQUIRED, ((Clarification) value).question());
+            case CLARIFICATION_REQUIRED -> status(TASK_STATE_INPUT_REQUIRED, Clarification.class.cast(value)
+                    .question());
             case RESULT -> result(value);
             case ERROR -> {
                 if (target.goalId() == null) {
                     status(TASK_STATE_FAILED, "Execution failed");
-                } else if (value instanceof RuntimeError error && RuntimeErrorCode.EXECUTION_FAILED.equals(error.code())
-                        && run == null && !external) {
+                    return;
+                }
+                if (value instanceof RuntimeError error && RuntimeErrorCode.EXECUTION_FAILED.equals(error.code())
+                        && run == null && !isExternal) {
                     status(TASK_STATE_WORKING, "Last execution failed");
                 }
             }
             case REMOTE_CALL -> {
                 // Do not expose internal routing.
+                return;
             }
         }
     }
@@ -260,7 +273,7 @@ final class A2aTaskUpdates {
     private void run(OutputEvent event, RunState state) {
         if (state == RunState.RUNNING) {
             run = event.runId();
-            external = false;
+            isExternal = false;
             chunks = null;
             if (snapshot().status().state() != TASK_STATE_WORKING) {
                 status(TASK_STATE_WORKING, null);
@@ -273,13 +286,15 @@ final class A2aTaskUpdates {
         run = null;
         if (closing != null) {
             status(closing, null);
-        } else if (state == RunState.FAILED || state == RunState.CANCELLED) {
+            return;
+        }
+        if (state == RunState.FAILED || state == RunState.CANCELLED) {
             // A stopped run can be followed by a pause/control on the still-open goal.
-            boolean canceled = state == RunState.CANCELLED;
+            boolean isCanceled = state == RunState.CANCELLED;
             if (target.goalId() == null) {
-                status(canceled ? TASK_STATE_CANCELED : TASK_STATE_FAILED, canceled ? null : "Execution failed");
+                status(isCanceled ? TASK_STATE_CANCELED : TASK_STATE_FAILED, isCanceled ? null : "Execution failed");
             } else {
-                status(TASK_STATE_WORKING, canceled ? "Run stopped" : "Last execution failed");
+                status(TASK_STATE_WORKING, isCanceled ? "Run stopped" : "Last execution failed");
             }
         }
     }
@@ -288,7 +303,8 @@ final class A2aTaskUpdates {
         if (!id.equals(change.goalId())) {
             return;
         }
-        external = change.kind() == GoalStateChange.Kind.WAITING && change.waitReason() == GoalWaitReason.EXTERNAL_RESULT;
+        isExternal = change.kind() == GoalStateChange.Kind.WAITING
+                && change.waitReason() == GoalWaitReason.EXTERNAL_RESULT;
         if (change.kind() == GoalStateChange.Kind.CLOSED) {
             closing = switch (Objects.requireNonNull(change.closeReason())) {
                 case COMPLETED -> TASK_STATE_COMPLETED;
@@ -299,9 +315,12 @@ final class A2aTaskUpdates {
             if (run == null) {
                 status(closing, null);
             }
-        } else if (external) {
+            return;
+        }
+        if (isExternal) {
             status(TASK_STATE_WORKING, "Waiting for external result");
-        } else if (change.kind() == GoalStateChange.Kind.SUSPENDED) {
+        }
+        if (change.kind() == GoalStateChange.Kind.SUSPENDED) {
             status(TASK_STATE_WORKING, "Suspended");
         }
     }
@@ -312,8 +331,8 @@ final class A2aTaskUpdates {
             artifact("message", message);
             return;
         }
-        String text = OutputEvent.answerChunk(value);
-        if (text == null || text.isEmpty()) {
+        String text = OutputEvent.answerChunk(value).orElse("");
+        if (text.isEmpty()) {
             return;
         }
         if (chunks == null) {
@@ -328,13 +347,14 @@ final class A2aTaskUpdates {
 
     private void result(Object value) {
         if (value instanceof String text && !text.isEmpty()) {
-            String suffix = chunks != null && text.startsWith(chunks.toString()) ? text.substring(chunks.length()) : text;
+            String suffix = chunks != null && text.startsWith(chunks.toString()) ? text.substring(chunks.length())
+                    : text;
             if (!suffix.isEmpty()) {
                 artifact("answer", suffix);
             }
         }
         chunks = null;
-        external = false;
+        isExternal = false;
         if (target.goalId() == null) {
             status(TASK_STATE_COMPLETED, null);
         }
@@ -347,9 +367,10 @@ final class A2aTaskUpdates {
         if (text == null || text.isBlank()) {
             throw new IllegalStateException("No public question");
         }
-        external = false;
+        isExternal = false;
         chunks = null;
-        Target pending = new Target(target.goalId(), null, A2aTaskMapper.text(fields, "interactionId", "interaction_id"),
+        Target pending = new Target(target.goalId(), null, A2aTaskMapper.text(fields, "interactionId",
+                "interaction_id"),
                 A2aTaskMapper.text(fields, "operationId", "operation_id"));
         write(A2aTaskMapper.status(id, session, TASK_STATE_INPUT_REQUIRED, pending, text));
     }
@@ -372,13 +393,13 @@ final class A2aTaskUpdates {
     }
 
     private void publish(StreamingEventKind update) {
-        terminal = update instanceof TaskStatusUpdateEvent status && status.isFinal();
-        if (sender != null && replying) {
+        isTerminal = update instanceof TaskStatusUpdateEvent status && status.isFinal();
+        if (sender != null && isReplying) {
             offer(sender, update);
         }
         for (var observer : List.copyOf(observers)) {
             offer(observer, update);
-            if (terminal) {
+            if (isTerminal) {
                 observer.tryEmitComplete();
             }
         }
@@ -386,7 +407,7 @@ final class A2aTaskUpdates {
     }
 
     synchronized void fail(Throwable failure) {
-        failed = true;
+        isFailed = true;
         chunks = null;
         if (sender != null) {
             sender.tryEmitError(failure);

@@ -13,8 +13,16 @@ import com.openjiuwen.service.spec.engine.ReceiptStatus;
 import com.openjiuwen.service.spec.engine.RuntimeEngine;
 import com.openjiuwen.service.spec.engine.StreamBinding;
 import com.openjiuwen.service.spec.engine.TrustedSubject;
+import com.openjiuwen.service.spec.internal.CallbackInvoker;
 import com.openjiuwen.service.spec.security.EntryAccess;
 import com.openjiuwen.service.spec.security.FineGrainedAuthorizer;
+
+import reactor.core.Disposable;
+import reactor.core.Disposables;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
+import reactor.core.scheduler.Schedulers;
 
 import org.a2aproject.sdk.server.tasks.TaskStore;
 import org.a2aproject.sdk.spec.InvalidParamsError;
@@ -30,20 +38,17 @@ import org.a2aproject.sdk.spec.UnsupportedOperationError;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import reactor.core.Disposable;
-import reactor.core.Disposables;
-import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
-import reactor.core.publisher.Sinks;
-import reactor.core.scheduler.Schedulers;
-
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** One protocol store per agent. Engine executions are independent of HTTP clients. */
+/**
+ * One protocol store per agent. Engine executions are independent of HTTP clients.
+ *
+ * @since 0.1.6
+ */
 public final class A2aAgent implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(A2aAgent.class);
     private static final int RETIRED_TASK_LIMIT = 128;
@@ -66,6 +71,12 @@ public final class A2aAgent implements AutoCloseable {
         this.customizer = customizer;
     }
 
+    /**
+     * Checks the requested action against the task owner.
+     *
+     * @param owner authenticated owner of the task
+     * @param action requested operation
+     */
     public void check(TrustedSubject owner, String action) {
         if (!EntryAccess.allowed(policy, owner, "agent", action, Map.of("agentId", agent))) {
             throw new TaskNotFoundError();
@@ -73,9 +84,17 @@ public final class A2aAgent implements AutoCloseable {
     }
 
     // Keep failure evidence in the same bounded window as ownership, never in the failed store.
-    private record Retired(TrustedSubject owner, boolean failed) {
+    private record Retired(TrustedSubject owner, boolean hasFailed) {
     }
 
+    /**
+     * Checks ownership and permission before returning a stored task.
+     *
+     * @param subject authenticated caller
+     * @param id identifier of the A2A task
+     * @param action requested operation
+     * @return stored snapshot after the access check
+     */
     public Task authorize(TrustedSubject subject, String id, String action) {
         A2aTaskUpdates task;
         Retired previous;
@@ -98,7 +117,7 @@ public final class A2aAgent implements AutoCloseable {
                 Map.of("agentId", agent, "taskId", id, "sessionId", snapshot.contextId()))) {
             throw new TaskNotFoundError();
         }
-        if (task == null ? previous.failed() : task.failed()) {
+        if (task == null ? previous.hasFailed() : task.failed()) {
             throw new IllegalStateException("Task update unconfirmed");
         }
         return snapshot;
@@ -118,6 +137,13 @@ public final class A2aAgent implements AutoCloseable {
         }
     }
 
+    /**
+     * Reads a task with the requested history limit.
+     *
+     * @param params parameters of the A2A request
+     * @param subject authenticated caller
+     * @return authorized task snapshot with the requested history limit
+     */
     public Task get(TaskQueryParams params, TrustedSubject subject) {
         return history(authorize(subject, params.id(), "read"), params.historyLength());
     }
@@ -130,22 +156,43 @@ public final class A2aAgent implements AutoCloseable {
         return Task.builder(task).history(task.history().subList(size - length, size)).build();
     }
 
+    /**
+     * Sends a message and returns a task snapshot.
+     *
+     * @param params parameters of the A2A request
+     * @param subject authenticated caller
+     * @return snapshot returned for the submitted message
+     */
     public Mono<Task> send(MessageSendParams params, TrustedSubject subject) {
         return invoke(params, subject, false).cast(Task.class).single();
     }
 
+    /**
+     * Sends a message and streams the events for this turn.
+     *
+     * @param params parameters of the A2A request
+     * @param subject authenticated caller
+     * @return events for the submitted turn
+     */
     public Flux<StreamingEventKind> stream(MessageSendParams params, TrustedSubject subject) {
         return invoke(params, subject, true);
     }
 
-    private Flux<StreamingEventKind> invoke(MessageSendParams params, TrustedSubject subject, boolean streaming) {
+    private Flux<StreamingEventKind> invoke(MessageSendParams params, TrustedSubject subject, boolean isStreaming) {
         return Flux.defer(() -> {
             check(subject, "send");
             MessageSendParams input = customizer == null ? params : customizer.onRequest(agent, subject, params);
-            return new Call(input, subject, streaming).start();
+            return new Call(input, subject, isStreaming).start();
         });
     }
 
+    /**
+     * Observes an existing task starting with its current snapshot.
+     *
+     * @param params parameters of the A2A request
+     * @param subject authenticated caller
+     * @return current task and subsequent updates
+     */
     public Flux<StreamingEventKind> subscribe(TaskIdParams params, TrustedSubject subject) {
         return Flux.defer(() -> {
             checkSubscription(subject, params.id());
@@ -166,7 +213,11 @@ public final class A2aAgent implements AutoCloseable {
         }
     }
 
-    /** The same bound goal may progress through a different entry while every HTTP client is offline. */
+    /**
+     * The same bound goal may progress through a different entry while every HTTP client is offline.
+     *
+     * @param event event to process
+     */
     private void project(OutputEvent event) {
         A2aTaskUpdates task = active.get(event.goalId());
         if (task != null) {
@@ -188,16 +239,16 @@ public final class A2aAgent implements AutoCloseable {
         private final MessageSendParams params;
         private final InboundMessage input;
         private Task original;
-        private final boolean streaming;
+        private final boolean isStreaming;
         private final Sinks.Many<StreamingEventKind> response = A2aTaskUpdates.channel();
         private A2aTaskUpdates task;
         private Receipt admission;
-        private boolean stopped;
-        private boolean disconnected;
+        private boolean isStopped;
+        private boolean isDisconnected;
 
-        private Call(MessageSendParams params, TrustedSubject subject, boolean streaming) {
+        private Call(MessageSendParams params, TrustedSubject subject, boolean isStreaming) {
             this.params = params;
-            this.streaming = streaming;
+            this.isStreaming = isStreaming;
             String id = params.message().taskId();
             Task previous = id == null ? null : authorize(subject, id, "reply");
             input = A2aTaskMapper.inbound(agent, subject, params, previous);
@@ -217,7 +268,7 @@ public final class A2aAgent implements AutoCloseable {
         }
 
         private synchronized void beforeAdmission(String goal) {
-            if (stopped || original != null && !original.id().equals(goal)) {
+            if (isStopped || original != null && !original.id().equals(goal)) {
                 throw new InvalidParamsError();
             }
             // Classification can resolve an existing task even without a taskId on the wire.
@@ -247,43 +298,43 @@ public final class A2aAgent implements AutoCloseable {
         }
 
         private synchronized void disconnect() {
-            disconnected = true;
+            isDisconnected = true;
             if (admission != null) {
                 task.leave();
             }
         }
 
         private void admitted(Receipt receipt) {
-            try {
-                begin(receipt);
-            } catch (RuntimeException failure) {
-                error(new IllegalStateException("A2A admission result unconfirmed", failure));
-            }
+            CallbackInvoker.run(() -> begin(receipt),
+                    failure -> error(new IllegalStateException("A2A admission result unconfirmed", failure)));
         }
 
         private synchronized void begin(Receipt receipt) {
-            if (stopped || !input.messageId().equals(receipt.messageId()) || receipt.status() != ReceiptStatus.ACCEPTED) {
+            if (isStopped || !input.messageId().equals(receipt.messageId())
+                    || receipt.status() != ReceiptStatus.ACCEPTED) {
                 throw new IllegalStateException("Invalid A2A admission receipt");
             }
             String goal = receipt.goalId();
             String id = goal == null ? UUID.randomUUID().toString() : goal;
+            if (task != null && !task.id.equals(id)) {
+                throw new IllegalStateException("Mismatched admission target");
+            }
             if (task == null) {
                 synchronized (retired) {
                     if (active.containsKey(id) || store.get(id) != null) {
                         throw new IllegalStateException("Task not reserved before admission");
                     }
-                    task = new A2aTaskUpdates(id, input.sessionId(), input.subject(), goal, store, A2aAgent.this::retire);
+                    task = new A2aTaskUpdates(id, input.sessionId(), input.subject(), goal, store,
+                            A2aAgent.this::retire);
                     active.put(id, task);
                 }
-            } else if (!task.id.equals(id)) {
-                throw new IllegalStateException("Mismatched admission target");
             }
-            task.begin(params.message(), original, streaming ? response : null);
+            task.begin(params.message(), original, isStreaming ? response : null);
             admission = receipt;
-            if (!disconnected) {
+            if (!isDisconnected) {
                 task.retain();
             }
-            if (!streaming && immediate()) {
+            if (!isStreaming && immediate()) {
                 respond(task.snapshot());
             }
         }
@@ -294,7 +345,7 @@ public final class A2aAgent implements AutoCloseable {
 
         private void next(OutputEvent event) {
             // Goal events arrive via the projection even when the sender disconnects.
-            if (stopped) {
+            if (isStopped) {
                 return;
             }
             if (admission == null) {
@@ -306,7 +357,7 @@ public final class A2aAgent implements AutoCloseable {
         }
 
         private void finish() {
-            if (stopped) {
+            if (isStopped) {
                 return;
             }
             if (admission == null) {
@@ -314,9 +365,11 @@ public final class A2aAgent implements AutoCloseable {
             }
             Task current = task.finish();
             task.release();
-            if (streaming) {
+            if (isStreaming) {
                 response.tryEmitComplete();
-            } else if (!immediate()) {
+                return;
+            }
+            if (!immediate()) {
                 respond(current);
             }
         }
@@ -328,10 +381,10 @@ public final class A2aAgent implements AutoCloseable {
         }
 
         private synchronized void error(Throwable failure) {
-            if (stopped) {
+            if (isStopped) {
                 return;
             }
-            stopped = true;
+            isStopped = true;
             if (task != null && original == null && admission == null) {
                 active.remove(task.id, task);
             }
@@ -340,7 +393,8 @@ public final class A2aAgent implements AutoCloseable {
                         && original.equals(task.snapshot()) && original.status().message() != null) {
                     Message question = Message.builder(original.status().message())
                             .metadata(Map.of("inputStatus", "REJECTED")).build();
-                    respond(Task.builder(original).status(new TaskStatus(original.status().state(), question, null)).build());
+                    respond(Task.builder(original).status(new TaskStatus(original.status().state(), question, null))
+                            .build());
                 } else {
                     log.warn("A2A result unconfirmed: {}", failure.getClass().getSimpleName());
                     response.tryEmitError(failure);

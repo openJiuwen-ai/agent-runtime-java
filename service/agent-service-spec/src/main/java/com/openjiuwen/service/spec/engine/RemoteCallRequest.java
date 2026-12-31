@@ -52,14 +52,14 @@ public record RemoteCallRequest(String toolCallId, String capability, Object req
      * @return the request, or an empty result when the interrupt asks the user to answer instead
      */
     public static Optional<RemoteCallRequest> ofInterrupt(Map<String, Object> interrupt) {
-        if (interrupt == null || !(interrupt.get("context") instanceof Map<?, ?> context)
-                || !REMOTE_CALL_KIND.equals(String.valueOf(context.get(INTERRUPT_KIND_KEY)))
+        if (interrupt == null || !(interrupt.get("context") instanceof Map<?, ?> context)) {
+            return Optional.empty();
+        }
+        if (!REMOTE_CALL_KIND.equals(String.valueOf(context.get(INTERRUPT_KIND_KEY)))
                 || context.get("agentName") == null || String.valueOf(context.get("agentName")).isBlank()
                 || interrupt.get("toolCallId") == null || String.valueOf(interrupt.get("toolCallId")).isBlank()) {
             return Optional.empty();
         }
-        String callId = String.valueOf(interrupt.get("toolCallId"));
-        String capability = String.valueOf(context.get("agentName"));
         Map<String, Object> planning = new LinkedHashMap<>();
         for (String key : PLANNING_KEYS) {
             if (context.get(key) != null) {
@@ -70,6 +70,8 @@ public record RemoteCallRequest(String toolCallId, String capability, Object req
         request.put("tool_name", interrupt.get("toolName"));
         request.put("message", interrupt.get("message"));
         request.put("context", planning);
+        String callId = String.valueOf(interrupt.get("toolCallId"));
+        String capability = String.valueOf(context.get("agentName"));
         return Optional.of(new RemoteCallRequest(callId, capability, request));
     }
 }

@@ -23,8 +23,13 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.request.async.DeferredResult;
 
 import java.util.Map;
+import java.util.OptionalLong;
 
-/** Read an existing goal's retained and live events. Ownership is checked by the engine. */
+/**
+ * Read an existing goal's retained and live events. Ownership is checked by the engine.
+ *
+ * @since 0.1.6
+ */
 @RestController
 public final class RestEventController {
     private final RuntimeEngine engine;
@@ -37,6 +42,15 @@ public final class RestEventController {
         this.exchange = exchange;
     }
 
+    /**
+     * Replays retained events and follows the authorized goal until the stream ends.
+     *
+     * @param agentId identifier of the addressed agent
+     * @param goalId identifier of the goal
+     * @param request incoming HTTP request
+     * @param response HTTP response to write
+     * @return completion of the HTTP event subscription
+     */
     @GetMapping("/v1/agents/{agentId}/goals/{goalId}/events")
     public DeferredResult<Void> subscribe(@PathVariable String agentId, @PathVariable String goalId,
             HttpServletRequest request, HttpServletResponse response) {
@@ -44,7 +58,9 @@ public final class RestEventController {
             Binding binding = bindings.get(agentId, true);
             TrustedSubject subject = call.authenticate(binding);
             call.authorize("subscribe", Map.of("agentId", agentId, "goalId", goalId), true);
-            SubscriptionRequest subscription = new SubscriptionRequest(agentId, goalId, null, after(request), subject);
+            OptionalLong cursor = after(request);
+            Long sequence = cursor.isPresent() ? cursor.getAsLong() : null;
+            SubscriptionRequest subscription = new SubscriptionRequest(agentId, goalId, null, sequence, subject);
             RestProjection projection = new RestProjection(agentId, null);
             AnswerBuffer buffer = new AnswerBuffer();
             return call.stream(engine.subscribe(subscription)
@@ -52,25 +68,25 @@ public final class RestEventController {
         });
     }
 
-    private static Long after(HttpServletRequest request) {
+    private static OptionalLong after(HttpServletRequest request) {
         String[] values = request.getParameterValues("after");
-        Long query = cursor(request.getParameter("after"));
-        Long header = cursor(request.getHeader("Last-Event-ID"));
-        if (values != null && values.length > 1 || query != null && header != null && !query.equals(header)) {
+        OptionalLong query = cursor(request.getParameter("after"));
+        OptionalLong header = cursor(request.getHeader("Last-Event-ID"));
+        if (values != null && values.length > 1 || query.isPresent() && header.isPresent() && !query.equals(header)) {
             throw new ProtocolDecodeException("conflicting cursors");
         }
-        return query == null ? header : query;
+        return query.isPresent() ? query : header;
     }
 
-    private static Long cursor(String value) {
+    private static OptionalLong cursor(String value) {
         if (value == null) {
-            return null;
+            return OptionalLong.empty();
         }
         try {
             if (!value.matches("[0-9]{1,19}")) {
                 throw new ProtocolDecodeException("invalid cursor");
             }
-            return Long.valueOf(value);
+            return OptionalLong.of(Long.parseLong(value));
         } catch (NumberFormatException overflow) {
             throw new ProtocolDecodeException("invalid cursor", overflow);
         }

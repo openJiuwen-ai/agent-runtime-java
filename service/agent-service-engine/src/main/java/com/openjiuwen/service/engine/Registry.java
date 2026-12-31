@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.concurrent.ConcurrentHashMap;
@@ -29,7 +30,6 @@ import java.util.concurrent.ConcurrentMap;
  * @since 0.1.6
  */
 final class Registry {
-
     /** How many entries of the history of a session are kept. */
     static final int HISTORY_LIMIT = 100;
 
@@ -39,10 +39,21 @@ final class Registry {
     /** How many records of closed goals and ended runs are kept, for their history and their events. */
     static final int CLOSED_RECORD_LIMIT = 2000;
 
+    private final ConcurrentMap<SessionId, Session> sessions = new ConcurrentHashMap<>();
+    private final Clock clock;
+
+    private final ConcurrentMap<String, GoalRecord> goals = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, GoalRecord> runsWithoutGoal = new ConcurrentHashMap<>();
+
+    Registry(Clock clock) {
+        this.clock = clock;
+    }
+
     /** What the engine keeps for one session. */
     static final class Session {
         // Pending goals and running count are guarded by the engine scheduling lock.
         private final ArrayDeque<GoalRecord> pending = new ArrayDeque<>();
+
         /** The last clarification put to a subject of the session: the goals offered and the input
          * that could not be placed. */
         private final Map<TrustedSubject, Clarified> clarifications = new HashMap<>();
@@ -55,12 +66,22 @@ final class Registry {
             return running;
         }
 
-        /** The goals that wait for their turn. Guarded by the engine scheduling lock. */
+        /**
+         * The goals that wait for their turn. Guarded by the engine scheduling lock.
+         *
+         * @return queue of goals awaiting a scheduling grant
+         */
         ArrayDeque<GoalRecord> pending() {
             return pending;
         }
 
-        /** The recent history of one subject of the session, oldest first. Only to be used while holding the monitor. */
+        /**
+         * The recent history of one subject of the session, oldest first. Only to be used while holding the
+         * monitor.
+         *
+         * @param subject authenticated caller
+         * @return history of this subject in chronological order
+         */
         Deque<SessionEntry> history(TrustedSubject subject) {
             return histories.computeIfAbsent(subject, key -> new ArrayDeque<>());
         }
@@ -85,16 +106,7 @@ final class Registry {
         }
     }
 
-    private final ConcurrentMap<String, GoalRecord> goals = new ConcurrentHashMap<>();
-    private final ConcurrentMap<String, GoalRecord> runsWithoutGoal = new ConcurrentHashMap<>();
     private record SessionId(String agentId, String sessionId) {
-    }
-
-    private final ConcurrentMap<SessionId, Session> sessions = new ConcurrentHashMap<>();
-    private final Clock clock;
-
-    Registry(Clock clock) {
-        this.clock = clock;
     }
 
     /**
@@ -127,7 +139,11 @@ final class Registry {
         return record;
     }
 
-    /** Called after the engine workers have stopped, including for goals waiting for input. */
+    /**
+     * Called after the engine workers have stopped, including for goals waiting for input.
+     *
+     * @param release callback for releasing each goal handler
+     */
     void releaseHandlers(Consumer<GoalRecord> release) {
         goals.values().forEach(release);
     }
@@ -162,9 +178,9 @@ final class Registry {
     List<GoalRecord> openGoals(String agentId, String sessionId, TrustedSubject subject) {
         List<GoalRecord> open = new ArrayList<>();
         for (GoalRecord record : goals.values()) {
-            boolean sameAgent = agentId.equals(record.agentId());
-            boolean sameSession = sessionId.equals(record.sessionId());
-            if (sameAgent && sameSession && record.subject().equals(subject) && record.isOpen()) {
+            boolean isSameAgent = agentId.equals(record.agentId());
+            boolean isSameSession = sessionId.equals(record.sessionId());
+            if (isSameAgent && isSameSession && record.subject().equals(subject) && record.isOpen()) {
                 open.add(record);
             }
         }
@@ -192,15 +208,15 @@ final class Registry {
      * @param session the session
      * @param subject the tenant, user and space the entry belongs to
      * @param goalId goal the entry belongs to; may be {@code null}
-     * @param fromUser whether the entry is a user input
+     * @param isFromUser whether the entry is a user input
      * @param text content of the entry; blank text is not recorded
      */
-    void remember(Session session, TrustedSubject subject, String goalId, boolean fromUser, String text) {
+    void remember(Session session, TrustedSubject subject, String goalId, boolean isFromUser, String text) {
         if (text == null || text.isBlank()) {
             return;
         }
         synchronized (session) {
-            session.remember(subject, new SessionEntry(clock.instant(), goalId, fromUser, text));
+            session.remember(subject, new SessionEntry(clock.instant(), goalId, isFromUser, text));
         }
     }
 
@@ -213,7 +229,8 @@ final class Registry {
      * @param text original input
      * @param control action to apply after selection, or null for a business input
      */
-    static void clarify(Session session, TrustedSubject subject, List<GoalRecord> goals, String text, ControlAction control) {
+    static void clarify(Session session, TrustedSubject subject, List<GoalRecord> goals, String text,
+            ControlAction control) {
         synchronized (session) {
             session.clarifications.put(subject, new Clarified(List.copyOf(goals), text, control));
         }
@@ -226,25 +243,22 @@ final class Registry {
      * @param session the session
      * @param subject the tenant, user and space that was asked
      * @param text the reply of the user
-     * @return the goal the user chose together with the input that is to belong to it,
-     *     {@code null} when no goal was chosen, and {@link #NO_CLARIFICATION} when the user was not
-     *     asked or the reply is not a number
+     * @return the selected goal and original input, or empty if the reply selects no goal
      */
-    static Choice choice(Session session, TrustedSubject subject, String text) {
+    static Optional<Choice> choice(Session session, TrustedSubject subject, String text) {
         Clarified clarified;
         synchronized (session) {
             clarified = session.clarifications.remove(subject);
         }
         if (clarified == null || text == null || !text.strip().matches("[1-9][0-9]?")) {
-            return clarified == null ? NO_CLARIFICATION : null;
+            return Optional.empty();
         }
         int index = Integer.parseInt(text.strip()) - 1;
-        return index < clarified.goals().size()
-                ? new Choice(clarified.goals().get(index), clarified.text(), clarified.control()) : null;
+        if (index >= clarified.goals().size()) {
+            return Optional.empty();
+        }
+        return Optional.of(new Choice(clarified.goals().get(index), clarified.text(), clarified.control()));
     }
-
-    /** Says that a reply is not an answer to a clarification of the runtime engine. */
-    static final Choice NO_CLARIFICATION = new Choice(null, null, null);
 
     /** A clarification put to a subject: what was offered, and the input that was not placed. */
     private record Clarified(List<GoalRecord> goals, String text, ControlAction control) {

@@ -19,7 +19,6 @@ import reactor.core.publisher.Mono;
  * @since 0.1.6
  */
 public interface RuntimeEngine {
-
     /**
      * Takes an input in and gives it to the goal it belongs to. The goal runs when it is its turn.
      *

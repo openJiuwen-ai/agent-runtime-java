@@ -26,7 +26,6 @@ import java.util.Set;
  * @since 0.1.6
  */
 final class GoalRules {
-
     private static final Set<GoalStatus> FROM_ACTIVE = EnumSet.of(GoalStatus.ACTIVE, GoalStatus.WAITING,
             GoalStatus.SUSPENDED, GoalStatus.CLOSED);
     private static final Set<GoalStatus> FROM_WAITING = EnumSet.of(GoalStatus.WAITING, GoalStatus.ACTIVE,
@@ -73,26 +72,30 @@ final class GoalRules {
      *
      * @param from state the goal is in
      * @param to state the goal is to move to
-     * @return the violation when the move is not allowed; {@code null} when it is allowed
+     * @param violations destination for any state transition error
      */
-    static GoalViolation checkStateChange(GoalStatus from, GoalStatus to) {
+    static void checkStateChange(GoalStatus from, GoalStatus to, List<GoalViolation> violations) {
         if (to == null) {
-            return GoalViolation.stateChange("the new state is missing");
+            violations.add(GoalViolation.stateChange("the new state is missing"));
+            return;
         }
         if (from == GoalStatus.CLOSED) {
-            return GoalViolation.stateChange("a closed goal cannot change");
+            violations.add(GoalViolation.stateChange("a closed goal cannot change"));
+            return;
         }
-        boolean allowed;
+        boolean isAllowed;
         if (from == GoalStatus.ACTIVE) {
-            allowed = FROM_ACTIVE.contains(to);
+            isAllowed = FROM_ACTIVE.contains(to);
         } else if (from == GoalStatus.WAITING) {
-            allowed = FROM_WAITING.contains(to);
+            isAllowed = FROM_WAITING.contains(to);
         } else if (from == GoalStatus.SUSPENDED) {
-            allowed = FROM_SUSPENDED.contains(to);
+            isAllowed = FROM_SUSPENDED.contains(to);
         } else {
-            allowed = FROM_CLOSED.contains(to);
+            isAllowed = FROM_CLOSED.contains(to);
         }
-        return allowed ? null : GoalViolation.stateChange("a goal cannot move from " + from + " to " + to);
+        if (!isAllowed) {
+            violations.add(GoalViolation.stateChange("a goal cannot move from " + from + " to " + to));
+        }
     }
 
     private static void checkPlans(List<GoalPlan> plans, List<GoalViolation> violations) {
@@ -113,7 +116,12 @@ final class GoalRules {
         }
     }
 
-    /** Outcomes that count as achieved in the achievement rate. */
+    /**
+     * Outcomes that count as achieved in the achievement rate.
+     *
+     * @param outcome reported outcome
+     * @return whether the outcome is achieved or partially achieved
+     */
     static boolean isAchieved(GoalOutcome outcome) {
         return outcome == GoalOutcome.ACHIEVED || outcome == GoalOutcome.PARTIAL;
     }

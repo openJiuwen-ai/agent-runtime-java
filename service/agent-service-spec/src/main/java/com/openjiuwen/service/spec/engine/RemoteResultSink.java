@@ -15,7 +15,6 @@ package com.openjiuwen.service.spec.engine;
  */
 @FunctionalInterface
 public interface RemoteResultSink {
-
     /**
      * Hands in a result.
      *

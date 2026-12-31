@@ -20,7 +20,6 @@ import reactor.core.publisher.Mono;
  * @since 0.1.6
  */
 final class UnsupportedRemoteInvoker implements RemoteInvoker {
-
     private static final String REASON = "remote calls are not supported by this runtime";
 
     @Override

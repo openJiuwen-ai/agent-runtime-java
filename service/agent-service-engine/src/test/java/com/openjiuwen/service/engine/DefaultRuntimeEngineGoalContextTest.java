@@ -4,6 +4,8 @@
 
 package com.openjiuwen.service.engine;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 import com.openjiuwen.service.goal.InMemoryGoalService;
 import com.openjiuwen.service.spec.dto.QueryChunk;
 import com.openjiuwen.service.spec.dto.QueryResponse;
@@ -11,7 +13,6 @@ import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.engine.ContentPart;
 import com.openjiuwen.service.spec.engine.GoalAgentRegistration;
 import com.openjiuwen.service.spec.engine.InboundMessage;
-import com.openjiuwen.service.spec.engine.InputContext;
 import com.openjiuwen.service.spec.engine.InputDecision;
 import com.openjiuwen.service.spec.engine.OutputEvent;
 import com.openjiuwen.service.spec.engine.Target;
@@ -34,15 +35,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
 /**
  * Unit tests for what the runtime engine keeps about a session, and for the handler of a goal.
  *
  * @since 0.1.6
  */
 class DefaultRuntimeEngineGoalContextTest {
-
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
 
     private static final TrustedSubject USER = new TrustedSubject("tenant-1", "user-1", "space-1", null);
@@ -92,7 +90,7 @@ class DefaultRuntimeEngineGoalContextTest {
         assertThat(shared.inputs().get(0).text()).isEqualTo("book a hotel");
         assertThat(shared.inputs().get(0).goalId()).isEqualTo(goalId);
         assertThat(shared.history()).extracting(SessionContext.Message::text).containsExactly("book a hotel", "done");
-        assertThat(shared.history().get(1).fromUser()).isFalse();
+        assertThat(shared.history().get(1).isFromUser()).isFalse();
         assertThat(shared.goals()).hasSize(1);
         SessionContext.SessionGoal goal = shared.goals().get(0);
         assertThat(goal.goalId()).isEqualTo(goalId);
@@ -105,7 +103,7 @@ class DefaultRuntimeEngineGoalContextTest {
     void closedGoal_outcomeIsSharedAndItsHandlerIsLetGo() {
         // Given
         start();
-        Handler.closesOnRun = true;
+        Handler.shouldCloseOnRun = true;
         try {
             // When
             String goalId = runTurn("m1", "book a hotel");
@@ -115,9 +113,9 @@ class DefaultRuntimeEngineGoalContextTest {
             assertThat(goal.status()).isEqualTo("CLOSED");
             assertThat(goal.outcome()).isEqualTo("ACHIEVED");
             assertThat(handlers).hasSize(1);
-            assertThat(handlers.get(0).closed).isTrue();
+            assertThat(handlers.get(0).isClosed).isTrue();
         } finally {
-            Handler.closesOnRun = false;
+            Handler.shouldCloseOnRun = false;
         }
     }
 
@@ -125,11 +123,11 @@ class DefaultRuntimeEngineGoalContextTest {
     void goalsOfOneSession_eachHasAHandlerOfItsOwn() {
         // Given
         start();
-        Handler.asks = true;
+        Handler.shouldAsk = true;
         try {
             runForWhomTheGoalWaits();
         } finally {
-            Handler.asks = false;
+            Handler.shouldAsk = false;
         }
     }
 
@@ -139,7 +137,7 @@ class DefaultRuntimeEngineGoalContextTest {
 
         // Then: the goal waits, so its handler stays until the goal closes.
         assertThat(handlers).hasSize(1);
-        assertThat(handlers.get(0).closed).isFalse();
+        assertThat(handlers.get(0).isClosed).isFalse();
         assertThat(goals.read(first).getStatus()).isEqualTo(GoalStatus.WAITING);
 
         // When: a second goal starts while the first waits for the user.
@@ -165,16 +163,15 @@ class DefaultRuntimeEngineGoalContextTest {
 
     /** A handler that answers what the test sets, and knows when it was let go of. */
     private static final class Handler implements AgentHandler, AutoCloseable {
+        private static volatile boolean shouldAsk;
 
-        private static volatile boolean asks;
-
-        private static volatile boolean closesOnRun;
+        private static volatile boolean shouldCloseOnRun;
 
         private final GoalService goals;
 
         private final List<ServeRequest> requests = new CopyOnWriteArrayList<>();
 
-        private volatile boolean closed;
+        private volatile boolean isClosed;
 
         private Handler(GoalService goalService) {
             goals = goalService;
@@ -188,14 +185,14 @@ class DefaultRuntimeEngineGoalContextTest {
         @Override
         public void streamQuery(ServeRequest request, QueryStreamObserver observer) {
             requests.add(request);
-            if (asks) {
+            if (shouldAsk) {
                 observer.onNext(new QueryChunk(QueryChunk.TYPE_INTERRUPT, Map.of("type", "__interaction__",
                         "message", "please confirm", "toolCallId", "call-1", "toolName", "ask")));
                 return;
             }
             String reply = "done";
             observer.onNext(new QueryChunk(QueryChunk.TYPE_CHUNK, reply));
-            if (closesOnRun) {
+            if (shouldCloseOnRun) {
                 GoalContext goal = goals.read(String.valueOf(request.getMetadata().get("runtime.goalId")));
                 goal.setStatus(GoalStatus.CLOSED);
                 goal.setOutcome(GoalOutcome.ACHIEVED);
@@ -207,7 +204,7 @@ class DefaultRuntimeEngineGoalContextTest {
 
         @Override
         public void close() {
-            closed = true;
+            isClosed = true;
         }
     }
 
@@ -232,7 +229,7 @@ class DefaultRuntimeEngineGoalContextTest {
         assertThat(shared.inputs()).hasSize(1);
         assertThat(shared.inputs().get(0).goalId()).isNull();
         assertThat(shared.goals()).isEmpty();
-        assertThat(handlers).singleElement().satisfies(handler -> assertThat(handler.closed).isTrue());
+        assertThat(handlers).singleElement().satisfies(handler -> assertThat(handler.isClosed).isTrue());
     }
 
     @Test

@@ -30,11 +30,17 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 
-/** Read-only views of committed state. No live execution or engine is required. */
+/**
+ * Read-only views of committed state. No live execution or engine is required.
+ *
+ * @since 0.1.6
+ */
 @RestController
 public final class GoalQueryController {
     private static final String BASE = "/v1/agents/{agentId}/goals";
+
     private final GoalService goals;
     private final FineGrainedAuthorizer policy;
 
@@ -43,35 +49,55 @@ public final class GoalQueryController {
         this.policy = policy;
     }
 
-    /** Applies the owner and policy restrictions inside the query, before any pagination. */
+    /**
+     * Applies the owner and policy restrictions inside the query, before any pagination.
+     *
+     * @param agentId identifier of the addressed agent
+     * @param request incoming HTTP request
+     * @param closedFrom optional lower bound on the closing time
+     * @param closedTo optional upper bound on the closing time
+     * @return matching goal summaries visible to the caller
+     */
     @GetMapping(BASE)
     public List<GoalSummary> list(@PathVariable String agentId, HttpServletRequest request,
-            @RequestParam(name = "session_id", required = false) String sessionId,
-            @RequestParam(name = "user_id", required = false) String userId,
-            @RequestParam(name = "status", required = false) String status,
             @RequestParam(name = "closed_from", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
             Instant closedFrom,
             @RequestParam(name = "closed_to", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
             Instant closedTo) {
         GoalAccess access = GoalAccess.from(request, agentId, policy);
-        return goals.query(query(agentId, sessionId, userId, status, closedFrom, closedTo), access.scope("list"));
+        return goals.query(query(agentId, request, closedFrom, closedTo), access.scope("list"));
     }
 
-    private static GoalQuery query(String agentId, String sessionId, String userId, String status,
-            Instant closedFrom, Instant closedTo) {
+    private static GoalQuery query(String agentId, HttpServletRequest request, Instant closedFrom, Instant closedTo) {
         if (closedFrom != null && closedTo != null && closedFrom.isAfter(closedTo)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "closed_from must not exceed closed_to");
         }
+        String status = parameter(request, "status").orElse("");
         try {
-            List<GoalStatus> statuses = status == null || status.isBlank() ? List.of()
+            List<GoalStatus> statuses = status.isBlank() ? List.of()
                     : Arrays.stream(status.split(",", -1)).map(String::trim).map(GoalStatus::valueOf).toList();
-            return new GoalQuery(agentId, sessionId, userId, statuses, closedFrom, closedTo);
+            return new GoalQuery(agentId, parameter(request, "session_id").orElse(null),
+                    parameter(request, "user_id").orElse(null), statuses, closedFrom, closedTo);
         } catch (IllegalArgumentException invalid) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "invalid goal status");
         }
     }
 
-    /** Returns a whitelist of public fields. Never serializes the agent's working data. */
+    private static Optional<String> parameter(HttpServletRequest request, String name) {
+        // Match Spring's String request parameters: prefer the plain name, then name[], and join repeated values.
+        return Optional.ofNullable(request.getParameterValues(name))
+                .or(() -> Optional.ofNullable(request.getParameterValues(name + "[]")))
+                .map(values -> String.join(",", values));
+    }
+
+    /**
+     * Returns a whitelist of public fields. Never serializes the agent's working data.
+     *
+     * @param agentId identifier of the addressed agent
+     * @param goalId identifier of the goal
+     * @param request incoming HTTP request
+     * @return public view of the requested goal
+     */
     @GetMapping(BASE + "/{goalId}")
     public PublicGoal goal(@PathVariable String agentId, @PathVariable String goalId, HttpServletRequest request) {
         GoalContext goal = require(agentId, goalId, request);
@@ -81,25 +107,36 @@ public final class GoalQueryController {
                 goal.getCreatedAt(), goal.getClosedAt());
     }
 
-    /** Returns committed transitions, independent of a client's event cursor. */
+    /**
+     * Returns committed transitions, independent of a client's event cursor.
+     *
+     * @param agentId identifier of the addressed agent
+     * @param goalId identifier of the goal
+     * @param request incoming HTTP request
+     * @return history visible to the caller for this goal
+     */
     @GetMapping(BASE + "/{goalId}/history")
     public History history(@PathVariable String agentId, @PathVariable String goalId, HttpServletRequest request) {
         return new History(goalId, require(agentId, goalId, request).getStatusChanges());
     }
 
-    /** Statistics use the same visibility predicate as the list. */
+    /**
+     * Statistics use the same visibility predicate as the list.
+     *
+     * @param agentId identifier of the addressed agent
+     * @param request incoming HTTP request
+     * @param closedFrom optional lower bound on the closing time
+     * @param closedTo optional upper bound on the closing time
+     * @return statistics for the matching visible goals
+     */
     @GetMapping(BASE + "/statistics")
     public GoalStatistics statistics(@PathVariable String agentId, HttpServletRequest request,
-            @RequestParam(name = "session_id", required = false) String sessionId,
-            @RequestParam(name = "user_id", required = false) String userId,
-            @RequestParam(name = "status", required = false) String status,
             @RequestParam(name = "closed_from", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
             Instant closedFrom,
             @RequestParam(name = "closed_to", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
             Instant closedTo) {
         GoalAccess access = GoalAccess.from(request, agentId, policy);
-        return goals.statistics(query(agentId, sessionId, userId, status, closedFrom, closedTo),
-                access.scope("statistics"));
+        return goals.statistics(query(agentId, request, closedFrom, closedTo), access.scope("statistics"));
     }
 
     private GoalContext require(String agentId, String goalId, HttpServletRequest request) {

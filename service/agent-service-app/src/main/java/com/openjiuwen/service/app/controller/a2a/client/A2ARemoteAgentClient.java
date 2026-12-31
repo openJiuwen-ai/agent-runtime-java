@@ -102,17 +102,17 @@ import java.util.function.Supplier;
  * @since 0.1.0
  */
 public class A2ARemoteAgentClient implements RemoteAgentCaller {
-    static final String CALLBACK_URL_METADATA = "runtime.a2a.callbackUrl";
-
-    static final String CALLBACK_TOKEN_METADATA = "runtime.a2a.callbackToken";
-
-    static final String CALLBACK_ID_METADATA = "runtime.a2a.callbackId";
-
     /**
      * The prompt of the outcome the client returns in callback mode when the remote agent took the
      * work and will deliver the result by calling back. It is not a question of the remote agent.
      */
     public static final String CALLBACK_PENDING_PROMPT = "Remote callback pending";
+
+    static final String CALLBACK_URL_METADATA = "runtime.a2a.callbackUrl";
+
+    static final String CALLBACK_TOKEN_METADATA = "runtime.a2a.callbackToken";
+
+    static final String CALLBACK_ID_METADATA = "runtime.a2a.callbackId";
 
     private static final Logger log = LoggerFactory.getLogger(A2ARemoteAgentClient.class);
     private static final int DEFAULT_IO_CONCURRENCY = 16;

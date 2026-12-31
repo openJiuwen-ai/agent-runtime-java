@@ -31,6 +31,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -45,10 +46,15 @@ import java.util.Optional;
  * @since 0.1.6
  */
 final class AgentRunner {
-
     private static final int MAX_ANSWER_BYTES = 1024 * 1024;
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Logger log = LoggerFactory.getLogger(AgentRunner.class);
+
+    private final AgentHandler handler;
+
+    AgentRunner(AgentHandler handler) {
+        this.handler = handler;
+    }
 
     /** How a call to the agent ended. */
     enum Outcome {
@@ -66,7 +72,6 @@ final class AgentRunner {
 
     /** Receives the output events of the call. The engine assigns the run and the sequence. */
     interface Emitter {
-
         /**
          * Emits one event.
          *
@@ -75,12 +80,6 @@ final class AgentRunner {
          * @param messageId message the event belongs to
          */
         void emit(EventType type, Object payload, String messageId);
-    }
-
-    private final AgentHandler handler;
-
-    AgentRunner(AgentHandler handler) {
-        this.handler = handler;
     }
 
     /**
@@ -111,13 +110,29 @@ final class AgentRunner {
      * @return the result of the call
      */
     Round run(GoalRecord goal, ServeRequest request, Emitter emit, String messageId) {
-        List<Map<String, Object>> interrupts = new ArrayList<>();
-        List<RemoteCallRequest> remoteCalls = new ArrayList<>();
-        List<RuntimeError> errors = new ArrayList<>();
-        Answer answer = new Answer();
+        RoundOutput output = new RoundOutput();
         try (DefaultOutputPublisher publisher = new DefaultOutputPublisher(emit, messageId)) {
             RunContext context = contextOf(request);
-            GoalRunObserver observer = new GoalRunObserver() {
+            handler.streamQuery(request, output.observer(context, goal, publisher, emit, messageId));
+        } catch (RuntimeException | Error error) {
+            log.warn("Agent call failed goalId={} errorType={}", goal.id(), error.getClass().getSimpleName(), error);
+            output.errors.add(toError(error));
+        }
+        if (output.answer.hasOverflow) {
+            output.errors.add(RuntimeError.of(RuntimeErrorCode.EXECUTION_FAILED, "Answer limit exceeded"));
+        }
+        return outcomeOf(goal, output.interrupts, output.remoteCalls, output.errors, output.answer);
+    }
+
+    private static final class RoundOutput {
+        private final List<Map<String, Object>> interrupts = new ArrayList<>();
+        private final List<RemoteCallRequest> remoteCalls = new ArrayList<>();
+        private final List<RuntimeError> errors = new ArrayList<>();
+        private final Answer answer = new Answer();
+
+        private GoalRunObserver observer(RunContext context, GoalRecord goal, OutputPublisher publisher,
+                Emitter emit, String messageId) {
+            return new GoalRunObserver() {
                 @Override
                 public RunContext context() {
                     return context;
@@ -130,7 +145,7 @@ final class AgentRunner {
 
                 @Override
                 public void onNext(QueryChunk chunk) {
-                    collect(chunk, interrupts, remoteCalls, errors, answer, emit, messageId);
+                    collect(chunk, RoundOutput.this, emit, messageId);
                 }
 
                 @Override
@@ -162,20 +177,10 @@ final class AgentRunner {
                     return goal.isCancelled();
                 }
             };
-            handler.streamQuery(request, observer);
-        } catch (RuntimeException | Error error) {
-            log.warn("Agent call failed goalId={} errorType={}", goal.id(), error.getClass().getSimpleName(), error);
-            errors.add(toError(error));
         }
-        if (answer.overflow) {
-            errors.add(RuntimeError.of(RuntimeErrorCode.EXECUTION_FAILED, "Answer limit exceeded"));
-        }
-        return outcomeOf(goal, interrupts, remoteCalls, errors, answer);
     }
 
-    private static void collect(QueryChunk chunk, List<Map<String, Object>> interrupts,
-            List<RemoteCallRequest> remoteCalls, List<RuntimeError> errors, Answer answer, Emitter emit,
-            String messageId) {
+    private static void collect(QueryChunk chunk, RoundOutput output, Emitter emit, String messageId) {
         String type = chunk.getType() == null ? QueryChunk.TYPE_CHUNK : chunk.getType();
         switch (type) {
             case QueryChunk.TYPE_INTERRUPT:
@@ -185,17 +190,17 @@ final class AgentRunner {
                 for (Map<String, Object> interrupt : UserInterrupts.of(chunk.getData())) {
                     Optional<RemoteCallRequest> call = RemoteCallRequest.ofInterrupt(interrupt);
                     if (call.isPresent()) {
-                        remoteCalls.add(call.get());
+                        output.remoteCalls.add(call.get());
                         emit.emit(EventType.REMOTE_CALL, call.get(), messageId);
                     } else {
                         questions.add(interrupt);
                     }
                 }
-                interrupts.addAll(questions);
+                output.interrupts.addAll(questions);
                 break;
             case QueryChunk.TYPE_CHUNK:
-                answer.chunk(chunk.getData());
-                if (answer.overflow) {
+                output.answer.chunk(chunk.getData());
+                if (output.answer.hasOverflow) {
                     break;
                 }
                 emit.emit(EventType.MESSAGE, chunk.getData(), messageId);
@@ -204,7 +209,7 @@ final class AgentRunner {
                 emit.emit(EventType.ARTIFACT, chunk.getData(), messageId);
                 break;
             case QueryChunk.TYPE_ERROR:
-                errors.add(toError(chunk.getData()));
+                output.errors.add(toError(chunk.getData()));
                 break;
             case QueryChunk.TYPE_CANCEL:
             default:
@@ -230,7 +235,12 @@ final class AgentRunner {
         return new Round(Outcome.ENDED, interrupts, remoteCalls, answer.value(), null);
     }
 
-    /** Reads what the run is about from the request the engine built. */
+    /**
+     * Reads what the run is about from the request the engine built.
+     *
+     * @param request invocation prepared by the engine
+     * @return run context reconstructed from request metadata
+     */
     private static RunContext contextOf(ServeRequest request) {
         Map<String, Object> metadata = request.getMetadata();
         Trigger trigger = Trigger.valueOf(String.valueOf(metadata.getOrDefault(Requests.KEY_TRIGGER,
@@ -241,7 +251,8 @@ final class AgentRunner {
         } else if (trigger == Trigger.EXTERNAL_RESULT) {
             kind = InputKind.REMOTE_RESULT;
         } else {
-            kind = DefaultRuntimeEngine.INPUT_KIND_MODIFICATION.equals(metadata.get(DefaultRuntimeEngine.KEY_INPUT_KIND))
+            kind = DefaultRuntimeEngine.INPUT_KIND_MODIFICATION.equals(metadata.get(
+                    DefaultRuntimeEngine.KEY_INPUT_KIND))
                     ? InputKind.MODIFICATION : InputKind.INPUT;
         }
         ControlAction control = metadata.get(Requests.KEY_CONTROL) instanceof String action
@@ -255,11 +266,18 @@ final class AgentRunner {
     }
 
     private static String stringOf(Object value) {
-        return value == null ? null : String.valueOf(value);
+        return Objects.toString(value, null);
     }
 
-    /** Unwrap known handler envelopes without interpreting already published text as another envelope. */
-    private static String publicAnswer(Object value, StringBuilder chunks) {
+    /**
+     * Unwrap known handler envelopes without interpreting already published text as another envelope.
+     *
+     * @param answer final response supplied by the handler
+     * @param chunks answer text already delivered in fragments
+     * @return answer text extracted from the handler response
+     */
+    private static String publicAnswer(Object answer, StringBuilder chunks) {
+        Object value = answer;
         for (int depth = 0; depth < 8; depth++) {
             if (value instanceof Map<?, ?> fields) {
                 value = fields.containsKey("output") ? fields.get("output") : fields.get("payload");
@@ -284,16 +302,16 @@ final class AgentRunner {
         private final StringBuilder chunks = new StringBuilder();
         private Object result;
         private int bytes;
-        private boolean overflow;
+        private boolean hasOverflow;
 
         void chunk(Object data) {
-            String text = OutputEvent.answerChunk(data);
-            if (text == null) {
-                return;
-            }
-            if (overflow || text.length() > MAX_ANSWER_BYTES - bytes
+            OutputEvent.answerChunk(data).ifPresent(this::append);
+        }
+
+        private void append(String text) {
+            if (hasOverflow || text.length() > MAX_ANSWER_BYTES - bytes
                     || (bytes += text.getBytes(StandardCharsets.UTF_8).length) > MAX_ANSWER_BYTES) {
-                overflow = true;
+                hasOverflow = true;
                 return;
             }
             chunks.append(text);

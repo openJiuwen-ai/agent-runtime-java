@@ -22,7 +22,6 @@ import org.springframework.context.annotation.Bean;
 @AutoConfiguration
 @ConditionalOnClass(GoalContextCheckpointers.class)
 public class GoalContextCheckpointerAutoConfiguration {
-
     /**
      * Installs the checkpointer of goals once every singleton is made, so that the goal service
      * of the runtime engine is known.

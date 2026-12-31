@@ -4,6 +4,8 @@
 
 package com.openjiuwen.service.spec.engine;
 
+import java.util.Optional;
+
 /**
  * The identifier of the session an agent works in when it runs for a goal.
  *
@@ -14,7 +16,6 @@ package com.openjiuwen.service.spec.engine;
  * @since 0.1.6
  */
 public final class GoalSessionIds {
-
     /** What separates the conversation of the user from the goal in the identifier of a session. */
     public static final String SEPARATOR = "__goal__";
 
@@ -35,16 +36,25 @@ public final class GoalSessionIds {
         return sessionId + SEPARATOR + goalId;
     }
 
-    /** The conversation is opaque and may itself contain the reserved goal separator. */
+    /**
+     * The conversation is opaque and may itself contain the reserved goal separator.
+     *
+     * @param sessionId identifier of the conversation
+     * @return conversation prefix, or the original identifier when no separator is present
+     */
     public static String conversationOf(String sessionId) {
         int at = sessionId == null ? -1 : sessionId.lastIndexOf(SEPARATOR);
         return at < 0 ? sessionId : sessionId.substring(0, at);
     }
 
-    /** Only the root session receives conversation history. Child tool sessions have a suffix. */
+    /**
+     * Only the root session receives conversation history. Child tool sessions have a suffix.
+     *
+     * @param sessionId identifier of the conversation
+     * @return whether the session is the root of a goal
+     */
     public static boolean isRoot(String sessionId) {
-        String goalId = goalIdOf(sessionId);
-        return goalId != null && sessionId.endsWith(SEPARATOR + goalId);
+        return findGoalId(sessionId).filter(id -> sessionId.endsWith(SEPARATOR + id)).isPresent();
     }
 
     /**
@@ -55,19 +65,20 @@ public final class GoalSessionIds {
      * @return the goal identifier, or {@code null} when the session belongs to no goal
      */
     public static String goalIdOf(String sessionId) {
-        if (sessionId == null) {
-            return null;
-        }
-        int at = sessionId.lastIndexOf(SEPARATOR);
+        return findGoalId(sessionId).orElse(null);
+    }
+
+    private static Optional<String> findGoalId(String sessionId) {
+        int at = sessionId == null ? -1 : sessionId.lastIndexOf(SEPARATOR);
         if (at < 0) {
-            return null;
+            return Optional.empty();
         }
         int from = at + SEPARATOR.length();
         int end = from;
         while (end < sessionId.length() && partOfGoalId(sessionId.charAt(end))) {
             end++;
         }
-        return end == from ? null : sessionId.substring(from, end);
+        return end == from ? Optional.empty() : Optional.of(sessionId.substring(from, end));
     }
 
     /**
@@ -77,10 +88,15 @@ public final class GoalSessionIds {
      * @return {@code true} when a goal identifier follows the separator
      */
     public static boolean isGoalSession(String sessionId) {
-        return goalIdOf(sessionId) != null;
+        return findGoalId(sessionId).isPresent();
     }
 
-    /** A goal identifier is made of letters, digits, hyphens and underscores. */
+    /**
+     * A goal identifier is made of letters, digits, hyphens and underscores.
+     *
+     * @param character candidate character in the goal identifier
+     * @return whether the character is valid within the goal identifier
+     */
     private static boolean partOfGoalId(char character) {
         return Character.isLetterOrDigit(character) || character == '-' || character == '_';
     }

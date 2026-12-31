@@ -27,19 +27,34 @@ import org.a2aproject.sdk.spec.TextPart;
 import org.a2aproject.sdk.spec.UnsupportedOperationError;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** All A2A transformations are stateless. Task metadata is the sole persisted goal binding. */
+/**
+ * All A2A transformations are stateless. Task metadata is the sole persisted goal binding.
+ *
+ * @since 0.1.6
+ */
 public final class A2aTaskMapper {
+    /**
+     * Task metadata key reserved for the runtime binding.
+     */
     public static final String RUNTIME = "openjiuwen.runtime";
     private static final List<String> MODES = List.of("text/plain");
 
     private A2aTaskMapper() {
     }
 
+    /**
+     * Builds the agent card for an advertised endpoint.
+     *
+     * @param agent identifier of the selected agent
+     * @param baseUrl public address of the A2A endpoint
+     * @return discovery card advertising the agent endpoint
+     */
     public static AgentCard card(String agent, String baseUrl) {
         return AgentCard.builder().name(agent).description("Runtime agent " + agent).version("1.0")
                 .supportedInterfaces(List.of(new AgentInterface("JSONRPC", baseUrl + "/" + agent)))
@@ -47,12 +62,22 @@ public final class A2aTaskMapper {
                 .defaultInputModes(MODES).defaultOutputModes(MODES).skills(List.of()).build();
     }
 
-    /** Resolve session and target only from the authenticated request and its authorized snapshot. */
+    /**
+     * Resolve session and target only from the authenticated request and its authorized snapshot.
+     *
+     * @param agent identifier of the selected agent
+     * @param subject authenticated caller
+     * @param params parameters of the A2A request
+     * @param previous task snapshot used for admission, or {@code null} for a new task
+     * @return engine input for a new or continued task
+     */
     static InboundMessage inbound(String agent, TrustedSubject subject, MessageSendParams params, Task previous) {
         Message message = params.message();
         if (message.role() != Message.Role.ROLE_USER || message.messageId().isBlank()
-                || message.contextId() != null && message.contextId().isBlank()
-                || params.tenant() != null || params.metadata() != null && !params.metadata().isEmpty()) {
+                || message.contextId() != null && message.contextId().isBlank()) {
+            throw new InvalidParamsError();
+        }
+        if (params.tenant() != null || params.metadata() != null && !params.metadata().isEmpty()) {
             throw new InvalidParamsError();
         }
         if (params.configuration() != null) {
@@ -101,7 +126,8 @@ public final class A2aTaskMapper {
 
     static TaskStatusUpdateEvent status(String id, String session, TaskState state, Target target, String text) {
         Message message = text == null ? null : Message.builder().role(Message.Role.ROLE_AGENT)
-                .messageId(UUID.randomUUID().toString()).taskId(id).contextId(session).parts(new TextPart(text)).build();
+                .messageId(UUID.randomUUID().toString()).taskId(id).contextId(session).parts(new TextPart(text))
+                        .build();
         Map<String, Object> association = new LinkedHashMap<>();
         if (target.goalId() != null) {
             association.put("goalId", target.goalId());
@@ -123,11 +149,10 @@ public final class A2aTaskMapper {
     }
 
     static String text(Map<?, ?> fields, String... keys) {
-        for (String key : keys) {
-            if (fields.get(key) instanceof String value && !value.isBlank()) {
-                return value;
-            }
-        }
-        return null;
+        return Arrays.stream(keys).map(fields::get)
+                .filter(String.class::isInstance)
+                .map(String.class::cast)
+                .filter(value -> !value.isBlank())
+                .findFirst().orElse(null);
     }
 }

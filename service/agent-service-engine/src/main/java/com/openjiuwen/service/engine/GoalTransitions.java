@@ -23,6 +23,7 @@ import java.util.function.Consumer;
 /** Projects committed transitions to the scheduler, shared history and protocol events. */
 final class GoalTransitions {
     private static final Logger log = LoggerFactory.getLogger(GoalTransitions.class);
+
     private final GoalService goals;
     private final SessionRecords sessions;
     private final Runnable unsubscribe;
@@ -77,12 +78,12 @@ final class GoalTransitions {
             GoalContext context = goals.read(record.goalId());
             GoalResumeInfo info = context.getResumeInfo();
             String operation = record.remoteOrigin() == null ? null : record.operationId();
-            boolean operationChanged = !java.util.Objects.equals(operation, info.operationId());
-            if (operationChanged) {
+            boolean isOperationChanged = !java.util.Objects.equals(operation, info.operationId());
+            if (isOperationChanged) {
                 context.setResumeInfo(new GoalResumeInfo(info.pendingTodoId(), info.pendingInteractionId(),
                         operation, info.continuation(), info.answers()));
             }
-            if (!operationChanged && context.getStatus() == status
+            if (!isOperationChanged && context.getStatus() == status
                     && java.util.Objects.equals(context.getWaitReason(), reason)) {
                 return;
             }
@@ -96,12 +97,12 @@ final class GoalTransitions {
         }
     }
 
-    private void publish(GoalRecord record, GoalContext context, boolean created) {
+    private void publish(GoalRecord record, GoalContext context, boolean isCreated) {
         if (!record.observe(context)) {
             return;
         }
         GoalStateChange.Kind kind;
-        if (created) {
+        if (isCreated) {
             kind = GoalStateChange.Kind.CREATED;
         } else {
             kind = switch (context.getStatus()) {

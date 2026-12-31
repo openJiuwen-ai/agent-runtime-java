@@ -14,6 +14,7 @@ import com.openjiuwen.service.goal.InMemoryGoalService;
 import com.openjiuwen.service.spec.engine.RemoteInvoker;
 import com.openjiuwen.service.spec.engine.RuntimeEngine;
 import com.openjiuwen.service.spec.goal.GoalService;
+import com.openjiuwen.service.spec.internal.CallbackInvoker;
 import com.openjiuwen.service.spec.security.EntryAccess;
 import com.openjiuwen.service.spec.security.FineGrainedAuthorizer;
 
@@ -33,6 +34,7 @@ import org.springframework.web.servlet.handler.MappedInterceptor;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Wires the runtime engine and the goal context management.
@@ -50,10 +52,14 @@ import java.util.Map;
 @ConditionalOnProperty(name = "openjiuwen.service.engine.enabled", havingValue = "true", matchIfMissing = true)
 @org.springframework.boot.context.properties.EnableConfigurationProperties(EngineProperties.class)
 public class RuntimeEngineAutoConfiguration {
-
     private static final int DEFAULT_MAX_CONCURRENT_RUNS = 64;
 
-    /** Only a host that explicitly provides a resolver may authenticate via gateway headers. */
+    /**
+     * Only a host that explicitly provides a resolver may authenticate via gateway headers.
+     *
+     * @param resolver host resolver for trusted REST identities
+     * @return interceptor that resolves the caller for REST requests
+     */
     @Bean
     @ConditionalOnBean(RestSubjectResolver.class)
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
@@ -67,17 +73,19 @@ public class RuntimeEngineAutoConfiguration {
                 }
                 Map<String, String> headers = new LinkedHashMap<>();
                 Collections.list(request.getHeaderNames()).forEach(name -> headers.put(name, request.getHeader(name)));
-                try {
+                // A failed resolver must not expose authentication details or fall back to another owner.
+                boolean isResolved = CallbackInvoker.call(() -> {
                     var subject = resolver.resolve(headers);
-                    if (subject != null) {
-                        request.setAttribute(EntryAccess.SUBJECT, subject);
-                        return true;
+                    if (subject == null) {
+                        return false;
                     }
-                } catch (RuntimeException rejected) {
-                    // Never pass authentication details to the client or fall back to another owner.
+                    request.setAttribute(EntryAccess.SUBJECT, subject);
+                    return true;
+                }, rejected -> false);
+                if (!isResolved) {
+                    response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
                 }
-                response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-                return false;
+                return isResolved;
             }
         });
     }
@@ -107,6 +115,7 @@ public class RuntimeEngineAutoConfiguration {
      *
      * @param caller the A2A client of the runtime
      * @param properties settings of the engine
+     * @param remoteAgents lookup for remote agent cards
      * @return the invoker
      */
     @Bean
@@ -114,11 +123,10 @@ public class RuntimeEngineAutoConfiguration {
     @ConditionalOnProperty(name = "openjiuwen.service.engine.enabled", havingValue = "true", matchIfMissing = true)
     A2aRemoteInvoker a2aRemoteInvoker(ObjectProvider<RemoteAgentCaller> caller, EngineProperties properties,
             ObjectProvider<com.openjiuwen.service.app.a2a.catalog.A2ARemoteAgentCardRegistry> remoteAgents) {
-        RemoteAgentCaller client = caller.getIfAvailable();
-        if (client == null) {
-            return null;
-        }
-        return new A2aRemoteInvoker(client, properties.getRemoteCallbackUrl(), remoteAgents.getIfAvailable());
+        return Optional.ofNullable(caller.getIfAvailable())
+                .map(client -> new A2aRemoteInvoker(client, properties.getRemoteCallbackUrl(),
+                        remoteAgents.getIfAvailable()))
+                .orElse(null);
     }
 
     /**

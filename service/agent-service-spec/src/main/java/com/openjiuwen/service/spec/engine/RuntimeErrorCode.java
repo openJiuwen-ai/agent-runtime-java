@@ -10,7 +10,6 @@ package com.openjiuwen.service.spec.engine;
  * @since 0.1.6
  */
 public final class RuntimeErrorCode {
-
     /** The agent is not registered. */
     public static final String UNKNOWN_AGENT = "UNKNOWN_AGENT";
 

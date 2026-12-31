@@ -23,7 +23,6 @@ import java.util.Map;
  * @since 0.1.6
  */
 public final class GoalContext {
-
     private String goalId;
     private long revision;
     private String sessionId;
@@ -87,8 +86,6 @@ public final class GoalContext {
         this.sessionId = newSessionId;
     }
 
-
-
     /**
      * Returns the agent that works on the goal.
      *
@@ -125,27 +122,47 @@ public final class GoalContext {
         this.tenantId = newTenantId;
     }
 
-    /** Space in the authenticated creation scope. */
+    /**
+     * Space in the authenticated creation scope.
+     *
+     * @return space identifier of the goal
+     */
     public String getSpaceId() {
         return spaceId;
     }
 
-    /** Set by the goal service when creating or restoring the record. */
+    /**
+     * Set by the goal service when creating or restoring the record.
+     *
+     * @param newSpaceId space associated with the goal
+     */
     public void setSpaceId(String newSpaceId) {
         this.spaceId = newSpaceId;
     }
 
-    /** Optional project in the authenticated creation scope. */
+    /**
+     * Optional project in the authenticated creation scope.
+     *
+     * @return project identifier of the goal
+     */
     public String getProjectId() {
         return projectId;
     }
 
-    /** Set by the goal service when creating or restoring the record. */
+    /**
+     * Set by the goal service when creating or restoring the record.
+     *
+     * @param newProjectId project associated with the goal
+     */
     public void setProjectId(String newProjectId) {
         this.projectId = newProjectId;
     }
 
-    /** The session boundary is fixed at goal creation. */
+    /**
+     * The session boundary is fixed at goal creation.
+     *
+     * @return session scope established when the goal was created
+     */
     public SessionKey sessionKey() {
         return new SessionKey(agentId, sessionId, userId, tenantId, spaceId, projectId);
     }
@@ -371,6 +388,7 @@ public final class GoalContext {
      *
      * @return resume information; never {@code null}
      */
+
     /**
      * Returns why the agent put the goal aside.
      *
@@ -518,12 +536,20 @@ public final class GoalContext {
                 details);
     }
 
-    /** Version of the committed goal snapshot, independent of the business plan revision. */
+    /**
+     * Version of the committed goal snapshot, independent of the business plan revision.
+     *
+     * @return revision used for the next conditional write
+     */
     public long getRevision() {
         return revision;
     }
 
-    /** For the store and serializers. A caller must retain the revision it read. */
+    /**
+     * For the store and serializers. A caller must retain the revision it read.
+     *
+     * @param value revision read from storage
+     */
     public void setRevision(long value) {
         revision = value;
     }
