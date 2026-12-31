@@ -16,12 +16,16 @@ import com.openjiuwen.service.adapters.common.memory.MemoryStore;
 import com.openjiuwen.service.adapters.common.memory.MemoryWriteResult;
 import com.openjiuwen.service.adapters.common.middleware.MiddlewareProperties;
 import com.openjiuwen.service.demo.example.support.MemoryTurnWriteRegistry;
+import com.openjiuwen.service.spec.dto.QueryChunk;
 import com.openjiuwen.service.spec.dto.QueryResponse;
 import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.Mockito;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -75,6 +79,34 @@ class MemoryLifecycleAgentHandlerTest {
         assertThat(store.addRequests).hasSize(1);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void streamQueryPreservesCompletionAndWritesTurnOnce(boolean hasMetadata) {
+        RecordingMemoryStore store = new RecordingMemoryStore();
+        MemoryStoreMemoryProvider provider = new MemoryStoreMemoryProvider(store, new MiddlewareProperties.Memory());
+        EchoHandler delegate = new EchoHandler(ignored -> { });
+        if (hasMetadata) {
+            delegate.completion = new QueryResponse(null, "conv-4", Map.of("source", "test"));
+        }
+        MemoryLifecycleAgentHandler handler = new MemoryLifecycleAgentHandler(delegate, provider,
+            new MemoryTurnWriteRegistry());
+        QueryStreamObserver observer = Mockito.mock(QueryStreamObserver.class);
+
+        handler.streamQuery(request("conv-4", "请记住行程"), observer);
+
+        if (hasMetadata) {
+            Mockito.verify(observer).onComplete(Mockito.same(delegate.completion));
+            Mockito.verify(observer, Mockito.never()).onComplete();
+        } else {
+            Mockito.verify(observer).onComplete();
+            Mockito.verify(observer, Mockito.never()).onComplete(Mockito.any());
+        }
+        assertThat(store.addRequests).hasSize(1);
+        assertThat(store.addRequests.get(0).messages())
+            .extracting(message -> message.content())
+            .containsExactly("请记住行程", "已记住");
+    }
+
     private static MemoryLifecycleAgentHandler newHandler(RecordingMemoryStore store,
         MemoryTurnWriteRegistry registry, Consumer<String> duringDelegate) {
         MemoryStoreMemoryProvider provider = new MemoryStoreMemoryProvider(store, new MiddlewareProperties.Memory());
@@ -93,6 +125,7 @@ class MemoryLifecycleAgentHandlerTest {
 
     private static final class EchoHandler implements AgentHandler {
         private final Consumer<String> duringDelegate;
+        private QueryResponse completion;
 
         private EchoHandler(Consumer<String> duringDelegate) {
             this.duringDelegate = duringDelegate;
@@ -109,7 +142,12 @@ class MemoryLifecycleAgentHandlerTest {
 
         @Override
         public void streamQuery(ServeRequest request, QueryStreamObserver observer) {
-            observer.onComplete();
+            observer.onNext(new QueryChunk(QueryChunk.TYPE_CHUNK, Map.of("content", "已记住")));
+            if (completion != null) {
+                observer.onComplete(completion);
+            } else {
+                observer.onComplete();
+            }
         }
     }
 
