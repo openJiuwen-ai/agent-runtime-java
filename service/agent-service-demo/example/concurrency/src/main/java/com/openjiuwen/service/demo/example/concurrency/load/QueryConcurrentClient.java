@@ -115,6 +115,9 @@ public final class QueryConcurrentClient {
             }
             return QueryResult.success(latencyMs, content);
         } catch (Exception ex) {
+            if (ex instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
             return QueryResult.failure(elapsedMs(started), ex.getClass().getSimpleName() + ": " + ex.getMessage());
         }
     }
@@ -131,6 +134,9 @@ public final class QueryConcurrentClient {
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
             return response.statusCode() == 200;
         } catch (Exception ex) {
+            if (ex instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
             return false;
         }
     }

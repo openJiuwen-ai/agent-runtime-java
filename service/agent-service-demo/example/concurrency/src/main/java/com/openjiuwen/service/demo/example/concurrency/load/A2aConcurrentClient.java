@@ -76,6 +76,9 @@ public final class A2aConcurrentClient {
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
             return response.statusCode() == 200;
         } catch (Exception ex) {
+            if (ex instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
             return false;
         }
     }
@@ -108,6 +111,9 @@ public final class A2aConcurrentClient {
             }
             return A2aResult.success(latencyMs, payload);
         } catch (Exception ex) {
+            if (ex instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
             return A2aResult.failure(elapsedMs(started), ex.getClass().getSimpleName() + ": " + ex.getMessage());
         }
     }
