@@ -17,6 +17,7 @@ import org.slf4j.LoggerFactory;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -118,7 +119,9 @@ public final class PooledTurnFactory implements RoutingAgentHandler.EquippedFact
                         equipment.skillDirectories(), equipment.disabledSkills(), instanceSettings.of(request),
                         rebuild), () -> {
                     isFresh.set(true);
-                    return factory.build(profile, equipment, request);
+                    AgentHandler agent = factory.build(profile, equipment, request);
+                    logCreated(request);
+                    return agent;
                 }, disposer);
         AgentPool.Lease<AgentHandler> lease = acquire.apply(rebuilds.getOrDefault(key, 0L));
         if (!isFresh.get() && lease.agent() instanceof ReusableAgent agent
@@ -139,6 +142,28 @@ public final class PooledTurnFactory implements RoutingAgentHandler.EquippedFact
     private AgentHandler handler(AgentPool.Lease<AgentHandler> lease, AgentPool.Disposer<AgentHandler> disposer) {
         return lease.isPooled() ? new PooledAgentHandler(lease.agent(), () -> pool.release(lease, disposer))
                 : lease.agent();
+    }
+
+    /**
+     * Writes the two creation lines once an agent was built for the pool: the agent with the IDs the gateway
+     * sent, and the agent with the key the Python kernel caches a web agent under. The swarm_ee test framework
+     * reads both lines, so their wording is a contract.
+     *
+     * <p>The lines live in this factory, not in the {@code AgentManager}, because the manager keeps agents per
+     * tenant slot and knows nothing of the request: the IDs the gateway sent and the cache key are fields of the
+     * request, and only this factory holds it. Its build callback runs exactly once per agent actually built, as
+     * the Python manager creates its web agent once per cache key; a line written by the caller of
+     * {@link #build} could not tell a creation from a reuse.
+     *
+     * @param request the request the agent was built for
+     */
+    private static void logCreated(ServeRequest request) {
+        String userId = Objects.requireNonNullElse(request.getUserId(), "");
+        log.info("[PooledTurnFactory] agent built agent_id={}, service_id={}, workspace_key={} user_id={}",
+                textOf(request, "agent_id"), textOf(request, "service_id"), textOf(request, "workspace_key"),
+                userId);
+        log.info("[PooledTurnFactory] agent created cache_key={} user_id={}",
+                textOf(request, AgentServerHandler.WEB_AGENT_CACHE_KEY_KEY), userId);
     }
 
     /**

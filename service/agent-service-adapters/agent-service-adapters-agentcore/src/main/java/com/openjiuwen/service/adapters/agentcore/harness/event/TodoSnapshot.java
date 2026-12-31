@@ -9,32 +9,97 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
  * Task list snapshot helpers for the frontend to restore a session, mirroring
  * {@code jiuwenswarm/common/todo_snapshot.py}.
  *
- * <p>Reads {@code ~/.jiuwenswarm-java/agent/workspace/todo/{session_id}/todo.json}
- * without requiring a live DeepAgent, and formats items the same way as the
- * stream event rail.
+ * <p>Reads {@code <workspace>/.todos/{session_id}/todo.json} — the file the
+ * todo tools of a session write — without requiring a live DeepAgent, and
+ * formats items the same way as the stream event rail.
  *
  * @since 0.3.0
  */
 public final class TodoSnapshot {
+    /** Directory under the agent workspace that holds one {@code todo.json} per session. */
+    public static final String TODO_DIRECTORY = ".todos";
+
     private static final Logger LOG = LoggerFactory.getLogger(TodoSnapshot.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final String TODO_FILE = "todo.json";
 
     /** Status values considered "cancelled" — omitted from frontend output. */
     private static final Set<String> CANCELLED_STATUSES = Set.of(
             "cancelled", "canceled", "deleted");
 
     private TodoSnapshot() {
+    }
+
+    /** 前端恢复会话时使用的快照，任务列表为空表示清空面板。 */
+    public record FrontendSnapshot(List<Map<String, Object>> todos) {
+    }
+
+    /**
+     * Resolve the todo directory of a workspace: the directory
+     * {@code TodoToolProvider} writes {@code {session_id}/todo.json} into.
+     *
+     * @param workspaceRoot the workspace an agent of the session works in
+     * @return the absolute, normalized todo directory
+     */
+    public static Path todoRoot(Path workspaceRoot) {
+        return workspaceRoot.toAbsolutePath().normalize().resolve(TODO_DIRECTORY);
+    }
+
+    /**
+     * Read the todo items of one session the way the frontend restores them, the
+     * counterpart of {@code load_todo_snapshot_for_frontend}.
+     *
+     * <p>文件不存在时返回包含空列表的快照；无法读取时不返回快照，保留前端面板原有内容。
+     *
+     * @param workspaceRoot the workspace the todo tools of the session write into
+     * @param sessionId the session whose todo file is read
+     * @return 前端快照，会话路径无效或读取失败时返回 {@link Optional#empty()}
+     */
+    public static Optional<FrontendSnapshot> loadForFrontend(Path workspaceRoot, String sessionId) {
+        Path root = todoRoot(workspaceRoot);
+        Optional<Path> file = todoFile(root, sessionId);
+        if (file.isEmpty()) {
+            return Optional.empty();
+        }
+        if (!Files.exists(file.get(), LinkOption.NOFOLLOW_LINKS)) {
+            return Optional.of(new FrontendSnapshot(List.of()));
+        }
+        try {
+            if (Files.isSymbolicLink(file.get()) || !file.get().toRealPath().startsWith(root.toRealPath())) {
+                LOG.debug("[TodoSnapshot] todo file of session {} leaves the todo directory", sessionId);
+                return Optional.empty();
+            }
+            List<?> raw = MAPPER.readValue(file.get().toFile(), List.class);
+            return Optional.of(new FrontendSnapshot(formatTodosForFrontend(raw)));
+        } catch (IOException | IllegalArgumentException error) {
+            LOG.debug("[TodoSnapshot] todo file of session {} cannot be read: {}", sessionId, error.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    private static Optional<Path> todoFile(Path root, String sessionId) {
+        if (sessionId == null || sessionId.isBlank() || sessionId.indexOf('/') >= 0
+                || sessionId.indexOf('\\') >= 0 || ".".equals(sessionId) || "..".equals(sessionId)) {
+            return Optional.empty();
+        }
+        Path file = root.resolve(sessionId).resolve(TODO_FILE).normalize();
+        return file.startsWith(root) ? Optional.of(file) : Optional.empty();
     }
 
     /**

@@ -305,7 +305,12 @@ public final class TenantAgentPool implements AgentPool {
         if (existing == null && admit(tenantKey, evicted)) {
             manager = new AgentManager(tenantKey);
             tenants.put(tenantKey, new Tenant(manager, clock.millis()));
-            LOG.info("[TenantAgentPool] AgentManager created: tenant_key={}", tenantKey);
+            // The creation line is read by the swarm_ee test framework and by the log readers of both kernels,
+            // so its wording is a contract: it is the line the Python TenantAgentPool writes for every tenant it
+            // admits. This pool exists in the enterprise edition only (AgentPool.of hands the personal edition
+            // PER_REQUEST), so the enterprise flag is always the literal True, capitalized the way Python prints
+            // a bool because readers match the text.
+            LOG.info("[TenantAgentPool] creating AgentManager tenant_key={} enterprise=True", tenantKey);
         }
         return manager;
     }

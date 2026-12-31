@@ -26,7 +26,8 @@ import java.util.HexFormat;
  *
  * <p>The class holds no state; every call recomputes the digest. The key is an opaque identifier: it never
  * enters an answer and is never logged (invariant I16), except as the start of the state of an OAuth login, which has
- * the format of the Python kernel.
+ * the format of the Python kernel, and in the agent manager creation line of the tenant agent pool, which both
+ * kernels write for the swarm_ee log readers.
  *
  * @since 2026-12-21
  */

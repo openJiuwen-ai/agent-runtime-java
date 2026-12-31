@@ -15,6 +15,7 @@ import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseWo
 import com.openjiuwen.service.adapters.agentcore.harness.event.HarnessChunkEventMapper;
 import com.openjiuwen.service.adapters.agentcore.harness.event.HarnessContextWindowResolver;
 import com.openjiuwen.service.adapters.agentcore.harness.event.HarnessTokenEstimator;
+import com.openjiuwen.service.adapters.agentcore.harness.event.TodoSnapshot;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.RuntimePromptContext;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.RuntimePromptContextRegistry;
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermissionRail;
@@ -94,6 +95,13 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * writes no key.
      */
     public static final String TENANT_KEY_KEY = "tenant_key";
+
+    /**
+     * Metadata key of the key the Python kernel caches a web agent under. The Java pool keeps its agents per
+     * slot instead and does not cache by it; the key is computed the way the Python kernel computes it, so that
+     * the creation line of an agent reads the same for both kernels although their pools differ.
+     */
+    public static final String WEB_AGENT_CACHE_KEY_KEY = "web_agent_cache_key";
 
     /** Metadata key of a run whose workspace is deleted afterwards, so that its agent must not serve another turn. */
     static final String SINGLE_USE_KEY = "agent_single_use";
@@ -866,7 +874,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         boolean isCursorProtocol = request.params().containsKey("cursor")
                 || (request.params().containsKey("limit") && !request.params().containsKey("page_idx"));
         if (isCursorProtocol) {
-            historyByCursor(request, channel, sessionId);
+            historyByCursor(request, channel, session.get());
             return;
         }
         int pageIndex = integer(request.params().get("page_idx"), 1);
@@ -884,6 +892,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
                 event.put("total_pages", page.totalPages());
                 channel.send(E2AResponse.chunk(request.requestId(), event, request.channel(), 0));
             }
+            sendTodoSnapshot(request, channel, session.get(), pageIndex == 1);
             Map<String, Object> done = new LinkedHashMap<>();
             done.put("event_type", E2AResponse.EVENT_HISTORY_MESSAGE);
             done.put("status", "done");
@@ -906,9 +915,10 @@ public final class AgentServerHandler implements E2ARequestHandler {
      *
      * @param request the request
      * @param channel the response channel
-     * @param sessionId the authorized session
+     * @param session the authorized session
      */
-    private void historyByCursor(E2ARequestContext request, ResponseChannel channel, String sessionId) {
+    private void historyByCursor(E2ARequestContext request, ResponseChannel channel, SessionMetadata session) {
+        String sessionId = session.sessionId();
         SessionStore store = storesOf(request).sessions();
         String cursor = text(request.params().get("cursor"), null);
         int limit = integer(request.params().get("limit"), HISTORY_PAGE_SIZE);
@@ -933,12 +943,44 @@ public final class AgentServerHandler implements E2ARequestHandler {
             event.putAll(cursorMeta(sessionId, cursor, page));
             channel.send(E2AResponse.chunk(request.requestId(), event, request.channel(), 0));
         }
+        sendTodoSnapshot(request, channel, session, cursor == null);
         Map<String, Object> done = new LinkedHashMap<>();
         done.put("event_type", E2AResponse.EVENT_HISTORY_MESSAGE);
         done.put("status", "done");
         done.putAll(cursorMeta(sessionId, cursor, page));
         channel.send(E2AResponse.complete(request.requestId(), done, request.channel(), request.isStream(), 0));
         channel.close();
+    }
+
+    /**
+     * Sends the task list of the session with the first batch of a history, the way the Python kernel does, so
+     * the frontend restores its todo panel together with the messages: one {@code todo.updated} frame with an
+     * empty list when the session has no todo file, and no frame when the file cannot be read, in which case the
+     * frontend keeps the panel it has. Later batches of the same history carry no snapshot.
+     *
+     * @param request the request
+     * @param channel the response channel
+     * @param session the authorized session
+     * @param isInitialBatch whether this is the first batch of the history
+     */
+    private void sendTodoSnapshot(E2ARequestContext request, ResponseChannel channel, SessionMetadata session,
+            boolean isInitialBatch) {
+        if (!isInitialBatch) {
+            return;
+        }
+        String sessionId = session.sessionId();
+        // The todo tools of the session write under the project directory of the session, the same directory
+        // the agent of a turn is given as its workspace.
+        Path projectDirectory = Path.of(projectDirectory(session.projectDir(), sessionId, request));
+        Optional<TodoSnapshot.FrontendSnapshot> snapshot = TodoSnapshot.loadForFrontend(projectDirectory, sessionId);
+        if (snapshot.isEmpty()) {
+            return;
+        }
+        Map<String, Object> event = new LinkedHashMap<>();
+        event.put("event_type", E2AResponse.EVENT_TODO_UPDATED);
+        event.put("todos", snapshot.get().todos());
+        event.put("session_id", sessionId);
+        channel.send(E2AResponse.chunk(request.requestId(), event, request.channel(), 0));
     }
 
     /**
@@ -1552,6 +1594,12 @@ public final class AgentServerHandler implements E2ARequestHandler {
         ResponseChannel channel = turn.channel();
         TurnInput input = turn.input();
         String sessionId = turn.sessionId();
+        E2ARequestContext.TenantIdentity tenant = request.tenantIdentity();
+        // The start line of a turn, naming the request and its session: the swarm_ee test framework and the
+        // log readers of both kernels bind a request to its session with it. The Python kernel writes it as
+        // the start of its streaming task; this kernel has no such task and names the turn it runs.
+        log.info("[AgentServerHandler] turn started: request_id={} session_id={} user_id={}", request.requestId(),
+                sessionId, tenant == null ? "" : tenant.userId());
         List<String> mcpNames = input.mcpNames();
         ChunkEventMapper mapper;
         TurnEquipment equipment;
@@ -1657,6 +1705,11 @@ public final class AgentServerHandler implements E2ARequestHandler {
      * @param serve the request for the orchestrator
      */
     private static void execute(ChatTurn turn, ChatExecution execution, ServeRequest serve) {
+        // The dispatch line of a turn: it is the window the test framework and the log readers open for the
+        // tools of a request, and the workspace tells which tenant Profile served it. The Python kernel
+        // dispatches the message to a runner module; this kernel hands the turn to its execution here.
+        log.info("[AgentServerHandler] turn dispatched: request_id={} session_id={} workspace={}",
+                turn.request().requestId(), turn.sessionId(), serve.getMetadata().get("workspace_dir"));
         E2ARequestContext.TenantIdentity tenant = turn.request().tenantIdentity();
         if (tenant == null) {
             // The personal edition has no tenant to confine to: the agent works in its own workspace.
@@ -1799,6 +1852,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         metadata.put("workspace_dir", projectDirectory);
         metadata.put("mode", session.mode());
         metadata.put("work_mode", session.workMode());
+        metadata.put(WEB_AGENT_CACHE_KEY_KEY, webAgentCacheKey(session, metadata));
         if (requestTimeout != null) {
             // The model came from an enterprise template, whose timeout replaces the default request time.
             metadata.put(MODEL_TIMEOUT_SECONDS_KEY, requestTimeout.toSeconds());
@@ -1820,6 +1874,20 @@ public final class AgentServerHandler implements E2ARequestHandler {
                         ? SessionMetadata.PermissionSelection.PROFILE_DEFAULT
                         : session.permissionSelection().profile());
         request.setMetadata(metadata);
+    }
+
+    /**
+     * The key the Python kernel caches a web agent under: the mode of the session, the sub-mode of the request
+     * and the directory of the project the session was bound to, each empty when absent, joined with colons.
+     *
+     * @param session the session of the request
+     * @param metadata the metadata of the request so far, which carries the sub-mode when the client sent one
+     * @return the cache key, for instance {@code agent::} for a session without a sub-mode and a project
+     */
+    private static String webAgentCacheKey(SessionMetadata session, Map<String, Object> metadata) {
+        Object subMode = metadata.get("sub_mode");
+        String projectDirectory = session.projectDir() == null ? "" : session.projectDir().strip();
+        return session.mode() + ":" + (subMode instanceof String text ? text.strip() : "") + ":" + projectDirectory;
     }
 
     private String projectDirectory(String configured, String sessionId, E2ARequestContext request) {

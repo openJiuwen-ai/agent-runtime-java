@@ -110,7 +110,8 @@ public record E2ARequestContext(String method, Map<String, Object> params, Strin
      * The raw identity triple of an HTTP request: the three header values exactly as the gateway sent them,
      * not stripped, not defaulted. A missing header is {@code null}; all three are null when the gateway sent
      * none, and the instance then computes the key of {@code "default::default::default"}. The record is
-     * immutable and never re-enters an answer or a log line.
+     * immutable and never re-enters an answer; its user is named only in the turn start and agent creation log
+     * lines, which correspond to the lines the Python kernel writes as well.
      *
      * @param groupId raw {@code X-Group-Id}, null when the header is absent
      * @param botId raw {@code X-Bot-Id}, null when the header is absent
