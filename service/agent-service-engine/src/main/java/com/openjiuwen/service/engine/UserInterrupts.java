@@ -11,7 +11,6 @@ import java.util.Map;
 
 /** The requests for the user to answer that an agent emits as interrupt chunks. */
 final class UserInterrupts {
-
     private UserInterrupts() {
     }
 

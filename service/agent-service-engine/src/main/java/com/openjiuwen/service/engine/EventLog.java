@@ -30,7 +30,7 @@ final class EventLog {
     private static final int LIVE_LIMIT = 256;
 
     private final String goalId;
-    private boolean closed;
+    private boolean isClosed;
     private final ArrayDeque<OutputEvent> retained = new ArrayDeque<>();
     private final List<Sinks.Many<OutputEvent>> subscribers = new ArrayList<>();
     private Consumer<OutputEvent> projection;
@@ -41,9 +41,11 @@ final class EventLog {
         this.goalId = goalId;
     }
 
-    /** One passive projection per bound goal. No worker or subscriber is kept alive between turns. */
+    /**
+     * One passive projection per bound goal. No worker or subscriber is kept alive between turns.
+     */
     synchronized void project(Consumer<OutputEvent> receiver) {
-        if (projection == null && !closed) {
+        if (projection == null && !isClosed) {
             projection = receiver;
         }
     }
@@ -76,7 +78,9 @@ final class EventLog {
         return event;
     }
 
-    /** Caller subscribes once. A missing cursor starts at the beginning of the available window. */
+    /**
+     * Caller subscribes once. A missing cursor starts at the beginning of the available window.
+     */
     Flux<OutputEvent> stream(Long afterSequence) {
         return Flux.defer(() -> attach(afterSequence));
     }
@@ -87,7 +91,7 @@ final class EventLog {
         }
         List<OutputEvent> replay = retained.stream()
                 .filter(event -> afterSequence == null || event.sequence() > afterSequence).toList();
-        if (closed) {
+        if (isClosed) {
             return Flux.fromIterable(replay);
         }
         var live = listen();
@@ -96,12 +100,15 @@ final class EventLog {
     }
 
     private Sinks.Many<OutputEvent> listen() {
-        Sinks.Many<OutputEvent> sink = Sinks.many().unicast().onBackpressureBuffer(new ArrayBlockingQueue<>(LIVE_LIMIT));
+        Sinks.Many<OutputEvent> sink = Sinks.many().unicast().onBackpressureBuffer(new ArrayBlockingQueue<>(
+                LIVE_LIMIT));
         subscribers.add(sink);
         return sink;
     }
 
-    /** Attach before dispatch so even an immediately completed turn delivers its first event. */
+    /**
+     * Attach before dispatch so even an immediately completed turn delivers its first event.
+     */
     synchronized Turn openTurn(String messageId) {
         return new Turn(messageId);
     }
@@ -131,7 +138,7 @@ final class EventLog {
     }
 
     synchronized void completeAll() {
-        closed = true;
+        isClosed = true;
         projection = null;
         for (Sinks.Many<OutputEvent> target : List.copyOf(subscribers)) {
             target.tryEmitComplete();

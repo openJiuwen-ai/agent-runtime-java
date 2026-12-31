@@ -36,12 +36,16 @@ public record GoalInteraction(String interactionId, String type, Object request,
         return answer != null;
     }
 
-    /** Creates an interaction that has no answer yet. */
+    /**
+     * Creates an interaction that has no answer yet.
+     */
     public static GoalInteraction open(String interactionId, String type, Object request) {
         return new GoalInteraction(interactionId, type, request, null);
     }
 
-    /** Returns a copy of the interaction with the given answer. */
+    /**
+     * Returns a copy of the interaction with the given answer.
+     */
     public GoalInteraction withAnswer(Object newAnswer) {
         return new GoalInteraction(interactionId, type, request, newAnswer);
     }

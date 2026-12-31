@@ -50,10 +50,11 @@ import java.util.Map;
 @ConditionalOnProperty(name = "openjiuwen.service.engine.enabled", havingValue = "true", matchIfMissing = true)
 @org.springframework.boot.context.properties.EnableConfigurationProperties(EngineProperties.class)
 public class RuntimeEngineAutoConfiguration {
-
     private static final int DEFAULT_MAX_CONCURRENT_RUNS = 64;
 
-    /** Only a host that explicitly provides a resolver may authenticate via gateway headers. */
+    /**
+     * Only a host that explicitly provides a resolver may authenticate via gateway headers.
+     */
     @Bean
     @ConditionalOnBean(RestSubjectResolver.class)
     @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
@@ -107,6 +108,7 @@ public class RuntimeEngineAutoConfiguration {
      *
      * @param caller the A2A client of the runtime
      * @param properties settings of the engine
+     * @param remoteAgents lookup for remote agent cards
      * @return the invoker
      */
     @Bean

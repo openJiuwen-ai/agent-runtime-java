@@ -26,7 +26,6 @@ import java.util.Set;
  * @since 0.1.6
  */
 final class GoalRules {
-
     private static final Set<GoalStatus> FROM_ACTIVE = EnumSet.of(GoalStatus.ACTIVE, GoalStatus.WAITING,
             GoalStatus.SUSPENDED, GoalStatus.CLOSED);
     private static final Set<GoalStatus> FROM_WAITING = EnumSet.of(GoalStatus.WAITING, GoalStatus.ACTIVE,
@@ -82,17 +81,17 @@ final class GoalRules {
         if (from == GoalStatus.CLOSED) {
             return GoalViolation.stateChange("a closed goal cannot change");
         }
-        boolean allowed;
+        boolean isAllowed;
         if (from == GoalStatus.ACTIVE) {
-            allowed = FROM_ACTIVE.contains(to);
+            isAllowed = FROM_ACTIVE.contains(to);
         } else if (from == GoalStatus.WAITING) {
-            allowed = FROM_WAITING.contains(to);
+            isAllowed = FROM_WAITING.contains(to);
         } else if (from == GoalStatus.SUSPENDED) {
-            allowed = FROM_SUSPENDED.contains(to);
+            isAllowed = FROM_SUSPENDED.contains(to);
         } else {
-            allowed = FROM_CLOSED.contains(to);
+            isAllowed = FROM_CLOSED.contains(to);
         }
-        return allowed ? null : GoalViolation.stateChange("a goal cannot move from " + from + " to " + to);
+        return isAllowed ? null : GoalViolation.stateChange("a goal cannot move from " + from + " to " + to);
     }
 
     private static void checkPlans(List<GoalPlan> plans, List<GoalViolation> violations) {
@@ -113,7 +112,9 @@ final class GoalRules {
         }
     }
 
-    /** Outcomes that count as achieved in the achievement rate. */
+    /**
+     * Outcomes that count as achieved in the achievement rate.
+     */
     static boolean isAchieved(GoalOutcome outcome) {
         return outcome == GoalOutcome.ACHIEVED || outcome == GoalOutcome.PARTIAL;
     }

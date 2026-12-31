@@ -5,7 +5,6 @@
 package com.openjiuwen.service.adapters.agentcore.middleware.goal;
 
 import com.openjiuwen.core.session.checkpointer.Checkpointer;
-import com.openjiuwen.core.session.checkpointer.CheckpointerFactory;
 import com.openjiuwen.core.session.checkpointer.PersistenceCheckpointer;
 import com.openjiuwen.core.graph.store.Store;
 import com.openjiuwen.core.session.BaseSession;
@@ -34,6 +33,8 @@ import java.util.function.Function;
  * @since 0.1.6
  */
 public final class GoalContextCheckpointer extends Checkpointer {
+    /** The goal of the session a thread works on for the checkpointer; set while a session is worked on. */
+    private static final ThreadLocal<String> GOAL = new ThreadLocal<>();
 
     /** The goal services of the process; a goal is kept by the one that knows it. */
     private final List<com.openjiuwen.service.spec.goal.GoalService> services = new CopyOnWriteArrayList<>();
@@ -53,7 +54,9 @@ public final class GoalContextCheckpointer extends Checkpointer {
         other = others;
     }
 
-    /** Also keeps the state of the sessions of goals that the given goal service knows. */
+    /**
+     * Also keeps the state of the sessions of goals that the given goal service knows.
+     */
     void keepIn(com.openjiuwen.service.spec.goal.GoalService goalService) {
         if (!services.contains(goalService)) {
             // The service told last is asked first: it is the one the process works with now.
@@ -61,12 +64,16 @@ public final class GoalContextCheckpointer extends Checkpointer {
         }
     }
 
-    /** The checkpointer used for sessions that belong to no goal. */
+    /**
+     * The checkpointer used for sessions that belong to no goal.
+     */
     Checkpointer others() {
         return other;
     }
 
-    /** Uses the given checkpointer for sessions that belong to no goal from now on. */
+    /**
+     * Uses the given checkpointer for sessions that belong to no goal from now on.
+     */
     void useForOtherSessions(Checkpointer checkpointer) {
         other = checkpointer;
     }
@@ -192,10 +199,9 @@ public final class GoalContextCheckpointer extends Checkpointer {
         // The checkpointer of Core is shared with sessions that belong to no goal: it stays open.
     }
 
-    /** The goal of the session a thread works on for the checkpointer; set while a session is worked on. */
-    private static final ThreadLocal<String> GOAL = new ThreadLocal<>();
-
-    /** The goal of the session the current thread works on for the checkpointer; {@code null} for none. */
+    /**
+     * The goal of the session the current thread works on for the checkpointer; {@code null} for none.
+     */
     static String currentGoal() {
         return GOAL.get();
     }
@@ -204,6 +210,9 @@ public final class GoalContextCheckpointer extends Checkpointer {
      * Lets the checkpointer of the session do the work: the one of goals when the session belongs
      * to a goal, otherwise the one of Core. While the work is done, the goal of the session is
      * known to the thread, so that state Core keeps under a key is stored with that goal.
+     *
+     * @param session session selecting the checkpoint store
+     * @param work operation to run with that store
      */
     private void run(BaseSession session, java.util.function.Consumer<Checkpointer> work) {
         within(session, store -> {

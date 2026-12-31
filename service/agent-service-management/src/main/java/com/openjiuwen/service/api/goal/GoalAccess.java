@@ -21,7 +21,8 @@ import java.util.function.Predicate;
 /** Per-request visibility. A request filter can narrow this set, never extend it. */
 record GoalAccess(TrustedSubject subject, String agentId, FineGrainedAuthorizer policy) {
     static GoalAccess from(HttpServletRequest request, String agent, FineGrainedAuthorizer policy) {
-        TrustedSubject caller = EntryAccess.subject(request.getAttribute(EntryAccess.SUBJECT), request.getUserPrincipal())
+        TrustedSubject caller = EntryAccess.subject(request.getAttribute(EntryAccess.SUBJECT),
+                request.getUserPrincipal())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
         return new GoalAccess(caller, agent, policy);
     }

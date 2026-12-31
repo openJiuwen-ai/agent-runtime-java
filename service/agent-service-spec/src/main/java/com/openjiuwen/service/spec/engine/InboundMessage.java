@@ -42,14 +42,18 @@ public record InboundMessage(String agentId, String sessionId, String messageId,
         metadata = Map.copyOf(new LinkedHashMap<>(metadata == null ? Map.of() : metadata));
     }
 
-    /** Creates a user input that is not addressed to any object. */
+    /**
+     * Creates a user input that is not addressed to any object.
+     */
     public static InboundMessage userInput(String agentId, String sessionId, String messageId, TrustedSubject subject,
             List<ContentPart> content) {
         return new InboundMessage(agentId, sessionId, messageId, subject, content, Target.none(), Trigger.USER_INPUT,
                 Map.of());
     }
 
-    /** The concatenated text of all text parts. */
+    /**
+     * The concatenated text of all text parts.
+     */
     public String text() {
         StringBuilder builder = new StringBuilder();
         for (ContentPart part : content) {

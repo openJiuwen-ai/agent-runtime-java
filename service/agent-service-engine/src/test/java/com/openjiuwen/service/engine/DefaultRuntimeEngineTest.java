@@ -5,24 +5,27 @@
 package com.openjiuwen.service.engine;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 import com.openjiuwen.service.goal.InMemoryGoalService;
 import com.openjiuwen.service.spec.dto.QueryChunk;
 import com.openjiuwen.service.spec.dto.QueryResponse;
 import com.openjiuwen.service.spec.dto.ServeRequest;
+import com.openjiuwen.service.spec.engine.Clarification;
+import com.openjiuwen.service.spec.engine.ContentPart;
 import com.openjiuwen.service.spec.engine.ControlAction;
 import com.openjiuwen.service.spec.engine.ControlCommand;
-import com.openjiuwen.service.spec.engine.ContentPart;
+import com.openjiuwen.service.spec.engine.EngineRequestException;
 import com.openjiuwen.service.spec.engine.EventType;
+import com.openjiuwen.service.spec.engine.GoalAgentRegistration;
+import com.openjiuwen.service.spec.engine.GoalInputClassifier;
+import com.openjiuwen.service.spec.engine.GoalRunObserver;
+import com.openjiuwen.service.spec.engine.GoalSessionIds;
+import com.openjiuwen.service.spec.engine.GoalStateChange;
 import com.openjiuwen.service.spec.engine.InboundMessage;
 import com.openjiuwen.service.spec.engine.InputContext;
 import com.openjiuwen.service.spec.engine.InputDecision;
-import com.openjiuwen.service.spec.engine.RuntimeError;
-import com.openjiuwen.service.spec.engine.RuntimeErrorCode;
 import com.openjiuwen.service.spec.engine.InputDecisionException;
-import com.openjiuwen.service.spec.engine.GoalStateChange;
-import com.openjiuwen.service.spec.engine.Clarification;
-import com.openjiuwen.service.spec.engine.GoalRunObserver;
 import com.openjiuwen.service.spec.engine.OutputEvent;
 import com.openjiuwen.service.spec.engine.Receipt;
 import com.openjiuwen.service.spec.engine.ReceiptStatus;
@@ -31,27 +34,27 @@ import com.openjiuwen.service.spec.engine.RemoteCallRequest;
 import com.openjiuwen.service.spec.engine.RemoteInvoker;
 import com.openjiuwen.service.spec.engine.RemoteOutcome;
 import com.openjiuwen.service.spec.engine.RemoteResult;
+import com.openjiuwen.service.spec.engine.RemoteResultSink;
 import com.openjiuwen.service.spec.engine.RunState;
-import com.openjiuwen.service.spec.engine.EngineRequestException;
+import com.openjiuwen.service.spec.engine.RuntimeError;
+import com.openjiuwen.service.spec.engine.RuntimeErrorCode;
 import com.openjiuwen.service.spec.engine.SubscriptionRequest;
 import com.openjiuwen.service.spec.engine.Target;
 import com.openjiuwen.service.spec.engine.Trigger;
 import com.openjiuwen.service.spec.engine.TrustedSubject;
-import com.openjiuwen.service.spec.goal.GoalWaitReason;
 import com.openjiuwen.service.spec.goal.GoalCloseReason;
 import com.openjiuwen.service.spec.goal.GoalContext;
 import com.openjiuwen.service.spec.goal.GoalOutcome;
+import com.openjiuwen.service.spec.goal.GoalQuery;
 import com.openjiuwen.service.spec.goal.GoalService;
 import com.openjiuwen.service.spec.goal.GoalStatus;
-import com.openjiuwen.service.spec.engine.GoalAgentRegistration;
-import com.openjiuwen.service.spec.engine.RemoteResultSink;
-import com.openjiuwen.service.spec.goal.GoalQuery;
 import com.openjiuwen.service.spec.goal.GoalSuspendReason;
-import com.openjiuwen.service.spec.engine.GoalInputClassifier;
-import com.openjiuwen.service.spec.engine.GoalSessionIds;
+import com.openjiuwen.service.spec.goal.GoalWaitReason;
 import com.openjiuwen.service.spec.spi.AgentHandler;
-import com.openjiuwen.service.spec.engine.GoalRunObserver;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
+
+import reactor.core.publisher.Mono;
+import reactor.test.StepVerifier;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -66,16 +69,12 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 
-import reactor.core.publisher.Mono;
-import reactor.test.StepVerifier;
-
 /**
  * Unit tests for {@link DefaultRuntimeEngine}.
  *
  * @since 0.1.6
  */
 class DefaultRuntimeEngineTest {
-
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
 
     private static final TrustedSubject USER = new TrustedSubject("tenant-1", "user-1", "space-1", null);
@@ -111,7 +110,9 @@ class DefaultRuntimeEngineTest {
         return events;
     }
 
-    /** Waits until the agent was called the given number of times, then returns the retained events. */
+    /**
+     * Waits until the agent was called the given number of times, then returns the retained events.
+     */
     private List<OutputEvent> retainedAfter(int agentCalls) {
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
         while (handler.requests.size() < agentCalls && System.nanoTime() < deadline) {
@@ -126,18 +127,22 @@ class DefaultRuntimeEngineTest {
     }
 
     private List<OutputEvent> lifeOf(String goalId) {
-        List<OutputEvent> events = engine.subscribe(SubscriptionRequest.goal("agent-1", goalId, USER)).collectList().block(TIMEOUT);
+        List<OutputEvent> events = engine.subscribe(SubscriptionRequest.goal("agent-1", goalId, USER)).collectList()
+                .block(TIMEOUT);
         assertThat(events).as("retained events of the goal").isNotNull();
         return events;
     }
 
-    /** Whether an event reports that a run ended. */
+    /**
+     * Whether an event reports that a run ended.
+     */
     private static boolean isRunEnd(OutputEvent event) {
         return event.type() == EventType.RUN_STATE && event.payload() instanceof RunState state && state.isFinal();
     }
 
     private static RunState lastRunState(List<OutputEvent> events) {
-        return events.stream().filter(DefaultRuntimeEngineTest::isRunEnd).map(event -> (RunState) event.payload())
+        return events.stream().filter(DefaultRuntimeEngineTest::isRunEnd).map(event -> assertInstanceOf(RunState.class,
+                event.payload()))
                 .reduce((first, second) -> second).orElseThrow();
     }
 
@@ -146,9 +151,11 @@ class DefaultRuntimeEngineTest {
                 "toolCallId", "call-1", "toolName", "confirm");
     }
 
-    /** The handler as the engine hosts it: with goals only when the test turned them on. */
+    /**
+     * The handler as the engine hosts it: with goals only when the test turned them on.
+     */
     private GoalAgentRegistration registration() {
-        return new GoalAgentRegistration(handler.withGoals ? handler : null, () -> handler);
+        return new GoalAgentRegistration(handler.hasGoals ? handler : null, () -> handler);
     }
 
     private static RemoteCallRequest ticketCall() {
@@ -165,10 +172,10 @@ class DefaultRuntimeEngineTest {
         private final List<InputContext> decisions = new CopyOnWriteArrayList<>();
         private Function<ServeRequest, String> answer = request -> "done";
         private Function<ServeRequest, ?> interrupt = request -> null;
-        private boolean asksRemoteOnFirstCall;
+        private boolean shouldAskRemoteOnFirstCall;
         private Function<InputContext, InputDecision> decision = context -> InputDecision.newGoal();
         private GoalService goals;
-        private boolean withGoals;
+        private boolean hasGoals;
 
         @Override
         public void start() {
@@ -189,7 +196,7 @@ class DefaultRuntimeEngineTest {
         public void streamQuery(ServeRequest request, QueryStreamObserver observer) {
             requests.add(request);
             calls.incrementAndGet();
-            if (asksRemoteOnFirstCall && calls.get() == 1) {
+            if (shouldAskRemoteOnFirstCall && calls.get() == 1) {
                 // The agent hands the call to the engine as an interrupt, as Core reports it.
                 RemoteCallRequest call = ticketCall();
                 observer.onNext(new QueryChunk(QueryChunk.TYPE_INTERRUPT, Map.of("context",
@@ -218,11 +225,10 @@ class DefaultRuntimeEngineTest {
     @Nested
     @DisplayName("goals and runs")
     class GoalsAndRuns {
-
         @Test
         void stream_agentWithGoals_createsGoalFromInputAndEndsWithResult() {
             // Given
-            handler.withGoals = true;
+            handler.hasGoals = true;
             handler.answer = request -> "flight found";
 
             // When
@@ -245,7 +251,8 @@ class DefaultRuntimeEngineTest {
 
             // When
             Receipt receipt = engine.submit(userInput("m1", "hi")).block(TIMEOUT);
-            List<OutputEvent> events = engine.subscribe(SubscriptionRequest.run("agent-1", receipt.runId(), USER)).collectList()
+            List<OutputEvent> events = engine.subscribe(SubscriptionRequest.run("agent-1", receipt.runId(), USER))
+                    .collectList()
                     .block(TIMEOUT);
 
             // Then
@@ -288,7 +295,7 @@ class DefaultRuntimeEngineTest {
         @Test
         void request_metadata_carriesGoalAndRun() {
             // Given
-            handler.withGoals = true;
+            handler.hasGoals = true;
             List<OutputEvent> events = runTurn(userInput("m1", "hello"));
 
             // When + Then
@@ -303,11 +310,10 @@ class DefaultRuntimeEngineTest {
     @Nested
     @DisplayName("input attribution")
     class InputAttribution {
-
         @Test
         void stream_agentDecidesToContinueGoal_answerReachesThatGoal() {
             // Given
-            handler.withGoals = true;
+            handler.hasGoals = true;
             handler.interrupt = request -> handler.calls.get() == 1 ? confirmInterrupt() : null;
             List<OutputEvent> first = runTurn(userInput("m1", "book a hotel"));
             String goalId = first.get(0).goalId();
@@ -325,7 +331,7 @@ class DefaultRuntimeEngineTest {
         @Test
         void decideInput_receivesHistoryAndOpenGoals() {
             // Given
-            handler.withGoals = true;
+            handler.hasGoals = true;
             handler.interrupt = request -> confirmInterrupt();
             runTurn(userInput("m1", "book a hotel"));
             handler.decision = context -> {
@@ -346,9 +352,10 @@ class DefaultRuntimeEngineTest {
         @Test
         void stream_agentStartsSecondGoalWhileFirstWaits_runsInParallelSlots() {
             // Given
-            handler.withGoals = true;
+            handler.hasGoals = true;
             engine.close();
-            engine = new DefaultRuntimeEngine(agentId -> registration(), null, goals, 64, java.time.Clock.systemUTC(), 1);
+            engine = new DefaultRuntimeEngine(agentId -> registration(), null, goals, 64, java.time.Clock.systemUTC(),
+                    1);
             handler.interrupt = request -> handler.calls.get() == 1 ? confirmInterrupt() : null;
             List<OutputEvent> first = runTurn(userInput("m1", "book a hotel"));
 
@@ -364,10 +371,11 @@ class DefaultRuntimeEngineTest {
         @Test
         void submit_addressedGoalOfAnotherUser_rejected() {
             // Given
-            handler.withGoals = true;
+            handler.hasGoals = true;
             String goalId = runTurn(userInput("m1", "hello")).get(0).goalId();
             TrustedSubject other = new TrustedSubject("tenant-1", "user-2", "space-1", null);
-            InboundMessage input = new InboundMessage("agent-1", "session-1", "m2", other, List.of(), Target.goal(goalId),
+            InboundMessage input = new InboundMessage("agent-1", "session-1", "m2", other, List.of(),
+                    Target.goal(goalId),
                     Trigger.USER_INPUT, Map.of());
 
             // When
@@ -382,11 +390,10 @@ class DefaultRuntimeEngineTest {
     @Nested
     @DisplayName("waiting, closing and control")
     class WaitingClosingAndControl {
-
         @Test
         void run_agentClosesGoal_instanceIsReleasedAndEventsComplete() {
             // Given
-            handler.withGoals = true;
+            handler.hasGoals = true;
             handler.goals = goals;
             handler.answer = request -> {
                 GoalContext goal = goals.read(String.valueOf(request.getMetadata().get(Requests.KEY_GOAL_ID)));
@@ -409,7 +416,7 @@ class DefaultRuntimeEngineTest {
         @Test
         void control_cancelGoal_agentReceivesControlInput() {
             // Given
-            handler.withGoals = true;
+            handler.hasGoals = true;
             handler.interrupt = request -> confirmInterrupt();
             String goalId = runTurn(userInput("m1", "book a hotel")).get(0).goalId();
             handler.interrupt = request -> null;
@@ -430,12 +437,13 @@ class DefaultRuntimeEngineTest {
         @Test
         void control_cancelRunOfIdleGoal_isAcceptedAndGoalStaysOpen() {
             // Given
-            handler.withGoals = true;
+            handler.hasGoals = true;
             handler.interrupt = request -> confirmInterrupt();
             String goalId = runTurn(userInput("m1", "book a hotel")).get(0).goalId();
 
             // When
-            Receipt receipt = engine.control(new ControlCommand("agent-1", "session-1", "control-1", Target.goal(goalId),
+            Receipt receipt = engine.control(new ControlCommand("agent-1", "session-1", "control-1",
+                    Target.goal(goalId),
                     ControlAction.CANCEL_RUN, USER)).block(TIMEOUT);
 
             // Then
@@ -447,7 +455,6 @@ class DefaultRuntimeEngineTest {
     @Nested
     @DisplayName("remote calls")
     class RemoteCalls {
-
         /** Answers every remote call with a fixed result. */
         /** A remote capability that accepts a call and delivers its result when the test says so. */
         private final class LateRemote implements RemoteInvoker {
@@ -508,8 +515,8 @@ class DefaultRuntimeEngineTest {
             FixedRemote remote = new FixedRemote();
             engine.close();
             engine = new DefaultRuntimeEngine(agentId -> registration(), remote, goals);
-            handler.withGoals = true;
-            handler.asksRemoteOnFirstCall = true;
+            handler.hasGoals = true;
+            handler.shouldAskRemoteOnFirstCall = true;
             Receipt receipt = engine.submit(userInput("m1", "book a flight")).block(TIMEOUT);
 
             // When
@@ -527,13 +534,13 @@ class DefaultRuntimeEngineTest {
         }
 
         @Test
-        void run_goalPausedWhileARemoteResultIsPending_lateResultDoesNotTakeItUpAgain() {
+        void lateRemoteResultDoesNotResumePausedGoal() {
             // Given: a goal that waits for the result of a remote call.
             LateRemote remote = new LateRemote();
             engine.close();
             engine = new DefaultRuntimeEngine(agentId -> registration(), remote, goals);
-            handler.withGoals = true;
-            handler.asksRemoteOnFirstCall = true;
+            handler.hasGoals = true;
+            handler.shouldAskRemoteOnFirstCall = true;
             handler.goals = goals;
             engine.submit(userInput("m1", "book a flight")).block(TIMEOUT);
             String goalId = goals.query(new GoalQuery("agent-1", "session-1", null, List.of(), null, null)).get(0)
@@ -541,21 +548,24 @@ class DefaultRuntimeEngineTest {
             waitUntil(() -> handler.requests.size() == 1 && remote.calls.size() == 1);
 
             // When: the user pauses the goal, and the result of the call arrives late.
-            engine.control(new ControlCommand("agent-1", "session-1", "control-1", Target.goal(goalId), ControlAction.PAUSE_GOAL,
+            engine.control(new ControlCommand("agent-1", "session-1", "control-1", Target.goal(goalId),
+                    ControlAction.PAUSE_GOAL,
                     USER)).block(TIMEOUT);
             engine.subscribe(SubscriptionRequest.goal("agent-1", goalId, USER))
                     .filter(event -> "control-1".equals(event.messageId()) && event.type() == EventType.RESULT)
                     .next().block(TIMEOUT);
             assertThat(goals.read(goalId).getSuspendReason()).isEqualTo(GoalSuspendReason.USER_PAUSED);
             assertThat(goals.read(goalId).getResumeInfo().operationId()).isEqualTo(remote.calls.get(0).operationId());
-            boolean waited = remote.deliver(new RemoteResult(remote.calls.get(0).operationId(), RemoteOutcome.COMPLETED,
+            boolean hasWaited = remote.deliver(new RemoteResult(remote.calls.get(0).operationId(),
+                    RemoteOutcome.COMPLETED,
                     "late ticket", null, Map.of("leadOut", "hotel")));
             // A paused goal still owns the operation. Receipt never implies automatic execution.
-            assertThat(waited).isTrue();
+            assertThat(hasWaited).isTrue();
             // A subsequent input on the same goal is processed after the parked receipt.
             engine.submit(answerTo(goalId, "progress", "现在进展如何？")).block(TIMEOUT);
             List<OutputEvent> query = engine.subscribe(SubscriptionRequest.goal("agent-1", goalId, USER))
-                    .filter(event -> "progress".equals(event.messageId())).takeUntil(event -> event.type() == EventType.RESULT)
+                    .filter(event -> "progress".equals(event.messageId()))
+                            .takeUntil(event -> event.type() == EventType.RESULT)
                     .collectList().block(TIMEOUT);
             assertThat(query).extracting(OutputEvent::type).contains(EventType.RESULT);
             assertThat(goals.read(goalId).getStatus()).isEqualTo(GoalStatus.SUSPENDED);
@@ -575,7 +585,7 @@ class DefaultRuntimeEngineTest {
             LateRemote remote = new LateRemote();
             engine.close();
             engine = new DefaultRuntimeEngine(agentId -> registration(), remote, goals);
-            handler.withGoals = true;
+            handler.hasGoals = true;
             handler.interrupt = request -> handler.calls.get() == 1
                     ? List.of(delegation("call-1"), delegation("call-2")) : null;
 
@@ -606,14 +616,16 @@ class DefaultRuntimeEngineTest {
             LateRemote remote = new LateRemote();
             engine.close();
             engine = new DefaultRuntimeEngine(agentId -> registration(), remote, goals);
-            handler.withGoals = true;
-            handler.asksRemoteOnFirstCall = true;
+            handler.hasGoals = true;
+            handler.shouldAskRemoteOnFirstCall = true;
             String id = engine.submit(userInput("ticket", "flight")).block(TIMEOUT).goalId();
             waitUntil(() -> remote.calls.size() == 1 && goals.read(id).getStatus() == GoalStatus.WAITING);
-            engine.control(new ControlCommand("agent-1", "session-1", "pause", Target.goal(id), ControlAction.PAUSE_GOAL,
+            engine.control(new ControlCommand("agent-1", "session-1", "pause", Target.goal(id),
+                    ControlAction.PAUSE_GOAL,
                     USER)).block(TIMEOUT);
             waitUntil(() -> goals.read(id).getStatus() == GoalStatus.SUSPENDED);
-            engine.control(new ControlCommand("agent-1", "session-1", "resume", Target.goal(id), ControlAction.RESUME_GOAL,
+            engine.control(new ControlCommand("agent-1", "session-1", "resume", Target.goal(id),
+                    ControlAction.RESUME_GOAL,
                     USER)).block(TIMEOUT);
             waitUntil(() -> goals.read(id).getStatus() == GoalStatus.WAITING);
             assertThat(handler.requests).hasSize(1);
@@ -636,8 +648,8 @@ class DefaultRuntimeEngineTest {
         @Test
         void run_remoteCallsNotSupported_failureIsHandedToAgent() {
             // Given
-            handler.withGoals = true;
-            handler.asksRemoteOnFirstCall = true;
+            handler.hasGoals = true;
+            handler.shouldAskRemoteOnFirstCall = true;
             engine.submit(userInput("m1", "book a flight")).block(TIMEOUT);
 
             // When
@@ -653,15 +665,14 @@ class DefaultRuntimeEngineTest {
     @Nested
     @DisplayName("goal events, clarification and described goals")
     class GoalEvents {
-
         private GoalStateChange state(OutputEvent event) {
-            return (GoalStateChange) event.payload();
+            return assertInstanceOf(GoalStateChange.class, event.payload());
         }
 
         @Test
         void stream_newGoal_emitsCreatedThenClosed() {
             // Given
-            handler.withGoals = true;
+            handler.hasGoals = true;
             handler.goals = goals;
             handler.answer = request -> {
                 GoalContext goal = goals.read(String.valueOf(request.getMetadata().get(Requests.KEY_GOAL_ID)));
@@ -691,7 +702,7 @@ class DefaultRuntimeEngineTest {
 
         @Test
         void stream_agentAsksUser_goalWaitsThenResumesWithEvents() {
-            handler.withGoals = true;
+            handler.hasGoals = true;
             handler.interrupt = request -> handler.calls.get() == 1 ? confirmInterrupt() : null;
             List<OutputEvent> first = runTurn(userInput("m1", "book a hotel"));
             String goalId = first.get(0).goalId();
@@ -716,7 +727,7 @@ class DefaultRuntimeEngineTest {
         @Test
         void decideInput_receivesTheQuestionTheGoalAsks() {
             // Given
-            handler.withGoals = true;
+            handler.hasGoals = true;
             handler.interrupt = request -> confirmInterrupt();
             runTurn(userInput("m1", "book a hotel"));
             handler.decision = context -> {
@@ -734,7 +745,7 @@ class DefaultRuntimeEngineTest {
         @Test
         void stream_agentPutsGoalAside_emitsSuspended() {
             // Given
-            handler.withGoals = true;
+            handler.hasGoals = true;
             handler.goals = goals;
             handler.interrupt = request -> handler.calls.get() == 1 ? confirmInterrupt() : null;
             List<OutputEvent> first = runTurn(userInput("m1", "book a hotel"));
@@ -764,7 +775,7 @@ class DefaultRuntimeEngineTest {
         @Test
         void stream_agentAsksWhichGoal_emitsClarificationAndStartsNoGoal() {
             // Given
-            handler.withGoals = true;
+            handler.hasGoals = true;
             String goalId = runTurn(userInput("m1", "book a hotel")).get(0).goalId();
             handler.decision = context -> InputDecision.clarify(new Clarification("Which one do you mean?",
                     List.of(new Clarification.Choice(goalId, "book a hotel"))));
@@ -784,7 +795,7 @@ class DefaultRuntimeEngineTest {
         @Test
         void stream_agentCannotPlaceInput_inputIsRejected() {
             // Given
-            handler.withGoals = true;
+            handler.hasGoals = true;
             handler.decision = context -> {
                 throw new InputDecisionException(
                         RuntimeError.of(RuntimeErrorCode.EXECUTION_FAILED, "the model did not answer"));
@@ -801,7 +812,7 @@ class DefaultRuntimeEngineTest {
         @Test
         void stream_agentDescribesNewGoal_goalUsesTheDescription() {
             // Given
-            handler.withGoals = true;
+            handler.hasGoals = true;
             handler.decision = context -> InputDecision.newGoal("预订上海的酒店");
 
             // When
@@ -809,7 +820,8 @@ class DefaultRuntimeEngineTest {
 
             // Then
             assertThat(goals.query(new com.openjiuwen.service.spec.goal.GoalQuery(null, "session-1", null, List.of(),
-                    null, null))).extracting(com.openjiuwen.service.spec.goal.GoalSummary::description).containsExactly("预订上海的酒店");
+                    null, null))).extracting(com.openjiuwen.service.spec.goal.GoalSummary::description)
+                            .containsExactly("预订上海的酒店");
         }
     }
 }

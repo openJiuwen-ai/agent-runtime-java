@@ -116,12 +116,7 @@ public record SessionContext(List<Input> inputs, List<SessionGoal> goals, List<M
         List<SessionGoal> goals = new ArrayList<>();
         for (Object entry : list(record.get(GOALS))) {
             if (entry instanceof Map<?, ?> map) {
-                List<Step> steps = new ArrayList<>();
-                for (Object step : list(map.get("steps"))) {
-                    if (step instanceof Map<?, ?> detail) {
-                        steps.add(new Step(text(detail.get("capability")), text(detail.get("status"))));
-                    }
-                }
+                List<Step> steps = steps(map);
                 goals.add(new SessionGoal(text(map.get("goalId")), text(map.get("description")),
                         text(map.get("inputText")), text(map.get("status")), text(map.get("outcome")),
                         text(map.get("conclusion")), steps));
@@ -141,6 +136,16 @@ public record SessionContext(List<Input> inputs, List<SessionGoal> goals, List<M
             }
         });
         return new SessionContext(inputs, goals, history, agentData);
+    }
+
+    private static List<Step> steps(Map<?, ?> map) {
+        List<Step> steps = new ArrayList<>();
+        for (Object step : list(map.get("steps"))) {
+            if (step instanceof Map<?, ?> detail) {
+                steps.add(new Step(text(detail.get("capability")), text(detail.get("status"))));
+            }
+        }
+        return steps;
     }
 
     private static List<?> list(Object value) {

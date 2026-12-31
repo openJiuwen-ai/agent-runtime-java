@@ -21,7 +21,9 @@ import java.util.Map;
 public record RemoteResult(String operationId, RemoteOutcome outcome, Object result, Object question,
         Map<String, Object> responseMetadata) {
 
-    /** Creates a result without response metadata, as supplied by existing invokers. */
+    /**
+     * Creates a result without response metadata, as supplied by existing invokers.
+     */
     public RemoteResult(String operationId, RemoteOutcome outcome, Object result, Object question) {
         this(operationId, outcome, result, question, Map.of());
     }

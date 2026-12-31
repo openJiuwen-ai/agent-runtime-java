@@ -4,16 +4,18 @@
 
 package com.openjiuwen.service.engine;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 import com.openjiuwen.service.goal.InMemoryGoalService;
 import com.openjiuwen.service.spec.dto.QueryChunk;
 import com.openjiuwen.service.spec.dto.QueryResponse;
 import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.engine.GoalAgentRegistration;
 import com.openjiuwen.service.spec.engine.InputDecision;
-import com.openjiuwen.service.spec.goal.CreateGoal;
 import com.openjiuwen.service.spec.goal.GoalService;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -22,15 +24,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
 /**
  * Unit tests for the shared part of a session a goal refers to.
  *
  * @since 0.1.6
  */
 class DefaultRuntimeEngineSharedPartTest {
-
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
 
     /** What the handler asks the user; outside ASCII, so that the file stays readable in any encoding. */
@@ -107,9 +106,9 @@ class DefaultRuntimeEngineSharedPartTest {
         // Given: a goal that waits for the user.
         start();
         handler.answer = request -> QUESTION;
-        handler.asks = true;
+        handler.shouldAsk = true;
         String goal = turn("订酒店");
-        handler.asks = false;
+        handler.shouldAsk = false;
         // The user says something else in the session meanwhile: it starts another goal.
         handler.answer = request -> "航班信息";
         turn("另外查一下航班");
@@ -148,7 +147,7 @@ class DefaultRuntimeEngineSharedPartTest {
     }
 
     @Test
-    void sharedPart_ofAGoalCreatedFirstInItsSession_holdsTheGoalsOfTheSessionOnly() {
+    void firstGoalSharesOnlyGoalsOfItsSession() {
         start();
         String goal = turn("订机票");
         assertThat(conversationOf(requestFor("订机票"))).isEmpty();
@@ -158,13 +157,14 @@ class DefaultRuntimeEngineSharedPartTest {
 
     /** A handler whose answers the tests set, which keeps what it was asked. */
     private static final class Handler implements AgentHandler {
-        private final List<ServeRequest> requests = new CopyOnWriteArrayList<>();
 
         private static volatile java.util.function.Function<ServeRequest, String> answer = request -> "done";
 
-        private static volatile boolean asks;
+        private static volatile boolean shouldAsk;
 
         private static volatile String message;
+
+        private final List<ServeRequest> requests = new CopyOnWriteArrayList<>();
 
         @Override
         public QueryResponse query(ServeRequest request) {
@@ -180,7 +180,7 @@ class DefaultRuntimeEngineSharedPartTest {
                 observer.onNext(new QueryChunk(QueryChunk.TYPE_CHUNK, Map.of("event", "message", "content", message)));
                 message = null;
             }
-            if (asks) {
+            if (shouldAsk) {
                 observer.onNext(new QueryChunk(QueryChunk.TYPE_INTERRUPT, Map.of("type", "__interaction__",
                         "message", reply, "toolCallId", "call-1", "toolName", "ask")));
                 return;

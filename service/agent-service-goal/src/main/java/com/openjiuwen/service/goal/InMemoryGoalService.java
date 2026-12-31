@@ -12,7 +12,9 @@ import java.time.Clock;
  * @since 0.1.6
  */
 public final class InMemoryGoalService extends DefaultGoalService {
-    /** Creates a service that uses the system clock. */
+    /**
+     * Creates a service that uses the system clock.
+     */
     public InMemoryGoalService() {
         super();
     }

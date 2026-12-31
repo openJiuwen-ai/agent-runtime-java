@@ -4,6 +4,9 @@
 
 package com.openjiuwen.service.engine;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+
 import com.openjiuwen.service.goal.InMemoryGoalService;
 import com.openjiuwen.service.spec.dto.QueryChunk;
 import com.openjiuwen.service.spec.dto.QueryResponse;
@@ -33,10 +36,10 @@ import com.openjiuwen.service.spec.security.AuthorizationResult;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 import com.openjiuwen.service.spec.spi.QueryStreamObserver;
 
+import reactor.test.StepVerifier;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-
-import reactor.test.StepVerifier;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -49,12 +52,16 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
+/**
+ * Exercises admission, replay and execution through the public engine contract.
+ *
+ * @since 0.1.6
+ */
 class EngineEntryContractTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
     private static final TrustedSubject OWNER = new TrustedSubject("t", "u", "s", "p");
     private static final TrustedSubject OTHER = new TrustedSubject("t", "u", "s", "other");
+
     private final InMemoryGoalService goals = new InMemoryGoalService();
     private final Handler handler = new Handler();
     private final AtomicBoolean allowed = new AtomicBoolean(true);
@@ -244,7 +251,8 @@ class EngineEntryContractTest {
         denied(engine.subscribe(SubscriptionRequest.run("another", run, OWNER)), RuntimeErrorCode.TARGET_FORBIDDEN);
         denied(engine.subscribe(SubscriptionRequest.run("plain", run, OTHER)), RuntimeErrorCode.TARGET_FORBIDDEN);
         assertThat(engine.subscribe(SubscriptionRequest.run("plain", run, OWNER)).collectList().block(TIMEOUT))
-                .extracting(OutputEvent::type).containsExactly(EventType.RUN_STATE, EventType.RESULT, EventType.RUN_STATE);
+                .extracting(OutputEvent::type).containsExactly(EventType.RUN_STATE, EventType.RESULT,
+                        EventType.RUN_STATE);
     }
 
     @Test
@@ -361,7 +369,7 @@ class EngineEntryContractTest {
         @Override
         public void streamQuery(ServeRequest request, QueryStreamObserver observer) {
             calls.incrementAndGet();
-            onCall.accept((GoalRunObserver) observer);
+            onCall.accept(assertInstanceOf(GoalRunObserver.class, observer));
             if (answer == null) {
                 observer.onComplete();
             } else {

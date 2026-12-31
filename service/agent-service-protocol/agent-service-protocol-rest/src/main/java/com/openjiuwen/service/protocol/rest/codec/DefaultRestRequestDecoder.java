@@ -20,12 +20,19 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Strict JSON decoder for messages. Deliberately does not copy arbitrary body fields into metadata. */
+/**
+ * Strict JSON decoder for messages. Deliberately does not copy arbitrary body fields into metadata.
+ *
+ * @since 0.1.6
+ */
 public final class DefaultRestRequestDecoder {
     private final ObjectMapper mapper = new ObjectMapper()
             .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
+    /**
+     * Validates and decodes a REST request after optional customization.
+     */
     public DecodedInput decode(InboundRequest request, RestMessageCustomizer customizer) {
         JsonNode body;
         try {
@@ -43,7 +50,7 @@ public final class DefaultRestRequestDecoder {
         if (body == null || body.has("stream") && !body.get("stream").isBoolean()) {
             throw new ProtocolDecodeException("invalid message");
         }
-        boolean stream = body.path("stream").asBoolean(true);
+        boolean isStream = body.path("stream").asBoolean(true);
         String session = required(body, "conversation_id");
         String id = optional(body, "message_id");
         if (body.has("edp.control")) {
@@ -59,7 +66,7 @@ public final class DefaultRestRequestDecoder {
                 case "cancel" -> ControlAction.CANCEL_GOAL;
                 default -> throw new ProtocolDecodeException("unsupported control");
             };
-            return new DecodedInput(session, id, stream, null, Target.goal(required(command, "goal_id")), null,
+            return new DecodedInput(session, id, isStream, null, Target.goal(required(command, "goal_id")), null,
                     action, fields);
         }
         if (body.has("run_id")) {
@@ -67,7 +74,7 @@ public final class DefaultRestRequestDecoder {
         }
         Target target = new Target(optional(body, "goal_id"), null, optional(body, "interaction_id"),
                 optional(body, "operation_id"));
-        return new DecodedInput(session, id, stream, required(body.path("input"), "query"), target,
+        return new DecodedInput(session, id, isStream, required(body.path("input"), "query"), target,
                 optional(body, "purpose"), null, fields);
     }
 

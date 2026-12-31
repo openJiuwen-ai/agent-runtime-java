@@ -4,6 +4,11 @@
 
 package com.openjiuwen.service.api.goal;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
 import com.openjiuwen.service.api.autoconfigure.GoalApiAutoConfiguration;
 import com.openjiuwen.service.goal.InMemoryGoalService;
 import com.openjiuwen.service.spec.engine.RuntimeEngine;
@@ -25,14 +30,15 @@ import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
-
+/**
+ * Checks goal visibility and aggregation in the read-only API.
+ *
+ * @since 0.1.6
+ */
 class GoalQueryControllerTest {
     private static final String ROOT = "/v1/agents/travel/goals";
     private static final TrustedSubject OWNER = new TrustedSubject("t", "u", "s", "p");
+
     private final GoalService goals = new InMemoryGoalService();
     private final WebApplicationContextRunner host = new WebApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(GoalApiAutoConfiguration.class))
@@ -63,7 +69,8 @@ class GoalQueryControllerTest {
                     .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
             String path = ROOT + "/" + goal.getGoalId();
             mvc.perform(get(path).requestAttr(EntryAccess.SUBJECT, OWNER)).andExpect(status().isOk())
-                    .andExpect(jsonPath("$.status").value("WAITING")).andExpect(jsonPath("$.waitReason").value("USER_INPUT"))
+                    .andExpect(jsonPath("$.status").value("WAITING")).andExpect(jsonPath("$.waitReason")
+                            .value("USER_INPUT"))
                     .andExpect(jsonPath("$.goalId").value(goal.getGoalId()));
             mvc.perform(get(path + "/history").requestAttr(EntryAccess.SUBJECT, OWNER))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.statusChanges.length()").value(2));

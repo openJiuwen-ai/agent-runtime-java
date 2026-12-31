@@ -20,9 +20,14 @@ import java.util.Map;
 public record GoalResumeInfo(String pendingTodoId, String pendingInteractionId, String operationId,
         String continuation, Map<String, Object> answers) {
 
+    /**
+     * Resume information for goals with no pending operation.
+     */
     public static final GoalResumeInfo NONE = new GoalResumeInfo(null, null, null, null, null);
 
-    /** Resume information for a goal that waits for nothing. */
+    /**
+     * Resume information for a goal that waits for nothing.
+     */
     public static GoalResumeInfo none() {
         return NONE;
     }

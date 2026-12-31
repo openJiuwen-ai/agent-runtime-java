@@ -14,7 +14,6 @@ package com.openjiuwen.service.spec.engine;
  * @since 0.1.6
  */
 public final class GoalSessionIds {
-
     /** What separates the conversation of the user from the goal in the identifier of a session. */
     public static final String SEPARATOR = "__goal__";
 
@@ -35,13 +34,17 @@ public final class GoalSessionIds {
         return sessionId + SEPARATOR + goalId;
     }
 
-    /** The conversation is opaque and may itself contain the reserved goal separator. */
+    /**
+     * The conversation is opaque and may itself contain the reserved goal separator.
+     */
     public static String conversationOf(String sessionId) {
         int at = sessionId == null ? -1 : sessionId.lastIndexOf(SEPARATOR);
         return at < 0 ? sessionId : sessionId.substring(0, at);
     }
 
-    /** Only the root session receives conversation history. Child tool sessions have a suffix. */
+    /**
+     * Only the root session receives conversation history. Child tool sessions have a suffix.
+     */
     public static boolean isRoot(String sessionId) {
         String goalId = goalIdOf(sessionId);
         return goalId != null && sessionId.endsWith(SEPARATOR + goalId);
@@ -80,7 +83,9 @@ public final class GoalSessionIds {
         return goalIdOf(sessionId) != null;
     }
 
-    /** A goal identifier is made of letters, digits, hyphens and underscores. */
+    /**
+     * A goal identifier is made of letters, digits, hyphens and underscores.
+     */
     private static boolean partOfGoalId(char character) {
         return Character.isLetterOrDigit(character) || character == '-' || character == '_';
     }

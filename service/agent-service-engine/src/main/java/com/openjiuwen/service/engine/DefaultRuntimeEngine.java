@@ -32,13 +32,13 @@ import com.openjiuwen.service.spec.security.EntryAccess;
 import com.openjiuwen.service.spec.security.FineGrainedAuthorizer;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -71,18 +71,6 @@ import java.util.function.Function;
  * @since 0.1.6
  */
 public final class DefaultRuntimeEngine implements RuntimeEngine {
-
-    private static final Logger log = LoggerFactory.getLogger(DefaultRuntimeEngine.class);
-
-    private static final int RECEIPT_LIMIT = 10_000;
-
-    private static final int DEFAULT_MAX_CONCURRENT_RUNS = 64;
-
-    private static final String THREAD_PREFIX = "engine-run-";
-
-    /** How many inputs may wait to be taken in before the engine answers that it is overloaded. */
-    private static final int ADMISSION_QUEUE = 256;
-
     /** Metadata key that says how the agent classified the input. */
     public static final String KEY_INPUT_KIND = "runtime.inputKind";
 
@@ -96,7 +84,18 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
     /** Value of the input kind for an input that changes a goal. */
     public static final String INPUT_KIND_MODIFICATION = "MODIFICATION";
 
-    private static final long TURN_POLL_MILLIS = 100;
+    private static final Logger log = LoggerFactory.getLogger(DefaultRuntimeEngine.class);
+
+    private static final int RECEIPT_LIMIT = 10_000;
+
+    private static final int DEFAULT_MAX_CONCURRENT_RUNS = 64;
+
+    private static final String THREAD_PREFIX = "engine-run-";
+
+    /** How many inputs may wait to be taken in before the engine answers that it is overloaded. */
+    private static final int ADMISSION_QUEUE = 256;
+
+    private static final long TURN_POLL_MILLIS = 100L;
 
     private static final int REMOTE_WAIT_LIMIT_SECONDS = 120;
 
@@ -119,21 +118,21 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
      * stop an input from being accepted. */
     private final Scheduler admissionScheduler;
     private final RemoteCoordinator remote;
-    private record MessageKey(SessionKey session, String messageId) {
-    }
-
     private final Map<MessageKey, Recorded> receipts = new LinkedHashMap<>();
     private final Set<MessageKey> admitting = ConcurrentHashMap.newKeySet();
     private final FineGrainedAuthorizer authorizer;
-
-    private record Recorded(Receipt receipt, ControlAction control) {
-    }
 
     private final GoalTransitions transitions;
 
     /** One entry per eligible session. Never take a goal or history lock while holding this lock. */
     private final Set<Registry.Session> ready = new LinkedHashSet<>();
     private int running;
+
+    private record Recorded(Receipt receipt, ControlAction control) {
+    }
+
+    private record MessageKey(SessionKey session, String messageId) {
+    }
 
     /**
      * Creates an engine.
@@ -185,7 +184,9 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         this(agents, remoteInvoker, goalService, newMaxConcurrentRuns, clock, newMaxConcurrentGoalsPerSession, null);
     }
 
-    /** Applies the optional host policy in addition to the engine's immutable ownership checks. */
+    /**
+     * Applies the optional host policy in addition to the engine's immutable ownership checks.
+     */
     public DefaultRuntimeEngine(Function<String, GoalAgentRegistration> agents, RemoteInvoker remoteInvoker,
             GoalService goalService, int newMaxConcurrentRuns, Clock clock, int newMaxConcurrentGoalsPerSession,
             FineGrainedAuthorizer authorizer) {
@@ -207,7 +208,8 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         this.router = new GoalInputRouter(agents, registry, goalService, sessions,
                 goal -> permitted(goal, goal.agentId(), goal.subject(), "input"));
         this.executor = new ThreadPoolExecutor(newMaxConcurrentRuns, newMaxConcurrentRuns, 0L, TimeUnit.MILLISECONDS,
-                new LinkedBlockingQueue<>(newMaxConcurrentRuns), namedThreads(), new ThreadPoolExecutor.AbortPolicy()) {
+                new LinkedBlockingQueue<>(newMaxConcurrentRuns), namedThreads(THREAD_PREFIX),
+                        new ThreadPoolExecutor.AbortPolicy()) {
             @Override
             protected void terminated() {
                 // Stop shared agent resources only after the last active run has released its handler.
@@ -218,8 +220,10 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             }
         };
         int admissionThreads = Math.max(2, Math.min(4, newMaxConcurrentRuns));
-        ExecutorService admission = new ThreadPoolExecutor(admissionThreads, admissionThreads, 0L, TimeUnit.MILLISECONDS,
-                new LinkedBlockingQueue<>(ADMISSION_QUEUE), namedAdmissionThreads(), new ThreadPoolExecutor.AbortPolicy());
+        ExecutorService admission = new ThreadPoolExecutor(admissionThreads, admissionThreads, 0L,
+                TimeUnit.MILLISECONDS,
+                new LinkedBlockingQueue<>(ADMISSION_QUEUE), namedThreads("engine-admission-"),
+                        new ThreadPoolExecutor.AbortPolicy());
         this.admissionScheduler = Schedulers.fromExecutorService(admission, "engine-admission");
         RemoteInvoker invoker = remoteInvoker == null ? new UnsupportedRemoteInvoker() : remoteInvoker;
         this.remote = new RemoteCoordinator(invoker, new RemoteListener());
@@ -324,7 +328,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         }
     }
 
-    private Accepted admit(InboundMessage message, boolean stream, StreamBinding binding) {
+    private Accepted admit(InboundMessage message, boolean isStreaming, StreamBinding binding) {
         MessageKey key = new MessageKey(message.subject().sessionKey(message.agentId(), message.sessionId()),
                 message.messageId());
         if (!admitting.add(key)) {
@@ -336,7 +340,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                 return seen.control() == null ? replay(message, seen.receipt())
                         : rejected(message, RuntimeError.of(RuntimeErrorCode.DUPLICATE_INPUT, "id used by a control"));
             }
-            Accepted accepted = place(message, stream, binding);
+            Accepted accepted = place(message, isStreaming, binding);
             if (accepted.record() != null) {
                 remember(key, new Recorded(accepted.receipt(), null));
                 try {
@@ -385,7 +389,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         return new Accepted(null, Receipt.rejected(message.messageId(), error.message()), error, false, null);
     }
 
-    private Accepted place(InboundMessage message, boolean stream, StreamBinding binding) {
+    private Accepted place(InboundMessage message, boolean isStreaming, StreamBinding binding) {
         EventLog.Turn turn = null;
         GoalRecord record = null;
         try {
@@ -396,7 +400,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                             String.valueOf(routed.message().metadata().get(Requests.KEY_CONTROL)))) {
                 throw failure(RuntimeErrorCode.TARGET_FORBIDDEN, "control not permitted");
             }
-            if (stream) {
+            if (isStreaming) {
                 if (!record.claimStream(routed.message().trigger() == Trigger.CONTROL)) {
                     throw failure(RuntimeErrorCode.OVERLOADED, "another turn is active");
                 }
@@ -405,7 +409,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             if (binding != null && record.hasGoal()) {
                 binding.beforeAdmission().accept(record.goalId());
             }
-            boolean idle = record.offer(routed.message());
+            boolean isIdle = record.offer(routed.message());
             Registry.Session session = registry.session(record.agentId(), record.sessionId());
             synchronized (record) {
                 registry.remember(session, message.subject(), record.goalId(), true, message.text());
@@ -413,7 +417,7 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                     sessions.input(record, message.text());
                 }
             }
-            return new Accepted(record, receiptFor(message.messageId(), record), null, idle, turn);
+            return new Accepted(record, receiptFor(message.messageId(), record), null, isIdle, turn);
         } catch (RuntimeException failure) {
             if (turn != null) {
                 turn.close();
@@ -504,12 +508,14 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         if (record.hasGoal() && record.takeCreationPending()) {
             transitions.created(record);
         }
-        if (accepted.idle()) {
+        if (accepted.isIdle()) {
             schedule(record);
         }
     }
 
-    /** Starts the goals of a session that have their turn. */
+    /**
+     * Starts the goals of a session that have their turn.
+     */
     private void schedule(GoalRecord record) {
         Registry.Session session = registry.session(record.agentId(), record.sessionId());
         synchronized (ready) {
@@ -518,7 +524,9 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         }
     }
 
-    /** Called under the scheduling lock. Rotate eligible sessions after each grant. */
+    /**
+     * Called under the scheduling lock. Rotate eligible sessions after each grant.
+     */
     private void dispatch(Registry.Session changed) {
         if (!changed.pending().isEmpty() && changed.running() < maxConcurrentGoalsPerSession) {
             ready.add(changed);
@@ -546,17 +554,18 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             log.error("Run failed in the engine goalId={}", record.id(), failure);
             record.events().emit(record.currentRunId(), record.currentMessageId(), EventType.ERROR,
                     RuntimeError.of(RuntimeErrorCode.EXECUTION_FAILED, "the runtime failed while running the goal"));
-            record.events().emit(record.currentRunId(), record.currentMessageId(), EventType.RUN_STATE, RunState.FAILED);
+            record.events().emit(record.currentRunId(), record.currentMessageId(), EventType.RUN_STATE,
+                    RunState.FAILED);
             record.setWaitingFor(null);
         } finally {
             try {
                 settle(record);
             } finally {
-                boolean more = record.endExecution();
+                boolean hasMore = record.endExecution();
                 synchronized (ready) {
                     running--;
                     session.leave();
-                    if (more) {
+                    if (hasMore) {
                         session.pending().addLast(record);
                     }
                     dispatch(session);
@@ -565,7 +574,8 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         }
     }
 
-    private void process(GoalRecord record, Registry.Session session, InboundMessage input) {
+    private void process(GoalRecord record, Registry.Session session, InboundMessage received) {
+        InboundMessage input = received;
         if (input.trigger() == Trigger.EXTERNAL_RESULT) {
             if (record.remoteOrigin() == null) {
                 return;
@@ -600,12 +610,12 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
             input = GoalInputRouter.routeControl(input, record, action, input.content()).message();
         }
         if (record.remoteOrigin() != null && input.trigger() == Trigger.USER_INPUT) {
-            boolean change = GoalInputRouter.modification(input);
-            if (change && record.remoteAwaitingAnswer() != null && remote.onlyQuestion(record)) {
+            boolean isModification = GoalInputRouter.modification(input);
+            if (isModification && record.remoteAwaitingAnswer() != null && remote.onlyQuestion(record)) {
                 // A proposed change supersedes an unanswered question, never an in-flight transaction.
                 remote.cancelGoal(record.goalId());
                 record.setRemoteOrigin(null);
-            } else if (change) {
+            } else if (isModification) {
                 rejectInput(record, input, "请先核实在途操作的结果，再变更目标。");
                 return;
             } else if (record.remoteAwaitingAnswer() != null && record.remoteQuestion() != null) {
@@ -639,7 +649,9 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
                 "目标已暂停。已发出的操作可能继续执行，恢复后将接续原操作。");
     }
 
-    /** Only a user continuation can release a parked result or reopen the original question. */
+    /**
+     * Only a user continuation can release a parked result or reopen the original question.
+     */
     private void resumeRemote(GoalRecord record, Registry.Session session) {
         transitions.sync(record, GoalStatus.ACTIVE, null);
         InboundMessage result = record.takeParkedResult();
@@ -697,10 +709,11 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         }
         String runId = record.newRunId();
         // A run takes the goal up again, whichever way it was started.
-        boolean resumed = record.isPutAside() || record.waitingFor() != null || input.trigger() == Trigger.EXTERNAL_RESULT;
+        boolean isResumed = record.isPutAside() || record.waitingFor() != null
+                || input.trigger() == Trigger.EXTERNAL_RESULT;
         record.setWaitingFor(null);
         record.setLastQuestion(null);
-        if (resumed) {
+        if (isResumed) {
             transitions.sync(record, GoalStatus.ACTIVE, null);
         }
         record.events().emit(runId, input.messageId(), EventType.RUN_STATE, RunState.RUNNING);
@@ -772,6 +785,8 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
 
     /**
      * Checks whether the agent closed the goal, and lets go of the handler of the goal when it did.
+     *
+     * @param record execution whose committed goal state is checked
      */
     private void settle(GoalRecord record) {
         if (!record.hasGoal()) {
@@ -869,32 +884,35 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
         receipts.put(key, receipt);
     }
 
-    /** Says that the engine cannot take more inputs now; the caller can retry. */
+    /**
+     * Says that the engine cannot take more inputs now; the caller can retry.
+     */
     private static EngineRequestException overloaded(RejectedExecutionException rejection) {
         return new EngineRequestException(RuntimeError.of(RuntimeErrorCode.OVERLOADED,
                 "the runtime cannot take more inputs now; retry later"));
     }
 
-    private static ThreadFactory namedAdmissionThreads() {
+    private static ThreadFactory namedThreads(String prefix) {
         AtomicInteger counter = new AtomicInteger();
         return runnable -> {
-            Thread thread = new Thread(runnable, "engine-admission-" + counter.incrementAndGet());
+            Thread thread = new Thread(runnable, prefix + counter.incrementAndGet());
             thread.setDaemon(true);
-            return thread;
-        };
-    }
-
-    private static ThreadFactory namedThreads() {
-        AtomicInteger counter = new AtomicInteger();
-        return runnable -> {
-            Thread thread = new Thread(runnable, THREAD_PREFIX + counter.incrementAndGet());
-            thread.setDaemon(true);
+            Thread.UncaughtExceptionHandler fallback = thread.getUncaughtExceptionHandler();
+            thread.setUncaughtExceptionHandler((worker, failure) -> {
+                try {
+                    log.error("Uncaught engine worker failure thread={} type={}", worker.getName(),
+                            failure.getClass().getName());
+                } finally {
+                    fallback.uncaughtException(worker, failure);
+                }
+            });
             return thread;
         };
     }
 
     /** An input together with the record that received it. */
-    private record Accepted(GoalRecord record, Receipt receipt, RuntimeError error, boolean idle, EventLog.Turn turn) {
+    private record Accepted(GoalRecord record, Receipt receipt, RuntimeError error, boolean isIdle,
+            EventLog.Turn turn) {
         void release() {
             if (turn != null) {
                 turn.close();
@@ -905,9 +923,8 @@ public final class DefaultRuntimeEngine implements RuntimeEngine {
 
     /** Receives what the remote coordinator cannot handle by itself. */
     private final class RemoteListener implements RemoteCoordinator.Listener {
-
         @Override
-        public void onResults(GoalRecord record, RemoteCoordinator.Results results, boolean failed) {
+        public void onResults(GoalRecord record, RemoteCoordinator.Results results, boolean isFailed) {
             InboundMessage origin = record.remoteOrigin();
             if (origin == null || !record.isOpen()) {
                 return;

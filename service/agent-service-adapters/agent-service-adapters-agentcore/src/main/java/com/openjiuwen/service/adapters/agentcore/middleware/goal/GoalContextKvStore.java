@@ -32,7 +32,6 @@ import java.util.concurrent.ConcurrentHashMap;
  * @since 0.1.6
  */
 final class GoalContextKvStore extends BaseKVStore {
-
     /** Name of the data of the goal, before the key of Core. */
     private static final String NAME = "__core_checkpoint__";
 
@@ -145,14 +144,18 @@ final class GoalContextKvStore extends BaseKVStore {
         });
     }
 
-    /** Everything Core stored for the goal, by key. */
+    /**
+     * Everything Core stored for the goal, by key.
+     */
     @SuppressWarnings("unchecked")
     private Map<String, Object> entries(GoalService service, String goalId) throws GoalNotFoundException {
         Object data = service.readData(goalId, NAME);
         return data instanceof Map<?, ?> map ? new LinkedHashMap<>((Map<String, Object>) map) : new LinkedHashMap<>();
     }
 
-    /** The goal service that knows the goal; the one told last is asked first. */
+    /**
+     * The goal service that knows the goal; the one told last is asked first.
+     */
     private GoalService service(String goalId) throws GoalNotFoundException {
         GoalService service = known.get(goalId);
         if (service != null) {
@@ -192,7 +195,8 @@ final class GoalContextKvStore extends BaseKVStore {
     }
 
     private static Object decode(Object stored) {
-        if (stored instanceof Map<?, ?> map && BYTES.equals(map.get("encoding")) && map.get("data") instanceof String text) {
+        if (stored instanceof Map<?, ?> map && BYTES.equals(map.get("encoding"))
+                && map.get("data") instanceof String text) {
             return Base64.getDecoder().decode(text);
         }
         return stored;

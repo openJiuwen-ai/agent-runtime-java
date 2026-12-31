@@ -31,10 +31,15 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 
-/** Read-only views of committed state. No live execution or engine is required. */
+/**
+ * Read-only views of committed state. No live execution or engine is required.
+ *
+ * @since 0.1.6
+ */
 @RestController
 public final class GoalQueryController {
     private static final String BASE = "/v1/agents/{agentId}/goals";
+
     private final GoalService goals;
     private final FineGrainedAuthorizer policy;
 
@@ -43,7 +48,9 @@ public final class GoalQueryController {
         this.policy = policy;
     }
 
-    /** Applies the owner and policy restrictions inside the query, before any pagination. */
+    /**
+     * Applies the owner and policy restrictions inside the query, before any pagination.
+     */
     @GetMapping(BASE)
     public List<GoalSummary> list(@PathVariable String agentId, HttpServletRequest request,
             @RequestParam(name = "session_id", required = false) String sessionId,
@@ -71,7 +78,9 @@ public final class GoalQueryController {
         }
     }
 
-    /** Returns a whitelist of public fields. Never serializes the agent's working data. */
+    /**
+     * Returns a whitelist of public fields. Never serializes the agent's working data.
+     */
     @GetMapping(BASE + "/{goalId}")
     public PublicGoal goal(@PathVariable String agentId, @PathVariable String goalId, HttpServletRequest request) {
         GoalContext goal = require(agentId, goalId, request);
@@ -81,13 +90,17 @@ public final class GoalQueryController {
                 goal.getCreatedAt(), goal.getClosedAt());
     }
 
-    /** Returns committed transitions, independent of a client's event cursor. */
+    /**
+     * Returns committed transitions, independent of a client's event cursor.
+     */
     @GetMapping(BASE + "/{goalId}/history")
     public History history(@PathVariable String agentId, @PathVariable String goalId, HttpServletRequest request) {
         return new History(goalId, require(agentId, goalId, request).getStatusChanges());
     }
 
-    /** Statistics use the same visibility predicate as the list. */
+    /**
+     * Statistics use the same visibility predicate as the list.
+     */
     @GetMapping(BASE + "/statistics")
     public GoalStatistics statistics(@PathVariable String agentId, HttpServletRequest request,
             @RequestParam(name = "session_id", required = false) String sessionId,

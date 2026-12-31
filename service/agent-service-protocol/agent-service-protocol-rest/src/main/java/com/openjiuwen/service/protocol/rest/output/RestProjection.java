@@ -20,9 +20,14 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-/** Select public fields before invoking extensions. Unrecognized agent envelopes are private. */
+/**
+ * Select public fields before invoking extensions. Unrecognized agent envelopes are private.
+ *
+ * @since 0.1.6
+ */
 public final class RestProjection {
     private static final Set<String> DISPLAY = Set.of("message", "progress");
+
     private final String agent;
     private final String session;
 
@@ -31,10 +36,14 @@ public final class RestProjection {
         this.session = session;
     }
 
-    /** A past execution failure is retained history on GET, not a failure of the new subscription. */
+    /**
+     * A past execution failure is retained history on GET, not a failure of the new subscription.
+     */
     public RestEvent observation(OutputEvent event) {
-        if (event.type() == EventType.ERROR || event.type() == EventType.RUN_STATE && event.payload() == RunState.FAILED) {
-            DisplayContext context = new DisplayContext(agent, session, event.goalId(), event.runId(), event.messageId());
+        if (event.type() == EventType.ERROR || event.type() == EventType.RUN_STATE
+                && event.payload() == RunState.FAILED) {
+            DisplayContext context = new DisplayContext(agent, session, event.goalId(), event.runId(),
+                    event.messageId());
             var error = RestErrors.safe(RuntimeErrorCode.EXECUTION_FAILED);
             return new RestEvent(context, event.sequence(), "error", error.message(),
                     Map.of("code", error.code()));
@@ -42,7 +51,9 @@ public final class RestProjection {
         return project(event);
     }
 
-    /** Returns null for hidden events. Mandatory interactions must be renderable. */
+    /**
+     * Returns null for hidden events. Mandatory interactions must be renderable.
+     */
     public RestEvent project(OutputEvent event) {
         DisplayContext context = new DisplayContext(agent, session, event.goalId(), event.runId(), event.messageId());
         Long cursor = event.isRetained() ? event.sequence() : null;
@@ -52,11 +63,11 @@ public final class RestProjection {
             case ARTIFACT -> raw instanceof String text
                     ? new RestEvent(context, cursor, "artifact", text, Map.of()) : null;
             case RESULT -> new RestEvent(context, cursor, "result", raw instanceof String text ? text : "", Map.of());
-            case RUN_STATE -> run(context, cursor, (RunState) raw);
+            case RUN_STATE -> run(context, cursor, RunState.class.cast(raw));
             case ERROR -> throw RestErrors.failure(RuntimeErrorCode.EXECUTION_FAILED);
-            case GOAL_STATE -> goal(context, cursor, (GoalStateChange) raw);
+            case GOAL_STATE -> goal(context, cursor, GoalStateChange.class.cast(raw));
             case INTERACTION_REQUIRED -> question(context, cursor, raw);
-            case CLARIFICATION_REQUIRED -> clarify(context, cursor, (Clarification) raw);
+            case CLARIFICATION_REQUIRED -> clarify(context, cursor, Clarification.class.cast(raw));
             case REMOTE_CALL -> null;
         };
     }

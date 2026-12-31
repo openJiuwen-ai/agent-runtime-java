@@ -32,7 +32,6 @@ import java.util.function.UnaryOperator;
  * @since 0.1.6
  */
 public interface GoalService {
-
     /**
      * Creates a goal.
      *
@@ -72,6 +71,9 @@ public interface GoalService {
      * Subscribe to committed state or reason changes in goal order. Return the unsubscribe action.
      * The observer must not block or modify the snapshot. Services without notifications
      * are reconciled at run boundaries and may omit intermediate transitions.
+     *
+     * @param observer receives each committed change
+     * @return action that removes the observer
      */
     default Runnable observeState(Consumer<GoalContext> observer) {
         return () -> { };
@@ -93,12 +95,16 @@ public interface GoalService {
      */
     GoalStatistics statistics(GoalQuery query);
 
-    /** Apply visibility before projection and pagination. Stores without scoped reads fail closed. */
+    /**
+     * Apply visibility before projection and pagination. Stores without scoped reads fail closed.
+     */
     default List<GoalSummary> query(GoalQuery query, Predicate<GoalContext> visible) {
         throw new UnsupportedOperationException("scoped goal queries are unavailable");
     }
 
-    /** Apply the same visibility rule before every count and aggregate. */
+    /**
+     * Apply the same visibility rule before every count and aggregate.
+     */
     default GoalStatistics statistics(GoalQuery query, Predicate<GoalContext> visible) {
         throw new UnsupportedOperationException("scoped goal statistics are unavailable");
     }
@@ -151,7 +157,9 @@ public interface GoalService {
         return readSharedContext(read(goalId).sessionKey());
     }
 
-    /** Apply agent fields to the owning session without reconstructing its identity. */
+    /**
+     * Apply agent fields to the owning session without reconstructing its identity.
+     */
     default void writeSharedContext(String goalId, Map<String, Object> fields) {
         if (fields.keySet().stream().anyMatch(name -> name.startsWith(SessionContext.RUNTIME_PREFIX))) {
             throw new IllegalArgumentException("runtime fields are reserved");
@@ -163,6 +171,9 @@ public interface GoalService {
      * Derive a field patch from an immutable snapshot, atomically with all session writes.
      * The function must not perform I/O or call back into the service. Null values remove fields.
      * Shared stores must override this process-local fallback and serialize updates in the store.
+     *
+     * @param key session scope
+     * @param patch computes changed fields from the current record
      */
     default void updateSessionRecord(SessionKey key, UnaryOperator<Map<String, Object>> patch) {
         synchronized (this) {

@@ -17,7 +17,11 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplicat
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.env.Environment;
 
-/** Installs the query API even when a standalone host only supplies a GoalService. */
+/**
+ * Installs the query API even when a standalone host only supplies a GoalService.
+ *
+ * @since 0.1.6
+ */
 @AutoConfiguration(afterName = "com.openjiuwen.service.app.autoconfigure.RuntimeEngineAutoConfiguration")
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @ConditionalOnProperty(name = "openjiuwen.service.api.goals", havingValue = "true", matchIfMissing = true)

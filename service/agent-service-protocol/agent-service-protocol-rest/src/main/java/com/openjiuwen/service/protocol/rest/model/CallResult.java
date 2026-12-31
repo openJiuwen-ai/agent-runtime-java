@@ -12,7 +12,9 @@ public record CallResult(RestEvent event, List<String> recommendations) {
         recommendations = List.copyOf(recommendations);
     }
 
-    /** HTTP status is determined by the result, independent of the selected encoder. */
+    /**
+     * HTTP status is determined by the result, independent of the selected encoder.
+     */
     public int status() {
         return switch (event.name()) {
             case "pause_requested", "resume_requested", "cancel_requested", "in_progress" -> 202;

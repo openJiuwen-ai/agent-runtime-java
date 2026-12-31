@@ -25,7 +25,9 @@ public record GoalQuery(String agentId, String sessionId, String userId, List<Go
         statuses = statuses == null ? List.of() : List.copyOf(statuses);
     }
 
-    /** A query for the open goals of a session. */
+    /**
+     * A query for the open goals of a session.
+     */
     public static GoalQuery openGoalsOf(String sessionId) {
         return new GoalQuery(null, sessionId, null,
                 List.of(GoalStatus.ACTIVE, GoalStatus.WAITING, GoalStatus.SUSPENDED), null, null);

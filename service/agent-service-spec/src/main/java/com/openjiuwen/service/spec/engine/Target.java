@@ -20,17 +20,23 @@ public record Target(String goalId, String runId, String interactionId, String o
 
     private static final Target NONE = new Target(null, null, null, null);
 
-    /** An empty target. */
+    /**
+     * An empty target.
+     */
     public static Target none() {
         return NONE;
     }
 
-    /** A target that addresses a goal. */
+    /**
+     * A target that addresses a goal.
+     */
     public static Target goal(String goalId) {
         return new Target(goalId, null, null, null);
     }
 
-    /** A target that addresses a run that has no goal. */
+    /**
+     * A target that addresses a run that has no goal.
+     */
     public static Target run(String runId) {
         return new Target(null, runId, null, null);
     }

@@ -45,10 +45,11 @@ import java.util.Optional;
  * @since 0.1.6
  */
 final class AgentRunner {
-
     private static final int MAX_ANSWER_BYTES = 1024 * 1024;
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Logger log = LoggerFactory.getLogger(AgentRunner.class);
+
+    private final AgentHandler handler;
 
     /** How a call to the agent ended. */
     enum Outcome {
@@ -66,7 +67,6 @@ final class AgentRunner {
 
     /** Receives the output events of the call. The engine assigns the run and the sequence. */
     interface Emitter {
-
         /**
          * Emits one event.
          *
@@ -76,8 +76,6 @@ final class AgentRunner {
          */
         void emit(EventType type, Object payload, String messageId);
     }
-
-    private final AgentHandler handler;
 
     AgentRunner(AgentHandler handler) {
         this.handler = handler;
@@ -167,7 +165,7 @@ final class AgentRunner {
             log.warn("Agent call failed goalId={} errorType={}", goal.id(), error.getClass().getSimpleName(), error);
             errors.add(toError(error));
         }
-        if (answer.overflow) {
+        if (answer.hasOverflow) {
             errors.add(RuntimeError.of(RuntimeErrorCode.EXECUTION_FAILED, "Answer limit exceeded"));
         }
         return outcomeOf(goal, interrupts, remoteCalls, errors, answer);
@@ -195,7 +193,7 @@ final class AgentRunner {
                 break;
             case QueryChunk.TYPE_CHUNK:
                 answer.chunk(chunk.getData());
-                if (answer.overflow) {
+                if (answer.hasOverflow) {
                     break;
                 }
                 emit.emit(EventType.MESSAGE, chunk.getData(), messageId);
@@ -230,7 +228,9 @@ final class AgentRunner {
         return new Round(Outcome.ENDED, interrupts, remoteCalls, answer.value(), null);
     }
 
-    /** Reads what the run is about from the request the engine built. */
+    /**
+     * Reads what the run is about from the request the engine built.
+     */
     private static RunContext contextOf(ServeRequest request) {
         Map<String, Object> metadata = request.getMetadata();
         Trigger trigger = Trigger.valueOf(String.valueOf(metadata.getOrDefault(Requests.KEY_TRIGGER,
@@ -241,7 +241,8 @@ final class AgentRunner {
         } else if (trigger == Trigger.EXTERNAL_RESULT) {
             kind = InputKind.REMOTE_RESULT;
         } else {
-            kind = DefaultRuntimeEngine.INPUT_KIND_MODIFICATION.equals(metadata.get(DefaultRuntimeEngine.KEY_INPUT_KIND))
+            kind = DefaultRuntimeEngine.INPUT_KIND_MODIFICATION.equals(metadata.get(
+                    DefaultRuntimeEngine.KEY_INPUT_KIND))
                     ? InputKind.MODIFICATION : InputKind.INPUT;
         }
         ControlAction control = metadata.get(Requests.KEY_CONTROL) instanceof String action
@@ -258,8 +259,11 @@ final class AgentRunner {
         return value == null ? null : String.valueOf(value);
     }
 
-    /** Unwrap known handler envelopes without interpreting already published text as another envelope. */
-    private static String publicAnswer(Object value, StringBuilder chunks) {
+    /**
+     * Unwrap known handler envelopes without interpreting already published text as another envelope.
+     */
+    private static String publicAnswer(Object answer, StringBuilder chunks) {
+        Object value = answer;
         for (int depth = 0; depth < 8; depth++) {
             if (value instanceof Map<?, ?> fields) {
                 value = fields.containsKey("output") ? fields.get("output") : fields.get("payload");
@@ -284,16 +288,16 @@ final class AgentRunner {
         private final StringBuilder chunks = new StringBuilder();
         private Object result;
         private int bytes;
-        private boolean overflow;
+        private boolean hasOverflow;
 
         void chunk(Object data) {
             String text = OutputEvent.answerChunk(data);
             if (text == null) {
                 return;
             }
-            if (overflow || text.length() > MAX_ANSWER_BYTES - bytes
+            if (hasOverflow || text.length() > MAX_ANSWER_BYTES - bytes
                     || (bytes += text.getBytes(StandardCharsets.UTF_8).length) > MAX_ANSWER_BYTES) {
-                overflow = true;
+                hasOverflow = true;
                 return;
             }
             chunks.append(text);

@@ -4,17 +4,22 @@
 
 package com.openjiuwen.service.engine;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 import com.openjiuwen.service.spec.engine.EventType;
 import com.openjiuwen.service.spec.engine.OutputEvent;
 
-import org.junit.jupiter.api.Test;
-
 import reactor.core.publisher.Flux;
+
+import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
+/**
+ * Checks event ordering and isolation of slow consumers.
+ *
+ * @since 0.1.6
+ */
 class EventLogTest {
     @Test
     void stream_reconnectAfterCancellation_replaysOnlyRetainedEvents() {

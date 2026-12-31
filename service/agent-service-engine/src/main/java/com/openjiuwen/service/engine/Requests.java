@@ -4,7 +4,6 @@
 
 package com.openjiuwen.service.engine;
 
-
 import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.engine.ContentPart;
 import com.openjiuwen.service.spec.engine.GoalSessionIds;
@@ -25,6 +24,8 @@ import java.util.Map;
  * @since 0.1.6
  */
 final class Requests {
+    /** Key of the shared part of the session a goal refers to, in the request metadata of the goal's first run. */
+    public static final String KEY_SHARED_PART = "runtime.sharedPart";
 
     /** Key of the goal identifier in the request metadata. */
     static final String KEY_GOAL_ID = "runtime.goalId";
@@ -43,9 +44,6 @@ final class Requests {
 
     /** Key of a control request in the request metadata. */
     static final String KEY_CONTROL = "runtime.control";
-
-    /** Key of the shared part of the session a goal refers to, in the request metadata of the goal's first run. */
-    public static final String KEY_SHARED_PART = "runtime.sharedPart";
 
     private Requests() {
     }
@@ -77,6 +75,7 @@ final class Requests {
      *     when the input delivers none
      * @param control control request carried by the input; {@code null} when there is none
      * @param runId identifier of the run that is started
+     * @param sharedPartOf supplies the initial shared context for a goal
      * @return the request
      */
     static ServeRequest forInput(GoalRecord record, InboundMessage input, RemoteCoordinator.Results remoteResults,

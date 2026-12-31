@@ -40,7 +40,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-/** Only the new, explicitly enabled Servlet entry owns these resources. */
+/**
+ * Only the new, explicitly enabled Servlet entry owns these resources.
+ *
+ * @since 0.1.6
+ */
 @AutoConfiguration(afterName = "com.openjiuwen.service.app.autoconfigure.RuntimeEngineAutoConfiguration")
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @ConditionalOnBean(RuntimeEngine.class)
@@ -60,7 +64,7 @@ public class A2aProtocolAutoConfiguration {
             List<A2aTaskStoreProvider> providers, ObjectProvider<FineGrainedAuthorizer> policies,
             ObjectProvider<A2aMessageCustomizer> customizers) {
         String base = env.getProperty(PREFIX + "base-path", "/engine/a2a");
-        if (!base.matches("(/[A-Za-z0-9_-]+)+") || base.equals(A2AServicePaths.HOSTED_AGENTS)) {
+        if (!base.matches("(/[A-Za-z0-9_-]+)+") || A2AServicePaths.HOSTED_AGENTS.equals(base)) {
             throw new IllegalArgumentException("Invalid or conflicting A2A base path");
         }
         String publicUrl = publicUrl(env.getProperty(PREFIX + "public-base-url"));

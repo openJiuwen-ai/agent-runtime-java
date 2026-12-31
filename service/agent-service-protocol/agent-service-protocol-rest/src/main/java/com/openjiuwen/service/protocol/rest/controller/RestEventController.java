@@ -24,7 +24,11 @@ import org.springframework.web.context.request.async.DeferredResult;
 
 import java.util.Map;
 
-/** Read an existing goal's retained and live events. Ownership is checked by the engine. */
+/**
+ * Read an existing goal's retained and live events. Ownership is checked by the engine.
+ *
+ * @since 0.1.6
+ */
 @RestController
 public final class RestEventController {
     private final RuntimeEngine engine;
@@ -37,6 +41,9 @@ public final class RestEventController {
         this.exchange = exchange;
     }
 
+    /**
+     * Replays retained events and follows the authorized goal until the stream ends.
+     */
     @GetMapping("/v1/agents/{agentId}/goals/{goalId}/events")
     public DeferredResult<Void> subscribe(@PathVariable String agentId, @PathVariable String goalId,
             HttpServletRequest request, HttpServletResponse response) {

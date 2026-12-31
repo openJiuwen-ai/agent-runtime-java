@@ -21,7 +21,9 @@ public record RuntimeError(String code, String message) {
         }
     }
 
-    /** Creates an error. */
+    /**
+     * Creates an error.
+     */
     public static RuntimeError of(String code, String message) {
         return new RuntimeError(code, message);
     }

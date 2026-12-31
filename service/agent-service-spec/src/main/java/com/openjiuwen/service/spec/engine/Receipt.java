@@ -26,17 +26,23 @@ public record Receipt(String messageId, String goalId, String runId, ReceiptStat
         }
     }
 
-    /** An acceptance for a goal. */
+    /**
+     * An acceptance for a goal.
+     */
     public static Receipt forGoal(String messageId, String goalId) {
         return new Receipt(messageId, goalId, null, ReceiptStatus.ACCEPTED, null);
     }
 
-    /** An acceptance for a run that has no goal. */
+    /**
+     * An acceptance for a run that has no goal.
+     */
     public static Receipt forRun(String messageId, String runId) {
         return new Receipt(messageId, null, runId, ReceiptStatus.ACCEPTED, null);
     }
 
-    /** A rejection with a reason. */
+    /**
+     * A rejection with a reason.
+     */
     public static Receipt rejected(String messageId, String reason) {
         return new Receipt(messageId, null, null, ReceiptStatus.REJECTED, reason);
     }

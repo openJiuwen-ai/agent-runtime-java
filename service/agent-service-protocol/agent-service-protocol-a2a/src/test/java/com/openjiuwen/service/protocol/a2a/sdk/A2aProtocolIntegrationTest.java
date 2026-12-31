@@ -4,6 +4,11 @@
 
 package com.openjiuwen.service.protocol.a2a.sdk;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+
 import com.openjiuwen.service.spec.engine.ControlCommand;
 import com.openjiuwen.service.spec.engine.EngineRequestException;
 import com.openjiuwen.service.spec.engine.EventType;
@@ -23,6 +28,13 @@ import com.openjiuwen.service.spec.goal.GoalCloseReason;
 import com.openjiuwen.service.spec.goal.GoalWaitReason;
 import com.openjiuwen.service.spec.security.AuthorizationResult;
 
+import reactor.core.Exceptions;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
+import reactor.core.scheduler.Schedulers;
+import reactor.test.StepVerifier;
+
 import org.a2aproject.sdk.server.tasks.InMemoryTaskStore;
 import org.a2aproject.sdk.spec.InvalidParamsError;
 import org.a2aproject.sdk.spec.Message;
@@ -39,12 +51,6 @@ import org.a2aproject.sdk.spec.TextPart;
 import org.a2aproject.sdk.spec.UnsupportedOperationError;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import reactor.core.Exceptions;
-import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
-import reactor.core.publisher.Sinks;
-import reactor.core.scheduler.Schedulers;
-import reactor.test.StepVerifier;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -56,13 +62,15 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.awaitility.Awaitility.await;
-
+/**
+ * Verifies task lifecycle and delivery through the A2A adapter.
+ *
+ * @since 0.1.6
+ */
 class A2aProtocolIntegrationTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(6);
     private static final TrustedSubject USER = new TrustedSubject("tenant", "user", "space", "p1");
+
     private final Script engine = new Script();
     private final InMemoryTaskStore raw = new InMemoryTaskStore();
     private final AtomicBoolean canObserve = new AtomicBoolean(true);
@@ -78,7 +86,7 @@ class A2aProtocolIntegrationTest {
     @Test
     void rejectedReplyLeavesThePublicQuestionAndSnapshotIntact() {
         var stream = agent.stream(input(null, "M1"), USER).collectList().block(TIMEOUT);
-        TaskStatusUpdateEvent question = (TaskStatusUpdateEvent) stream.get(stream.size() - 1);
+        TaskStatusUpdateEvent question = assertInstanceOf(TaskStatusUpdateEvent.class, stream.get(stream.size() - 1));
         Task waiting = get(question.taskId());
         assertThat(question.status().state()).isEqualTo(TaskState.TASK_STATE_INPUT_REQUIRED);
         assertThat(waiting.metadata()).isEqualTo(question.metadata());
@@ -92,7 +100,9 @@ class A2aProtocolIntegrationTest {
                 new TrustedSubject("tenant", "user", "space", "other"))).isInstanceOf(TaskNotFoundError.class);
         assertThat(get(id)).isEqualTo(waiting);
         var busy = new EngineRequestException(RuntimeError.of(RuntimeErrorCode.OVERLOADED, "busy"));
-        engine.events = msg -> { throw busy; };
+        engine.events = msg -> {
+            throw busy;
+        };
         Task rejected = send(id, "M3");
         assertThat(rejected.status().state()).isEqualTo(TaskState.TASK_STATE_INPUT_REQUIRED);
         assertThat(rejected.status().message().parts()).isEqualTo(waiting.status().message().parts());
@@ -116,7 +126,7 @@ class A2aProtocolIntegrationTest {
         Task waiting = send(null, "question");
         assertThat(waiting.status().message().parts()).containsExactly(new TextPart("Confirm?"));
         assertThat(A2aTaskMapper.binding(waiting)).isEqualTo(Target.goal("G1"));
-        engine.standalone = true;
+        engine.isStandalone = true;
         engine.events = msg -> Flux.just(new OutputEvent(null, msg.messageId(), msg.messageId(),
                 1, EventType.RESULT, "done"));
         Task first = send(null, "run0");
@@ -137,11 +147,11 @@ class A2aProtocolIntegrationTest {
     }
 
     @Test
-    void leavingTheStreamingResponseDoesNotCancelExecutionOrLoseTheFinalArtifact() {
+    void streamDisconnectKeepsExecutionAndFinalArtifact() {
         Sinks.One<OutputEvent> result = Sinks.one();
         engine.events = message -> Flux.concat(Flux.just(event(message, 1, EventType.PROGRESS, "booking")),
                 result.asMono(), Flux.just(closed(message, 3)));
-        Task created = (Task) agent.stream(input(null, "M1"), USER).next().block(TIMEOUT);
+        Task created = assertInstanceOf(Task.class, agent.stream(input(null, "M1"), USER).next().block(TIMEOUT));
         result.tryEmitValue(new OutputEvent("G1", "R1", "M1", 2, EventType.RESULT, "confirmed"));
         await().atMost(TIMEOUT).untilAsserted(() -> {
             Task current = get(created.id());
@@ -168,7 +178,7 @@ class A2aProtocolIntegrationTest {
     }
 
     @Test
-    void subscriptionStartsWithOneSnapshotThenReplaysTheBurstEvenWithLateDemand() {
+    void lateSubscriberSeesSnapshotBeforeBurst() {
         Task waiting = send(null, "M1");
         TaskIdParams task = new TaskIdParams(waiting.id());
         engine.events = message -> Flux.range(3, 48)
@@ -303,7 +313,7 @@ class A2aProtocolIntegrationTest {
     static final class Script implements RuntimeEngine {
         final List<InboundMessage> inputs = new CopyOnWriteArrayList<>();
         Consumer<OutputEvent> projection;
-        boolean standalone;
+        boolean isStandalone;
         Function<InboundMessage, Flux<OutputEvent>> events = input -> Flux.just(
                 event(input, 1, EventType.PROGRESS, "checking"),
                 event(input, 2, EventType.INTERACTION_REQUIRED, Map.of("message", "Confirm?", "interactionId", "I7",
@@ -320,13 +330,13 @@ class A2aProtocolIntegrationTest {
                 inputs.add(message);
                 Flux<OutputEvent> output = events.apply(message);
                 StreamBinding binding = context.get(StreamBinding.class);
-                if (!standalone) {
+                if (!isStandalone) {
                     binding.beforeAdmission().accept("G1");
                 }
-                binding.accepted().accept(standalone ? Receipt.forRun(message.messageId(), message.messageId())
+                binding.accepted().accept(isStandalone ? Receipt.forRun(message.messageId(), message.messageId())
                         : Receipt.forGoal(message.messageId(), "G1"));
                 projection = binding.projection();
-                return standalone ? output : output.doOnNext(projection);
+                return isStandalone ? output : output.doOnNext(projection);
             });
         }
 

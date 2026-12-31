@@ -19,7 +19,6 @@ import java.util.Optional;
  * @since 0.1.6
  */
 public interface GoalRunObserver extends QueryStreamObserver {
-
     /**
      * Asks the runtime engine to call a remote capability. The run ends with the request; the
      * engine continues the goal when the result arrives.
@@ -35,7 +34,9 @@ public interface GoalRunObserver extends QueryStreamObserver {
      */
     RunContext context();
 
-    /** Returns the publisher bound to this call, when supported by the host. */
+    /**
+     * Returns the publisher bound to this call, when supported by the host.
+     */
     default Optional<OutputPublisher> outputPublisher() {
         return Optional.empty();
     }

@@ -142,10 +142,12 @@ final class GoalInputRouter {
                 message.subject(), message.content(), message.target(), message.trigger(), metadata));
     }
 
-    /** Addressing a suspended goal does not authorize resuming it. */
+    /**
+     * Addressing a suspended goal does not authorize resuming it.
+     */
     ControlAction action(GoalRecord goal, InboundMessage input) {
         if (input.trigger() == Trigger.CONTROL) {
-            return ControlAction.valueOf((String) input.metadata().get(Requests.KEY_CONTROL));
+            return ControlAction.valueOf(String.class.cast(input.metadata().get(Requests.KEY_CONTROL)));
         }
         if (!goal.isPutAside() || input.trigger() != Trigger.USER_INPUT || modification(input)) {
             return null;
@@ -178,8 +180,8 @@ final class GoalInputRouter {
     private GoalRecord goalOfControl(InboundMessage message) {
         List<GoalRecord> open = registry.openGoals(message.agentId(), message.sessionId(), message.subject())
                 .stream().filter(canInput).toList();
-        boolean resume = ControlAction.RESUME_GOAL.name().equals(message.metadata().get(Requests.KEY_CONTROL));
-        List<GoalRecord> candidates = open.stream().filter(record -> resume ? record.isPutAside()
+        boolean isResume = ControlAction.RESUME_GOAL.name().equals(message.metadata().get(Requests.KEY_CONTROL));
+        List<GoalRecord> candidates = open.stream().filter(record -> isResume ? record.isPutAside()
                 : record.waitingFor() == WaitReason.USER_INPUT || record.isExecuting()).toList();
         if (candidates.size() == 1) {
             return candidates.get(0);

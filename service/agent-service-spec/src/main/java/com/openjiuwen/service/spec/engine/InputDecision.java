@@ -24,9 +24,9 @@ public record InputDecision(String goalId, boolean modification, String descript
 
     public InputDecision {
         if (control != null) {
-            boolean addressed = goalId != null && !goalId.isBlank();
+            boolean isAddressed = goalId != null && !goalId.isBlank();
             if (control == ControlAction.CANCEL_RUN || modification || description != null
-                    || addressed == (clarification != null)) {
+                    || isAddressed == (clarification != null)) {
                 throw new IllegalArgumentException("a control requires a goal or a clarification");
             }
         }
@@ -36,12 +36,16 @@ public record InputDecision(String goalId, boolean modification, String descript
         this(goalId, modification, description, clarification, null);
     }
 
-    /** Route an explicit instruction to pause or cancel an existing goal. */
+    /**
+     * Route an explicit instruction to pause or cancel an existing goal.
+     */
     public static InputDecision controlGoal(String goalId, ControlAction action) {
         return new InputDecision(goalId, false, null, null, java.util.Objects.requireNonNull(action));
     }
 
-    /** Ask which goal to control, retaining the action until the user chooses. */
+    /**
+     * Ask which goal to control, retaining the action until the user chooses.
+     */
     public static InputDecision clarifyControl(Clarification question, ControlAction action) {
         return new InputDecision(null, false, null, question, java.util.Objects.requireNonNull(action));
     }
