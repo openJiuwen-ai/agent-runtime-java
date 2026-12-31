@@ -115,6 +115,25 @@ class GoalQueryControllerTest {
     }
 
     @Test
+    void listAndStatisticsUseOnlyExplicitRequestFilters() {
+        create("u", "t", "s", "p");
+        goals.create(new CreateGoal("travel", "C2", "t", "u", "other", "s", "p"));
+        host.run(ctx -> {
+            MockMvc mvc = MockMvcBuilders.standaloneSetup(ctx.getBean(GoalQueryController.class)).build();
+            mvc.perform(get(ROOT).param("session_id[]", "C1").param("!status", "CLOSED")
+                            .requestAttr(EntryAccess.SUBJECT, OWNER))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                    .andExpect(jsonPath("$[0].sessionId").value("C1"));
+            mvc.perform(get(ROOT + "/statistics").param("status[]", "CLOSED")
+                            .requestAttr(EntryAccess.SUBJECT, OWNER))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
+            mvc.perform(get(ROOT + "/statistics").param("session_id", "C2").param("session_id[]", "missing")
+                            .param("status", "CLOSED", "ACTIVE").requestAttr(EntryAccess.SUBJECT, OWNER))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1));
+        });
+    }
+
+    @Test
     void querySwitchAndServicePresenceAreIndependentOfEngine() {
         host.withPropertyValues("openjiuwen.service.api.goals=false").run(ctx ->
                 assertThat(ctx).doesNotHaveBean(GoalQueryController.class));

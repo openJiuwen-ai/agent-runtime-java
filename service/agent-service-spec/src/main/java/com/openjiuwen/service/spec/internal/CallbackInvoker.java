@@ -4,8 +4,6 @@
 
 package com.openjiuwen.service.spec.internal;
 
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.FutureTask;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -29,22 +27,10 @@ public final class CallbackInvoker {
      * @return the result or the fallback selected by the caller
      */
     public static <T> T call(Supplier<T> callback, Function<RuntimeException, T> onFailure) {
-        // The task never escapes. run() completes before get(), even on an interrupted caller.
-        FutureTask<T> task = new FutureTask<>(callback::get);
-        task.run();
         try {
-            return task.get();
-        } catch (ExecutionException failed) {
-            Throwable cause = failed.getCause();
-            if (cause instanceof RuntimeException failure) {
-                return onFailure.apply(failure);
-            }
-            if (cause instanceof Error error) {
-                throw error;
-            }
-            throw new IllegalStateException(cause);
-        } catch (InterruptedException interrupted) {
-            throw new IllegalStateException("Unexpected wait for a completed callback", interrupted);
+            return callback.get();
+        } catch (RuntimeException failure) {
+            return onFailure.apply(failure);
         }
     }
 
