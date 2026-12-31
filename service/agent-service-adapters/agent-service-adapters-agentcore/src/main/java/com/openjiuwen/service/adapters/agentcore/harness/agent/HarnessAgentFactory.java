@@ -17,7 +17,6 @@ import com.openjiuwen.harness.rails.security.AgentGuardRail;
 import com.openjiuwen.harness.rails.security.SecurityRail;
 import com.openjiuwen.harness.rails.skills.SkillUseRail;
 import com.openjiuwen.harness.rails.SysOperationRail;
-import com.openjiuwen.harness.rails.ProgressiveToolRail;
 import com.openjiuwen.harness.schema.config.DeepAgentConfig;
 import com.openjiuwen.harness.workspace.Workspace;
 import com.openjiuwen.service.adapters.agentcore.harness.prompts.HarnessPromptTemplates;
@@ -191,7 +190,6 @@ public final class HarnessAgentFactory {
             resolvedTools.add(new ScopedAgentTool(toolScope, skillAuthorization.completeTool()));
         }
         List<Object> rails = defaultRails(options, workspaceRoot, skillUseRail, skillAuthorization);
-        addProgressiveRail(options, rails);
         DeepAgentConfig agentConfig = buildAgentConfig(workspaceRoot, model, options, resolvedTools, rails);
         AgentCard card = AgentCard.builder().id(HARNESS_AGENT_ID).name(DEFAULT_NAME)
                 .description("Harness Deep agent").build();
@@ -234,19 +232,6 @@ public final class HarnessAgentFactory {
             }
         }
         return toolNames;
-    }
-
-    /**
-     * Adds the progressive tool rail when the options switch it on and no rail of that type is present.
-     *
-     * @param options the options carrying the progressive tool switch
-     * @param rails the rails of the agent
-     */
-    private static void addProgressiveRail(HarnessOptions options, List<Object> rails) {
-        if (Boolean.TRUE.equals(options.progressiveToolEnabled())
-                && rails.stream().noneMatch(rail -> rail instanceof ProgressiveToolRail)) {
-            rails.add(new ProgressiveToolRail());
-        }
     }
 
     /**

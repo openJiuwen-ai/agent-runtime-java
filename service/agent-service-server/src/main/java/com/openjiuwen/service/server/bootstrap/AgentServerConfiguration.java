@@ -852,6 +852,9 @@ public class AgentServerConfiguration {
     }
 
     /**
+     * Passes on the advanced switches the harness options carry: progressive tools and KV cache affinity. Only the
+     * affinity has an effect; {@link HarnessOptions#progressiveToolEnabled()} tells why the other one has none yet.
+     * The optimize and A4P switches stay loaded in the resolved result but have no harness consumer yet.
      * 应用 KV 缓存亲和性配置，仅在渐进式工具和检索优化均开启时启用工具过滤。
      *
      * @param options the options of the agent about to be built
