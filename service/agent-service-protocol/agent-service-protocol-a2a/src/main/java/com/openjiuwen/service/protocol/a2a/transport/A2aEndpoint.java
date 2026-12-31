@@ -4,19 +4,22 @@
 
 package com.openjiuwen.service.protocol.a2a.transport;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.openjiuwen.service.protocol.a2a.sdk.A2aAgent;
 import com.openjiuwen.service.protocol.a2a.sdk.A2aTaskMapper;
 import com.openjiuwen.service.protocol.a2a.spi.A2aMessageCustomizer;
 import com.openjiuwen.service.spec.engine.TrustedSubject;
 import com.openjiuwen.service.spec.security.EntryAccess;
 
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
-
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import reactor.core.Disposable;
+import reactor.core.Disposables;
+import reactor.core.publisher.Flux;
+import reactor.core.scheduler.Schedulers;
 
 import org.a2aproject.sdk.jsonrpc.common.json.JsonProcessingException;
 import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
@@ -50,11 +53,6 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.request.async.DeferredResult;
 import org.springframework.web.server.ResponseStatusException;
 
-import reactor.core.Disposable;
-import reactor.core.Disposables;
-import reactor.core.publisher.Flux;
-import reactor.core.scheduler.Schedulers;
-
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -64,7 +62,11 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** JSON-RPC endpoint for the engine. Legacy A2A routes and SDK components are never imported. */
+/**
+ * JSON-RPC endpoint for the engine. Legacy A2A routes and SDK components are never imported.
+ *
+ * @since 0.1.6
+ */
 @RestController
 public final class A2aEndpoint implements AutoCloseable {
     private static final String BASE = "${openjiuwen.service.engine.a2a.base-path:/engine/a2a}/{agentId}";
@@ -72,6 +74,7 @@ public final class A2aEndpoint implements AutoCloseable {
     private static final ObjectMapper JSON = new ObjectMapper()
             .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+
     private final Map<String, A2aAgent> agents;
     private final Set<String> advertised;
     private final String publicUrl;
@@ -88,6 +91,13 @@ public final class A2aEndpoint implements AutoCloseable {
         this.cleanup = cleanup;
     }
 
+    /**
+     * Returns the discovery card for an advertised agent.
+     *
+     * @param agentId identifier of the addressed agent
+     * @param request incoming HTTP request
+     * @return serialized agent card and HTTP response metadata
+     */
     @GetMapping(path = BASE + "/.well-known/agent-card.json", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<String> card(@PathVariable String agentId, HttpServletRequest request) {
         if (publicUrl == null || !advertised.contains(agentId)) {
@@ -102,6 +112,14 @@ public final class A2aEndpoint implements AutoCloseable {
                 .body(json(A2aTaskMapper.card(agentId, publicUrl)));
     }
 
+    /**
+     * Dispatches an authenticated JSON-RPC request to the selected agent.
+     *
+     * @param agentId identifier of the addressed agent
+     * @param request incoming HTTP request
+     * @param response HTTP response to write
+     * @return completion of the asynchronous JSON-RPC exchange
+     */
     @PostMapping(path = BASE, consumes = MediaType.APPLICATION_JSON_VALUE)
     public DeferredResult<Void> rpc(@PathVariable String agentId, HttpServletRequest request,
             HttpServletResponse response) {
@@ -110,6 +128,11 @@ public final class A2aEndpoint implements AutoCloseable {
         if (agent == null || closed.get()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
+        return handle(agentId, agent, subject, request, response);
+    }
+
+    private DeferredResult<Void> handle(String agentId, A2aAgent agent, TrustedSubject subject,
+            HttpServletRequest request, HttpServletResponse response) {
         DeferredResult<Void> done = new DeferredResult<>(Duration.ofMinutes(30).toMillis());
         Disposable.Swap connection = Disposables.swap();
         done.onCompletion(connection::dispose);
@@ -159,12 +182,12 @@ public final class A2aEndpoint implements AutoCloseable {
         Object id = call.id();
         return switch (call.method()) {
             case A2AMethods.SEND_MESSAGE_METHOD -> agent.send(message(params), subject)
-                    .map(task -> new SendMessageResponse(id, (Task) outbound(agentId, subject, task))).flux();
+                    .map(task -> new SendMessageResponse(id, Task.class.cast(outbound(agentId, subject, task)))).flux();
             case A2AMethods.SEND_STREAMING_MESSAGE_METHOD -> agent.stream(message(params), subject)
                     .map(event -> new SendStreamingMessageResponse(id, outbound(agentId, subject, event)));
             case A2AMethods.GET_TASK_METHOD -> {
                 Task task = agent.get(decode(params, TaskQueryParams.class), subject);
-                yield Flux.just(new GetTaskResponse(id, (Task) outbound(agentId, subject, task)));
+                yield Flux.just(new GetTaskResponse(id, Task.class.cast(outbound(agentId, subject, task))));
             }
             case A2AMethods.SUBSCRIBE_TO_TASK_METHOD -> agent.subscribe(decode(params, TaskIdParams.class), subject)
                     .map(event -> new SendStreamingMessageResponse(id, outbound(agentId, subject, event)));
@@ -203,14 +226,18 @@ public final class A2aEndpoint implements AutoCloseable {
         if (config.hasNonNull("taskPushNotificationConfig") || config.hasNonNull("pushNotificationConfig")) {
             throw new PushNotificationNotSupportedError();
         }
-        if (params.has("metadata") && (!params.path("metadata").isObject() || !params.path("metadata").isEmpty())
-                || message.has("metadata") && !message.path("metadata").isObject()
+        if (params.has("metadata") && (!params.path("metadata").isObject() || !params.path("metadata").isEmpty())) {
+            throw new InvalidParamsError();
+        }
+        if (message.has("metadata") && !message.path("metadata").isObject()
                 || params.has("configuration") && !config.isObject()) {
             throw new InvalidParamsError();
         }
         if (!message.path("messageId").isTextual() || !message.path("parts").isArray()
-                || message.path("parts").isEmpty()
-                || message.has("taskId") && !message.get("taskId").isTextual()
+                || message.path("parts").isEmpty()) {
+            throw new InvalidParamsError();
+        }
+        if (message.has("taskId") && !message.get("taskId").isTextual()
                 || message.has("contextId") && !message.get("contextId").isTextual()) {
             throw new InvalidParamsError();
         }
@@ -219,7 +246,8 @@ public final class A2aEndpoint implements AutoCloseable {
         for (JsonNode part : message.get("parts")) {
             omitEmptyString(part, "filename");
             omitEmptyString(part, "mediaType");
-            if (part instanceof ObjectNode object && part.path("metadata").isObject() && part.path("metadata").isEmpty()) {
+            if (part instanceof ObjectNode object && part.path("metadata").isObject() && part.path("metadata")
+                    .isEmpty()) {
                 object.remove("metadata");
             }
             if (!part.path("text").isTextual() || part.size() != 1) {
@@ -265,15 +293,16 @@ public final class A2aEndpoint implements AutoCloseable {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
     }
 
-    private static void write(HttpServletResponse response, Object value, boolean streaming) {
+    private static void write(HttpServletResponse response, Object value, boolean isStreaming) {
         String body = json(value);
         try {
             if (!response.isCommitted()) {
-                response.setContentType(streaming ? MediaType.TEXT_EVENT_STREAM_VALUE : MediaType.APPLICATION_JSON_VALUE);
+                response.setContentType(isStreaming ? MediaType.TEXT_EVENT_STREAM_VALUE
+                        : MediaType.APPLICATION_JSON_VALUE);
                 response.setCharacterEncoding(StandardCharsets.UTF_8.name());
                 response.setHeader("Cache-Control", "no-store");
             }
-            String wire = streaming ? "data: " + body + "\n\n" : body;
+            String wire = isStreaming ? "data: " + body + "\n\n" : body;
             response.getOutputStream().write(wire.getBytes(StandardCharsets.UTF_8));
             response.flushBuffer();
         } catch (IOException disconnected) {
@@ -286,7 +315,9 @@ public final class A2aEndpoint implements AutoCloseable {
             String encoded = JsonUtil.toJson(response);
             // The SDK wraps a StreamingEventKind as {task: ...}; GetTask returns the task directly.
             if (response instanceof GetTaskResponse) {
-                ObjectNode rpc = (ObjectNode) JSON.readTree(encoded);
+                if (!(JSON.readTree(encoded) instanceof ObjectNode rpc)) {
+                    throw new InternalError("Expected an SDK response object");
+                }
                 if (rpc.path("result").has("task")) {
                     rpc.set("result", rpc.path("result").get("task"));
                 }

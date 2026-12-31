@@ -13,11 +13,11 @@ import java.util.List;
  * request in a way that affects the plan.
  *
  * @param version version number, starting at 1
- * @param confirmed whether the user confirmed the version
+ * @param isConfirmed whether the user confirmed the version
  * @param todos steps of the version
  * @since 0.1.6
  */
-public record GoalPlan(int version, boolean confirmed, List<GoalTodo> todos) {
+public record GoalPlan(int version, boolean isConfirmed, List<GoalTodo> todos) {
 
     public GoalPlan {
         if (version < 1) {

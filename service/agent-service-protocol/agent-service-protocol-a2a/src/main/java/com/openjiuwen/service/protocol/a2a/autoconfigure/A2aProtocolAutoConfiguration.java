@@ -11,6 +11,7 @@ import com.openjiuwen.service.protocol.a2a.spi.TaskStoreContext;
 import com.openjiuwen.service.protocol.a2a.storage.MemoryTaskStoreProvider;
 import com.openjiuwen.service.protocol.a2a.transport.A2aEndpoint;
 import com.openjiuwen.service.spec.engine.RuntimeEngine;
+import com.openjiuwen.service.spec.internal.CallbackInvoker;
 import com.openjiuwen.service.spec.paths.A2AServicePaths;
 import com.openjiuwen.service.spec.security.EntryAccess;
 import com.openjiuwen.service.spec.security.FineGrainedAuthorizer;
@@ -38,9 +39,14 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
-/** Only the new, explicitly enabled Servlet entry owns these resources. */
+/**
+ * Only the new, explicitly enabled Servlet entry owns these resources.
+ *
+ * @since 0.1.6
+ */
 @AutoConfiguration(afterName = "com.openjiuwen.service.app.autoconfigure.RuntimeEngineAutoConfiguration")
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @ConditionalOnBean(RuntimeEngine.class)
@@ -60,13 +66,12 @@ public class A2aProtocolAutoConfiguration {
             List<A2aTaskStoreProvider> providers, ObjectProvider<FineGrainedAuthorizer> policies,
             ObjectProvider<A2aMessageCustomizer> customizers) {
         String base = env.getProperty(PREFIX + "base-path", "/engine/a2a");
-        if (!base.matches("(/[A-Za-z0-9_-]+)+") || base.equals(A2AServicePaths.HOSTED_AGENTS)) {
+        if (!base.matches("(/[A-Za-z0-9_-]+)+") || A2AServicePaths.HOSTED_AGENTS.equals(base)) {
             throw new IllegalArgumentException("Invalid or conflicting A2A base path");
         }
-        String publicUrl = publicUrl(env.getProperty(PREFIX + "public-base-url"));
-        Set<String> advertised = names(env, "advertised-agents");
+        Discovery discovery = discovery(env);
         Set<String> configured = names(env, "agents");
-        configured.addAll(advertised);
+        configured.addAll(discovery.advertised());
         if (configured.isEmpty()) {
             throw new IllegalArgumentException("Configure engine.a2a.agents or advertised-agents");
         }
@@ -89,11 +94,24 @@ public class A2aProtocolAutoConfiguration {
                 releases.push(server::close);
                 servers.put(agent, server);
             }
-            return new A2aEndpoint(servers, advertised, publicUrl, customizer, () -> cleanup(releases));
+            return new A2aEndpoint(servers, discovery.advertised(), discovery.publicUrl(), customizer,
+                    () -> cleanup(releases));
         } catch (RuntimeException | Error failure) {
             cleanup(releases);
             throw failure;
         }
+    }
+
+    private record Discovery(String publicUrl, Set<String> advertised) {
+    }
+
+    private static Discovery discovery(Environment env) {
+        String publicUrl = Optional.ofNullable(env.getProperty(PREFIX + "public-base-url"))
+                .filter(value -> !value.isBlank())
+                .map(A2aProtocolAutoConfiguration::publicUrl)
+                .orElse(null);
+        Set<String> advertised = names(env, "advertised-agents");
+        return new Discovery(publicUrl, advertised);
     }
 
     private static Set<String> names(Environment env, String key) {
@@ -122,9 +140,6 @@ public class A2aProtocolAutoConfiguration {
     }
 
     private static String publicUrl(String value) {
-        if (value == null || value.isBlank()) {
-            return null;
-        }
         URI uri = URI.create(value);
         if (uri.getHost() == null || !Set.of("https", "http").contains(uri.getScheme())
                 || uri.getUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null) {
@@ -135,11 +150,8 @@ public class A2aProtocolAutoConfiguration {
 
     private static void cleanup(Deque<Runnable> releases) {
         while (!releases.isEmpty()) {
-            try {
-                releases.pop().run();
-            } catch (RuntimeException error) {
-                log.warn("A2A cleanup failed: {}", error.getClass().getSimpleName());
-            }
+            CallbackInvoker.run(releases.pop(),
+                    error -> log.warn("A2A cleanup failed: {}", error.getClass().getSimpleName()));
         }
     }
 }

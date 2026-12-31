@@ -4,6 +4,15 @@
 
 package com.openjiuwen.service.protocol.a2a.sdk;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.openjiuwen.service.protocol.a2a.autoconfigure.A2aProtocolAutoConfiguration;
 import com.openjiuwen.service.protocol.a2a.spi.A2aMessageCustomizer;
 import com.openjiuwen.service.spec.engine.EventType;
@@ -11,8 +20,7 @@ import com.openjiuwen.service.spec.engine.RuntimeEngine;
 import com.openjiuwen.service.spec.engine.TrustedSubject;
 import com.openjiuwen.service.spec.security.EntryAccess;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import reactor.core.publisher.Flux;
 
 import org.a2aproject.sdk.grpc.utils.JSONRPCUtils;
 import org.a2aproject.sdk.grpc.utils.ProtoUtils;
@@ -40,20 +48,17 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 
-import reactor.core.publisher.Flux;
-
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
-
+/**
+ * Checks JSON-RPC routing, error mapping and event framing.
+ *
+ * @since 0.1.6
+ */
 class A2aEndpointTest {
     private static final String PATH = "/engine/a2a/travel";
     private static final String POST = """
@@ -62,6 +67,7 @@ class A2aEndpointTest {
     private static final String QUERY = """
             {"jsonrpc":"2.0","id":2,"method":"GetTask","params":{"id":"%s"}}""";
     private static final TrustedSubject USER = new TrustedSubject("t", "u", "s", null);
+
     private final ObjectMapper json = new ObjectMapper();
     private final A2aProtocolIntegrationTest.Script engine = new A2aProtocolIntegrationTest.Script();
     private final WebApplicationContextRunner runner = new WebApplicationContextRunner()
@@ -94,7 +100,8 @@ class A2aEndpointTest {
                     .parts(new TextPart("book")).build();
             String sent = rpc(mvc, JSONRPCUtils.toJsonRPCRequest("rpc1", "SendMessage",
                     ProtoUtils.ToProto.sendMessageRequest(new MessageSendParams(message, null, null))));
-            Task waiting = (Task) JSONRPCUtils.parseResponseBody(sent, "SendMessage").getResult();
+            Task waiting = assertInstanceOf(Task.class, JSONRPCUtils.parseResponseBody(sent, "SendMessage")
+                    .getResult());
             assertThat(waiting.status().state()).isEqualTo(TaskState.TASK_STATE_INPUT_REQUIRED);
             assertThat(sent).doesNotContain("secret", "private", "tenant", "userId");
             assertThat(waiting.contextId()).isNotBlank().isEqualTo(engine.inputs.get(0).sessionId());
@@ -116,7 +123,7 @@ class A2aEndpointTest {
     }
 
     @Test
-    void customizeEachDeliveryWithoutChangingStoredBindingOrReplayingInput() {
+    void customizationLeavesBindingAndInputIntact() {
         AtomicInteger requests = new AtomicInteger();
         AtomicInteger deliveries = new AtomicInteger();
         A2aMessageCustomizer plugin = new A2aMessageCustomizer() {
@@ -144,10 +151,12 @@ class A2aEndpointTest {
         };
         runner.withBean(A2aMessageCustomizer.class, () -> plugin).run(context -> {
             MockMvc mvc = MockMvcBuilders.webAppContextSetup(context).build();
-            Task sent = (Task) JSONRPCUtils.parseResponseBody(rpc(mvc, POST), "SendMessage").getResult();
+            Task sent = assertInstanceOf(Task.class, JSONRPCUtils.parseResponseBody(rpc(mvc, POST), "SendMessage")
+                    .getResult());
             assertThat(sent.metadata()).containsEntry("customer", "travel");
             String query = QUERY.formatted(sent.id());
-            Task stored = (Task) JSONRPCUtils.parseResponseBody(rpc(mvc, query), "GetTask").getResult();
+            Task stored = assertInstanceOf(Task.class, JSONRPCUtils.parseResponseBody(rpc(mvc, query), "GetTask")
+                    .getResult());
             assertThat(stored.metadata()).doesNotContainKey("customer");
             assertThat(A2aTaskMapper.binding(stored).goalId()).isEqualTo("G1");
             String replay = rpc(mvc, query.replace("GetTask", "SubscribeToTask"));
@@ -160,13 +169,13 @@ class A2aEndpointTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void actualSseUsesSdkEnvelopesWithArtifactBeforeTerminal(boolean customized) {
+    void actualSseUsesSdkEnvelopesWithArtifactBeforeTerminal(boolean isCustomized) {
         engine.events = input -> Flux.just(A2aProtocolIntegrationTest.event(input, 1, EventType.MESSAGE, "answer"),
                 A2aProtocolIntegrationTest.event(input, 2, EventType.RESULT, "answer"),
                 A2aProtocolIntegrationTest.closed(input, 3));
         AtomicInteger requests = new AtomicInteger();
         AtomicInteger deliveries = new AtomicInteger();
-        var config = customized ? runner.withBean(A2aMessageCustomizer.class, () -> new A2aMessageCustomizer() {
+        var config = isCustomized ? runner.withBean(A2aMessageCustomizer.class, () -> new A2aMessageCustomizer() {
             @Override
             public MessageSendParams onRequest(String agent, TrustedSubject caller, MessageSendParams params) {
                 requests.incrementAndGet();
@@ -188,12 +197,13 @@ class A2aEndpointTest {
                     events.add(JsonUtil.fromJson(line.substring(6), SendStreamingMessageResponse.class).getResult());
                 }
             }
-            assertThat(requests).hasValue(customized ? 1 : 0);
-            assertThat(deliveries).hasValue(customized ? 3 : 0);
+            assertThat(requests).hasValue(isCustomized ? 1 : 0);
+            assertThat(deliveries).hasValue(isCustomized ? 3 : 0);
             assertThat(events).hasSize(3);
             assertThat(events.get(0)).isInstanceOf(Task.class);
             assertThat(events.get(1)).isInstanceOf(TaskArtifactUpdateEvent.class);
-            assertThat(((TaskStatusUpdateEvent) events.get(2)).status().state()).isEqualTo(TaskState.TASK_STATE_COMPLETED);
+            assertThat(assertInstanceOf(TaskStatusUpdateEvent.class, events.get(2)).status().state())
+                    .isEqualTo(TaskState.TASK_STATE_COMPLETED);
         });
     }
 
@@ -229,7 +239,8 @@ class A2aEndpointTest {
                     POST.replace("\"messageId\"", "\"metadata\":{\"openjiuwen.runtime\":{}},\"messageId\""),
                     POST.replace("\"message\":", "\"metadata\":{\"openjiuwen.runtime\":{}},\"message\":"),
                     POST.replace("\"message\":", "\"configuration\":{\"taskPushNotificationConfig\":{}},\"message\":"),
-                    POST.replace("SendMessage", "ListTasks"), POST.replace("SendMessage", "CreateTaskPushNotificationConfig"))) {
+                    POST.replace("SendMessage", "ListTasks"), POST.replace("SendMessage",
+                            "CreateTaskPushNotificationConfig"))) {
                 JsonNode result = json.readTree(rpc(mvc, body));
                 assertThat(result.get("id").asInt()).isEqualTo(1);
                 assertThat(result.has("error")).isTrue();

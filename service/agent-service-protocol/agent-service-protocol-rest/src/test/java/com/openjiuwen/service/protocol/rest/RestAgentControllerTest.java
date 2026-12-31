@@ -4,6 +4,12 @@
 
 package com.openjiuwen.service.protocol.rest;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.openjiuwen.service.protocol.rest.autoconfigure.RestBindings;
 import com.openjiuwen.service.protocol.rest.autoconfigure.RestProtocolAutoConfiguration;
 import com.openjiuwen.service.protocol.rest.controller.RestAgentController;
@@ -31,7 +37,8 @@ import com.openjiuwen.service.spec.goal.GoalWaitReason;
 import com.openjiuwen.service.spec.security.AuthorizationResult;
 import com.openjiuwen.service.spec.security.EntryAccess;
 
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -48,9 +55,6 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
-import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
-
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -61,11 +65,11 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-
+/**
+ * Exercises REST submission, customization and observation through the MVC endpoints.
+ *
+ * @since 0.1.6
+ */
 class RestAgentControllerTest {
     private static final String ENTRY = "openjiuwen.service.entries.travel-rest.";
     private static final String PATH = "/v1/agents/travel/messages";
@@ -73,8 +77,9 @@ class RestAgentControllerTest {
     private static final String QUERY = """
             {"conversation_id":"C1","message_id":"M1","input":{"query":"暂停一下"}}""";
     private static final String SYNC = QUERY.replace("\"input\"", "\"stream\":false,\"input\"");
-    private static final String CONTROL = """
-            {"conversation_id":"C1","message_id":"M3","edp.control":{"goal_id":"G2","action":"pause"},"stream":false}""";
+    private static final String CONTROL =
+            "{\"conversation_id\":\"C1\",\"message_id\":\"M3\","
+                    + "\"edp.control\":{\"goal_id\":\"G2\",\"action\":\"pause\"},\"stream\":false}";
     private static final TrustedSubject OWNER = new TrustedSubject("trusted", "user", "space", "p");
 
     private MockMvc mvc;
@@ -89,7 +94,8 @@ class RestAgentControllerTest {
         String body = QUERY.replace("M1\"", "M1\"" + mode + ",\"user_id\":\"forged\",\"agent_id\":\"other\"");
         MockHttpServletResponse response = send(body);
         assertThat(response.getStatus()).isEqualTo(200);
-        assertThat(response.getContentType()).contains(mode.contains("false") ? "application/json" : "text/event-stream");
+        assertThat(response.getContentType()).contains(mode.contains("false") ? "application/json"
+                : "text/event-stream");
         assertThat(text(response)).contains("G1", "M1", "C1", "travel").doesNotContain("forged", "other");
         if (mode.contains("false")) {
             assertThat(text(response)).contains("\"output\":\"go now\"").containsOnlyOnce("go now");
@@ -129,7 +135,7 @@ class RestAgentControllerTest {
     void unsupportedDirectedReplyIsNotSubmittedAsOrdinaryInput() throws Exception {
         String reply = """
                 {"conversation_id":"C1","goal_id":"G1","interaction_id":"I7","operation_id":"O1",
-                 "purpose":"reply","input":{"query":"book"},"stream":false}""";
+                "purpose":"reply","input":{"query":"book"},"stream":false}""";
         assertThat(text(send(reply))).contains("UNSUPPORTED");
         assertThat(engine.sent).isEmpty();
     }
@@ -204,7 +210,7 @@ class RestAgentControllerTest {
     }
 
     @Test
-    void clarificationAndItsCandidateGoalsAreReturnedWithoutCreatingAnAnswer() throws Exception {
+    void clarificationIncludesChoicesWithoutAnAnswer() throws Exception {
         engine.events = Flux.just(event(1, EventType.CLARIFICATION_REQUIRED, new Clarification("Which booking?",
                 List.of(new Clarification.Choice("G2", "hotel")))));
         assertThat(text(send(SYNC))).contains("goal_clarification", "G2", "hotel", "Which booking?", "\"output\":\"\"");
@@ -268,6 +274,7 @@ class RestAgentControllerTest {
             assertThat(perform(observe().param("after", "1").header("Last-Event-ID", "2")).getStatus())
                     .isEqualTo(400);
             assertThat(perform(observe().param("after", "-1")).getStatus()).isEqualTo(400);
+            assertThat(perform(observe().param("after", "9223372036854775808")).getStatus()).isEqualTo(400);
             assertThat(engine.subscriptions).isEmpty();
             engine.events = Flux.error(new EngineRequestException(RuntimeError.of(RuntimeErrorCode.EVENT_GAP, "gap")));
             assertThat(perform(observe().header("Last-Event-ID", "100")).getStatus()).isEqualTo(409);
@@ -278,7 +285,18 @@ class RestAgentControllerTest {
         }
 
         @Test
-        void retainedFailureIsAnObservableEventWithACursorAndDoesNotPoisonReconnect() throws Exception {
+        void missingCursorAndExplicitZeroRemainDistinct() throws Exception {
+            engine.events = Flux.just(event(1, EventType.RESULT, "done"));
+            assertThat(perform(observe()).getStatus()).isEqualTo(200);
+            assertThat(perform(observe().param("after", "0").header("Last-Event-ID", "0")).getStatus())
+                    .isEqualTo(200);
+            assertThat(engine.subscriptions).containsExactly(
+                    new SubscriptionRequest("travel", "G1", null, null, OWNER),
+                    new SubscriptionRequest("travel", "G1", null, 0L, OWNER));
+        }
+
+        @Test
+        void retainedFailureDoesNotPreventReconnect() throws Exception {
             engine.events = Flux.just(event(102, EventType.ERROR, "secret"), event(103, EventType.RESULT, "recovered"));
             var response = perform(observe().param("after", "101"));
             assertThat(text(response)).contains("event: error", "id: 102", "EXECUTION_FAILED", "id: 103", "recovered")
@@ -294,7 +312,7 @@ class RestAgentControllerTest {
         }
 
         @Test
-        void customizePostAndReplayWithoutChangingFramingOrExposingPrivateFields() throws Exception {
+        void customizationPreservesFramingAndPrivateFields() throws Exception {
             AtomicInteger posts = new AtomicInteger();
             AtomicInteger responses = new AtomicInteger();
             customize(new RestMessageCustomizer() {
@@ -322,7 +340,7 @@ class RestAgentControllerTest {
             assertThat(replay).containsOnlyOnce("id: 102").doesNotContain("id: 101").contains("company_answer");
             assertThat(posts).hasValue(2);
             assertThat(responses).hasValue(5);
-            assertThat(engine.sent).allMatch(input -> input.text().equals("customized")
+            assertThat(engine.sent).allMatch(input -> "customized".equals(input.text())
                     && input.metadata().equals(Map.of("body", Map.of("reference", "A1"))));
         }
 
@@ -367,7 +385,8 @@ class RestAgentControllerTest {
             for (String property : List.of("openjiuwen.service.custom-rest.query-path=/legacy",
                     "openjiuwen.service.engine.rest.post.enabled=false")) {
                 equipped.withPropertyValues(property).run(ctx ->
-                        assertThat(ctx).doesNotHaveBean(RestAgentController.class).hasSingleBean(RestEventController.class));
+                        assertThat(ctx).doesNotHaveBean(RestAgentController.class)
+                                .hasSingleBean(RestEventController.class));
             }
             equipped.withPropertyValues("openjiuwen.service.engine.rest.events.enabled=false")
                     .run(ctx -> assertThat(ctx).hasSingleBean(RestAgentController.class)
@@ -383,7 +402,8 @@ class RestAgentControllerTest {
                         .run(ctx -> assertThat(ctx).hasFailed());
             }
             equipped.withPropertyValues(ENTRY + "protocol=rest", ENTRY + "agent-id=travel",
-                    "openjiuwen.service.entries.conflict.protocol=rest", "openjiuwen.service.entries.conflict.agent-id=travel")
+                    "openjiuwen.service.entries.conflict.protocol=rest",
+                            "openjiuwen.service.entries.conflict.agent-id=travel")
                     .run(ctx -> assertThat(ctx).hasFailed());
         }
 

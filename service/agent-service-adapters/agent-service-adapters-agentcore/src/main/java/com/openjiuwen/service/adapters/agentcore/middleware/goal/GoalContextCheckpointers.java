@@ -18,7 +18,6 @@ import com.openjiuwen.service.spec.goal.GoalService;
  * @since 0.1.6
  */
 public final class GoalContextCheckpointers {
-
     private static GoalContextCheckpointer installed;
 
     private GoalContextCheckpointers() {

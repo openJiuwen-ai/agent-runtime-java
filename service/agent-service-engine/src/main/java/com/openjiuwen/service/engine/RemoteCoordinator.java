@@ -36,6 +36,25 @@ import java.util.concurrent.ConcurrentMap;
  * @since 0.1.6
  */
 final class RemoteCoordinator {
+    /** Why a call counts as failed while another remote capability of the goal asks the user. */
+    static final String ONLY_ONE_QUESTION = "another remote capability of this goal is waiting for the user";
+
+    /** What a failed remote call says when no reason is known. */
+    static final String NO_REASON = "the remote call failed";
+
+    private static final Logger log = LoggerFactory.getLogger(RemoteCoordinator.class);
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private final RemoteInvoker remote;
+    private final Listener listener;
+    private final ConcurrentMap<String, Operation> operationById = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, Batch> batchByGoal = new ConcurrentHashMap<>();
+
+    RemoteCoordinator(RemoteInvoker remote, Listener listener) {
+        this.remote = remote;
+        this.listener = listener;
+    }
 
     /** Keeps response fields separate from tool text while the input waits in the goal queue. */
     record Results(Map<String, String> text, Map<String, Object> responseMetadata) {
@@ -43,15 +62,14 @@ final class RemoteCoordinator {
 
     /** Receives what the coordinator cannot handle by itself. */
     interface Listener {
-
         /**
          * Called when every remote call of a run is settled.
          *
          * @param goal the goal
          * @param results text and response metadata keyed by tool call identifier
-         * @param failed whether at least one call failed
+         * @param isFailed whether at least one call failed
          */
-        void onResults(GoalRecord goal, Results results, boolean failed);
+        void onResults(GoalRecord goal, Results results, boolean isFailed);
 
         /**
          * Called when a remote capability asks the user to answer.
@@ -63,24 +81,14 @@ final class RemoteCoordinator {
         void onQuestion(GoalRecord goal, String operationId, Object question);
     }
 
-    private static final Logger log = LoggerFactory.getLogger(RemoteCoordinator.class);
-
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-
-    /** Why a call counts as failed while another remote capability of the goal asks the user. */
-    static final String ONLY_ONE_QUESTION = "another remote capability of this goal is waiting for the user";
-
-    /** What a failed remote call says when no reason is known. */
-    static final String NO_REASON = "the remote call failed";
-
     /** The remote calls of one run, settled together. */
     private static final class Batch {
         private final GoalRecord goal;
         private final Map<String, String> operationByToolCall = new LinkedHashMap<>();
         private final Map<String, String> resultsByToolCall = new LinkedHashMap<>();
         private final Map<String, Object> metadataByToolCall = new LinkedHashMap<>();
-        private boolean failed;
-        private boolean reported;
+        private boolean isFailed;
+        private boolean isReported;
 
         private Batch(GoalRecord record) {
             goal = record;
@@ -90,33 +98,27 @@ final class RemoteCoordinator {
             return resultsByToolCall.size() == operationByToolCall.size();
         }
 
-        private synchronized void settle(String toolCallId, String result, boolean callFailed) {
+        private synchronized void settle(String toolCallId, String result, boolean isCallFailed) {
             resultsByToolCall.put(toolCallId, result);
-            failed |= callFailed;
+            isFailed |= isCallFailed;
         }
 
-        /** Marks the batch as reported when every call is settled; {@code false} when it is not or was already. */
+        /**
+         * Marks the batch as reported when every call is settled; {@code false} when it is not or was already.
+         *
+         * @return whether this call claimed the settled batch for reporting
+         */
         private synchronized boolean takeReported() {
-            if (!isSettled() || reported) {
+            if (!isSettled() || isReported) {
                 return false;
             }
-            reported = true;
+            isReported = true;
             return true;
         }
     }
 
     /** One remote operation and what waits for it. */
     private record Operation(String toolCallId, Batch batch) {
-    }
-
-    private final RemoteInvoker remote;
-    private final Listener listener;
-    private final ConcurrentMap<String, Operation> operationById = new ConcurrentHashMap<>();
-    private final ConcurrentMap<String, Batch> batchByGoal = new ConcurrentHashMap<>();
-
-    RemoteCoordinator(RemoteInvoker remote, Listener listener) {
-        this.remote = remote;
-        this.listener = listener;
     }
 
     /**
@@ -237,12 +239,20 @@ final class RemoteCoordinator {
             }
             case ACCEPTED -> {
                 // The result arrives later through deliver.
+                return;
             }
             default -> log.warn("Remote outcome not known outcome={} operationId={}", result.outcome(), operationId);
         }
     }
 
-    /** Tells the question of a remote capability to the listener; {@code false} when another one is open. */
+    /**
+     * Tells the question of a remote capability to the listener; {@code false} when another one is open.
+     *
+     * @param goal goal to inspect
+     * @param operationId identifier of the remote operation
+     * @param question question awaiting an answer
+     * @return whether the remote question was accepted
+     */
     private boolean ask(GoalRecord goal, String operationId, Object question) {
         String waiting = goal.remoteAwaitingAnswer();
         if (waiting != null && !waiting.equals(operationId)) {
@@ -261,10 +271,10 @@ final class RemoteCoordinator {
             return;
         }
         Results results;
-        boolean failed;
+        boolean isFailed;
         synchronized (batch) {
             results = new Results(Map.copyOf(batch.resultsByToolCall), Map.copyOf(batch.metadataByToolCall));
-            failed = batch.failed;
+            isFailed = batch.isFailed;
         }
         batch.operationByToolCall.values().forEach(operationById::remove);
         if (!batchByGoal.remove(goal.goalId(), batch)) {
@@ -272,7 +282,7 @@ final class RemoteCoordinator {
         }
         // Every call is settled, so no capability of this run waits for an answer any more.
         goal.setRemoteAwaitingAnswer(null);
-        listener.onResults(goal, results, failed);
+        listener.onResults(goal, results, isFailed);
     }
 
     private RemoteResult failed(String operationId, Throwable error) {
@@ -284,6 +294,9 @@ final class RemoteCoordinator {
     /**
      * The content of a completed call as text for the agent: text stays as it is, and anything
      * else, such as a map or a list, becomes JSON.
+     *
+     * @param result value returned by the remote capability
+     * @return text for the waiting tool
      */
     static String textOf(Object result) {
         if (result == null) {
@@ -298,6 +311,9 @@ final class RemoteCoordinator {
     /**
      * The result of a failed remote call, in the shape the agents read: a business result that
      * says it failed, which is how an agent tells a failed step from one that succeeded.
+     *
+     * @param reason reason the remote operation failed
+     * @return serialized failure for the waiting tool
      */
     static String failedResult(String reason) {
         Map<String, Object> body = new LinkedHashMap<>();
@@ -307,7 +323,13 @@ final class RemoteCoordinator {
         return json(body, null);
     }
 
-    /** Writes a value as JSON, or returns the fallback when it cannot be written. */
+    /**
+     * Writes a value as JSON, or returns the fallback when it cannot be written.
+     *
+     * @param value object to serialize
+     * @param fallback text to use if serialization fails
+     * @return serialized value or the supplied fallback
+     */
     private static String json(Object value, String fallback) {
         try {
             return MAPPER.writeValueAsString(value);

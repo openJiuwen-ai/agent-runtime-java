@@ -12,7 +12,6 @@ package com.openjiuwen.service.protocol.rest.codec;
  * @since 0.1.6
  */
 public class ProtocolDecodeException extends RuntimeException {
-
     private static final long serialVersionUID = 1L;
 
     /**

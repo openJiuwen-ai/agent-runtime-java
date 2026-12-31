@@ -15,6 +15,12 @@ public record RestEvent(DisplayContext context, Long sequence, String name, Stri
         fields = Map.copyOf(fields);
     }
 
+    /**
+     * Copies this event with replacement display text.
+     *
+     * @param value replacement display text
+     * @return event carrying the replacement text
+     */
     public RestEvent withText(String value) {
         return new RestEvent(context, sequence, name, value, fields);
     }

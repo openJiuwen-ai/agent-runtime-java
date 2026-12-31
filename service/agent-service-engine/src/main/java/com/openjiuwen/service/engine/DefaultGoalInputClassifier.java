@@ -19,6 +19,7 @@ import com.openjiuwen.service.spec.goal.GoalPlan;
 import com.openjiuwen.service.spec.goal.GoalTodo;
 import com.openjiuwen.service.spec.goal.GoalWaitReason;
 import com.openjiuwen.service.spec.engine.SessionEntry;
+import com.openjiuwen.service.spec.internal.CallbackInvoker;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -43,14 +44,6 @@ import java.util.function.BiFunction;
  * @since 0.1.6
  */
 public final class DefaultGoalInputClassifier implements GoalInputClassifier {
-
-    private static final Logger log = LoggerFactory.getLogger(DefaultGoalInputClassifier.class);
-
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-
-    /** How many entries of the conversation the model receives. */
-    private static final int HISTORY_LIMIT = 20;
-
     /** What the model has to decide and how it has to answer. */
     static final String SYSTEM = """
             你是企业智能体的输入归属判定器。用户正在同一个会话中办理一个或多个目标（事项）。
@@ -85,6 +78,13 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
             description 在 NEW 和 MODIFY 时必填，在 CONTINUE 时留空。
             """;
 
+    private static final Logger log = LoggerFactory.getLogger(DefaultGoalInputClassifier.class);
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    /** How many entries of the conversation the model receives. */
+    private static final int HISTORY_LIMIT = 20;
+
     private final BiFunction<String, String, String> model;
 
     private final String guidance;
@@ -108,14 +108,11 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
     @Override
     public InputDecision classify(InputContext context) throws InputDecisionException {
         String input = textOf(context);
-        String answer;
-        try {
-            answer = String.valueOf(model.apply(SYSTEM + guidance,
-                userPart(input, context.openGoals(), context.history(), context.shared())));
-        } catch (RuntimeException failure) {
+        String answer = CallbackInvoker.call(() -> String.valueOf(model.apply(SYSTEM + guidance,
+                userPart(input, context.openGoals(), context.history(), context.shared()))), failure -> {
             log.warn("Input was not classified errorType={}", failure.getClass().getSimpleName());
             throw rejected("the input could not be placed because the model did not answer");
-        }
+        });
         return parse(answer, context.openGoals());
     }
 
@@ -127,11 +124,20 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
     }
 
     private static String textOf(InputContext context) {
-        Object content = context.input().getMessages().isEmpty() ? "" : context.input().getMessages().get(0).get("content");
+        Object content = context.input().getMessages().isEmpty() ? "" : context.input().getMessages().get(0)
+                .get("content");
         return content == null ? "" : content.toString().trim();
     }
 
-    /** Builds what the model reads: the goals, the conversation and the input. */
+    /**
+     * Builds what the model reads: the goals, the conversation and the input.
+     *
+     * @param input user message to classify
+     * @param openGoals goals available to the caller
+     * @param history recent conversation entries
+     * @param shared agent-owned data from the session
+     * @return user prompt containing the input and available session context
+     */
     static String userPart(String input, List<GoalView> openGoals, List<SessionEntry> history,
             Map<String, Object> shared) {
         StringBuilder text = new StringBuilder();
@@ -145,20 +151,16 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
                     .append(view.goal().description()).append("\n   状态: ").append(view.goal().status());
             if (view.goal().waitReason() == GoalWaitReason.USER_INPUT) {
                 text.append("; 正在等待用户答复");
-            } else if (view.goal().waitReason() == GoalWaitReason.EXTERNAL_RESULT) {
+            }
+            if (view.goal().waitReason() == GoalWaitReason.EXTERNAL_RESULT) {
                 text.append("; 正在等待外部结果");
             }
             if (view.pendingQuestion() != null) {
                 text.append("\n   向用户提出的问题: ").append(view.pendingQuestion());
             }
-            GoalPlan plan = latestPlan(view);
-            if (plan != null && !plan.todos().isEmpty()) {
-                text.append("\n   计划（第 ").append(plan.version()).append(" 版）：");
-                for (GoalTodo todo : plan.todos()) {
-                    // Only what a step is and how it stands: no identifier that could be taken
-                    // for the identifier of the goal.
-                    text.append("\n   - ").append(todo.capability()).append(" ").append(todo.status());
-                }
+            List<GoalPlan> plans = view.plans();
+            if (!plans.isEmpty()) {
+                appendPlan(text, plans.get(plans.size() - 1));
             }
             text.append('\n');
         }
@@ -169,7 +171,7 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
         int from = Math.max(0, history.size() - HISTORY_LIMIT);
         for (int index = from; index < history.size(); index++) {
             SessionEntry entry = history.get(index);
-            text.append(index - from + 1).append(". ").append(entry.fromUser() ? "用户" : "系统").append("：")
+            text.append(index - from + 1).append(". ").append(entry.isFromUser() ? "用户" : "系统").append("：")
                     .append(entry.text()).append('\n');
         }
         // What the agents wrote into the shared part of the session comes before the input, so
@@ -182,7 +184,13 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
         return text.toString();
     }
 
-    /** What the agents of the session wrote into the shared part of the context, as text; empty when nothing was written. */
+    /**
+     * What the agents of the session wrote into the shared part of the context, as text; empty when nothing was
+     * written.
+     *
+     * @param shared agent-owned data from the session
+     * @return serialized shared fields, or an empty string when absent
+     */
     static String sharedText(Map<String, Object> shared) {
         StringBuilder text = new StringBuilder();
         shared.forEach((name, value) -> {
@@ -198,7 +206,12 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
         return text.toString();
     }
 
-    /** Writes a value as one line of JSON. */
+    /**
+     * Writes a value as one line of JSON.
+     *
+     * @param value object to encode
+     * @return JSON representation for the classifier prompt
+     */
     private static String oneLine(Object value) {
         try {
             return MAPPER.writeValueAsString(value);
@@ -207,9 +220,16 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
         }
     }
 
-    private static GoalPlan latestPlan(GoalView view) {
-        List<GoalPlan> plans = view.plans();
-        return plans.isEmpty() ? null : plans.get(plans.size() - 1);
+    private static void appendPlan(StringBuilder text, GoalPlan plan) {
+        if (plan == null || plan.todos().isEmpty()) {
+            return;
+        }
+        text.append("\n   计划（第 ").append(plan.version()).append(" 版）：");
+        for (GoalTodo todo : plan.todos()) {
+            // Only what a step is and how it stands: no identifier that could be taken
+            // for the identifier of the goal.
+            text.append("\n   - ").append(todo.capability()).append(" ").append(todo.status());
+        }
     }
 
     /**
@@ -252,14 +272,14 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
             }
             case "CONTINUE", "MODIFY" -> {
                 String named = goalId;
-                boolean known = openGoals.stream().anyMatch(goal -> goal.goal().goalId().equals(goalId));
-                if (!known && openGoals.size() == 1) {
+                boolean isKnown = openGoals.stream().anyMatch(goal -> goal.goal().goalId().equals(goalId));
+                if (!isKnown && openGoals.size() == 1) {
                     // The model said which kind of input it is but named the only goal wrongly:
                     // there is no other goal the input could belong to.
                     named = openGoals.get(0).goal().goalId();
-                    known = true;
+                    isKnown = true;
                 }
-                if (!known) {
+                if (!isKnown) {
                     // Several goals are open and the goal the model named is none of them.
                     return InputDecision.clarify(clarify(openGoals));
                 }
@@ -276,7 +296,12 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
         }
     }
 
-    /** Asks the user to choose among the open goals. */
+    /**
+     * Asks the user to choose among the open goals.
+     *
+     * @param openGoals goals available to the caller
+     * @return question listing the candidate goals
+     */
     private static Clarification clarify(List<GoalView> openGoals) {
         StringBuilder question = new StringBuilder("请说明这条输入针对哪一个事项（回复编号）：");
         int number = 1;
@@ -286,13 +311,23 @@ public final class DefaultGoalInputClassifier implements GoalInputClassifier {
         return new Clarification(question.toString(), choices(openGoals));
     }
 
-    /** The open goals as the choices of a clarification. */
+    /**
+     * The open goals as the choices of a clarification.
+     *
+     * @param openGoals goals available to the caller
+     * @return choices representing the candidate goals
+     */
     private static List<Clarification.Choice> choices(List<GoalView> openGoals) {
         return openGoals.stream().map(goal -> new Clarification.Choice(goal.goal().goalId(), goal.goal().description()))
                 .toList();
     }
 
-    /** Takes the JSON object out of an answer that may be wrapped in text or a code block. */
+    /**
+     * Takes the JSON object out of an answer that may be wrapped in text or a code block.
+     *
+     * @param answer raw classifier response
+     * @return extracted object text, or the original answer if no object is delimited
+     */
     private static String objectOf(String answer) {
         int start = answer.indexOf('{');
         int end = answer.lastIndexOf('}');

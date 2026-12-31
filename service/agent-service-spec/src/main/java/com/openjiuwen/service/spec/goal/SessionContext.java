@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * What all goals of one session share.
@@ -88,12 +89,12 @@ public record SessionContext(List<Input> inputs, List<SessionGoal> goals, List<M
     /**
      * One entry of the conversation.
      *
-     * @param fromUser {@code true} for an input of the user, {@code false} for an answer
+     * @param isFromUser {@code true} for an input of the user, {@code false} for an answer
      * @param text what was said
      * @param goalId the goal the entry belongs to; {@code null} when it belongs to none
      * @param seq number of the entry in the conversation, growing with every entry
      */
-    public record Message(boolean fromUser, String text, String goalId, long seq) {
+    public record Message(boolean isFromUser, String text, String goalId, long seq) {
     }
 
     /**
@@ -110,18 +111,14 @@ public record SessionContext(List<Input> inputs, List<SessionGoal> goals, List<M
         List<Input> inputs = new ArrayList<>();
         for (Object entry : list(record.get(INPUTS))) {
             if (entry instanceof Map<?, ?> map) {
-                inputs.add(new Input(text(map.get("text")), text(map.get("goalId")), time(map.get("time"))));
+                inputs.add(new Input(text(map.get("text")), text(map.get("goalId")),
+                        map.get("time") instanceof Instant instant ? instant : null));
             }
         }
         List<SessionGoal> goals = new ArrayList<>();
         for (Object entry : list(record.get(GOALS))) {
             if (entry instanceof Map<?, ?> map) {
-                List<Step> steps = new ArrayList<>();
-                for (Object step : list(map.get("steps"))) {
-                    if (step instanceof Map<?, ?> detail) {
-                        steps.add(new Step(text(detail.get("capability")), text(detail.get("status"))));
-                    }
-                }
+                List<Step> steps = steps(map);
                 goals.add(new SessionGoal(text(map.get("goalId")), text(map.get("description")),
                         text(map.get("inputText")), text(map.get("status")), text(map.get("outcome")),
                         text(map.get("conclusion")), steps));
@@ -143,15 +140,21 @@ public record SessionContext(List<Input> inputs, List<SessionGoal> goals, List<M
         return new SessionContext(inputs, goals, history, agentData);
     }
 
+    private static List<Step> steps(Map<?, ?> map) {
+        List<Step> steps = new ArrayList<>();
+        for (Object step : list(map.get("steps"))) {
+            if (step instanceof Map<?, ?> detail) {
+                steps.add(new Step(text(detail.get("capability")), text(detail.get("status"))));
+            }
+        }
+        return steps;
+    }
+
     private static List<?> list(Object value) {
         return value instanceof List<?> list ? list : List.of();
     }
 
     private static String text(Object value) {
-        return value == null ? null : String.valueOf(value);
-    }
-
-    private static Instant time(Object value) {
-        return value instanceof Instant instant ? instant : null;
+        return Objects.toString(value, null);
     }
 }

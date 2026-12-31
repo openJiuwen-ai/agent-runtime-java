@@ -28,10 +28,8 @@ public record ControlCommand(String agentId, String sessionId, String messageId,
         if (messageId == null || messageId.isBlank()) {
             throw new IllegalArgumentException("messageId is required");
         }
-        if (target == null || (target.goalId() == null) == (target.runId() == null)
-                || (target.runId() != null && action != ControlAction.CANCEL_RUN)
-                || target.interactionId() != null || target.operationId() != null
-                || (target.goalId() == null ? target.runId() : target.goalId()).isBlank()) {
+        if (target == null || target.interactionId() != null || target.operationId() != null
+                || !validTarget(target, action)) {
             throw new IllegalArgumentException("target is required");
         }
         if (action == null) {
@@ -40,5 +38,12 @@ public record ControlCommand(String agentId, String sessionId, String messageId,
         if (subject == null) {
             throw new IllegalArgumentException("subject is required");
         }
+    }
+
+    private static boolean validTarget(Target target, ControlAction action) {
+        if (target.goalId() != null) {
+            return target.runId() == null && !target.goalId().isBlank();
+        }
+        return target.runId() != null && action == ControlAction.CANCEL_RUN && !target.runId().isBlank();
     }
 }

@@ -10,7 +10,6 @@ package com.openjiuwen.service.spec.engine;
  * @since 0.1.6
  */
 public class EngineRequestException extends RuntimeException {
-
     private static final long serialVersionUID = 1L;
 
     private final RuntimeError error;

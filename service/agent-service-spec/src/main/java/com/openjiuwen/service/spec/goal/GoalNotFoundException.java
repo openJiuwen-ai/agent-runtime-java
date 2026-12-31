@@ -10,7 +10,6 @@ package com.openjiuwen.service.spec.goal;
  * @since 0.1.6
  */
 public class GoalNotFoundException extends RuntimeException {
-
     private static final long serialVersionUID = 1L;
 
     /**

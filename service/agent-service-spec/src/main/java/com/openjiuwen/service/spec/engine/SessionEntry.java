@@ -14,11 +14,11 @@ import java.time.Instant;
  *
  * @param time when the entry was recorded
  * @param goalId goal the entry belongs to; {@code null} for a run that has no goal
- * @param fromUser {@code true} for a user input, {@code false} for an agent answer
+ * @param isFromUser {@code true} for a user input, {@code false} for an agent answer
  * @param text content of the entry
  * @since 0.1.6
  */
-public record SessionEntry(Instant time, String goalId, boolean fromUser, String text) {
+public record SessionEntry(Instant time, String goalId, boolean isFromUser, String text) {
 
     public SessionEntry {
         if (time == null) {

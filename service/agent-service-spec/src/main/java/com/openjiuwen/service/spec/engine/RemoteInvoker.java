@@ -16,7 +16,6 @@ import reactor.core.publisher.Mono;
  * @since 0.1.6
  */
 public interface RemoteInvoker {
-
     /**
      * Calls a remote capability.
      *

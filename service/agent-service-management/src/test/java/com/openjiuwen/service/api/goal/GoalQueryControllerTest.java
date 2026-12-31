@@ -4,6 +4,11 @@
 
 package com.openjiuwen.service.api.goal;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
 import com.openjiuwen.service.api.autoconfigure.GoalApiAutoConfiguration;
 import com.openjiuwen.service.goal.InMemoryGoalService;
 import com.openjiuwen.service.spec.engine.RuntimeEngine;
@@ -25,14 +30,15 @@ import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
-
+/**
+ * Checks goal visibility and aggregation in the read-only API.
+ *
+ * @since 0.1.6
+ */
 class GoalQueryControllerTest {
     private static final String ROOT = "/v1/agents/travel/goals";
     private static final TrustedSubject OWNER = new TrustedSubject("t", "u", "s", "p");
+
     private final GoalService goals = new InMemoryGoalService();
     private final WebApplicationContextRunner host = new WebApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(GoalApiAutoConfiguration.class))
@@ -63,7 +69,8 @@ class GoalQueryControllerTest {
                     .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
             String path = ROOT + "/" + goal.getGoalId();
             mvc.perform(get(path).requestAttr(EntryAccess.SUBJECT, OWNER)).andExpect(status().isOk())
-                    .andExpect(jsonPath("$.status").value("WAITING")).andExpect(jsonPath("$.waitReason").value("USER_INPUT"))
+                    .andExpect(jsonPath("$.status").value("WAITING")).andExpect(jsonPath("$.waitReason")
+                            .value("USER_INPUT"))
                     .andExpect(jsonPath("$.goalId").value(goal.getGoalId()));
             mvc.perform(get(path + "/history").requestAttr(EntryAccess.SUBJECT, OWNER))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.statusChanges.length()").value(2));
@@ -95,11 +102,34 @@ class GoalQueryControllerTest {
             mvc.perform(get(ROOT + "/statistics?session_id=C2").requestAttr(EntryAccess.SUBJECT, OWNER))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1));
             for (String path : new String[] {ROOT, ROOT + "/statistics"}) {
+                mvc.perform(get(path).header("status", "invalid").requestAttr(EntryAccess.SUBJECT, OWNER))
+                        .andExpect(status().isOk());
+                mvc.perform(get(path + "?closed_from=invalid").requestAttr(EntryAccess.SUBJECT, OWNER))
+                        .andExpect(status().isBadRequest());
                 mvc.perform(get(path + "?status=CLOSED,").requestAttr(EntryAccess.SUBJECT, OWNER))
                         .andExpect(status().isBadRequest());
                 mvc.perform(get(path + "?closed_from=2026-01-02T00:00:00Z&closed_to=2026-01-01T00:00:00Z")
                         .requestAttr(EntryAccess.SUBJECT, OWNER)).andExpect(status().isBadRequest());
             }
+        });
+    }
+
+    @Test
+    void listAndStatisticsUseOnlyExplicitRequestFilters() {
+        create("u", "t", "s", "p");
+        goals.create(new CreateGoal("travel", "C2", "t", "u", "other", "s", "p"));
+        host.run(ctx -> {
+            MockMvc mvc = MockMvcBuilders.standaloneSetup(ctx.getBean(GoalQueryController.class)).build();
+            mvc.perform(get(ROOT).param("session_id[]", "C1").param("!status", "CLOSED")
+                            .requestAttr(EntryAccess.SUBJECT, OWNER))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                    .andExpect(jsonPath("$[0].sessionId").value("C1"));
+            mvc.perform(get(ROOT + "/statistics").param("status[]", "CLOSED")
+                            .requestAttr(EntryAccess.SUBJECT, OWNER))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
+            mvc.perform(get(ROOT + "/statistics").param("session_id", "C2").param("session_id[]", "missing")
+                            .param("status", "CLOSED", "ACTIVE").requestAttr(EntryAccess.SUBJECT, OWNER))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1));
         });
     }
 

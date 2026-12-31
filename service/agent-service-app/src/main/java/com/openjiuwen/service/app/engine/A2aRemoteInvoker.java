@@ -4,24 +4,25 @@
 
 package com.openjiuwen.service.app.engine;
 
+import com.openjiuwen.service.app.controller.a2a.A2aPartContent;
 import com.openjiuwen.service.app.controller.a2a.client.A2ARemoteAgentClient;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteAgentCaller;
 import com.openjiuwen.service.app.controller.a2a.client.RemoteCallOutcome;
-import com.openjiuwen.service.spec.engine.RemoteOutcome;
 import com.openjiuwen.service.spec.engine.RemoteInvoker;
+import com.openjiuwen.service.spec.engine.RemoteOutcome;
 import com.openjiuwen.service.spec.engine.RemoteResult;
 import com.openjiuwen.service.spec.engine.RemoteResultSink;
-import com.openjiuwen.service.app.controller.a2a.A2aPartContent;
+import com.openjiuwen.service.spec.internal.CallbackInvoker;
 
+import reactor.core.publisher.Mono;
+
+import org.a2aproject.sdk.spec.Task;
 import org.a2aproject.sdk.spec.TaskState;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-
-import org.a2aproject.sdk.spec.Task;
-import reactor.core.publisher.Mono;
 
 /**
  * Calls remote capabilities that are A2A agents.
@@ -87,7 +88,12 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
         catalog = remoteAgents;
     }
 
-    /** Whether results of the remote agent can arrive through the callback. */
+    /**
+     * Whether results of the remote agent can arrive through the callback.
+     *
+     * @param agentName name used to look up the remote agent
+     * @return whether the provider can deliver results by callback
+     */
     private boolean callbackPossible(String agentName) {
         if (callbackUrl == null || catalog == null) {
             return false;
@@ -180,10 +186,10 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
             Operation operation = entry.getValue();
             // The task is matched by its identifier, or by the context of the call when the
             // remote agent reports the outcome before it said which task it opened.
-            boolean known = task.id().equals(operation.remoteTaskId)
+            boolean isKnown = task.id().equals(operation.remoteTaskId)
                     || operation.remoteTaskId == null && task.contextId() != null
                             && task.contextId().equals(operation.contextId);
-            if (known) {
+            if (isKnown) {
                 // The task is handled only when the engine took it; otherwise the caller is told
                 // so, for example when the goal closed before the result arrived.
                 return target != null && target.accept(outcomeOf(entry.getKey(), outcomeOf(task), new Artifacts()));
@@ -199,15 +205,11 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
             metadata.put(CALLBACK_URL, callbackUrl);
             metadata.put(CALLBACK_ID, "push-" + operation.contextId);
         }
-        com.openjiuwen.service.app.controller.a2a.client.RemoteCall call = new com.openjiuwen.service.app.controller.a2a.client.RemoteCall(operation.agentName, message, operation.contextId,
+        com.openjiuwen.service.app.controller.a2a.client.RemoteCall call =
+                new com.openjiuwen.service.app.controller.a2a.client.RemoteCall(operation.agentName, message,
+                operation.contextId,
                 isReply ? operation.remoteTaskId : null, metadata, Map.of(), true);
-        try {
-            return caller.callOutcome(call, artifacts);
-        } catch (RuntimeException failure) {
-            CompletableFuture<RemoteCallOutcome> failed = new CompletableFuture<>();
-            failed.completeExceptionally(failure);
-            return failed;
-        }
+        return CallbackInvoker.call(() -> caller.callOutcome(call, artifacts), CompletableFuture::failedFuture);
     }
 
     /**
@@ -217,9 +219,13 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
      * @param outcome outcome of the A2A client
      * @return the outcome for the runtime engine
      */
+
     /**
      * Whether an outcome only says that the remote agent took the work and will call back. The
      * client reports this case as a question with a fixed prompt.
+     *
+     * @param outcome response from the remote client
+     * @return whether the client expects a later callback
      */
     private static boolean isPending(RemoteCallOutcome outcome) {
         TaskState state = outcome.remoteState();
@@ -227,7 +233,8 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
                 && A2ARemoteAgentClient.CALLBACK_PENDING_PROMPT.equals(outcome.inputPrompt());
     }
 
-    private RemoteResult outcomeOf(String operationId, RemoteCallOutcome outcome, Artifacts artifacts) {
+    private RemoteResult outcomeOf(String operationId, RemoteCallOutcome response, Artifacts artifacts) {
+        RemoteCallOutcome outcome = response;
         // A remote agent may state the outcome of an existing task without repeating what the
         // task produced; what it produced during the call is then the result.
         if (outcome.remoteState() == TaskState.TASK_STATE_COMPLETED && (outcome.result() == null
@@ -252,7 +259,12 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
         return new RemoteResult(operationId, RemoteOutcome.FAILED, reason, null);
     }
 
-    /** Reads a task that a remote agent delivered from its outcome. */
+    /**
+     * Reads a task that a remote agent delivered from its outcome.
+     *
+     * @param task task returned by the remote agent
+     * @return outcome derived from the terminal or waiting task state
+     */
     private static RemoteCallOutcome outcomeOf(Task task) {
         TaskState state = task.status() == null || task.status().state() == null ? TaskState.TASK_STATE_FAILED
                 : task.status().state();
@@ -311,7 +323,11 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
             }
         }
 
-        /** What was produced, as text; empty when the remote agent produced nothing. */
+        /**
+         * What was produced, as text; empty when the remote agent produced nothing.
+         *
+         * @return accumulated artifact text, possibly empty
+         */
         String text() {
             return text.toString();
         }
@@ -330,7 +346,12 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
         }
     }
 
-    /** The text to send: the message of the request, or the request itself. */
+    /**
+     * The text to send: the message of the request, or the request itself.
+     *
+     * @param call outbound remote operation
+     * @return text of the outbound request
+     */
     private static String messageOf(com.openjiuwen.service.spec.engine.RemoteCall call) {
         Object request = call.payload();
         if (call.payload() instanceof Map<?, ?> map && map.get("message") != null) {
@@ -339,7 +360,12 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
         return String.valueOf(request);
     }
 
-    /** The context of the request, sent as metadata of the A2A message. */
+    /**
+     * The context of the request, sent as metadata of the A2A message.
+     *
+     * @param call outbound remote operation
+     * @return metadata to include with the remote message
+     */
     private static Map<String, Object> contextOf(com.openjiuwen.service.spec.engine.RemoteCall call) {
         if (call.payload() instanceof Map<?, ?> map && map.get("context") instanceof Map<?, ?> context) {
             Map<String, Object> metadata = new LinkedHashMap<>();
@@ -349,7 +375,12 @@ public final class A2aRemoteInvoker implements RemoteInvoker, RemoteResultCallba
         return Map.of();
     }
 
-    /** The A2A context of an operation: one per goal, so that a remote agent sees one conversation. */
+    /**
+     * The A2A context of an operation: one per goal, so that a remote agent sees one conversation.
+     *
+     * @param call outbound remote operation
+     * @return conversation identifier for the remote operation
+     */
     private static String contextIdOf(com.openjiuwen.service.spec.engine.RemoteCall call) {
         return call.goalId() == null || call.goalId().isBlank() ? call.operationId() : call.goalId() + '_'
                 + call.operationId();

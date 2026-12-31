@@ -24,6 +24,7 @@ import java.util.Map;
 /** A single response writer owns all wire framing, including the resume cursor. */
 final class RestWriter {
     private static final ObjectMapper JSON = new ObjectMapper();
+
     private final HttpServletResponse response;
 
     RestWriter(HttpServletResponse response) {
@@ -38,8 +39,8 @@ final class RestWriter {
         write(status, MediaType.APPLICATION_JSON_VALUE, encode(event, body, customizer));
     }
 
-    void frame(RestEvent event, boolean observing, RestMessageCustomizer customizer) {
-        String cursor = observing && event.sequence() != null ? "id: " + event.sequence() + "\n" : "";
+    void frame(RestEvent event, boolean isObserving, RestMessageCustomizer customizer) {
+        String cursor = isObserving && event.sequence() != null ? "id: " + event.sequence() + "\n" : "";
         String data = encode(event, DefaultRestResponseEncoder.envelope(event), customizer);
         write(HttpServletResponse.SC_OK, MediaType.TEXT_EVENT_STREAM_VALUE,
                 "event: " + event.name() + "\n" + cursor + "data: " + data + "\n\n");

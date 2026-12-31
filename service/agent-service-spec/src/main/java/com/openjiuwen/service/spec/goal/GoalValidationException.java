@@ -14,7 +14,6 @@ import java.util.List;
  * @since 0.1.6
  */
 public class GoalValidationException extends RuntimeException {
-
     private static final long serialVersionUID = 1L;
 
     private final String goalId;

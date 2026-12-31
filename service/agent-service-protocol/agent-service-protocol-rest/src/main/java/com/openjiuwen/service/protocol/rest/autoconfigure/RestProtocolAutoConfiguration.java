@@ -24,7 +24,11 @@ import org.springframework.util.StringUtils;
 
 import java.time.Duration;
 
-/** Independent Servlet MVC entry points over the host's RuntimeEngine. */
+/**
+ * Independent Servlet MVC entry points over the host's RuntimeEngine.
+ *
+ * @since 0.1.6
+ */
 @AutoConfiguration(afterName = "com.openjiuwen.service.app.autoconfigure.RuntimeEngineAutoConfiguration")
 @ConditionalOnBean(RuntimeEngine.class)
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
@@ -62,7 +66,8 @@ public class RestProtocolAutoConfiguration {
         @Override
         public boolean matches(org.springframework.context.annotation.ConditionContext context,
                 org.springframework.core.type.AnnotatedTypeMetadata metadata) {
-            return !StringUtils.hasText(context.getEnvironment().getProperty("openjiuwen.service.custom-rest.query-path"));
+            return !StringUtils.hasText(context.getEnvironment()
+                    .getProperty("openjiuwen.service.custom-rest.query-path"));
         }
     }
 }

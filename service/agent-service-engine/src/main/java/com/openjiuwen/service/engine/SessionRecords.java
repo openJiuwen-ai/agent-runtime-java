@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * What the runtime engine writes into the part of the context that all goals of a session share.
@@ -36,11 +37,13 @@ import java.util.Map;
  * @since 0.1.6
  */
 final class SessionRecords {
-
     private static final Logger log = LoggerFactory.getLogger(SessionRecords.class);
 
     /** How many inputs and how many entries of the conversation are kept for one session. */
     private static final int LIMIT = 200;
+
+    /** How many entries of the conversation are handed to a goal at most. */
+    private static final int SHARED_ENTRIES_LIMIT = 40;
 
     private final GoalService goals;
 
@@ -124,12 +127,12 @@ final class SessionRecords {
         note(record, false, text);
     }
 
-    private void note(GoalRecord record, boolean fromUser, String text) {
+    private void note(GoalRecord record, boolean isFromUser, String text) {
         if (goals == null || text == null || text.isBlank()) {
             return;
         }
         String goalId = record.hasGoal() ? record.goalId() : null;
-        Map<String, Object> entry = conversationEntry(goalId, fromUser, text);
+        Map<String, Object> entry = conversationEntry(goalId, isFromUser, text);
         SessionKey key = key(record);
         try {
             goals.updateSessionRecord(key, stored -> Map.of(SessionContext.HISTORY,
@@ -140,9 +143,9 @@ final class SessionRecords {
         }
     }
 
-    private static Map<String, Object> conversationEntry(String goalId, boolean fromUser, String text) {
+    private static Map<String, Object> conversationEntry(String goalId, boolean isFromUser, String text) {
         Map<String, Object> entry = new LinkedHashMap<>();
-        entry.put("fromUser", fromUser);
+        entry.put("fromUser", isFromUser);
         entry.put("text", text);
         entry.put("goalId", goalId);
         return entry;
@@ -154,16 +157,16 @@ final class SessionRecords {
      * The goal's own words are left out: the run carries them already.
      *
      * @param record the goal
-     * @return the shared part for the goal, or {@code null} when the goal refers to none
+     * @return the shared part for the goal, or empty when the goal refers to none
      */
-    Map<String, Object> sharedFor(GoalRecord record) {
+    Optional<Map<String, Object>> sharedFor(GoalRecord record) {
         if (goals == null || !record.hasGoal()) {
-            return null;
+            return Optional.empty();
         }
         try {
             Long baseline = goals.read(record.goalId()).getSharedBaseline();
             if (baseline == null) {
-                return null;
+                return Optional.empty();
             }
             SessionKey key = key(record);
             Map<String, Object> shared = goals.readSessionRecord(key);
@@ -178,18 +181,21 @@ final class SessionRecords {
                 }
             }
             result.put("conversation", conversation);
-            return result;
+            return Optional.of(result);
         } catch (GoalValidationException | GoalNotFoundException rejected) {
             log.debug("Shared part of the session was not read goalId={} reason={}", record.goalId(),
                     rejected.getMessage());
-            return null;
+            return Optional.empty();
         }
     }
 
-    /** How many entries of the conversation are handed to a goal at most. */
-    private static final int SHARED_ENTRIES_LIMIT = 40;
-
-    /** Whether an entry is what was said in the goal itself; the run carries that already. */
+    /**
+     * Whether an entry is what was said in the goal itself; the run carries that already.
+     *
+     * @param entry conversation entry to inspect
+     * @param goalId identifier of the goal
+     * @return whether the entry belongs to the given goal
+     */
     private static boolean isOwn(Object entry, String goalId) {
         return entry instanceof Map<?, ?> map && goalId.equals(map.get("goalId"));
     }
@@ -231,18 +237,18 @@ final class SessionRecords {
             SessionKey key = key(record);
             goals.updateSessionRecord(key, stored -> {
                 List<Object> told = new ArrayList<>();
-                boolean replaced = false;
+                boolean isReplaced = false;
                 for (Object entry : list(stored.get(SessionContext.GOALS))) {
                     if (entry instanceof Map<?, ?> map && context.getGoalId().equals(map.get("goalId"))) {
                         // What started the goal stays as it was told when the goal was created.
                         goal.put("inputText", map.get("inputText"));
-                        replaced = true;
+                        isReplaced = true;
                         told.add(goal);
                     } else {
                         told.add(entry);
                     }
                 }
-                if (!replaced) {
+                if (!isReplaced) {
                     goal.put("inputText", inputText);
                     told.add(goal);
                 }
@@ -254,7 +260,12 @@ final class SessionRecords {
         }
     }
 
-    /** The steps of the latest plan of a goal, as the session tells them: what each step is and how it stands. */
+    /**
+     * The steps of the latest plan of a goal, as the session tells them: what each step is and how it stands.
+     *
+     * @param context goal whose latest plan supplies the steps
+     * @return capabilities and statuses in the latest plan
+     */
     private static List<Map<String, Object>> stepsOf(GoalContext context) {
         List<GoalPlan> plans = context.getPlans();
         List<Map<String, Object>> steps = new ArrayList<>();
@@ -273,10 +284,12 @@ final class SessionRecords {
         List<Object> entries = new ArrayList<>(list(record.get(name)));
         if (SessionContext.HISTORY.equals(name)) {
             // Every entry of the conversation has a number: a goal refers to the conversation by it.
-            entry = new LinkedHashMap<>(entry);
-            entry.put("seq", lastSequence(record) + 1);
+            Map<String, Object> numbered = new LinkedHashMap<>(entry);
+            numbered.put("seq", lastSequence(record) + 1);
+            entries.add(numbered);
+        } else {
+            entries.add(entry);
         }
-        entries.add(entry);
         while (entries.size() > LIMIT) {
             entries.remove(0);
         }

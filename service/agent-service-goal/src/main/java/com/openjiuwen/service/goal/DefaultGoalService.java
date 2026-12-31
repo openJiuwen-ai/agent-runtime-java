@@ -16,6 +16,7 @@ import com.openjiuwen.service.spec.goal.GoalSummary;
 import com.openjiuwen.service.spec.goal.GoalValidationException;
 import com.openjiuwen.service.spec.goal.GoalViolation;
 import com.openjiuwen.service.spec.goal.SessionKey;
+import com.openjiuwen.service.spec.internal.CallbackInvoker;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -51,14 +52,38 @@ public class DefaultGoalService implements GoalService {
 
     private final GoalStore store;
     private final Clock clock;
+
     // Bound lock memory independently of goal retention. Only writers to the same stripe serialize.
     private final Object[] commitLocks = java.util.stream.Stream.generate(Object::new).limit(256).toArray();
 
-    private Object commitLock(String goalId) {
-        return commitLocks[Math.floorMod(goalId.hashCode(), commitLocks.length)];
+    private final List<Consumer<GoalChange>> listeners = new CopyOnWriteArrayList<>();
+
+    /**
+     * Creates a service that keeps its contexts in memory and uses the system clock.
+     */
+    public DefaultGoalService() {
+        this(new InMemoryGoalStore(), Clock.systemUTC());
     }
 
-    private final List<Consumer<GoalChange>> listeners = new CopyOnWriteArrayList<>();
+    /**
+     * Creates a service over a store, using the system clock.
+     *
+     * @param store where the contexts are kept
+     */
+    public DefaultGoalService(GoalStore store) {
+        this(store, Clock.systemUTC());
+    }
+
+    /**
+     * Creates a service over a store with a given clock.
+     *
+     * @param store where the contexts are kept
+     * @param clock clock used for timestamps
+     */
+    public DefaultGoalService(GoalStore store, Clock clock) {
+        this.store = store;
+        this.clock = clock;
+    }
 
     /**
      * A change of the state of a goal, told to the listeners of the service.
@@ -96,39 +121,13 @@ public class DefaultGoalService implements GoalService {
      */
     private void announce(String goalId, GoalStatus previous, GoalContext context) {
         for (Consumer<GoalChange> listener : listeners) {
-            try {
-                listener.accept(new GoalChange(goalId, previous, copyOf(context)));
-            } catch (RuntimeException failure) {
-                log.warn("Goal observer failed goalId={}", goalId, failure);
-            }
+            CallbackInvoker.run(() -> listener.accept(new GoalChange(goalId, previous, copyOf(context))),
+                    failure -> log.warn("Goal observer failed goalId={}", goalId, failure));
         }
     }
 
-    /**
-     * Creates a service that keeps its contexts in memory and uses the system clock.
-     */
-    public DefaultGoalService() {
-        this(new InMemoryGoalStore(), Clock.systemUTC());
-    }
-
-    /**
-     * Creates a service over a store, using the system clock.
-     *
-     * @param store where the contexts are kept
-     */
-    public DefaultGoalService(GoalStore store) {
-        this(store, Clock.systemUTC());
-    }
-
-    /**
-     * Creates a service over a store with a given clock.
-     *
-     * @param store where the contexts are kept
-     * @param clock clock used for timestamps
-     */
-    public DefaultGoalService(GoalStore store, Clock clock) {
-        this.store = store;
-        this.clock = clock;
+    private Object commitLock(String goalId) {
+        return commitLocks[Math.floorMod(goalId.hashCode(), commitLocks.length)];
     }
 
     @Override
@@ -172,9 +171,8 @@ public class DefaultGoalService implements GoalService {
                 throw new GoalValidationException(context.getGoalId(), List.of(new GoalViolation("revision",
                         GoalViolation.CODE_STALE, "read the current goal before applying the change")));
             }
-            GoalViolation change = GoalRules.checkStateChange(current.getStatus(), context.getStatus());
-            if (change != null) {
-                violations.add(change);
+            GoalRules.checkStateChange(current.getStatus(), context.getStatus(), violations);
+            if (!violations.isEmpty()) {
                 throw new GoalValidationException(context.getGoalId(), violations);
             }
             GoalContext next = apply(current, context);
@@ -357,16 +355,21 @@ public class DefaultGoalService implements GoalService {
     }
 
     private static boolean matches(GoalContext goal, GoalQuery query) {
-        boolean byAgent = query.agentId() == null || query.agentId().equals(goal.getAgentId());
-        boolean bySession = query.sessionId() == null || query.sessionId().equals(goal.getSessionId());
-        boolean byUser = query.userId() == null || query.userId().equals(goal.getUserId());
-        boolean byStatus = query.statuses().isEmpty() || query.statuses().contains(goal.getStatus());
-        boolean byClosingTime = query.closedFrom() == null && query.closedTo() == null
+        boolean isAgentMatch = query.agentId() == null || query.agentId().equals(goal.getAgentId());
+        boolean isSessionMatch = query.sessionId() == null || query.sessionId().equals(goal.getSessionId());
+        boolean isUserMatch = query.userId() == null || query.userId().equals(goal.getUserId());
+        boolean isStatusMatch = query.statuses().isEmpty() || query.statuses().contains(goal.getStatus());
+        boolean isClosingTimeMatch = query.closedFrom() == null && query.closedTo() == null
                 || goal.getClosedAt() != null && query.acceptsClosedAt(goal.getClosedAt());
-        return byAgent && bySession && byUser && byStatus && byClosingTime;
+        return isAgentMatch && isSessionMatch && isUserMatch && isStatusMatch && isClosingTimeMatch;
     }
 
-    /** Returns a copy so that the stored context changes only through a commit. */
+    /**
+     * Returns a copy so that the stored context changes only through a commit.
+     *
+     * @param source context to copy
+     * @return independent copy of the supplied context
+     */
     private static GoalContext copyOf(GoalContext source) {
         GoalContext copy = new GoalContext();
         copy.setGoalId(source.getGoalId());
@@ -399,7 +402,7 @@ public class DefaultGoalService implements GoalService {
     }
 
     private static Duration average(List<Duration> durations) {
-        long totalNanos = 0;
+        long totalNanos = 0L;
         for (Duration duration : durations) {
             totalNanos += duration.toNanos();
         }
