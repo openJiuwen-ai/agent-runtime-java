@@ -26,7 +26,6 @@ import org.springframework.context.annotation.Bean;
  */
 @AutoConfiguration(after = HeartbeatAutoConfiguration.class)
 public class AgentServerHeartbeatAutoConfiguration {
-
     /**
      * Provides the backend behind the agent's heartbeat tools.
      *

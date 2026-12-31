@@ -195,6 +195,29 @@ class HarnessHeartbeatToolsTest {
     }
 
     @Test
+    void updateJob_rejectsMissingRequiredFieldWithReadableMessage() {
+        RecordingBackend backend = new RecordingBackend();
+
+        // The schema rejects the call before the function runs when it is applied; the function guards anyway.
+        assertThatThrownBy(() -> tool(backend, context("session-1"), "heartbeat_update_job")
+                .invoke(Map.of("job_id", "job-1")))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("Missing required field: patch");
+        assertThat(backend.jobIds).isEmpty();
+    }
+
+    @Test
+    void toggleJob_rejectsMissingRequiredFieldWithoutPassingNullToBackend() {
+        RecordingBackend backend = new RecordingBackend();
+
+        assertThatThrownBy(() -> tool(backend, context("session-1"), "heartbeat_toggle_job")
+                .invoke(Map.of("job_id", "job-1")))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("Missing required field: enabled");
+        assertThat(backend.enabledFlags).isEmpty();
+    }
+
+    @Test
     void deleteJob_delegatesWithJobId() throws Exception {
         RecordingBackend backend = new RecordingBackend();
 

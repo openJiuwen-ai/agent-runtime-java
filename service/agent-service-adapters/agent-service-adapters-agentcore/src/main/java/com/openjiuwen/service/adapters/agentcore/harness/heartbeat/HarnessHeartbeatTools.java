@@ -214,12 +214,8 @@ public final class HarnessHeartbeatTools {
         ToolCard card = new ToolCard(UPDATE_JOB, UPDATE_JOB, UPDATE_JOB_DESCRIPTION, schema);
         return new LocalFunction(card, (LocalFunction.ContextFunction) (inputs, kwargs) -> {
             requireSession(context);
-            // The schema already guarantees patch is an object; copy it so the backend cannot mutate the inputs.
-            Map<String, Object> patch = new LinkedHashMap<>();
-            Object raw = inputs == null ? null : inputs.get("patch");
-            for (Map.Entry<?, ?> entry : ((Map<?, ?>) raw).entrySet()) {
-                patch.put(String.valueOf(entry.getKey()), entry.getValue());
-            }
+            // Copy the patch so the backend cannot mutate the inputs.
+            Map<String, Object> patch = requirePatch(inputs);
             return backend.updateJob(requireJobId(inputs), patch, context);
         });
     }
@@ -240,8 +236,7 @@ public final class HarnessHeartbeatTools {
                 objectSchema(properties, List.of("job_id", "enabled")));
         return new LocalFunction(card, (LocalFunction.ContextFunction) (inputs, kwargs) -> {
             requireSession(context);
-            // The schema already guarantees enabled is a boolean.
-            return backend.toggleJob(requireJobId(inputs), (Boolean) inputs.get("enabled"), context);
+            return backend.toggleJob(requireJobId(inputs), requireEnabled(inputs), context);
         });
     }
 
@@ -350,8 +345,28 @@ public final class HarnessHeartbeatTools {
         return jobId;
     }
 
-    private static boolean boolOr(Map<String, Object> inputs, String key, boolean fallback) {
+    private static Map<String, Object> requirePatch(Map<String, Object> inputs) {
+        Object raw = inputs == null ? null : inputs.get("patch");
+        if (!(raw instanceof Map<?, ?> rawPatch)) {
+            throw new IllegalArgumentException("patch is required");
+        }
+        Map<String, Object> patch = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : rawPatch.entrySet()) {
+            patch.put(String.valueOf(entry.getKey()), entry.getValue());
+        }
+        return patch;
+    }
+
+    private static boolean requireEnabled(Map<String, Object> inputs) {
+        Object raw = inputs == null ? null : inputs.get("enabled");
+        if (!(raw instanceof Boolean isEnabled)) {
+            throw new IllegalArgumentException("enabled must be boolean");
+        }
+        return isEnabled;
+    }
+
+    private static boolean boolOr(Map<String, Object> inputs, String key, boolean isDefaultTrue) {
         Object raw = inputs == null ? null : inputs.get(key);
-        return raw == null ? fallback : Boolean.TRUE.equals(raw);
+        return raw == null ? isDefaultTrue : Boolean.TRUE.equals(raw);
     }
 }

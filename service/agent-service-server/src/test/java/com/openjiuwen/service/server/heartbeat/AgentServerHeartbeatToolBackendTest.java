@@ -4,6 +4,9 @@
 
 package com.openjiuwen.service.server.heartbeat;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
 import com.openjiuwen.service.adapters.agentcore.harness.heartbeat.HarnessHeartbeatContext;
 import com.openjiuwen.service.heartbeat.HeartbeatException;
 import com.openjiuwen.service.heartbeat.HeartbeatJobService;
@@ -21,9 +24,6 @@ import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Tests for {@link AgentServerHeartbeatToolBackend}: the agent tool path against the real job service.
@@ -232,7 +232,11 @@ class AgentServerHeartbeatToolBackendTest {
     }
 
     private static String id(Map<String, Object> job) {
-        return (String) job.get("id");
+        Object value = job.get("id");
+        if (value instanceof String jobId) {
+            return jobId;
+        }
+        return String.valueOf(value);
     }
 
     @SuppressWarnings("unchecked")

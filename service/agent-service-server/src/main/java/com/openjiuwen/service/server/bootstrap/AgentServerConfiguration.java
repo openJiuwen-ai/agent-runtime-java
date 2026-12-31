@@ -683,6 +683,7 @@ public class AgentServerConfiguration {
      * @param sourceSkills access to the skill sources, for prebuilt skills that name one
      * @param packaged connects the servers of a turn and renews the login of a package once
      * @param cronBackendProvider provider of the cron tool backend, absent when cron is disabled
+     * @param heartbeatBackendProvider provider of the heartbeat tool backend, absent when heartbeat is disabled
      * @return the routing handler
      */
     @Bean(destroyMethod = "close")
