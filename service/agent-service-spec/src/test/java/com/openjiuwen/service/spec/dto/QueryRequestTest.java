@@ -29,7 +29,7 @@ class QueryRequestTest {
         assertThat(ServeRequest.fromQueryRequest(request).getModelName()).isEqualTo("model-b");
         assertThat(mapper.readValue("{\"model_name\":null}", QueryRequest.class).getModelName()).isNull();
         assertThat(mapper.readValue("{}", QueryRequest.class).getModelName()).isNull();
-        for (String value : List.of("42", "true", "[]", "{}", "\"  \"")) {
+        for (String value : List.of("42", "true", "[]", "{}", "\"  \"", "\"\u3000\"", "\" \u3000 \"")) {
             assertThatThrownBy(() ->
                 mapper.readValue("{\"model_name\":" + value + "}", QueryRequest.class))
                 .hasRootCauseInstanceOf(IllegalArgumentException.class);
