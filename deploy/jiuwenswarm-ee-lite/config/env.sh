@@ -10,13 +10,14 @@
 : "${BIND_HOST:=127.0.0.1}"
 
 # ---- 仓库路径(服务代码所在目录) ----
-# 四类服务全部取 agent-runtime / agent-gateway / jiuwenswarm 三仓:00-repos.sh
+# 服务全部取 agent-runtime / agent-gateway / jiuwenswarm / agent-memory 四仓:00-repos.sh
 # 从 git 仓 clone 到 run/repos/ 下(缺则克隆、在则更新),venv/构建产物
 # 均落在各自仓内;dev 模式(.env.custom)可把整仓定向到宿主机检出。
 # identity/manager/manager_web 与 runtime 同属 agent-runtime 仓,一并走 clone。
 : "${REPO_GATEWAY:=$RUN_DIR/repos/agent-gateway}"
 : "${REPO_JIUWENCLAW:=$RUN_DIR/repos/jiuwenswarm}"
 : "${REPO_RUNTIME:=$RUN_DIR/repos/agent-runtime}"
+: "${REPO_AGENT_MEMORY:=$RUN_DIR/repos/agent-memory}"
 
 # ---- dev 模式(.env.custom 可选;见该文件内的规则说明) ----
 # MODE=dev 且设置了对应 *_CODE_PATH 的仓:代码定向到宿主机开发检出,
@@ -33,6 +34,7 @@ case "$(printf '%s' "${MODE:-product}" | tr '[:upper:]' '[:lower:]')" in
 esac
 
 REPO_DEV_RUNTIME=0 REPO_DEV_GATEWAY=0 REPO_DEV_JIUWENCLAW=0 REPO_DEV_JAVA_AGENT=0 REPO_DEV_AGENT_CORE=0
+REPO_DEV_AGENT_MEMORY=0
 if (( _DEV_MODE )); then
   if [[ -n "${RUNTIME_CODE_PATH:-}" ]]; then
     REPO_RUNTIME="$RUNTIME_CODE_PATH";  REPO_DEV_RUNTIME=1
@@ -49,6 +51,9 @@ if (( _DEV_MODE )); then
   if [[ -n "${AGENT_CORE_CODE_PATH:-}" ]]; then
     REPO_DEV_AGENT_CORE=1
   fi
+  if [[ -n "${AGENT_MEMORY_CODE_PATH:-}" ]]; then
+    REPO_AGENT_MEMORY="$AGENT_MEMORY_CODE_PATH"; REPO_DEV_AGENT_MEMORY=1
+  fi
 fi
 unset _DEV_MODE ENV_CUSTOM_FILE
 
@@ -64,6 +69,7 @@ _check_dev_checkout() {
 _check_dev_checkout runtime     "$REPO_RUNTIME"    "$REPO_DEV_RUNTIME"
 _check_dev_checkout gateway     "$REPO_GATEWAY"    "$REPO_DEV_GATEWAY"
 _check_dev_checkout jiuwenswarm "$REPO_JIUWENCLAW" "$REPO_DEV_JIUWENCLAW"
+_check_dev_checkout agent-memory "$REPO_AGENT_MEMORY" "$REPO_DEV_AGENT_MEMORY"
 unset -f _check_dev_checkout
 
 # uv 包源(所有 uv 操作统一走它;默认值兜底,通常由 .env.custom 提供)
@@ -81,6 +87,7 @@ unset -f _check_dev_checkout
 : "${PORT_USER_BACKEND:=19013}"
 # mock LLM(OpenAI 兼容假端点;seed 模型模板 api_base 指向这里,验证 pod→LLM 链)
 : "${PORT_MOCK_LLM:=65501}"
+: "${PORT_AGENT_MEMORY:=8137}"
 
 # ---- 数据与运行目录 ----
 : "${DATA_DIR:=$RUN_DIR/data}"
@@ -118,6 +125,21 @@ esac
 : "${MAVEN_CMD:=mvn}"
 JAVA_AGENT_JAR="$RUN_DIR/java/agent-lite-server.jar"
 JAVA_AGENT_LAUNCHER="$ROOT/tools/java_agent_launcher.py"
+
+# ---- agent-memory 2.0 local service ----
+: "${AGENT_MEMORY_BRANCH:=develop}"
+: "${AGENT_MEMORY_REPO_URL:=https://gitcode.com/openJiuwen/agent-memory.git}"
+# agent-memory 的 Markdown 真源及由其派生的 SQLite 文件统一放在 DATA_DIR 下，
+# 不使用上游 config.example.yml 中仅供容器模板使用的 /app/agent-memory/data。
+AGENT_MEMORY_DATA_DIR="$DATA_DIR/agent-memory"
+AGENT_MEMORY_MARKDOWN_ROOT="$AGENT_MEMORY_DATA_DIR/data"
+AGENT_MEMORY_API_KEY_FILE="$AGENT_MEMORY_DATA_DIR/api-key"
+JIUWEN2_ENDPOINT="http://127.0.0.1:$PORT_AGENT_MEMORY"
+: "${JIUWEN2_SCOPE_ORG:=local}"
+: "${JIUWEN2_SCOPE_USER:=developer}"
+# Host-level provider switch. The business MemoryAPI is unchanged; this selects
+# the process-external agent-memory adapter or the in-process lite adapter.
+: "${MEMORY_PROVIDER:=jiuwen2}"
 
 # ---- pod 兼容垫片(sqlite 企业组合的 checkpointer/team_store 补丁) ----
 : "${POD_SHIM_DIR:=$ROOT/pod_shim}"

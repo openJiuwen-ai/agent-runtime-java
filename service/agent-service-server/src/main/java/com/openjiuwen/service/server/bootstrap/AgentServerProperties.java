@@ -8,6 +8,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Function;
 
 /**
@@ -35,6 +36,7 @@ public class AgentServerProperties {
     static final List<String> DATA_DIR_ENVIRONMENT = List.of("AGENT_GATEWAY_DATA_DIR", "JIUWENSWARM_DATA_DIR");
 
     private final Paths paths = new Paths();
+    private final PersonalMemory personalMemory;
     private final Function<String, String> environment;
 
     /**
@@ -51,6 +53,7 @@ public class AgentServerProperties {
      */
     AgentServerProperties(Function<String, String> environment) {
         this.environment = environment;
+        this.personalMemory = new PersonalMemory(environment);
     }
 
     /**
@@ -60,6 +63,15 @@ public class AgentServerProperties {
      */
     public Paths getPaths() {
         return paths;
+    }
+
+    /**
+     * Personal memory Portal settings; disabled in the enterprise edition and in unwired tests.
+     *
+     * @return the personal memory settings
+     */
+    public PersonalMemory getPersonalMemory() {
+        return personalMemory;
     }
 
     /** Path settings. */
@@ -141,6 +153,102 @@ public class AgentServerProperties {
          */
         public void setProjectsFile(String projectsFile) {
             this.projectsFile = projectsFile;
+        }
+    }
+
+    /**
+     * Personal memory endpoint and read-only installation identity.
+     */
+    public static class PersonalMemory {
+        private boolean isEnabled;
+        private String endpoint = "http://127.0.0.1:8137";
+        private String installId = "";
+        private String installHome = "";
+        private long launchTimeoutMs = 15_000L;
+        private final Function<String, String> environment;
+
+        /**
+         * Creates settings bound to the process environment.
+         */
+        public PersonalMemory() {
+            this(System::getenv);
+        }
+
+        PersonalMemory(Function<String, String> environment) {
+            this.environment = environment == null ? name -> null : environment;
+        }
+
+        /**
+         * Returns whether personal memory is enabled.
+         *
+         * @return true when personal memory is enabled
+         */
+        public boolean isEnabled() {
+            return isEnabled;
+        }
+
+        public void setEnabled(boolean isEnabled) {
+            this.isEnabled = isEnabled;
+        }
+
+        public String getEndpoint() {
+            return endpoint;
+        }
+
+        public void setEndpoint(String endpoint) {
+            this.endpoint = endpoint;
+        }
+
+        public String getInstallId() {
+            return installId;
+        }
+
+        public void setInstallId(String installId) {
+            this.installId = installId;
+        }
+
+        public String getInstallHome() {
+            return installHome;
+        }
+
+        public void setInstallHome(String installHome) {
+            this.installHome = installHome;
+        }
+
+        /**
+         * Resolves the Python personal memory home when no explicit directory is configured.
+         *
+         * @return absolute normalized home path, or the platform default
+         */
+        public Path resolveInstallHome() {
+            if (hasText(installHome)) {
+                return Path.of(installHome).toAbsolutePath().normalize();
+            }
+            String override = environment.apply("JIUWEN_MEMORY_HOME");
+            if (hasText(override)) {
+                return Path.of(override).toAbsolutePath().normalize();
+            }
+            String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+            if (os.startsWith("windows")) {
+                String localAppData = environment.apply("LOCALAPPDATA");
+                if (hasText(localAppData)) {
+                    return Path.of(localAppData, "jiuwen-memory").toAbsolutePath().normalize();
+                }
+            }
+            return Path.of(System.getProperty("user.home"), ".jiuwen-memory")
+                    .toAbsolutePath().normalize();
+        }
+
+        public long getLaunchTimeoutMs() {
+            return launchTimeoutMs;
+        }
+
+        public void setLaunchTimeoutMs(long launchTimeoutMs) {
+            if (launchTimeoutMs <= 0) {
+                throw new IllegalArgumentException(
+                        "personal-memory.launch-timeout-ms must be greater than zero");
+            }
+            this.launchTimeoutMs = launchTimeoutMs;
         }
     }
 

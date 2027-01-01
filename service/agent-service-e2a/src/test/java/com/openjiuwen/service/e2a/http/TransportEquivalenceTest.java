@@ -58,6 +58,8 @@ class TransportEquivalenceTest {
 
         // Then
         assertThat(overHttp.userId()).isEqualTo(overWebSocket.userId()).isEqualTo(E2ARequestContext.ANONYMOUS_USER);
+        assertThat(overHttp.tenantIdentity()).isNull();
+        assertThat(overWebSocket.tenantIdentity()).isNull();
         assertThat(overHttp.requestId()).isNotBlank();
         assertThat(overWebSocket.requestId()).isNull();
     }

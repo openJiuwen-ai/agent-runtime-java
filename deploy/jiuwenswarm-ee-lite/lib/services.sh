@@ -8,6 +8,7 @@ GATEWAY_URL="http://127.0.0.1:$PORT_GATEWAY_WEB"
 USER_BACKEND_URL="http://127.0.0.1:$PORT_USER_BACKEND"
 USER_WEB_URL="http://127.0.0.1:$PORT_USER_WEB"
 MANAGER_WEB_URL="http://127.0.0.1:$PORT_MANAGER_WEB"
+AGENT_MEMORY_URL="http://127.0.0.1:$PORT_AGENT_MEMORY"
 
 # PYTHONPATH 条目(Windows 混合斜杠;分号分隔,os.pathsep)
 # 仅 manager 需要:manager venv 自装 openjiuwen_runtime_foundation(editable,
@@ -38,6 +39,187 @@ wait_mock_llm() {
   return 1
 }
 
+memory_provider() {
+  if [[ -n "${MEMORY_PROVIDER:-}" ]]; then
+    case "$MEMORY_PROVIDER" in
+      jiuwen2|lite) printf '%s' "$MEMORY_PROVIDER" ;;
+*) fail "MEMORY_PROVIDER must be jiuwen2 or lite: $MEMORY_PROVIDER"; return 1 ;;
+    esac
+    return 0
+  fi
+  printf '%s' 'jiuwen2'
+}
+
+validated_memory_provider() {
+  local provider
+  provider="$(memory_provider)" || return 1
+  printf '%s' "$provider"
+}
+
+write_java_agent_memory_config() {
+  load_agent_memory_key
+  local provider
+  provider="$(memory_provider)"
+  mkdir -p "$RUN_DIR/java"
+  cat > "$RUN_DIR/java/agent-memory.yml" <<EOF
+openjiuwen:
+  service:
+    middleware:
+      memory:
+        enabled: true
+        provider: $provider
+        endpoint: \${JIUWEN2_ENDPOINT:http://127.0.0.1:8137}
+        encrypted-api-key: \${JIUWEN2_API_KEY:}
+        infer-on-sync: \${MEMORY_INFER_ON_SYNC:false}
+        scope-org: \${JIUWEN2_SCOPE_ORG:local}
+        scope-user: \${JIUWEN2_SCOPE_USER:developer}
+EOF
+}
+
+# ---------- agent-memory 2.0 local service ----------
+ensure_agent_memory_key() {
+  mkdir -p "$AGENT_MEMORY_DATA_DIR"
+  if [[ -f "$AGENT_MEMORY_API_KEY_FILE" && -s "$AGENT_MEMORY_API_KEY_FILE" ]]; then
+    return 0
+  fi
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -hex 32 > "$AGENT_MEMORY_API_KEY_FILE"
+  else
+    "$VENV_AGENT_MEMORY_PY" - "$AGENT_MEMORY_API_KEY_FILE" <<'PY'
+import secrets
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+path.write_text(secrets.token_hex(32), encoding="utf-8")
+PY
+  fi
+  chmod 600 "$AGENT_MEMORY_API_KEY_FILE" 2>/dev/null || true
+}
+
+load_agent_memory_key() {
+  if [[ -z "${JIUWEN2_API_KEY:-}" && -f "$AGENT_MEMORY_API_KEY_FILE" ]]; then
+    local memory_key
+    memory_key=$(cat "$AGENT_MEMORY_API_KEY_FILE")
+    export JIUWEN2_API_KEY="$memory_key"
+    export JIUWEN_MEMORY_API_KEY="$memory_key"
+  fi
+  export JIUWEN2_ENDPOINT="${JIUWEN2_ENDPOINT:-http://127.0.0.1:$PORT_AGENT_MEMORY}"
+}
+
+start_agent_memory() {
+  local provider
+  provider="$(memory_provider)" || return 1
+  if [[ "$provider" != "jiuwen2" ]]; then
+    info "[agent_memory] MEMORY_PROVIDER=$provider，跳过外部 agent-memory 拉起"
+    return 0
+  fi
+  if port_in_use "$PORT_AGENT_MEMORY"; then
+    fail "agent-memory 端口 $PORT_AGENT_MEMORY 已被占用；请先执行 bash 90-stop.sh"
+    return 1
+  fi
+  if [[ -z "${VENV_AGENT_MEMORY_PY:-}" || ! -f "$VENV_AGENT_MEMORY_PY" ]]; then
+    fail "agent-memory venv 不可用,先跑 10-sync.sh"; return 1
+  fi
+  ensure_agent_memory_key
+  mkdir -p "$AGENT_MEMORY_MARKDOWN_ROOT"
+  info "[agent_memory] data root=$(_to_native "$AGENT_MEMORY_MARKDOWN_ROOT")"
+  export JIUWEN2_ENDPOINT="http://127.0.0.1:$PORT_AGENT_MEMORY"
+  local memory_key
+  memory_key=$(cat "$AGENT_MEMORY_API_KEY_FILE")
+  export JIUWEN2_API_KEY="$memory_key"
+  export JIUWEN_MEMORY_API_KEY="$memory_key"
+  spawn agent_memory "$PID_DIR/agent_memory.pid" "$LOG_DIR/agent_memory.log" bash -c "
+    exec '$VENV_AGENT_MEMORY_PY' '$ROOT/tools/agent_memory_local.py' \
+      --repo '$REPO_AGENT_MEMORY' \
+      --config '$REPO_AGENT_MEMORY/docker/jiuwenswarm-ee/config.example.yml' \
+      --memory-data-root '$(_to_native "$AGENT_MEMORY_MARKDOWN_ROOT")' \
+      --port '$PORT_AGENT_MEMORY'"
+}
+
+_memory_smoke() {
+  local py="${VENV_AGENT_MEMORY_PY:-}"
+  local scope_a='{"org":"org-a","space":"bot-a","user":"user-a","agent":"main_agent","session":"smoke-a"}'
+  local scope_b='{"org":"org-b","space":"bot-b","user":"user-b","agent":"main_agent","session":"smoke-b"}'
+  local marker="s3-memory-smoke-$(date +%s)"
+  "$py" - "$AGENT_MEMORY_URL" "$JIUWEN2_API_KEY" \
+    "$scope_a" "$scope_b" "$marker" <<'PY'
+import json
+import sys
+import httpx
+
+base, service_key, scope_a, scope_b, marker = sys.argv[1:]
+scope_a = json.loads(scope_a)
+scope_b = json.loads(scope_b)
+common = {"Authorization": f"Bearer {service_key}", "Content-Type": "application/json"}
+headers_a = {**common, "X-Org-Id": "org-a", "X-Space-Id": "bot-a",
+             "X-Principal-Type": "user", "X-Principal-Id": "user-a"}
+headers_b = {**common, "X-Org-Id": "org-b", "X-Space-Id": "bot-b",
+             "X-Principal-Type": "user", "X-Principal-Id": "user-b"}
+
+with httpx.Client(timeout=15.0, headers=headers_a) as client:
+    # The trusted entrypoint verifies the service key and dynamically checks
+    # the server-provided user identity against the target scope.
+    added = client.post(f"{base}/v1/add", json={"content": marker, "scope": scope_a})
+    added.raise_for_status()
+    payload = added.json()
+    if isinstance(payload, list):
+        payload = payload[0] if payload else {}
+    if isinstance(payload, dict):
+        unit_id = payload.get("item_id") or payload.get("id")
+        if unit_id is None:
+            item = payload.get("item") or {}
+            unit_id = item.get("item_id") or item.get("id")
+    else:
+        unit_id = payload
+    if not unit_id:
+        raise RuntimeError("write smoke returned no unit id")
+    found = client.post(
+        f"{base}/v1/search",
+        json={"query": marker, "context": {"scope": scope_a, "extensions": {}}, "top_k": 5, "disclosure": "l2"})
+    found.raise_for_status()
+    if marker not in found.text:
+        raise RuntimeError("search smoke did not return the written marker")
+    isolated = httpx.post(f"{base}/v1/search", headers=headers_b, timeout=15.0,
+                          json={"query": marker, "context": {"scope": scope_b, "extensions": {}}, "top_k": 5, "disclosure": "l2"})
+    isolated.raise_for_status()
+    if marker in isolated.text:
+        raise RuntimeError("tenant isolation smoke failed")
+    removed = client.post(
+        f"{base}/v1/delete",
+        json={"selector": {"unit_ids": [unit_id], "scope": scope_a,
+                           "mode": "purge"}})
+    removed.raise_for_status()
+    if unit_id not in removed.text:
+        raise RuntimeError("delete smoke did not remove the written unit")
+PY
+  "$py" - "$AGENT_MEMORY_URL" <<'PY'
+import sys
+import httpx
+r = httpx.get(f"{sys.argv[1]}/healthz", timeout=5.0)
+r.raise_for_status()
+PY
+}
+
+wait_agent_memory() {
+  local provider
+  provider="$(memory_provider)" || return 1
+  if [[ "$provider" != "jiuwen2" ]]; then
+    return 0
+  fi
+  if wait_http "$AGENT_MEMORY_URL/healthz" 30 "agent_memory"; then
+    export JIUWEN2_ENDPOINT="http://127.0.0.1:$PORT_AGENT_MEMORY"
+    load_agent_memory_key
+    if _memory_smoke; then
+      info "[agent_memory] 认证读写/删除与租户隔离 smoke 通过"
+      return 0
+    fi
+    fail "[agent_memory] healthz 可达,但认证读写/删除 smoke 失败"
+    _dump_log_tail agent_memory
+  fi
+  return 1
+}
+
 # ---------- 核心四服务 ----------
 start_identity() {
   spawn identity "$PID_DIR/identity.pid" "$LOG_DIR/identity.log" bash -c "
@@ -51,11 +233,15 @@ start_manager() {
 }
 
 start_runtime() {
+  export JIUWEN2_ENDPOINT="${JIUWEN2_ENDPOINT:-http://127.0.0.1:$PORT_AGENT_MEMORY}"
+  load_agent_memory_key
   if [[ "$AGENT_SERVER_IMPLEMENTATION" == "java" ]]; then
     [[ -f "$JAVA_AGENT_JAR" ]] || { fail "Java JAR 未构建,先运行 05-build-java.sh"; return 1; }
     export AGENT_RUNTIME_SUBPROCESS_LAUNCHER_SCRIPT="$JAVA_AGENT_LAUNCHER"
     export AGENT_RUNTIME_SUBPROCESS_PORT_ENV_MAP='{"sse":"AGENT_HTTP_PORT"}'
     export JAVA_LITE_AGENT_JAR="$JAVA_AGENT_JAR" JAVA_HOME="$JAVA_HOME"
+    write_java_agent_memory_config
+    export JAVA_LITE_ADDITIONAL_CONFIG="$RUN_DIR/java/agent-memory.yml"
     info "Runtime Agent Pod 实现:Java / SQLite"
   else
     export AGENT_RUNTIME_SUBPROCESS_MODULE=jiuwenswarm.server.app_agentserver
@@ -94,6 +280,8 @@ views = (
     ("user_access_agent_resource",
      "SELECT r.cluster_id, r.resource_id, r.resource_name, r.match_expr, "
      "r.enabled, r.expires_at, r.ref_template_id, "
+     "COALESCE(json_extract(t.data, '$.upload_local_expert') = 'true', 0) "
+     "AS upload_local_expert, "
      "COALESCE(json_extract(t.data, '$.upload_local_skill') = 'true', 0) "
      "AS upload_local_skill, "
      "COALESCE(json_extract(t.data, '$.allow_custom_connector') = 'true', 0) "
@@ -213,6 +401,11 @@ _status_specs() {
 用户面|user_backend|$PORT_USER_BACKEND|/ready
 用户面|user_web|$PORT_USER_WEB|/
 EOF
+  local provider
+  provider="$(memory_provider)" || return 1
+  if [[ "$provider" == "jiuwen2" ]]; then
+    printf '%s\n' "运行面|agent_memory|$PORT_AGENT_MEMORY|/healthz"
+  fi
 }
 
 # agentserver pod 状态(runtime /visualization/* 诊断接口,按 scope 池聚合;

@@ -54,7 +54,9 @@ class E2ADispatcherTest {
         dispatcher = new E2ADispatcher(handler, null);
     }
 
-    /** Handler whose answers are scripted per method, and which records the chat channels it received. */
+    /**
+     * Handler whose answers are scripted per method, and which records the chat channels it received.
+     */
     private static class ScriptedHandler implements E2ARequestHandler {
         private final Map<String, HandlerResult> results = new LinkedHashMap<>();
         private final List<ResponseChannel> chatChannels = new ArrayList<>();
@@ -279,6 +281,27 @@ class E2ADispatcherTest {
          * stub answers.
          */
         private static final Map<String, HandlerResult> PHASE_ONE_UNARY_RPC = buildPhaseOneUnaryRpc();
+
+        @Test
+        void dispatch_memoryPortalOpen_reachesTheHandlerAsAUnaryRpc() {
+            ScriptedHandler scripted = new ScriptedHandler() {
+                @Override
+                public HandlerResult openMemoryPortal(E2ARequestContext request) {
+                    return HandlerResult.ok(Map.of("status", "ready",
+                            "portal_url", "http://127.0.0.1:8137/portal/?access=session"));
+                }
+            };
+            E2ADispatcher routed = new E2ADispatcher(scripted, null);
+            RecordingChannel channel = new RecordingChannel();
+
+            routed.dispatch(request("memory.portal.open", null, Map.of()), channel, "c1");
+
+            assertThat(channel.frames).singleElement().satisfies(frame -> {
+                assertThat(frame.responseKind()).isEqualTo(E2AConstants.KIND_COMPLETE);
+                assertThat(frame.body()).containsEntry("result", Map.of("status", "ready",
+                        "portal_url", "http://127.0.0.1:8137/portal/?access=session"));
+            });
+        }
 
         @Test
         void dispatch_handlerFailure_answersErrorWithBusinessCode() {

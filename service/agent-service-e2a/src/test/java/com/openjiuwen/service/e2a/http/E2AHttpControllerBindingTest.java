@@ -117,6 +117,7 @@ class E2AHttpControllerBindingTest {
         assertThat(seen.userId()).isEqualTo(E2ARequestContext.ANONYMOUS_USER);
         assertThat(seen.requestId()).isNotBlank();
         assertThat(seen.channel()).isEqualTo("web");
+        assertThat(seen.tenantIdentity()).isNull();
     }
 
     @Test
@@ -329,7 +330,7 @@ class E2AHttpControllerBindingTest {
         // edition, and a direct request finds no endpoint.
         MockMvc mvc = mvc(new RecordingHandler());
 
-        for (String path : new String[] {"/config", "/locale", "/models"}) {
+        for (String path : new String[]{"/config", "/locale", "/models"}) {
             mvc.perform(get(PREFIX + path)).andExpect(status().isNotFound());
         }
     }
@@ -406,7 +407,9 @@ class E2AHttpControllerBindingTest {
                 .build();
     }
 
-    /** Answers every unary request with its own identity, so the answer can be traced back. */
+    /**
+     * Answers every unary request with its own identity, so the answer can be traced back.
+     */
     private static class RecordingHandler implements E2ARequestHandler {
         final AtomicReference<E2ARequestContext> context = new AtomicReference<>();
 

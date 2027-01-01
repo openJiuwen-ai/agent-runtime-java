@@ -136,7 +136,7 @@ public final class OnlineSkillMethods implements SkillMethods, AutoCloseable {
                     store, directory));
             case "skills.skillnet.search" -> HandlerResult.ok(skillNet.search(params));
             case "skills.skillnet.install" -> HandlerResult.ok(skillNet.install(params, store, directory,
-                    request.tenantIdentity() != null));
+                request.tenantIdentity() != null));
             case "skills.skillnet.install_status" -> HandlerResult.ok(skillNet.status(params, directory));
             default -> HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
                     "Method is not implemented: " + request.method());
@@ -333,7 +333,7 @@ public final class OnlineSkillMethods implements SkillMethods, AutoCloseable {
                 forwarded.put("url", url.isEmpty() ? identifier : url);
                 copy(params, forwarded, "mirror_url");
                 return HandlerResult.ok(skillNet.install(forwarded, store, directory,
-                        request.tenantIdentity() != null));
+                request.tenantIdentity() != null));
             }
             default -> {
                 return HandlerResult.ok(OnlineParams.refusal("不支持的 source: " + source,

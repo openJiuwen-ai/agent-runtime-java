@@ -13,6 +13,8 @@
     Gateway WebChannel port. Default 19000 (its second listener, +1, is stopped too).
 .PARAMETER FrontendPort
     Frontend port. Default 5173.
+.PARAMETER MemoryPort
+    Personal agent-memory port. Default 8137.
 .PARAMETER Yes
     Do not ask for confirmation.
 .EXAMPLE
@@ -23,6 +25,7 @@ param(
     [int]$JavaPort = 8766,
     [int]$GatewayPort = 19000,
     [int]$FrontendPort = 5173,
+    [int]$MemoryPort = 8137,
     [switch]$Yes
 )
 
@@ -32,7 +35,8 @@ $Ports = @(
     @{ Name = 'frontend';         Port = $FrontendPort },
     @{ Name = 'gateway';          Port = $GatewayPort },
     @{ Name = 'gateway (aux)';    Port = ($GatewayPort + 1) },
-    @{ Name = 'Java AgentServer'; Port = $JavaPort }
+    @{ Name = 'Java AgentServer'; Port = $JavaPort },
+    @{ Name = 'agent-memory';     Port = $MemoryPort }
 )
 
 $Owners = @()

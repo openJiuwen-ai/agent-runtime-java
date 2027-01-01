@@ -32,10 +32,14 @@ import java.util.HexFormat;
  * @since 2026-12-21
  */
 public final class TenantKey {
-    /** Value a missing or blank identity part normalizes to. */
+    /**
+     * Value a missing or blank identity part normalizes to.
+     */
     public static final String DEFAULT_PART = "default";
 
-    /** Separator between the three parts of the joined identity. */
+    /**
+     * Separator between the three parts of the joined identity.
+     */
     private static final String SEPARATOR = "::";
 
     private TenantKey() {
@@ -46,8 +50,8 @@ public final class TenantKey {
      * {@code default}, so three missing headers still yield the key of {@code "default::default::default"}.
      *
      * @param groupId raw {@code X-Group-Id} header value, may be null
-     * @param botId raw {@code X-Bot-Id} header value, may be null
-     * @param userId raw {@code X-User-Id} header value, may be null
+     * @param botId   raw {@code X-Bot-Id} header value, may be null
+     * @param userId  raw {@code X-User-Id} header value, may be null
      * @return the 32-character lowercase MD5 hex digest
      */
     public static String of(String groupId, String botId, String userId) {
@@ -58,6 +62,16 @@ public final class TenantKey {
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("MD5 is unavailable", e);
         }
+    }
+
+    /**
+     * Normalizes one identity part using the same rule as {@link #of(String, String, String)}.
+     *
+     * @param value raw identity part, may be {@code null}
+     * @return normalized part, never {@code null}
+     */
+    public static String normalizePart(String value) {
+        return normalize(value);
     }
 
     /**

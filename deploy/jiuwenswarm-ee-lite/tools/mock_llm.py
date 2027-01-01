@@ -69,6 +69,28 @@ def _pick_reply(user_text: str) -> str | None:
     return None
 
 
+_MEMORY_MARKER = re.compile(
+    r"E2E_MEMORY_ISOLATION_[A-Za-z0-9]+_[A-Z0-9_]+_\d{13}")
+
+
+def _memory_markers(user_text: str) -> list[str]:
+    """Return full-chain isolation markers visible in the model prompt."""
+    return sorted(set(_MEMORY_MARKER.findall(user_text)))
+
+
+def _last_user_text_and_prompt(messages: list[dict]) -> tuple[str, str]:
+    """Return the last user text and all prompt text for memory injection."""
+    parts: list[str] = []
+    for msg in messages or []:
+        content = msg.get("content")
+        if isinstance(content, list):
+            content = " ".join(
+                str(part.get("text") or "") for part in content
+                if isinstance(part, dict))
+        parts.append(str(content or ""))
+    return _last_user_text(messages), "\n".join(parts)
+
+
 app = FastAPI()
 _req_no = 0
 
@@ -88,8 +110,19 @@ async def chat_completions(request: Request):
           f"stream={body.get('stream')!r} msgs={len(body.get('messages') or [])}",
           flush=True)
     model = (body or {}).get("model", "mock-model")
-    user_text = _last_user_text((body or {}).get("messages") or [])
-    reply = _pick_reply(user_text) or f"你好,我是{model}助手"
+    messages = (body or {}).get("messages") or []
+    user_text, _prompt_text = _last_user_text_and_prompt(messages)
+    # Only the memory context is trusted for isolation assertions.  Keep the
+    # marker out of the ordinary chat text so a prompt containing the token
+    # cannot create a false positive in the model's answer.
+    memory_text = "\n".join(
+        str((msg.get("content") or "")) for msg in messages
+        if "<memory-context>" in str(msg.get("content") or "")
+    )
+    markers = _memory_markers(memory_text)
+    reply = _pick_reply(user_text) or (
+        "MEMORY_MARKER_OBSERVED:" + ",".join(markers)
+        if markers else f"你好,我是{model}助手")
     created = int(time.time())
     base: dict[str, Any] = {
         "id": f"chatcmpl-mock-{n}",

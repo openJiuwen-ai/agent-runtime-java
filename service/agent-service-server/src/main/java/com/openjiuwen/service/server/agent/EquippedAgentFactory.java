@@ -5,6 +5,13 @@
 package com.openjiuwen.service.server.agent;
 
 import com.openjiuwen.service.adapters.agentcore.harness.agent.HarnessOptions;
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseAgentOptions;
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseIdentityStore;
+import com.openjiuwen.service.adapters.agentcore.harness.memory.MemoryLifecyclePort;
+import com.openjiuwen.service.adapters.agentcore.harness.memory.MemoryRequestContext;
+import com.openjiuwen.service.adapters.agentcore.harness.memory.ScopedMemoryLifecyclePort;
+import com.openjiuwen.service.adapters.agentcore.harness.memory.TaskMemoryRailFactory;
+import com.openjiuwen.service.adapters.agentcore.harness.memory.TenantMemoryOptions;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpLease;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpServerSpec;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpUnavailableException;
@@ -16,6 +23,8 @@ import com.openjiuwen.service.spec.spi.AgentHandler;
 import java.nio.file.Path;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 /**
  * Assembles the agent of one turn: connects its MCP servers, then builds it.
@@ -31,6 +40,8 @@ public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedF
     private final Path fallbackWorkspace;
     private final InstanceOptions instanceOptions;
     private final AgentBuilder builder;
+    private final MemoryLifecyclePort memoryLifecyclePort;
+    private final EnterpriseAgentOptions enterpriseOptions;
 
     /**
      * Creates the factory.
@@ -42,7 +53,7 @@ public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedF
      */
     public EquippedAgentFactory(LeaseSource leases, Path fallbackWorkspace,
             InstanceOptions instanceOptions, AgentBuilder builder) {
-        this(leases, request -> McpLease.none(), fallbackWorkspace, instanceOptions, builder);
+        this(leases, request -> McpLease.none(), fallbackWorkspace, instanceOptions, builder, null, null);
     }
 
     /**
@@ -56,11 +67,19 @@ public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedF
      */
     public EquippedAgentFactory(LeaseSource leases, InstanceServers instanceServers,
             Path fallbackWorkspace, InstanceOptions instanceOptions, AgentBuilder builder) {
+        this(leases, instanceServers, fallbackWorkspace, instanceOptions, builder, null, null);
+    }
+
+    public EquippedAgentFactory(LeaseSource leases, InstanceServers instanceServers,
+            Path fallbackWorkspace, InstanceOptions instanceOptions, AgentBuilder builder,
+            MemoryLifecyclePort memoryLifecyclePort, EnterpriseAgentOptions enterpriseOptions) {
         this.leases = leases;
         this.instanceServers = instanceServers;
         this.fallbackWorkspace = fallbackWorkspace;
         this.instanceOptions = instanceOptions;
         this.builder = builder;
+        this.memoryLifecyclePort = memoryLifecyclePort;
+        this.enterpriseOptions = enterpriseOptions;
     }
 
     /** Obtains the MCP servers of one turn. */
@@ -148,6 +167,24 @@ public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedF
                 // full access; the E2A handler writes the choice of the session into the request.
                 .permissionPolicy(!SessionMetadata.PermissionSelection.PROFILE_FULL_ACCESS
                         .equals(permissionProfileOf(request)));
+        if (memoryLifecyclePort != null) {
+            Optional<TenantMemoryOptions> tenant = MemoryRequestContext.resolve(request.getMetadata());
+            options.memoryLifecyclePort(tenant.isEmpty()
+                    ? new ScopedMemoryLifecyclePort(memoryLifecyclePort, Map.of())
+                    : MemoryRequestContext.isPersonal(request.getMetadata())
+                    ? ScopedMemoryLifecyclePort.forPersonal(memoryLifecyclePort, tenant.get())
+                    : ScopedMemoryLifecyclePort.forTenant(memoryLifecyclePort, tenant.get()));
+        }
+        if (enterpriseOptions != null) {
+            EnterpriseAgentOptions source = EnterpriseIdentityStore.namesAnAgent(request.getMetadata())
+                    ? enterpriseOptions.forAgentIdentity() : enterpriseOptions;
+            Optional<TaskMemoryRailFactory.TaskMemoryBundle> taskMemory = source.taskMemoryConfig()
+                    .flatMap(config -> TaskMemoryRailFactory.bundle(config, userIdOf(request), workspace));
+            if (taskMemory.isPresent()) {
+                options.taskMemoryRail(taskMemory.get().rail());
+                options.taskMemoryTools(taskMemory.get().tools());
+            }
+        }
         equipment.skillDirectories().forEach(directory -> options.addSkillDirectory(directory.toString()));
         instanceOptions.apply(options, request, workspace);
         AgentHandler agent = builder.build(profile, workspace, options.build());
@@ -180,5 +217,10 @@ public final class EquippedAgentFactory implements RoutingAgentHandler.EquippedF
                 : request.getMetadata().get(SessionMetadata.PermissionSelection.KEY);
         return value instanceof String text && !text.isBlank() ? text
                 : SessionMetadata.PermissionSelection.PROFILE_DEFAULT;
+    }
+
+    private static String userIdOf(ServeRequest request) {
+        String userId = request == null ? null : request.getUserId();
+        return userId == null || userId.isBlank() ? "main" : userId;
     }
 }

@@ -29,7 +29,10 @@ def main() -> int:
     if len(sys.argv) < 2:
         print("usage: kill_tree.py <cmdline签名>...", file=sys.stderr)
         return 2
-    signatures = [s for s in sys.argv[1:] if s.strip()]
+    signatures = [s.replace("\\", "/").lower() for s in sys.argv[1:] if s.strip()]
+    if not signatures:
+        print("usage: kill_tree.py <cmdline签名>...", file=sys.stderr)
+        return 2
     me = psutil.Process()
     me_pid = me.pid
     protected = ancestor_pids(me) | {me_pid}
@@ -43,7 +46,9 @@ def main() -> int:
             cl = proc.info["cmdline"]
             if not cl:
                 continue
-            joined = " ".join(cl)
+            # Windows 原生进程的 cmdline 使用反斜杠，而调用方传入 POSIX
+            # 形式签名（如 tools/agent_memory_local.py）。统一分隔符后再匹配。
+            joined = " ".join(cl).replace("\\", "/").lower()
             # 排除同类工具进程(签名会作为 argv 出现在它们的进程里)
             if any(t in joined for t in protected_cmdline_tools):
                 continue

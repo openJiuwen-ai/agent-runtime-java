@@ -26,6 +26,8 @@ import com.openjiuwen.service.adapters.agentcore.harness.hub.HubAccess;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpConnections;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpLease;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpServerSpec;
+import com.openjiuwen.service.adapters.agentcore.harness.memory.MemoryLifecyclePort;
+import com.openjiuwen.service.adapters.agentcore.harness.memory.PersonalMemoryPortalClient;
 import com.openjiuwen.service.adapters.agentcore.harness.rails.ExtensionConfigDebugRail;
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessPermissionRail;
 import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessQuotaRail;
@@ -664,6 +666,7 @@ public class AgentServerConfiguration {
      * @param sourceSkills access to the skill sources, for prebuilt skills that name one
      * @param packaged connects the servers of a turn and renews the login of a package once
      * @param cronBackendProvider provider of the cron tool backend, absent when cron is disabled
+     * @param memoryPort optional request-scoped memory lifecycle port
      * @return the routing handler
      */
     @Bean(destroyMethod = "close")
@@ -672,9 +675,11 @@ public class AgentServerConfiguration {
             McpConnections connections, AgentServerProperties properties,
             ObjectProvider<EnterpriseAgentOptions> enterpriseOptions, AgentPool pool, EnterpriseWorkspace workspace,
             PermissionLayers permissionLayers, SourceSkillMethods sourceSkills, McpPackageConnections packaged,
-            ObjectProvider<HarnessCronBackend> cronBackendProvider) {
+            ObjectProvider<HarnessCronBackend> cronBackendProvider,
+            ObjectProvider<MemoryLifecyclePort> memoryPort) {
         EnterpriseAgentOptions enterprise = enterpriseOptions.getIfAvailable(() -> EnterpriseAgentOptions.EMPTY);
         HarnessCronBackend cronBackend = cronBackendProvider.getIfAvailable();
+        MemoryLifecyclePort memory = memoryPort.getIfAvailable();
         return new RoutingAgentHandler(new PooledTurnFactory(pool, new EquippedAgentFactory(packaged::acquire,
                 request -> templateServers(connections, enterprise, request),
                 properties.resolveDataDirectory().resolve("workspace"),
@@ -686,8 +691,9 @@ public class AgentServerConfiguration {
                     }
                 },
                 (profile, agentWorkspace, options) ->
-                        HarnessAgentFactory.buildHandler(toDefinition(profile), agentWorkspace, options, lifecycle)),
-                request -> settingsOf(request, botIdOf(request), enterprise)));
+                        HarnessAgentFactory.buildHandler(toDefinition(profile), agentWorkspace, options, lifecycle),
+                memory, enterprise),
+                request -> settingsOf(request, botIdOf(request), enterprise)), memory);
     }
 
     /**
@@ -1064,6 +1070,8 @@ public class AgentServerConfiguration {
      * @param pool the pool that lends agents to the requests of the enterprise edition
      * @param cronDispatcher dispatcher of {@code cron.job.*}, absent when cron is disabled
      * @param heartbeatHandler handler of {@code heartbeat.job.*}, absent when heartbeat is disabled
+     * @param personalMemoryPortalClient optional personal memory Portal client
+     * @param edition resolved deployment edition
      * @return the request handler
      */
     @Bean
@@ -1074,15 +1082,42 @@ public class AgentServerConfiguration {
             ObjectProvider<EnterpriseAgentOptions> enterpriseOptions, EnterpriseWorkspace workspace,
             PermissionRequestHandler permissionRequestHandler, AgentServerExtensions extensions, AgentPool pool,
             ObjectProvider<CronJobMethodDispatcher> cronDispatcher,
-            ObjectProvider<HeartbeatJobMethodHandler> heartbeatHandler) {
+            ObjectProvider<HeartbeatJobMethodHandler> heartbeatHandler,
+            ObjectProvider<PersonalMemoryPortalClient> personalMemoryPortalClient,
+            EnterpriseEdition edition) {
+        AgentServerProperties.PersonalMemory personalMemory = properties.getPersonalMemory();
+        Optional<PersonalMemoryPortalClient> portalClient = portalClient(
+                edition, personalMemory, personalMemoryPortalClient);
         Path agentHome = properties.resolveDataDirectory();
-
         // A deleted session also drops its Core checkpoints, which Core keeps after a run ends.
         return new AgentServerHandler(store, models, routing, orchestrator,
                 agentHome.resolve("workspace"), agentHome, projects, new ConfigRequestHandler(models),
                 lifecycle::releaseSession, enterpriseOptions.getIfAvailable(), workspace,
                 permissionRequestHandler, extensions, pool, cronDispatcher.getIfAvailable(),
-                heartbeatHandler.getIfAvailable());
+                heartbeatHandler.getIfAvailable(), portalClient.orElse(null));
+    }
+
+    private static Optional<PersonalMemoryPortalClient> portalClient(
+            EnterpriseEdition edition,
+            AgentServerProperties.PersonalMemory personalMemory,
+            ObjectProvider<PersonalMemoryPortalClient> portalClientProvider) {
+        if (edition.isEnterprise() || !personalMemory.isEnabled()) {
+            return Optional.empty();
+        }
+        Path installHome = personalMemory.resolveInstallHome();
+        if (installHome == null) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.ofNullable(portalClientProvider.getIfAvailable(() -> new PersonalMemoryPortalClient(
+                    java.net.URI.create(personalMemory.getEndpoint()),
+                    personalMemory.getInstallId(),
+                    installHome,
+                    java.time.Duration.ofMillis(personalMemory.getLaunchTimeoutMs()))));
+        } catch (IllegalArgumentException error) {
+            log.warn("Personal memory Portal launch configuration is unavailable: {}", error.getMessage());
+            return Optional.empty();
+        }
     }
 
     /**

@@ -32,7 +32,7 @@ The gateway talks to the AgentServer through the E2A protocol: a JSON envelope p
 
 [`E2AConstants.PHASE_ONE_METHODS`](../../../../service/agent-service-e2a/src/main/java/com/openjiuwen/service/e2a/wire/E2AConstants.java) names the 39 methods of phase one: eight session and chat RPCs, two session permission RPCs, seven configuration RPCs of the settings page, nine project RPCs of the workspace and thirteen permission configuration RPCs of the settings page.
 
-[`E2ADispatcher.dispatch`](../../../../service/agent-service-e2a/src/main/java/com/openjiuwen/service/e2a/dispatch/E2ADispatcher.java) routes ten further methods — `workspace.tree`, `workspace.usage`, `workspace.preview`, `workspace.entries.delete`, `workspace.download` and the five `agent_templates.*` methods — that belong to the enterprise workspace and are not part of the phase one set. They are listed here so that a count of the switch does not disagree with the constant; their behavior is outside this page.
+[`E2ADispatcher.dispatch`](../../../../service/agent-service-e2a/src/main/java/com/openjiuwen/service/e2a/dispatch/E2ADispatcher.java) routes ten further methods — `workspace.tree`, `workspace.usage`, `workspace.preview`, `workspace.entries.delete`, `workspace.download` and the five `agent_templates.*` methods — that belong to the enterprise workspace and are not part of the phase one set. It also routes the personal-edition `memory.portal.open` unary RPC. They are listed here so that a count of the switch does not disagree with the constant; their behavior is outside this page.
 
 [`E2ARequestHandler`](../../../../service/agent-service-e2a/src/main/java/com/openjiuwen/service/e2a/bridge/E2ARequestHandler.java) declares one method per RPC. The six session methods — create, list, get, rename, delete and interrupt — are abstract, because an instance without them would not be an AgentServer; `history` and `chat` are streaming methods with a channel parameter and are abstract as well. Every other method has a default that answers `METHOD_NOT_FOUND`, so an embedder implements only the RPCs it serves. The AgentServer overrides all of them.
 
@@ -61,6 +61,7 @@ The dispatcher owns the in-flight bookkeeping through [`InFlightRegistry`](../..
 | The request carries `answers` while an approval is pending | `chat.send` | The request is registered as a resume and reaches the handler |
 | The handler refuses an interrupt | `chat.interrupt` | The handler's code and message; a cancellation mark set on the active request is cleared, so the request keeps running |
 | The handler accepts an interrupt | `chat.interrupt` | The pending approval is dropped; the answer carries `accepted` and `cancelled` |
+| `memory.portal.open` reaches a handler without a personal Portal launcher | Unary | `portal_unavailable` |
 | A unary handler throws | Unary | `AGENT_EXECUTION_ERROR` with the exception message |
 | The handler returns without closing a history stream | `history.get` | The channel is closed by the dispatcher |
 
@@ -84,6 +85,7 @@ A stream that ended, by completion, failure or an approval pause, releases its s
 
 - [`E2ADispatcherTest`](../../../../service/agent-service-e2a/src/test/java/com/openjiuwen/service/e2a/dispatch/E2ADispatcherTest.java) · `dispatch_unknownMethod_answersMethodNotFound`
 - [`E2ADispatcherTest`](../../../../service/agent-service-e2a/src/test/java/com/openjiuwen/service/e2a/dispatch/E2ADispatcherTest.java) · `dispatch_unarySuccess_answersCompleteWithResult`
+- [`E2ADispatcherTest`](../../../../service/agent-service-e2a/src/test/java/com/openjiuwen/service/e2a/dispatch/E2ADispatcherTest.java) · `dispatch_memoryPortalOpen_reachesTheHandlerAsAUnaryRpc`
 - [`E2ADispatcherTest`](../../../../service/agent-service-e2a/src/test/java/com/openjiuwen/service/e2a/dispatch/E2ADispatcherTest.java) · `dispatch_secondChatOnBusySession_answersSessionBusy`
 - [`E2ADispatcherTest`](../../../../service/agent-service-e2a/src/test/java/com/openjiuwen/service/e2a/dispatch/E2ADispatcherTest.java) · `dispatch_chatWithoutAnswersWhileApprovalPending_answersApprovalPending`
 - [`E2ADispatcherTest`](../../../../service/agent-service-e2a/src/test/java/com/openjiuwen/service/e2a/dispatch/E2ADispatcherTest.java) · `dispatch_chatWithAnswersWhileApprovalPending_reachesHandler`

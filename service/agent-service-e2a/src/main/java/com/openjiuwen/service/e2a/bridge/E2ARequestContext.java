@@ -119,5 +119,9 @@ public record E2ARequestContext(String method, Map<String, Object> params, Strin
      * @since 2026-12-21
      */
     public record TenantIdentity(String groupId, String botId, String userId) {
+        /**
+         * Empty identity used when the gateway supplied no identity headers.
+         */
+        public static final TenantIdentity EMPTY = new TenantIdentity(null, null, null);
     }
 }

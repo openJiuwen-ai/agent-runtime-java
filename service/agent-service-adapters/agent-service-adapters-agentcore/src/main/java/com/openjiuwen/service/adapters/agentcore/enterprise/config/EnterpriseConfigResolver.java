@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * The implementation of the enterprise agent options over the loader and the template appliers.
@@ -31,6 +32,7 @@ public final class EnterpriseConfigResolver implements EnterpriseAgentOptions {
 
     private final EffectiveConfigLoader loader;
     private final boolean shouldRefreshAgentTemplate;
+    private final Supplier<Optional<Map<String, Object>>> taskMemoryConfig;
 
     /**
      * Creates a resolver over a loader.
@@ -38,21 +40,33 @@ public final class EnterpriseConfigResolver implements EnterpriseAgentOptions {
      * @param loader the loader the resolver reads configuration through
      */
     public EnterpriseConfigResolver(EffectiveConfigLoader loader) {
-        this(loader, false);
+        this(loader, false, Optional::empty);
+    }
+
+    public EnterpriseConfigResolver(EffectiveConfigLoader loader,
+                                    Supplier<Optional<Map<String, Object>>> taskMemoryConfig) {
+        this(loader, false, taskMemoryConfig);
     }
 
     private EnterpriseConfigResolver(EffectiveConfigLoader loader, boolean shouldRefreshAgentTemplate) {
+        this(loader, shouldRefreshAgentTemplate, Optional::empty);
+    }
+
+    private EnterpriseConfigResolver(EffectiveConfigLoader loader, boolean shouldRefreshAgentTemplate,
+                                     Supplier<Optional<Map<String, Object>>> taskMemoryConfig) {
         this.loader = Objects.requireNonNull(loader, "loader is required");
         this.shouldRefreshAgentTemplate = shouldRefreshAgentTemplate;
+        this.taskMemoryConfig = taskMemoryConfig == null ? Optional::empty : taskMemoryConfig;
     }
 
     @Override
     public EnterpriseAgentOptions forAgentIdentity() {
-        return shouldRefreshAgentTemplate ? this : new EnterpriseConfigResolver(loader, true);
+        return shouldRefreshAgentTemplate ? this
+                : new EnterpriseConfigResolver(loader, true, taskMemoryConfig);
     }
 
     /**
-     * Returns the loader, for the assembly that owns cache invalidation.
+     * Returns the effective configuration loader owned by this resolver.
      *
      * @return the loader, for the assembly that owns cache invalidation
      */
@@ -132,6 +146,11 @@ public final class EnterpriseConfigResolver implements EnterpriseAgentOptions {
     @Override
     public boolean hasConfig(String botId) {
         return !load(botId).isEmpty();
+    }
+
+    @Override
+    public Optional<Map<String, Object>> taskMemoryConfig() {
+        return taskMemoryConfig.get();
     }
 
     private EnterpriseEffectiveConfig load(String botId) {

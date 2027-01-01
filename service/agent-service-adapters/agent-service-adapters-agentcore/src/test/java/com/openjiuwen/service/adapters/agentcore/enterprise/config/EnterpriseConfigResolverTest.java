@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Verifies the resolver that the server and the harness consult: model selection by id, alias and model name
@@ -71,6 +72,18 @@ class EnterpriseConfigResolverTest {
         // The refreshed row replaced the cached copy, so an ordinary request does not read the row again.
         resolver.resolveModel(BOT, "");
         assertThat(store.agentTemplateLookups()).isEqualTo(2);
+    }
+
+    @Test
+    void agentIdentityRefreshKeepsTheTaskMemoryConfiguration() {
+        EnterpriseConfigResolver configured = new EnterpriseConfigResolver(
+                new EffectiveConfigLoader(store),
+                () -> Optional.of(Map.of("enabled", true, "llm_model", "llm")));
+
+        assertThat(configured.forAgentIdentity().taskMemoryConfig())
+                .isPresent()
+                .get()
+                .satisfies(map -> assertThat(map).containsEntry("llm_model", "llm"));
     }
 
     @Test

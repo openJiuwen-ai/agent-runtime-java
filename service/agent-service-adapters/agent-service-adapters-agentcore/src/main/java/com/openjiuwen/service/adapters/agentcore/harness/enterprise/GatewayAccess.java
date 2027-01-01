@@ -19,7 +19,9 @@ import java.util.Optional;
  * @since 2026-12-23
  */
 public interface GatewayAccess extends AutoCloseable {
-    /** The answer of the personal edition: no policy, no stored usage, nothing written. */
+    /**
+     * The answer of the personal edition: no policy, no stored usage, nothing written.
+     */
     GatewayAccess NONE = new GatewayAccess() {
         @Override
         public List<Map<String, Object>> findWorkspaceQuotaPolicies() {
@@ -38,19 +40,19 @@ public interface GatewayAccess extends AutoCloseable {
 
         @Override
         public Optional<Map<String, Object>> findWorkspaceQuotaUsage(String userId, String groupId,
-                String botId) {
+                                                                     String botId) {
             return Optional.empty();
         }
 
         @Override
         public void insertWorkspaceQuotaUsage(String userId, String groupId, String botId, long usedBytes,
-                LocalDateTime reportedAt) {
+                                              LocalDateTime reportedAt) {
             // The personal edition reports nothing.
         }
 
         @Override
         public void updateWorkspaceQuotaUsage(String userId, String groupId, String botId, long usedBytes,
-                LocalDateTime reportedAt) {
+                                              LocalDateTime reportedAt) {
             // The personal edition reports nothing.
         }
 
@@ -75,6 +77,15 @@ public interface GatewayAccess extends AutoCloseable {
     List<Map<String, Object>> findLoggingConfigs();
 
     /**
+     * Reads the enterprise task-memory configuration row, if one has been published.
+     *
+     * @return the {@code task_memory_config} row, empty when no configuration exists
+     */
+    default Optional<Map<String, Object>> findTaskMemoryConfig() {
+        return Optional.empty();
+    }
+
+    /**
      * Reads the preferred-language row of one user.
      *
      * @param userId the user id, or {@code __default__} for the default row
@@ -85,9 +96,9 @@ public interface GatewayAccess extends AutoCloseable {
     /**
      * Reads the stored usage of one identity.
      *
-     * @param userId the user of the identity
+     * @param userId  the user of the identity
      * @param groupId the group of the identity
-     * @param botId the bot of the identity
+     * @param botId   the bot of the identity
      * @return the {@code workspace_quota_usage} row, empty when there is none
      */
     Optional<Map<String, Object>> findWorkspaceQuotaUsage(String userId, String groupId, String botId);
@@ -95,26 +106,26 @@ public interface GatewayAccess extends AutoCloseable {
     /**
      * Stores the first usage of an identity.
      *
-     * @param userId the user of the identity
-     * @param groupId the group of the identity
-     * @param botId the bot of the identity
-     * @param usedBytes the bytes the profile uses
+     * @param userId     the user of the identity
+     * @param groupId    the group of the identity
+     * @param botId      the bot of the identity
+     * @param usedBytes  the bytes the profile uses
      * @param reportedAt the time of the measurement
      */
     void insertWorkspaceQuotaUsage(String userId, String groupId, String botId, long usedBytes,
-            LocalDateTime reportedAt);
+                                   LocalDateTime reportedAt);
 
     /**
      * Updates the stored usage of an identity.
      *
-     * @param userId the user of the identity
-     * @param groupId the group of the identity
-     * @param botId the bot of the identity
-     * @param usedBytes the bytes the profile uses
+     * @param userId     the user of the identity
+     * @param groupId    the group of the identity
+     * @param botId      the bot of the identity
+     * @param usedBytes  the bytes the profile uses
      * @param reportedAt the time of the measurement
      */
     void updateWorkspaceQuotaUsage(String userId, String groupId, String botId, long usedBytes,
-            LocalDateTime reportedAt);
+                                   LocalDateTime reportedAt);
 
     /**
      * Releases the connections the access holds.

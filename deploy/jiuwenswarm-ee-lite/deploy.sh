@@ -120,6 +120,7 @@ EOF
     [[ -f "$PID_DIR/venvs.env" ]] && source "$PID_DIR/venvs.env"
     # shellcheck source=../lib/services.sh
     source "$ROOT/lib/services.sh"
+    validated_memory_provider >/dev/null || exit 1
     if [[ "${action:-}" == "--watch" || "${action:-}" == "-w" ]]; then
       status_loop
     else
@@ -131,18 +132,21 @@ EOF
     [[ "$plane" == "up" && "$action" != "up" ]] && { usage; exit 1; }
     [[ "$plane" == "down" ]] && action=down
     if [[ "$action" == "down" ]]; then
-      step "停运行面(mock_llm/runtime/gateway)"
+      step "停运行面(mock_llm/agent_memory/runtime/gateway)"
       [[ -f "$PID_DIR/venvs.env" ]] && source "$PID_DIR/venvs.env"
       kill_pidfile mock_llm "$PID_DIR/mock_llm.pid" "tools/mock_llm.py"
+      kill_pidfile agent_memory "$PID_DIR/agent_memory.pid" "tools/agent_memory_local.py"
       kill_pidfile runtime "$PID_DIR/runtime.pid" "agent_runtime.cli"
       kill_pidfile gateway  "$PID_DIR/gateway.pid" "agent_gateway.app_gateway"
       info "运行面已停止"
       exit 0
     fi
+    validated_memory_provider >/dev/null || exit 1
     step "运行面部署:克隆→同步→拉起 runtime + gateway"
     ensure_built || exit 1
     mkdir -p "$DATA_DIR/agentserver_pods" "$DATA_DIR/gateway_workspace"
     start_mock_llm && wait_mock_llm || exit 1
+    start_agent_memory && wait_agent_memory || exit 1
     start_runtime
     start_gateway
     wait_runtime_ready || exit 1
@@ -150,6 +154,7 @@ EOF
 
 运行面已启动:
   mock LLM     http://127.0.0.1:$PORT_MOCK_LLM
+  agent-memory http://127.0.0.1:$PORT_AGENT_MEMORY
   runtime      http://127.0.0.1:$PORT_RUNTIME
   gateway      http://127.0.0.1:$PORT_GATEWAY_WEB
   (聊天准入/播种要管理面在线:./deploy.sh manager up)

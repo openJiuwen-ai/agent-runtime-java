@@ -27,13 +27,23 @@ def main() -> int:
     ap.add_argument("--user-web-port", required=True)
     ap.add_argument("--manager-web", required=True)
     ap.add_argument("--mock", required=True)
+    ap.add_argument("--agent-memory", required=True)
+    ap.add_argument("--agent-memory-data-dir", required=True)
     ap.add_argument("--gateway-db", required=True)
     ap.add_argument("--manager-db", required=True)
     ap.add_argument("--seed-env", required=True)
     ap.add_argument("--user", default="user1")
     ap.add_argument("--user-password", required=True)
     ap.add_argument("--admin-password", required=True)
+    ap.add_argument("--agent-memory-key", required=True)
+    ap.add_argument("--memory-provider", default="jiuwen2")
     ap.add_argument("--list", action="store_true", help="只列出已注册用例,不执行")
+    ap.add_argument(
+        "--case",
+        action="append",
+        default=[],
+        help="只执行指定用例 id,可重复传入;例如 --case e2e/memory-scope-isolation",
+    )
     a = ap.parse_args()
 
     if a.list:
@@ -52,7 +62,15 @@ def main() -> int:
         print(f"user1 token 签发失败: {exc}")
         return 1
 
-    fail_count = run_cases(ctx)
+    selected = CASES
+    if a.case:
+        wanted = set(a.case)
+        selected = [case for case in CASES if case.id in wanted]
+        missing = sorted(wanted - {case.id for case in selected})
+        if missing:
+            print(f"未知用例: {', '.join(missing)}")
+            return 1
+    fail_count = run_cases(ctx, cases=selected)
     return 1 if fail_count else 0
 
 

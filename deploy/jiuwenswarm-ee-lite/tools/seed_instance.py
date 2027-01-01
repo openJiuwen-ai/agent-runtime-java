@@ -11,6 +11,7 @@
 
 import argparse
 import uuid
+from pathlib import Path
 
 import httpx
 
@@ -31,6 +32,11 @@ def main() -> None:
     ap.add_argument("--out-env", required=True, help="导出变量文件路径")
     ap.add_argument("--agent-implementation", choices=("python", "java"), default="python")
     ap.add_argument("--agent-host", default="127.0.0.1")
+    ap.add_argument(
+        "--skip-memory-isolation",
+        action="store_true",
+        help="跳过多用户/多租户记忆隔离 E2E 的管理面播种",
+    )
     args = ap.parse_args()
 
     base = args.manager.rstrip("/")
@@ -147,6 +153,9 @@ def main() -> None:
             {"name": "JIUWENSWARM_EDITION", "value": "enterprise"},
             {"name": "GATEWAY_SQLITE_PATH", "value": "${GATEWAY_SQLITE_PATH}"},
             {"name": "GATEWAY_DB_TYPE", "value": "sqlite"},
+            {"name": "JAVA_LITE_ADDITIONAL_CONFIG", "value": "${JAVA_LITE_ADDITIONAL_CONFIG}"},
+            {"name": "JIUWEN2_ENDPOINT", "value": "${JIUWEN2_ENDPOINT}"},
+            {"name": "JIUWEN2_API_KEY", "value": "${JIUWEN2_API_KEY}"},
         ]
         if args.agent_host not in ("127.0.0.1", "localhost"):
             raise ValueError("Java Lite 当前仅支持本机 Pod 部署,agent-host 不能是远端地址")
@@ -243,6 +252,28 @@ def main() -> None:
         f.write(f"SEED_BOT={bot_id}\n")
         f.write(f"SEED_TOKEN={user1}\n")
     print(f"[seed] 实例链就绪(jid={jid} bot={bot_id} org={org_id}),环境已写入 {env_file}")
+
+    # Java 本地调试默认启用 agent-memory 隔离 E2E 所需的管理面身份。
+    # 这一步只调用公开的 Identity/Manager API，并写成 memory_isolation.env；
+    # 重复执行 seed_instance.py 时会复用已有用户、组织和实例资源。
+    if args.agent_implementation == "java" and not args.skip_memory_isolation:
+        from memory_isolation_setup import provision  # local tools module
+
+        isolation_env = Path(env_file).with_name("memory_isolation.env")
+        isolation = provision(argparse.Namespace(
+            identity=args.identity,
+            manager=args.manager,
+            seed_env=env_file,
+            admin_password=args.admin_password,
+            out_env=str(isolation_env),
+        ))
+        print(
+            "[seed] 记忆隔离身份就绪: "
+            f"user2={isolation['SEED_USER2']} "
+            f"user3={isolation['SEED_USER3']} "
+            f"org2={isolation['SEED_ORG2']} "
+            f"env={isolation_env}"
+        )
 
 
 if __name__ == "__main__":

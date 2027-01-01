@@ -30,9 +30,31 @@ WebSocket 入口与 HTTP 入口（前缀 `/api/v1`）都把请求整理成 `E2AR
 | 工作区项目 | 9 | `project.list`、`project.info`、`project.get_sessions`、`project.pinned_sessions`、`project.create`、`project.rename`、`project.pin`、`project.remove`、`project.restore` |
 | 权限配置 | 13 | `permissions.tools.get/set/update/update_user/delete`、`permissions.rules.get/create/update/delete`、`permissions.approval_overrides.get/delete`、`permissions.policy.get/set` |
 
-分发器的 `switch` 另含 10 个企业版方法（`workspace.*` 五个、`agent_templates.*` 五个），不在一期清单内。
+分发器的 `switch` 另含 10 个企业版方法（`workspace.*` 五个、`agent_templates.*` 五个），以及个人版的 `memory.portal.open`，不在一期清单内。
 
-`E2ARequestHandler` 对 6 个会话方法与 2 个流式方法（`history`、`chat`）要求必须实现，其余 42 个方法都有默认实现，默认答 `METHOD_NOT_FOUND`。嵌入方只实现自己服务的那部分即可；`AgentServerHandler` 覆写了全部。
+`E2ARequestHandler` 对 6 个会话方法与 2 个流式方法（`history`、`chat`）要求必须实现，其余方法都有默认实现，默认答 `METHOD_NOT_FOUND`。嵌入方只实现自己服务的那部分即可；`AgentServerHandler` 覆写了全部。
+
+## 3.1 个人记忆 Portal 与工具面
+
+个人版提供 `memory.portal.open` 一元 RPC。Java 从 Python 个人记忆安装目录
+`<install-home>/installs/<install-id>/token` 只读取得 token，再调用 `agent-memory` 的
+`POST /portal/api/launch`（请求体 `{}`，`Origin` 为本地服务源，`Authorization: Bearer <token>`）。
+成功后返回 `{"status":"ready","portal_url":"<loopback URL>"}`；缺少安装、token、服务不可用或返回非法
+URL 时返回业务码 `portal_unavailable`。普通聊天不因 Portal 不可用而失败。
+
+Java 不复制 Python Portal 页面、Provider Registry、安装状态机、存储或检索引擎。个人版 governed
+`MemoryStore` 给模型暴露的兼容工具名为：
+
+| 工具 | 作用 |
+| --- | --- |
+| `read_memory` | 按查询读取持久记忆 |
+| `write_memory` | 直接写入持久记忆 |
+| `edit_memory` | 替换唯一匹配的持久记忆文本 |
+| `memory_search` | 搜索持久记忆 |
+| `memory_get` | 按 `memory_id` 获取一条持久记忆 |
+| `memory_add` | 直接添加上下文记忆 |
+
+企业版只暴露 `memory_search` 与 `memory_add`，不会执行个人版工具别名。
 
 ## 4. 分发器在处理器之前执行的规则
 

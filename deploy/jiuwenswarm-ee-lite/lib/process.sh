@@ -98,6 +98,32 @@ spawn() {
   info "[$name] 已拉起 pid=$(cat "$pidfile") 日志=$log"
 }
 
+# ---- 启动前检查端口是否已被其它进程占用 ----
+# healthz 只能证明“端口上有一个实例”，不能证明它是本次 spawn 的新实例。
+# 端口被旧进程占用时继续启动会形成 PID 文件指向新实例、实际请求落到旧实例
+# 的假成功；这里显式拒绝，让调用方先执行 90-stop.sh。
+port_in_use() {
+  local port="$1"
+  if command -v python >/dev/null 2>&1; then
+    python - "$port" <<'PY'
+import socket
+import sys
+
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s.settimeout(0.5)
+try:
+    sys.exit(0 if s.connect_ex(("127.0.0.1", int(sys.argv[1]))) == 0 else 1)
+finally:
+    s.close()
+PY
+    return $?
+  fi
+  local code
+  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 1 \
+    "http://127.0.0.1:$port/healthz" 2>/dev/null || true)
+  [[ "$code" != "000" && -n "$code" ]]
+}
+
 # ---- 就绪等待:wait_http <url> <timeout_sec> <name> ----
 wait_http() {
   local url="$1" timeout="$2" name="${3:-$url}" i

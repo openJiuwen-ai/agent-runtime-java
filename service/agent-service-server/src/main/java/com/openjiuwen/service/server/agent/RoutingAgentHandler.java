@@ -5,6 +5,7 @@
 package com.openjiuwen.service.server.agent;
 
 import com.openjiuwen.service.server.extension.TurnEquipment;
+import com.openjiuwen.service.adapters.agentcore.harness.memory.MemoryLifecyclePort;
 import com.openjiuwen.service.spec.dto.QueryResponse;
 import com.openjiuwen.service.spec.dto.ServeRequest;
 import com.openjiuwen.service.spec.spi.AgentHandler;
@@ -19,6 +20,7 @@ import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 
 /**
  * Process-wide {@link AgentHandler} that the service SDK's orchestrator talks to.
@@ -43,6 +45,7 @@ public final class RoutingAgentHandler implements AgentHandler {
     private static final Logger log = LoggerFactory.getLogger(RoutingAgentHandler.class);
 
     private final EquippedFactory factory;
+    private final MemoryLifecyclePort memoryProvider;
     private final Map<String, AgentHandler> active = new ConcurrentHashMap<>();
 
     /**
@@ -68,10 +71,63 @@ public final class RoutingAgentHandler implements AgentHandler {
      * @param factory builds the handler of one request from the bound model and equipment
      */
     public RoutingAgentHandler(EquippedFactory factory) {
-        this.factory = factory;
+        this(factory, null, null);
     }
 
-    /** Builds the handler that runs one request. */
+    /**
+     * Creates the routing handler with the request-time settings fingerprint used by the pooled turn factory.
+     *
+     * @param factory             builds the handler of one request
+     * @param settingsFingerprint supplies the settings fingerprint of a request
+     */
+    public RoutingAgentHandler(EquippedFactory factory, Function<ServeRequest, String> settingsFingerprint) {
+        this(factory, null, settingsFingerprint);
+    }
+
+    /**
+     * Creates the routing handler with request-scoped memory lifecycle support.
+     *
+     * @param factory        builds the handler of one request
+     * @param memoryProvider memory lifecycle port, or {@code null}
+     */
+    public RoutingAgentHandler(EquippedFactory factory, MemoryLifecyclePort memoryProvider) {
+        this(factory, memoryProvider, null);
+    }
+
+    /**
+     * Creates the routing handler with both request-scoped memory and the pooled-agent settings fingerprint.
+     *
+     * @param factory             builds the handler of one request
+     * @param memoryProvider      memory lifecycle port, or {@code null}
+     * @param settingsFingerprint supplies the settings fingerprint of a request
+     */
+    public RoutingAgentHandler(EquippedFactory factory, MemoryLifecyclePort memoryProvider,
+                               Function<ServeRequest, String> settingsFingerprint) {
+        this.factory = factory;
+        this.memoryProvider = memoryProvider;
+    }
+
+    /**
+     * Executes a generic memory tool against the process memory provider.
+     *
+     * @param toolName memory tool name
+     * @param args     tool arguments
+     * @param request  request carrying the trusted memory scope
+     * @return JSON-shaped result
+     */
+    public Map<String, Object> executeMemoryTool(String toolName, Map<String, Object> args,
+                                                 ServeRequest request) {
+        if (memoryProvider == null) {
+            return Map.of("success", false,
+                    "error", Map.of("code", "MEMORY_TOOL_UNAVAILABLE", "message", "memory provider unavailable"));
+        }
+        return memoryProvider.executeTool(toolName, args, request == null || request.getMetadata() == null
+                ? Map.of() : request.getMetadata());
+    }
+
+    /**
+     * Builds the handler that runs one request.
+     */
     @FunctionalInterface
     public interface RequestHandlerFactory {
         /**
@@ -83,7 +139,9 @@ public final class RoutingAgentHandler implements AgentHandler {
         AgentHandler build(ServeRequest request);
     }
 
-    /** Builds the handler of one request from the model the request resolved to. */
+    /**
+     * Builds the handler of one request from the model the request resolved to.
+     */
     @FunctionalInterface
     public interface ModelBoundFactory {
         /**
@@ -96,21 +154,25 @@ public final class RoutingAgentHandler implements AgentHandler {
         AgentHandler build(ModelProfile profile, ServeRequest request);
     }
 
-    /** Builds the handler of one request from the model and the equipment the request resolved to. */
+    /**
+     * Builds the handler of one request from the model and the equipment the request resolved to.
+     */
     @FunctionalInterface
     public interface EquippedFactory {
         /**
          * Builds a handler for one request. A failure must leave nothing acquired.
          *
-         * @param profile the model the request was bound to
+         * @param profile   the model the request was bound to
          * @param equipment the skills and MCP servers the request was bound to
-         * @param request the request about to be processed
+         * @param request   the request about to be processed
          * @return a handler that has not been started
          */
         AgentHandler build(ModelProfile profile, TurnEquipment equipment, ServeRequest request);
     }
 
-    /** What the E2A handler decided about an upcoming request. */
+    /**
+     * What the E2A handler decided about an upcoming request.
+     */
     private record Binding(ModelProfile profile, TurnEquipment equipment, Runnable onPrepared,
             BooleanSupplier isCancelled) {
     }
@@ -122,28 +184,30 @@ public final class RoutingAgentHandler implements AgentHandler {
      * also selects the event mapper. The orchestrator then calls {@link #prepareTask(ServeRequest)}, which
      * consumes the binding to build the agent. A binding is single use: it is removed as soon as it is read.
      *
-     * @param profile the resolved model
+     * @param profile        the resolved model
      * @param conversationId the conversation of the upcoming request
      */
     public void bind(ModelProfile profile, String conversationId) {
-        bind(profile, TurnEquipment.NONE, () -> { }, () -> false, conversationId);
+        bind(profile, TurnEquipment.NONE, () -> {
+        }, () -> false, conversationId);
     }
 
     /**
      * Announces the model and the equipment of the request that is about to be served on a conversation. Like the
      * model, the equipment is single use.
      *
-     * @param profile the resolved model
-     * @param equipment the skills and MCP servers of the turn
-     * @param onPrepared runs once the agent of the request is built, which includes that its MCP servers are
-     *                   connected; it does not run when the build fails. A failure of this callback fails the request
-     * @param isCancelled whether the request was cancelled. It must turn true before {@link #interrupt(String)} is
-     *                    called: an interrupt that comes before the build has started finds no thread, and this tells
-     *                    the build not to start
+     * @param profile        the resolved model
+     * @param equipment      the skills and MCP servers of the turn
+     * @param onPrepared     runs once the agent of the request is built, which includes that its MCP servers are
+     *                       connected; it does not run when the build fails. A failure of this callback fails
+     *                       the request
+     * @param isCancelled    whether the request was cancelled. It must turn true before {@link #interrupt(String)}
+     *                       is called: an interrupt that comes before the build has started finds no thread, and
+     *                       this tells the build not to start
      * @param conversationId the conversation of the upcoming request
      */
     void bind(ModelProfile profile, TurnEquipment equipment, Runnable onPrepared, BooleanSupplier isCancelled,
-            String conversationId) {
+              String conversationId) {
         bound.put(conversationId, new Binding(profile, equipment, onPrepared, isCancelled));
     }
 
@@ -163,6 +227,9 @@ public final class RoutingAgentHandler implements AgentHandler {
             throw new IllegalStateException("No model is bound for conversation: " + conversationId);
         }
         AgentHandler handler = build(conversationId, binding, request);
+        if (memoryProvider != null) {
+            handler = new TenantMemoryLifecycleHandler(handler, memoryProvider);
+        }
         AgentHandler previous = active.putIfAbsent(conversationId, handler);
         if (previous != null) {
             discardQuietly(handler);
@@ -294,7 +361,7 @@ public final class RoutingAgentHandler implements AgentHandler {
      * Interrupts every execution that is running, except those of the excluded sessions. The process closing
      * is the event that cancels everything at once.
      *
-     * @param reason why the work is cancelled
+     * @param reason            why the work is cancelled
      * @param excludeSessionIds sessions whose execution must keep running, {@code null} for none
      * @return how many executions were interrupted
      */

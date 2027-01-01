@@ -9,9 +9,14 @@ import com.openjiuwen.core.runner.RunnerConfig;
 import com.openjiuwen.service.adapters.agentcore.memory.MemoryStoreFactory;
 import com.openjiuwen.service.adapters.agentcore.memory.MemoryStoreMemoryProvider;
 import com.openjiuwen.service.adapters.agentcore.memory.MemoryStoreProvider;
+import com.openjiuwen.service.adapters.agentcore.harness.memory.MemoryLifecyclePort;
 import com.openjiuwen.service.adapters.agentcore.memory.jiuwen.JiuwenMemoryStoreProvider;
 import com.openjiuwen.service.adapters.agentcore.memory.jiuwen2.Jiuwen2MemoryStoreProvider;
+import com.openjiuwen.service.adapters.agentcore.memory.lite.LiteMemoryStoreProvider;
+import com.openjiuwen.service.adapters.agentcore.memory.lite.TenantLiteMemoryStoreProvider;
+import com.openjiuwen.service.adapters.agentcore.memory.TenantMemoryStoreProvider;
 import com.openjiuwen.service.adapters.agentcore.memory.mem0.Mem0MemoryStoreProvider;
+import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseEdition;
 import com.openjiuwen.service.adapters.common.credential.CredentialDecryptor;
 import com.openjiuwen.service.adapters.common.credential.CredentialSceneType;
 import com.openjiuwen.service.adapters.common.memory.MemoryStore;
@@ -30,7 +35,9 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 
+import java.nio.file.Path;
 import java.util.List;
+import java.util.function.Function;
 
 /**
  * Auto-configuration for the long-term memory adapter.
@@ -88,26 +95,63 @@ public class MemoryAdaptersAutoConfiguration {
     }
 
     /**
+     * Registers the in-process lite track. Its storage root is the service
+     * workspace supplied by the host, and it is selected only by configuration.
+     *
+     * @return lite provider
+     */
+    @Bean
+    @ConditionalOnMissingBean(LiteMemoryStoreProvider.class)
+    public MemoryStoreProvider liteMemoryStoreProvider() {
+        return new LiteMemoryStoreProvider(liteWorkspace());
+    }
+
+    /**
+     * Registers the tenant-scoped agent-memory store provider.
+     *
+     * @return tenant memory store provider
+     */
+    @Bean
+    @ConditionalOnMissingBean(TenantMemoryStoreProvider.class)
+    public TenantMemoryStoreProvider tenantMemoryStoreProvider() {
+        return new TenantMemoryStoreProvider();
+    }
+
+    /**
+     * Registers the tenant-scoped lite memory store provider.
+     *
+     * @return tenant lite memory store provider
+     */
+    @Bean
+    @ConditionalOnMissingBean(TenantLiteMemoryStoreProvider.class)
+    public TenantLiteMemoryStoreProvider tenantLiteMemoryStoreProvider() {
+        return new TenantLiteMemoryStoreProvider(liteWorkspace());
+    }
+
+    /**
      * Exposes the runtime memory store when memory is enabled.
      *
-     * @param providers all registered memory store providers
+     * @param providers            all registered memory store providers
      * @param middlewareProperties middleware properties
-     * @param credentialDecryptor credential decryptor
+     * @param credentialDecryptor  credential decryptor
      * @return the configured memory store
      */
     @Bean
+    @ConditionalOnMissingBean(MemoryStore.class)
     @ConditionalOnProperty(prefix = "openjiuwen.service.middleware.memory", name = "enabled", havingValue = "true")
     public MemoryStore memoryStore(List<MemoryStoreProvider> providers,
-        MiddlewareProperties middlewareProperties, CredentialDecryptor credentialDecryptor) {
+                                   MiddlewareProperties middlewareProperties, CredentialDecryptor credentialDecryptor) {
         MiddlewareProperties.Memory memory = middlewareProperties.getMemory();
         String apiKey = credentialDecryptor.decrypt(memory.getEncryptedApiKey(), CredentialSceneType.MEMORY_API_KEY);
-        if (apiKey == null || apiKey.isBlank()) {
+        // The in-process lite track has no remote credential. Every remote
+        // provider still fails fast when its credential is empty.
+        if (!"lite".equalsIgnoreCase(memory.getProvider()) && (apiKey == null || apiKey.isBlank())) {
             throw new IllegalStateException(
-                "openjiuwen.service.middleware.memory.enabled=true but encrypted-api-key resolves to empty");
+                    "openjiuwen.service.middleware.memory.enabled=true but encrypted-api-key resolves to empty");
         }
         MemoryStore store = new MemoryStoreFactory(providers).create(apiKey, memory);
         if (beanFactory == null || BeanFactoryUtils.beanNamesForTypeIncludingAncestors(beanFactory,
-            MemorySearchObserver.class, true, false).length == 0) {
+                MemorySearchObserver.class, true, false).length == 0) {
             return store;
         }
         ObjectProvider<MemorySearchObserver> observers = beanFactory.getBeanProvider(MemorySearchObserver.class);
@@ -122,12 +166,106 @@ public class MemoryAdaptersAutoConfiguration {
      *
      * @param memoryStore runtime memory store
      * @param middlewareProperties middleware properties
+     * @param credentialDecryptor credential decryptor
+     * @param enterpriseEdition enterprise edition provider
      * @return core memory provider bridge
      */
     @Bean
     @ConditionalOnMissingBean(MemoryProvider.class)
     @ConditionalOnProperty(prefix = "openjiuwen.service.middleware.memory", name = "enabled", havingValue = "true")
-    public MemoryProvider runtimeMemoryProvider(MemoryStore memoryStore, MiddlewareProperties middlewareProperties) {
-        return new MemoryStoreMemoryProvider(memoryStore, middlewareProperties.getMemory());
+    public MemoryProvider runtimeMemoryProvider(
+            MemoryStore memoryStore,
+            MiddlewareProperties middlewareProperties,
+            CredentialDecryptor credentialDecryptor,
+            ObjectProvider<EnterpriseEdition> enterpriseEdition
+    ) {
+        MiddlewareProperties.Memory memory = middlewareProperties.getMemory();
+        EnterpriseEdition edition = enterpriseEdition.getIfAvailable();
+        boolean isEnterprise = edition != null && edition.isEnterprise();
+        if ("lite".equalsIgnoreCase(memory.getProvider())) {
+            ObjectProvider<TenantLiteMemoryStoreProvider> tenantLiteMemoryStore =
+                    beanFactory.getBeanProvider(TenantLiteMemoryStoreProvider.class);
+            TenantLiteMemoryStoreProvider liteTenant = tenantLiteMemoryStore.getIfAvailable(
+                    () -> new TenantLiteMemoryStoreProvider(liteWorkspace()));
+            return new MemoryStoreMemoryProvider(
+                    memoryStore,
+                    memory,
+                    options -> liteTenant.create(options),
+                    isEnterprise
+            );
+        }
+        String apiKey = credentialDecryptor.decrypt(
+                memory.getEncryptedApiKey(), CredentialSceneType.MEMORY_API_KEY);
+        if (isEnterprise && !"jiuwen2".equalsIgnoreCase(memory.getProvider())) {
+            throw new IllegalStateException(
+                    "Enterprise memory requires provider=jiuwen2 or lite");
+        }
+        ObjectProvider<TenantMemoryStoreProvider> tenantMemoryStore =
+                beanFactory.getBeanProvider(TenantMemoryStoreProvider.class);
+        TenantMemoryStoreProvider tenantProvider = tenantMemoryStore.getIfAvailable(TenantMemoryStoreProvider::new);
+        return new MemoryStoreMemoryProvider(
+                memoryStore,
+                memory,
+                options -> tenantProvider.create(options, memory, apiKey),
+                isEnterprise
+        );
+    }
+
+    private static Path liteWorkspace() {
+        return liteWorkspace(System::getenv, System.getProperty("user.home"));
+    }
+
+    static Path liteWorkspace(Function<String, String> environment, String userHome) {
+        for (String name : List.of("AGENT_GATEWAY_DATA_DIR", "JIUWENSWARM_DATA_DIR")) {
+            String configured = environment.apply(name);
+            if (configured != null && !configured.isBlank()) {
+                return Path.of(configured).toAbsolutePath().normalize().resolve("workspace");
+            }
+        }
+        return Path.of(userHome, ".jiuwenswarm").toAbsolutePath().normalize().resolve("workspace");
+    }
+
+    /**
+     * Exposes the lifecycle port backed by the configured memory provider.
+     *
+     * @param memoryProvider configured memory provider
+     * @return memory lifecycle port
+     */
+    @Bean
+    @ConditionalOnMissingBean(MemoryLifecyclePort.class)
+    @ConditionalOnProperty(prefix = "openjiuwen.service.middleware.memory", name = "enabled", havingValue = "true")
+    public MemoryLifecyclePort memoryLifecyclePort(MemoryProvider memoryProvider) {
+        return new MemoryLifecyclePort() {
+            @Override
+            public boolean isAvailable() {
+                return memoryProvider.isAvailable();
+            }
+
+            @Override
+            public String prefetch(String query, java.util.Map<String, Object> scope) {
+                String value = memoryProvider.prefetch(query, scope).join();
+                return value == null ? "" : value;
+            }
+
+            @Override
+            public void syncTurn(String user, String assistant, java.util.Map<String, Object> scope) {
+                memoryProvider.syncTurn(user, assistant, scope).join();
+            }
+
+            @Override
+            public java.util.Map<String, Object> executeTool(String toolName,
+                                                             java.util.Map<String, Object> args,
+                                                             java.util.Map<String, Object> scope) {
+                if (memoryProvider instanceof MemoryStoreMemoryProvider storeProvider) {
+                    return storeProvider.executeTool(toolName, args, scope);
+                }
+                return MemoryLifecyclePort.super.executeTool(toolName, args, scope);
+            }
+
+            @Override
+            public java.util.List<java.util.Map<String, Object>> toolSchemas() {
+                return memoryProvider.getToolSchemas();
+            }
+        };
     }
 }

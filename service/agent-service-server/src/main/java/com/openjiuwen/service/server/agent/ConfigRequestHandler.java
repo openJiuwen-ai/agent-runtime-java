@@ -62,10 +62,14 @@ import java.util.function.Supplier;
 public final class ConfigRequestHandler {
     private static final Logger log = LoggerFactory.getLogger(ConfigRequestHandler.class);
 
-    /** Answered when the configuration file cannot be read or safely edited. */
+    /**
+     * Answered when the configuration file cannot be read or safely edited.
+     */
     private static final String CODE_INTERNAL_ERROR = E2AConstants.CODE_INTERNAL_ERROR;
 
-    /** Answered when the model endpoint does not answer the validation request. */
+    /**
+     * Answered when the model endpoint does not answer the validation request.
+     */
     private static final String CODE_LLM_ERROR = E2AConstants.CODE_LLM_ERROR;
 
     private static final String KEY_MODELS = "models";
@@ -74,7 +78,9 @@ public final class ConfigRequestHandler {
     private static final String KEY_IS_DEFAULT = "is_default";
     private static final String KEY_ALIAS = "alias";
 
-    /** How long a save waits for each lock before it gives up. */
+    /**
+     * How long a save waits for each lock before it gives up.
+     */
     private static final long LOCK_WAIT_SECONDS = 10L;
 
     /**
@@ -84,15 +90,21 @@ public final class ConfigRequestHandler {
      */
     private static final ReentrantLock SAVE_LOCK = new ReentrantLock();
 
-    /** Prefix of every {@code model_id}; the rest is 32 lower-case hex digits. */
+    /**
+     * Prefix of every {@code model_id}; the rest is 32 lower-case hex digits.
+     */
     private static final String MODEL_ID_PREFIX = "mdl_";
     private static final String KEY_MODEL_ID = "model_id";
 
-    /** The four fields of a {@code models.get} answer that describe the entry rather than configure it. */
+    /**
+     * The four fields of a {@code models.get} answer that describe the entry rather than configure it.
+     */
     private static final List<String> READ_ONLY_FIELDS = List.of("source", "is_agentos", "read_only",
             "write_only_fields");
 
-    /** Fields the page sends as {@code null} or empty when the user left them blank; a blank removes the key. */
+    /**
+     * Fields the page sends as {@code null} or empty when the user left them blank; a blank removes the key.
+     */
     private static final List<String> BLANK_REMOVES = List.of("vendor_key", "plan", "endpoint_profile");
 
     /**
@@ -113,10 +125,14 @@ public final class ConfigRequestHandler {
 
     private final YamlModelConfigReader models;
 
-    /** The probe entry of the adapter: answers whether an endpoint serves a model. */
+    /**
+     * The probe entry of the adapter: answers whether an endpoint serves a model.
+     */
     private final Function<Probe, HarnessModelProbe.Outcome> probe;
 
-    /** The provider list, read from the agent-core registry at call time through the adapter entry. */
+    /**
+     * The provider list, read from the agent-core registry at call time through the adapter entry.
+     */
     private final Supplier<List<String>> providers;
 
     /**
@@ -132,12 +148,12 @@ public final class ConfigRequestHandler {
     /**
      * Creates the handler with caller-supplied probe and provider entries. Intended for tests.
      *
-     * @param models model configuration reader
-     * @param probe sends one minimal request to an endpoint and reports whether it answered
+     * @param models    model configuration reader
+     * @param probe     sends one minimal request to an endpoint and reports whether it answered
      * @param providers lists the providers the settings page may select
      */
     ConfigRequestHandler(YamlModelConfigReader models, Function<Probe, HarnessModelProbe.Outcome> probe,
-            Supplier<List<String>> providers) {
+                         Supplier<List<String>> providers) {
         this.models = models;
         this.probe = probe;
         this.providers = providers;
@@ -193,6 +209,33 @@ public final class ConfigRequestHandler {
     }
 
     /**
+     * Returns whether the personal memory Portal is enabled in config.yaml.
+     *
+     * @return {@code true} when memory.builtin.jiuwen.portal.enabled is enabled
+     */
+    public boolean isMemoryPortalEnabled() {
+        try {
+            Object current = models.topLevel();
+            for (String key : List.of("memory", "builtin", "jiuwen", "portal", "enabled")) {
+                if (!(current instanceof Map<?, ?> map)) {
+                    return false;
+                }
+                current = map.get(key);
+            }
+            if (current instanceof Boolean isBool) {
+                return isBool;
+            }
+            String text = current == null ? "" : String.valueOf(current).strip().toLowerCase(Locale.ROOT);
+            return switch (text) {
+                case "true", "1", "yes", "on", "enabled" -> true;
+                default -> false;
+            };
+        } catch (ModelConfigException unreadable) {
+            return false;
+        }
+    }
+
+    /**
      * The active model, or {@code null} when none is configured or the file cannot be parsed.
      *
      * @return the active model, or {@code null} when none is configured or the file cannot be parsed
@@ -224,8 +267,8 @@ public final class ConfigRequestHandler {
      * Fills {@code target} from the first of the named environment variables that has a value.
      *
      * @param target the map that receives the value
-     * @param key the key the value is put under
-     * @param names the names of the environment variables, in the order they are tried
+     * @param key    the key the value is put under
+     * @param names  the names of the environment variables, in the order they are tried
      */
     private void putEnvironment(Map<String, String> target, String key, String... names) {
         for (String name : names) {
@@ -298,7 +341,7 @@ public final class ConfigRequestHandler {
      * One entry of the {@code models.list} answer.
      *
      * @param profile the model profile the entry describes
-     * @param raw the entry of the file the profile was read from
+     * @param raw     the entry of the file the profile was read from
      * @return one entry of the {@code models.list} answer
      */
     private static Map<String, Object> listEntry(ModelProfile profile, Map<String, Object> raw) {
@@ -470,7 +513,7 @@ public final class ConfigRequestHandler {
      *
      * @param request the request carrying {@code model}
      * @return {@code model}, {@code applied_without_restart}, {@code kv_cache_affinity_status} and
-     *         {@code kv_cache_affinity_auto_disabled}
+     * {@code kv_cache_affinity_auto_disabled}
      */
     public HandlerResult upsertModel(E2ARequestContext request) {
         Object submittedValue = request.params().get("model");
@@ -505,14 +548,16 @@ public final class ConfigRequestHandler {
         return outcome;
     }
 
-    /** The request {@code config.validate_model} hands to the probe. */
+    /**
+     * The request {@code config.validate_model} hands to the probe.
+     */
     record Probe(String apiBase, String apiKey, String modelName) {
     }
 
     /**
      * Replaces every occurrence of the key in the text with the mask, also when the key is empty.
      *
-     * @param text the text that may contain the key
+     * @param text   the text that may contain the key
      * @param secret the secret that replaces every occurrence of the key
      * @return the text with every occurrence of the key replaced by the mask
      */
@@ -528,7 +573,7 @@ public final class ConfigRequestHandler {
      * are those read before the lock was taken; the alias rule only needs them to know which names are taken.
      *
      * @param submitted the model the page submitted
-     * @param existing the entries of the file, read before the lock was taken
+     * @param existing  the entries of the file, read before the lock was taken
      * @return the reason to answer, or {@code null} when the model passes
      */
     private String validateOne(Map<String, Object> submitted, List<YamlModelConfigReader.ModelEntry> existing) {
@@ -603,7 +648,7 @@ public final class ConfigRequestHandler {
      * {@code INTERNAL_ERROR} and leaves the file as it was.
      *
      * @param submitted the model the page submitted
-     * @param existing the entries of the file, read before the lock was taken
+     * @param existing  the entries of the file, read before the lock was taken
      * @return the answer for the page
      */
     private HandlerResult saveOne(Map<String, Object> submitted, List<YamlModelConfigReader.ModelEntry> existing) {
@@ -645,12 +690,13 @@ public final class ConfigRequestHandler {
      * appended after the last entry.
      *
      * @param submitted the model the page submitted
-     * @param current the entries of the file as it is now
-     * @param modelId the {@code model_id} the saved entry has afterwards
+     * @param current   the entries of the file as it is now
+     * @param modelId   the {@code model_id} the saved entry has afterwards
      * @return the entries to hand to the writer
      */
     private static List<ConfigFileWriter.Entry> upsertEntries(Map<String, Object> submitted,
-        List<YamlModelConfigReader.ModelEntry> current, String modelId) {
+                                                              List<YamlModelConfigReader.ModelEntry> current,
+                                                              String modelId) {
         boolean isBecomesDefault = isDefault(submitted);
         List<ConfigFileWriter.Entry> entries = new ArrayList<>();
         boolean isPlaced = false;
@@ -677,7 +723,7 @@ public final class ConfigRequestHandler {
      * there is one; else the submitted value, when there is one; else a fresh one.
      *
      * @param submitted the model the page submitted
-     * @param current the entries of the file as it is now
+     * @param current   the entries of the file as it is now
      * @return the {@code model_id} the saved entry has afterwards
      */
     private static String upsertModelId(Map<String, Object> submitted, List<YamlModelConfigReader.ModelEntry> current) {
@@ -716,12 +762,12 @@ public final class ConfigRequestHandler {
      * for the rest, and {@code null} for a field the merge removed.
      *
      * @param submitted the model the page submitted
-     * @param base the entry in the file, or {@code null} for a new entry
-     * @param modelId the {@code model_id} the saved entry has afterwards
+     * @param base      the entry in the file, or {@code null} for a new entry
+     * @param modelId   the {@code model_id} the saved entry has afterwards
      * @return the writer entry for the saved entry
      */
     private static ConfigFileWriter.Entry targetEntry(Map<String, Object> submitted,
-        YamlModelConfigReader.ModelEntry base, String modelId) {
+                                                      YamlModelConfigReader.ModelEntry base, String modelId) {
         Map<String, Object> merged = mergeModel(submitted, base);
         Map<String, Object> client = diff(section(base.raw().get(KEY_CLIENT)), section(merged.get(KEY_CLIENT)));
         Map<String, Object> request = diff(section(base.raw().get(KEY_REQUEST)), section(merged.get(KEY_REQUEST)));
@@ -739,7 +785,7 @@ public final class ConfigRequestHandler {
      * The writer entry of a model that is new to the file, built from the merged model alone.
      *
      * @param submitted the model the page submitted
-     * @param modelId the {@code model_id} of the new entry
+     * @param modelId   the {@code model_id} of the new entry
      * @return the writer entry of the new model
      */
     private static ConfigFileWriter.Entry newModelEntry(Map<String, Object> submitted, String modelId) {
@@ -765,11 +811,11 @@ public final class ConfigRequestHandler {
      * </ul>
      *
      * @param submitted the model the page submitted
-     * @param base the entry in the file, or {@code null} for a new entry
+     * @param base      the entry in the file, or {@code null} for a new entry
      * @return the merged entry, a deep copy
      */
     private static Map<String, Object> mergeModel(Map<String, Object> submitted,
-            YamlModelConfigReader.ModelEntry base) {
+                                                  YamlModelConfigReader.ModelEntry base) {
         Map<String, Object> merged = base == null ? new LinkedHashMap<>() : deepCopy(base.raw());
         Object submittedClient = submitted.get(KEY_CLIENT);
         Map<String, Object> baseClient = section(merged.get(KEY_CLIENT));
@@ -819,7 +865,7 @@ public final class ConfigRequestHandler {
      * @return the entry, or {@code null} when there is none
      */
     private static YamlModelConfigReader.ModelEntry resolve(String modelId,
-        List<YamlModelConfigReader.ModelEntry> entries) {
+                                                            List<YamlModelConfigReader.ModelEntry> entries) {
         for (YamlModelConfigReader.ModelEntry entry : entries) {
             if (modelId.equals(text(entry.raw().get(KEY_MODEL_ID)))) {
                 return entry;
@@ -841,7 +887,7 @@ public final class ConfigRequestHandler {
      * The {@code model_id} an entry is known by: its field, when it has one; else the identifier derived from
      * its content, which is the same on every read and so can be sent back to save the entry.
      *
-     * @param raw the entry of the file as it was read
+     * @param raw     the entry of the file as it was read
      * @param profile the model profile the entry was turned into
      * @return the {@code model_id} the entry is known by
      */
@@ -890,13 +936,13 @@ public final class ConfigRequestHandler {
      * dialog insists on as strings, without {@code custom_headers}, and with the four fields that describe
      * the entry. The API key is answered resolved when asked for, as the page compares it with what it submits.
      *
-     * @param raw the entry as it sits in the file
-     * @param profile the resolved profile, or {@code null} when the entry is not in the file
+     * @param raw                 the entry as it sits in the file
+     * @param profile             the resolved profile, or {@code null} when the entry is not in the file
      * @param shouldIncludeApiKey whether the resolved API key is answered
      * @return the model object
      */
     private static Map<String, Object> publicDetail(Map<String, Object> raw, ModelProfile profile,
-        boolean shouldIncludeApiKey) {
+                                                    boolean shouldIncludeApiKey) {
         Map<String, Object> model = deepCopy(raw);
         Map<String, Object> client = section(model.get(KEY_CLIENT));
         // The dialog rejects an answer whose model_name or api_base is not a string; the file may have neither.
@@ -973,7 +1019,7 @@ public final class ConfigRequestHandler {
      * Merges {@code patch} over {@code base}. A patch key whose value is a map merges into the base map of the
      * same name; every other patch key overrides. Neither input is modified.
      *
-     * @param base the mapping that is merged into
+     * @param base  the mapping that is merged into
      * @param patch the mapping that is merged over the base
      * @return the merged mapping, a new one
      */
@@ -995,7 +1041,7 @@ public final class ConfigRequestHandler {
      * The fields of the merged mapping that differ from the base: a new value to write,
      * {@link ConfigFileWriter#UNCHANGED} for an equal one, {@code null} to remove one the merge dropped.
      *
-     * @param base the mapping before the merge
+     * @param base   the mapping before the merge
      * @param merged the mapping after the merge
      * @return the fields of the merged mapping that differ from the base
      */
@@ -1107,7 +1153,7 @@ public final class ConfigRequestHandler {
      * @param channel the channel of the file that is locked
      * @param seconds the time after which the attempt is given up
      * @return the lock, or {@code null} when it could not be taken in time
-     * @throws IOException when the channel is closed or the lock cannot be taken
+     * @throws IOException          when the channel is closed or the lock cannot be taken
      * @throws InterruptedException when the waiting thread is interrupted
      */
     private static FileLock tryLock(FileChannel channel, long seconds) throws IOException, InterruptedException {
@@ -1312,11 +1358,11 @@ public final class ConfigRequestHandler {
      * An existing entry edited in place: unchanged fields are {@link ConfigFileWriter#UNCHANGED}.
      *
      * @param entry the submitted entry
-     * @param base the entry in the file that is edited
+     * @param base  the entry in the file that is edited
      * @return the writer entry of the edited entry
      */
     private static ConfigFileWriter.Entry mergedEntry(Map<String, Object> entry,
-            YamlModelConfigReader.ModelEntry base) {
+                                                      YamlModelConfigReader.ModelEntry base) {
         ModelProfile profile = base.profile();
         Map<String, Object> baseClient = section(base.raw().get(KEY_CLIENT));
         Map<String, Object> baseRequest = section(base.raw().get(KEY_REQUEST));
@@ -1373,7 +1419,7 @@ public final class ConfigRequestHandler {
      * Whether the submitted value differs from the echoed one, comparing numbers numerically.
      *
      * @param submitted the value the page submitted
-     * @param echoed the value the page was shown
+     * @param echoed    the value the page was shown
      * @return whether the submitted value differs from the echoed one
      */
     private static boolean changed(Object submitted, Object echoed) {

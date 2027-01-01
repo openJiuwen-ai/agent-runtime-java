@@ -18,12 +18,13 @@ export UV_INDEX_URL="$UV_PYPI_INDEX"
 : "${UV_INDEX_STRATEGY:=unsafe-best-match}"
 export UV_INDEX_STRATEGY
 
-# 五个独立 venv:
+# 六个独立 venv:
 #   1. identity   ← agent-runtime 仓 clone(applications/manager/identity_center)
 #   2. manager    ← agent-runtime 仓 clone(applications/manager/manager_server,含 manager_web 模块)
 #   3. runtime    ← repos/agent-runtime clone(git 仓,不走 monorepo 工作区)
 #   4. gateway    ← agent-gateway 仓(gateway 服务)
 #   5. workswarm  ← jiuwenswarm 仓(agentserver + user_web 前端服务 + user_backend)
+#   6. agent-memory ← agent-memory 仓(可信 agent-memory HTTP 服务)
 VENV_IDENTITY_DIR="$IDENTITY_CENTER_DIR"
 VENV_MANAGER_DIR="$MANAGER_SERVER_DIR"
 VENV_RUNTIME_DIR="$REPO_RUNTIME/applications/agent_runtime"
@@ -57,11 +58,20 @@ sync_repo() {
 }
 
 _SYNC_R="par_run"; (( SYNC_SERIAL )) && _SYNC_R="run_sync"
-"$_SYNC_R" "sync:identity" "$LOG_DIR/sync-identity.log" \
-  bash -c "cd '$VENV_IDENTITY_DIR' && '$UV' sync"
+if (( REPO_DEV_RUNTIME )); then
+  if [[ -f "$(venv_python "$VENV_IDENTITY_DIR/.venv")" && -f "$(venv_python "$VENV_MANAGER_DIR/.venv")" ]]; then
+    info "[identity/manager] dev 模式:使用开发检出 venv(跳过 uv sync)"
+  else
+    warn "[identity/manager] dev 检出还没有完整 .venv——请先手动 uv sync,否则拉起会失败"
+    par_has_failed || PAR_FAILED+=("dev identity/manager venv")
+  fi
+else
+  "$_SYNC_R" "sync:identity" "$LOG_DIR/sync-identity.log" \
+    bash -c "cd '$VENV_IDENTITY_DIR' && '$UV' sync"
 
-"$_SYNC_R" "sync:manager" "$LOG_DIR/sync-manager.log" \
-  bash -c "cd '$VENV_MANAGER_DIR' && '$UV' sync"
+  "$_SYNC_R" "sync:manager" "$LOG_DIR/sync-manager.log" \
+    bash -c "cd '$VENV_MANAGER_DIR' && '$UV' sync"
+fi
 
 sync_repo runtime    "$VENV_RUNTIME_DIR"  "$REPO_DEV_RUNTIME"
 sync_repo gateway    "$REPO_GATEWAY"      "$REPO_DEV_GATEWAY"  "--extra enterprise --extra a2a"
@@ -71,6 +81,8 @@ sync_repo gateway    "$REPO_GATEWAY"      "$REPO_DEV_GATEWAY"  "--extra enterpri
 #   跳过 /api/health 挂载,manager 建实例探活即 404)。dev 检出需自备。
 
 sync_repo workswarm  "$REPO_JIUWENCLAW"   "$REPO_DEV_JIUWENCLAW"
+
+sync_repo agent-memory "$REPO_AGENT_MEMORY" "$REPO_DEV_AGENT_MEMORY"
 
 par_wait || true
 # 设计原则:各仓只用自己 pyproject/uv.lock 定义的依赖,部署工具不做任何
@@ -87,5 +99,6 @@ VENV_MANAGER_PY="$(venv_python "$VENV_MANAGER_DIR/.venv")"
 VENV_RUNTIME_PY="$(venv_python "$VENV_RUNTIME_DIR/.venv")"
 VENV_GATEWAY_PY="$(venv_python "$REPO_GATEWAY/.venv")"
 VENV_JIUWENCLAW_PY="$(venv_python "$REPO_JIUWENCLAW/.venv")"
+VENV_AGENT_MEMORY_PY="$(venv_python "$REPO_AGENT_MEMORY/.venv")"
 EOF
-info "五个 venv 同步完成(python 路径见 pids/venvs.env)"
+info "六个 venv 同步完成(python 路径见 pids/venvs.env)"

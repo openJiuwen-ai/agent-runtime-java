@@ -189,7 +189,16 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
 
     @Override
     public List<Map<String, Object>> findLoggingConfigs() {
-        return query("logging_config", "SELECT * FROM logging_config ORDER BY revision", statement -> { });
+        return query("logging_config", "SELECT * FROM logging_config ORDER BY revision", statement -> {
+        });
+    }
+
+    @Override
+    public Optional<Map<String, Object>> findTaskMemoryConfig() {
+        List<Map<String, Object>> rows = query("task_memory_config",
+                "SELECT * FROM task_memory_config", statement -> {
+                });
+        return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
     }
 
     @Override
@@ -203,40 +212,40 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
     public Optional<Map<String, Object>> findWorkspaceQuotaUsage(String userId, String groupId, String botId) {
         List<Map<String, Object>> rows = query("workspace_quota_usage", "SELECT * FROM workspace_quota_usage "
                 + "WHERE user_id = ? AND group_id = ? AND bot_id = ?", statement -> {
-                    statement.setString(1, userId);
-                    statement.setString(2, groupId);
-                    statement.setString(3, botId);
-                });
+            statement.setString(1, userId);
+            statement.setString(2, groupId);
+            statement.setString(3, botId);
+        });
         return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
     }
 
     @Override
     public void insertWorkspaceQuotaUsage(String userId, String groupId, String botId, long usedBytes,
-            LocalDateTime reportedAt) {
+                                          LocalDateTime reportedAt) {
         update("INSERT INTO workspace_quota_usage (user_id, group_id, bot_id, agent_id, used_bytes, reported_at, "
                 + "created_at, updated_at) VALUES (?, ?, ?, '', ?, ?, ?, ?)", statement -> {
-                    statement.setString(1, userId);
-                    statement.setString(2, groupId);
-                    statement.setString(3, botId);
-                    statement.setLong(4, Math.max(0, usedBytes));
-                    statement.setString(5, timestamp(reportedAt));
-                    statement.setString(6, timestamp(reportedAt));
-                    statement.setString(7, timestamp(reportedAt));
-                });
+            statement.setString(1, userId);
+            statement.setString(2, groupId);
+            statement.setString(3, botId);
+            statement.setLong(4, Math.max(0, usedBytes));
+            statement.setString(5, timestamp(reportedAt));
+            statement.setString(6, timestamp(reportedAt));
+            statement.setString(7, timestamp(reportedAt));
+        });
     }
 
     @Override
     public void updateWorkspaceQuotaUsage(String userId, String groupId, String botId, long usedBytes,
-            LocalDateTime reportedAt) {
+                                          LocalDateTime reportedAt) {
         update("UPDATE workspace_quota_usage SET used_bytes = ?, reported_at = ?, updated_at = ? "
                 + "WHERE user_id = ? AND group_id = ? AND bot_id = ?", statement -> {
-                    statement.setLong(1, Math.max(0, usedBytes));
-                    statement.setString(2, timestamp(reportedAt));
-                    statement.setString(3, timestamp(reportedAt));
-                    statement.setString(4, userId);
-                    statement.setString(5, groupId);
-                    statement.setString(6, botId);
-                });
+            statement.setLong(1, Math.max(0, usedBytes));
+            statement.setString(2, timestamp(reportedAt));
+            statement.setString(3, timestamp(reportedAt));
+            statement.setString(4, userId);
+            statement.setString(5, groupId);
+            statement.setString(6, botId);
+        });
     }
 
     /**
@@ -290,7 +299,9 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
         }
     }
 
-    /** Binds the parameters of a statement. */
+    /**
+     * Binds the parameters of a statement.
+     */
     @FunctionalInterface
     private interface SqlSetting {
         /**
@@ -320,7 +331,9 @@ public final class JdbcGatewayStore implements GatewayStore, GatewayAccess {
         }
     }
 
-    /** One unit of work on a pooled connection. */
+    /**
+     * One unit of work on a pooled connection.
+     */
     @FunctionalInterface
     private interface SqlWork<T extends Object> {
         /**

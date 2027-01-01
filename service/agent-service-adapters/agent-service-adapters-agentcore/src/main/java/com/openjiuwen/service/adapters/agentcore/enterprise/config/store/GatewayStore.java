@@ -42,7 +42,7 @@ public interface GatewayStore extends AutoCloseable {
      * Finds the enabled template rows of one slot. The answer keeps the caller's order (duplicates removed),
      * and ids that match no row are skipped, mirroring the Python {@code fetch_templates_by_slot}.
      *
-     * @param slot the slot whose entity table is queried
+     * @param slot        the slot whose entity table is queried
      * @param templateIds the referenced template ids, may be empty
      * @return the rows in input order
      */

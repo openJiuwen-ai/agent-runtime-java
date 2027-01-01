@@ -77,4 +77,44 @@ class AgentServerPropertiesTest {
                 .isEqualTo(Path.of("/mnt/sessions").toAbsolutePath().normalize());
         assertThat(properties.resolveConfigFile()).isEqualTo(Path.of("/mnt/config.yaml").toAbsolutePath().normalize());
     }
+
+    @Test
+    void personalMemoryDefaultsAreDisabledAndBoundBySpring() {
+        AgentServerProperties properties = new AgentServerProperties(name -> null);
+
+        assertThat(properties.getPersonalMemory().isEnabled()).isFalse();
+        assertThat(properties.getPersonalMemory().getEndpoint()).isEqualTo("http://127.0.0.1:8137");
+        assertThat(properties.getPersonalMemory().getLaunchTimeoutMs()).isEqualTo(15_000L);
+        assertThat(properties.getPersonalMemory().resolveInstallHome()).isNotNull();
+    }
+
+    @Test
+    void explicitPersonalMemoryHomeWinsOverThePlatformDefault() {
+        AgentServerProperties properties = new AgentServerProperties(name -> null);
+        properties.getPersonalMemory().setInstallHome("/mnt/jiuwen-memory");
+
+        assertThat(properties.getPersonalMemory().resolveInstallHome())
+                .isEqualTo(Path.of("/mnt/jiuwen-memory").toAbsolutePath().normalize());
+    }
+
+    @Test
+    void personalMemoryHomeReadsThePythonHomeEnvironmentFirst() {
+        Map<String, String> env = new HashMap<>();
+        env.put("JIUWEN_MEMORY_HOME", "/mnt/python-memory-home");
+        env.put("LOCALAPPDATA", "/mnt/local-app-data");
+        AgentServerProperties properties = new AgentServerProperties(env::get);
+
+        assertThat(properties.getPersonalMemory().resolveInstallHome())
+                .isEqualTo(Path.of("/mnt/python-memory-home").toAbsolutePath().normalize());
+    }
+
+    @Test
+    void invalidPersonalMemoryLaunchTimeoutFailsFast() {
+        AgentServerProperties properties = new AgentServerProperties(name -> null);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> properties.getPersonalMemory().setLaunchTimeoutMs(0))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("launch-timeout-ms");
+    }
 }
