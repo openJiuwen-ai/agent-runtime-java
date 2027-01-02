@@ -14,6 +14,7 @@ import urllib.request
 
 SIGS = {
     "mock_llm": "tools/mock_llm.py",
+    "agent_memory": "tools/agent_memory_local.py",
     "runtime": "agent_runtime.cli",
     "gateway": "agent_gateway.app_gateway",
     "identity": "identity_center.main",
@@ -44,12 +45,14 @@ def find_pids() -> dict[str, int]:
             cl = proc.info["cmdline"]
             if not cl:
                 continue
+            normalized = [part.replace("\\", "/").lower() for part in cl]
             for name, sig in SIGS.items():
                 # manager_web 与 manager 签名有公共前缀,精确段匹配防串
                 if name in out:
                     continue
-                if any(part.endswith(sig) or sig in part
-                       for part in cl):
+                sig_lower = sig.lower()
+                if any(part.endswith(sig_lower) or sig_lower in part
+                       for part in normalized):
                     out[name] = proc.info["pid"]
         except psutil.Error:
             continue

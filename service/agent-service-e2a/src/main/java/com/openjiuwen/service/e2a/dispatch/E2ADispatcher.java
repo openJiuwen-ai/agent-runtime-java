@@ -48,7 +48,7 @@ public final class E2ADispatcher {
     /**
      * Create a dispatcher.
      *
-     * @param handler the handler of the eight RPCs; its handling of the session permission RPCs is optional
+     * @param handler        the handler of the eight RPCs; its handling of the session permission RPCs is optional
      * @param senderExecutor executor used to write streamed frames, null to write on the calling thread
      */
     public E2ADispatcher(E2ARequestHandler handler, Executor senderExecutor) {
@@ -58,7 +58,7 @@ public final class E2ADispatcher {
     /**
      * Create a dispatcher that runs slow calls on their own executor.
      *
-     * @param handler the handler of the RPCs
+     * @param handler        the handler of the RPCs
      * @param senderExecutor executor used to write streamed frames, null to write on the calling thread
      * @param slowExecutor executor that runs all calls of {@link CallPools}, null to run them on the calling thread
      */
@@ -90,8 +90,8 @@ public final class E2ADispatcher {
      * Route one request. The channel is closed behind the last frame of the answer; for a call of {@link CallPools}
      * that can happen after this method has returned.
      *
-     * @param request the request context
-     * @param channel the channel to answer on
+     * @param request      the request context
+     * @param channel      the channel to answer on
      * @param connectionId id of the connection the request arrived on
      */
     public void dispatch(E2ARequestContext request, ResponseChannel channel, String connectionId) {
@@ -129,6 +129,8 @@ public final class E2ADispatcher {
                 case "session.permission.set" -> unary(channel, request, handler.setSessionPermission(request));
                 case "session.selection.set" -> unary(channel, request, handler.setSessionSelection(request));
                 case "config.get" -> unary(channel, request, handler.getConfig(request));
+                case "config.set" -> unary(channel, request, handler.setConfig(request));
+                case "config.save_all" -> unary(channel, request, handler.saveConfigAll(request));
                 case "locale.get_conf" -> unary(channel, request, handler.getLocale(request));
                 case "models.list" -> unary(channel, request, handler.listModels(request));
                 case "models.get" -> unary(channel, request, handler.getModel(request));
@@ -145,6 +147,7 @@ public final class E2ADispatcher {
                 case "project.pin" -> unary(channel, request, handler.pinProject(request));
                 case "project.remove" -> unary(channel, request, handler.removeProject(request));
                 case "project.restore" -> unary(channel, request, handler.restoreProject(request));
+                case "memory.portal.open" -> unary(channel, request, handler.openMemoryPortal(request));
                 case "permissions.tools.get" -> unary(channel, request, handler.getPermissionTools(request));
                 case "permissions.tools.set" -> unary(channel, request, handler.setPermissionTools(request));
                 case "permissions.tools.update" -> unary(channel, request, handler.updatePermissionTool(request));
@@ -234,7 +237,7 @@ public final class E2ADispatcher {
     }
 
     private void fail(ResponseChannel channel, E2ARequestContext request, String code, String message,
-            Map<String, Object> details) {
+                      Map<String, Object> details) {
         channel.send(E2AResponse.error(request.requestId(), code, message, request.channel(), 0, false, details));
         channel.close();
     }

@@ -10,6 +10,8 @@ import com.openjiuwen.service.adapters.agentcore.enterprise.config.store.Gateway
 import com.openjiuwen.service.adapters.agentcore.enterprise.config.store.GatewayDbSettings;
 import com.openjiuwen.service.adapters.agentcore.enterprise.config.store.GatewayStore;
 import com.openjiuwen.service.adapters.agentcore.enterprise.config.store.JdbcGatewayStore;
+import com.openjiuwen.service.adapters.common.credential.CredentialDecryptor;
+import com.openjiuwen.service.adapters.common.credential.CredentialSceneType;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,6 +22,10 @@ import org.springframework.core.env.Environment;
 
 import java.util.Locale;
 import java.util.function.Function;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Supplier;
 
 /**
  * Assembles the enterprise capabilities of the AgentServer.
@@ -174,12 +180,14 @@ public class EnterpriseConfiguration {
      * unchanged.
      *
      * @param edition the resolved edition
-     * @param access the gateway database access
+     * @param access  the gateway database access
+     * @param credentialDecryptor credential decryptor for task-memory credentials
      * @return the configuration source
      */
     @Bean
     @ConditionalOnMissingBean(EnterpriseAgentOptions.class)
-    public EnterpriseAgentOptions enterpriseAgentOptions(EnterpriseEdition edition, GatewayAccess access) {
+    public EnterpriseAgentOptions enterpriseAgentOptions(EnterpriseEdition edition, GatewayAccess access,
+                                                         CredentialDecryptor credentialDecryptor) {
         if (!edition.isEnterprise()) {
             return EnterpriseAgentOptions.EMPTY;
         }
@@ -187,6 +195,19 @@ public class EnterpriseConfiguration {
             throw new IllegalStateException("the enterprise configuration source needs a gateway store, "
                     + "got: " + access.getClass().getName());
         }
-        return new EnterpriseConfigResolver(new EffectiveConfigLoader(store));
+        Supplier<Optional<Map<String, Object>>> taskMemoryConfig = () ->
+                access.findTaskMemoryConfig().map(config -> decryptTaskMemoryConfig(config, credentialDecryptor));
+        return new EnterpriseConfigResolver(new EffectiveConfigLoader(store), taskMemoryConfig);
+    }
+
+    private static Map<String, Object> decryptTaskMemoryConfig(Map<String, Object> source,
+                                                               CredentialDecryptor decryptor) {
+        Map<String, Object> resolved = new LinkedHashMap<>(source);
+        Object apiKey = resolved.get("api_key");
+        if (apiKey != null) {
+            resolved.put("api_key", decryptor.decrypt(String.valueOf(apiKey),
+                    CredentialSceneType.TASK_MEMORY_API_KEY));
+        }
+        return resolved;
     }
 }

@@ -12,6 +12,9 @@ import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseId
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseRequestScope;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseSkillAuthorization;
 import com.openjiuwen.service.adapters.agentcore.harness.enterprise.EnterpriseWorkspace;
+import com.openjiuwen.service.adapters.agentcore.harness.memory.MemoryRequestContext;
+import com.openjiuwen.service.adapters.agentcore.harness.memory.PersonalMemoryPortalClient;
+import com.openjiuwen.service.adapters.agentcore.harness.memory.TenantMemoryOptions;
 import com.openjiuwen.service.adapters.agentcore.harness.event.HarnessChunkEventMapper;
 import com.openjiuwen.service.adapters.agentcore.harness.event.HarnessContextWindowResolver;
 import com.openjiuwen.service.adapters.agentcore.harness.event.HarnessTokenEstimator;
@@ -163,6 +166,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
     /** Optional scheduled-task dispatchers wired by the instance; may be {@code null}. */
     private final CronJobMethodDispatcher cronDispatcher;
     private final HeartbeatJobMethodHandler heartbeatHandler;
+    private final PersonalMemoryPortalClient memoryPortalClient;
 
     /**
      * Creates the handler.
@@ -355,6 +359,19 @@ public final class AgentServerHandler implements E2ARequestHandler {
             EnterpriseWorkspace workspace, PermissionRequestHandler permissionHandler,
             AgentServerExtensions extensions, AgentPool agentPool,
             CronJobMethodDispatcher cronDispatcher, HeartbeatJobMethodHandler heartbeatHandler) {
+        this(store, models, routing, orchestrator, workspaceRoot, agentHome, projects, configHandler,
+                sessionResourcesReleaser, enterpriseOptions, workspace, permissionHandler, extensions, agentPool,
+                cronDispatcher, heartbeatHandler, null);
+    }
+
+    public AgentServerHandler(SessionStore store, YamlModelConfigReader models, RoutingAgentHandler routing,
+            ServeOrchestrator orchestrator, Path workspaceRoot,
+            Path agentHome, ProjectStore projects, ConfigRequestHandler configHandler,
+            Consumer<String> sessionResourcesReleaser, EnterpriseAgentOptions enterpriseOptions,
+            EnterpriseWorkspace workspace, PermissionRequestHandler permissionHandler,
+            AgentServerExtensions extensions, AgentPool agentPool,
+            CronJobMethodDispatcher cronDispatcher, HeartbeatJobMethodHandler heartbeatHandler,
+            PersonalMemoryPortalClient memoryPortalClient) {
         this.personalStore = store;
         this.models = models;
         this.routing = routing;
@@ -369,6 +386,7 @@ public final class AgentServerHandler implements E2ARequestHandler {
         this.agentPool = agentPool;
         this.cronDispatcher = cronDispatcher;
         this.heartbeatHandler = heartbeatHandler;
+        this.memoryPortalClient = memoryPortalClient;
         this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
         this.agentHome = agentHome.toAbsolutePath().normalize();
     }
@@ -1858,9 +1876,26 @@ public final class AgentServerHandler implements E2ARequestHandler {
             metadata.put(MODEL_TIMEOUT_SECONDS_KEY, requestTimeout.toSeconds());
         }
         if (source.tenantIdentity() != null) {
+            String groupId = TenantKey.normalizePart(source.tenantIdentity().groupId());
+            String botId = TenantKey.normalizePart(source.tenantIdentity().botId());
+            String userId = TenantKey.normalizePart(source.tenantIdentity().userId());
+            if (TenantKey.DEFAULT_PART.equals(groupId) || TenantKey.DEFAULT_PART.equals(botId)
+                    || TenantKey.DEFAULT_PART.equals(userId)) {
+                throw new IllegalArgumentException("tenant identity requires group, bot and user");
+            }
             // The tenant the agent of this request belongs to, for the pool that keeps agents per tenant.
-            metadata.put(TENANT_KEY_KEY, TenantKey.of(source.tenantIdentity().groupId(),
-                    source.tenantIdentity().botId(), source.tenantIdentity().userId()));
+            metadata.put(TENANT_KEY_KEY, TenantKey.of(groupId, botId, userId));
+            MemoryRequestContext.attach(metadata, TenantMemoryOptions.from(
+                    groupId, botId, userId, agentIdOf(source.metadata()), session.sessionId()));
+        } else {
+            if (memoryPortalClient != null) {
+                PersonalMemoryPortalClient.InstallationScope scope = memoryPortalClient.installationScope();
+                if (!scope.org().isBlank() && !scope.space().isBlank()
+                        && !scope.user().isBlank() && !scope.agent().isBlank()) {
+                    MemoryRequestContext.attachPersonal(metadata, TenantMemoryOptions.personal(
+                            scope.org(), scope.space(), scope.user(), scope.agent(), ""));
+                }
+            }
         }
         // The agent of this turn is assembled from the profile recorded at this moment, which is why the profile
         // cannot change while a turn runs. Only the name travels to the assembly, never an agent-core type.
@@ -1874,6 +1909,14 @@ public final class AgentServerHandler implements E2ARequestHandler {
                         ? SessionMetadata.PermissionSelection.PROFILE_DEFAULT
                         : session.permissionSelection().profile());
         request.setMetadata(metadata);
+    }
+
+    private static String agentIdOf(Map<String, Object> metadata) {
+        if (metadata != null && metadata.get("agent_identity") instanceof Map<?, ?> identity
+                && identity.get("agent_id") instanceof String agentId && !agentId.isBlank()) {
+            return TenantMemoryOptions.normalizeAgentId(agentId);
+        }
+        return TenantMemoryOptions.DEFAULT_AGENT;
     }
 
     /**
@@ -2669,6 +2712,21 @@ public final class AgentServerHandler implements E2ARequestHandler {
     public HandlerResult downloadWorkspaceEntry(E2ARequestContext request) {
         return workspaceCall(request, tenantKey -> workspace.download(tenantKey,
                 request.params().get("relative_path")));
+    }
+
+    @Override
+    public HandlerResult openMemoryPortal(E2ARequestContext request) {
+        if (configHandler != null && !configHandler.isMemoryPortalEnabled()) {
+            return HandlerResult.fail("MEMORY_PORTAL_DISABLED", "personal memory Portal is disabled");
+        }
+        if (memoryPortalClient == null) {
+            return HandlerResult.ok(Map.of("status", "unavailable", "code", "portal_unavailable"));
+        }
+        PersonalMemoryPortalClient.PortalLaunch launch = memoryPortalClient.open();
+        if (launch == null) {
+            return HandlerResult.ok(Map.of("status", "unavailable", "code", "portal_unavailable"));
+        }
+        return HandlerResult.ok(Map.of("status", "ready", "url", launch.portalUrl()));
     }
 
     /**

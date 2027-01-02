@@ -12,6 +12,7 @@ kill_pidfile manager_web "$PID_DIR/manager_web.pid" "manager_server.manager_web"
 
 step "停止核心"
 kill_pidfile mock_llm "$PID_DIR/mock_llm.pid" "tools/mock_llm.py"
+kill_pidfile agent_memory "$PID_DIR/agent_memory.pid" "tools/agent_memory_local.py"
 kill_pidfile gateway "$PID_DIR/gateway.pid" "agent_gateway.app_gateway"
 kill_pidfile runtime "$PID_DIR/runtime.pid" "agent_runtime.cli"
 kill_pidfile manager "$PID_DIR/manager.pid" "manager_server.main"

@@ -16,6 +16,9 @@ _venvs_env_ready() {
   for v in VENV_IDENTITY_PY VENV_MANAGER_PY VENV_RUNTIME_PY VENV_GATEWAY_PY VENV_JIUWENCLAW_PY; do
     [[ -n "${!v:-}" ]] || return 1
   done
+  if [[ "${MEMORY_PROVIDER:-jiuwen2}" != "lite" ]]; then
+    [[ -n "${VENV_AGENT_MEMORY_PY:-}" ]] || return 1
+  fi
 }
 if ! _venvs_env_ready; then
   if [[ "${SKIP_PREP:-0}" == "1" ]]; then
@@ -31,6 +34,7 @@ source "$ROOT/lib/services.sh"
 init_service_paths
 
 mkdir -p "$DATA_DIR" "$DATA_DIR/agentserver_pods" "$DATA_DIR/gateway_workspace"
+mkdir -p "$AGENT_MEMORY_DATA_DIR"
 
 # ---------- 段0:Java 实现下按源码增量构建 core 与 Agent Server JAR ----------
 # 05-build-java.sh 内部比对源码指纹:未变化则直接跳过(不回收 Pod、不跑 Maven)。
@@ -51,6 +55,7 @@ log_repo_versions
 # ---------- 段1:mock LLM + 并行拉起核心四服务 ----------
 step "段1:mock LLM + 并行拉起核心四服务"
 start_mock_llm && wait_mock_llm || exit 1
+start_agent_memory && wait_agent_memory || exit 1
 start_identity
 start_manager
 start_runtime
@@ -73,6 +78,7 @@ cat <<EOF
 全栈已启动:
   管理面前端   http://127.0.0.1:$PORT_MANAGER_WEB  (登录 admin/$ADMIN_PASSWORD)
   mock LLM     http://127.0.0.1:$PORT_MOCK_LLM
+  agent-memory http://127.0.0.1:$PORT_AGENT_MEMORY
   用户面前端   http://127.0.0.1:$PORT_USER_WEB     (登录 user1/$USER1_PASSWORD)
   用户面后端   http://127.0.0.1:$PORT_USER_BACKEND
   identity     http://127.0.0.1:$PORT_IDENTITY

@@ -72,7 +72,7 @@ class Jiuwen2MemoryStoreTest {
         memory.setScopeOrg("local");
         memory.setScopeUser("developer");
         return new Jiuwen2MemoryStore("plainkey", memory,
-            new Jiuwen2MemoryApi(server.endpoint(), memory, "plainkey"));
+                new Jiuwen2MemoryApi(server.endpoint(), memory, "plainkey"));
     }
 
     @Test
@@ -82,25 +82,25 @@ class Jiuwen2MemoryStoreTest {
 
         MemoryScope requestScope = new MemoryScope("biz-user", "biz-agent", "sess-1", "biz-space");
         MemoryWriteResult added = store.add(new MemoryAddRequest(
-            requestScope,
-            List.of(new MemoryMessage("user", "我叫小王，喜欢拿铁"),
-                new MemoryMessage("assistant", "好的，已记住你的偏好")),
-            Map.of("infer", true)));
+                requestScope,
+                List.of(new MemoryMessage("user", "我叫小王，喜欢拿铁"),
+                        new MemoryMessage("assistant", "好的，已记住你的偏好")),
+                Map.of("infer", true)));
 
         assertThat(added.records()).hasSize(1);
         assertThat(added.records().get(0).memoryId()).isEqualTo("unit-1");
         assertThat(server.lastAddBody())
-            .containsEntry("content", "[user] 我叫小王，喜欢拿铁\n[assistant] 好的，已记住你的偏好");
+                .containsEntry("content", "[user] 我叫小王，喜欢拿铁\n[assistant] 好的，已记住你的偏好");
         assertThat(server.lastAddScope())
-            .containsEntry("org", "local")
-            .containsEntry("space", "")
-            .containsEntry("user", "developer")
-            .containsEntry("agent", "")
-            .containsEntry("session", "sess-1");
+                .containsEntry("org", "local")
+                .containsEntry("space", "")
+                .containsEntry("user", "developer")
+                .containsEntry("agent", "")
+                .containsEntry("session", "sess-1");
         assertThat(server.lastAddUserMetadata())
-            .containsEntry("biz_user_id", "biz-user")
-            .containsEntry("biz_agent_id", "biz-agent")
-            .containsEntry("biz_scope_id", "biz-space");
+                .containsEntry("biz_user_id", "biz-user")
+                .containsEntry("biz_agent_id", "biz-agent")
+                .containsEntry("biz_scope_id", "biz-space");
         // 2.0 rejects unknown payload fields: the 1.0-era messages/user_id/scope_id must
         // never be sent.
         assertThat(server.lastAddBody()).doesNotContainKey("messages");
@@ -114,9 +114,9 @@ class Jiuwen2MemoryStoreTest {
         Jiuwen2MemoryStore store = newStore();
 
         store.add(new MemoryAddRequest(MemoryScope.empty(),
-            List.of(new MemoryMessage("", "第一条"), new MemoryMessage("assistant", "  "),
-                new MemoryMessage("assistant", "第二条")),
-            Map.of()));
+                List.of(new MemoryMessage("", "第一条"), new MemoryMessage("assistant", "  "),
+                        new MemoryMessage("assistant", "第二条")),
+                Map.of()));
 
         assertThat(server.lastAddBody()).containsEntry("content", "[user] 第一条\n[assistant] 第二条");
     }
@@ -129,7 +129,7 @@ class Jiuwen2MemoryStoreTest {
         // 单条消息（例如 memory_add 工具写入）不需要角色标记：标记会写进正文、进
         // embedding 与后续注入块，属于无意义污染。
         store.add(new MemoryAddRequest(MemoryScope.empty(),
-            List.of(new MemoryMessage("user", "用户下周三去北京出差")), Map.of()));
+                List.of(new MemoryMessage("user", "用户下周三去北京出差")), Map.of()));
 
         assertThat(server.lastAddBody()).containsEntry("content", "用户下周三去北京出差");
     }
@@ -140,7 +140,7 @@ class Jiuwen2MemoryStoreTest {
         Jiuwen2MemoryStore store = newStore();
 
         store.add(new MemoryAddRequest(MemoryScope.empty(),
-            List.of(new MemoryMessage("user", "我今天中午吃了麦当劳")), Map.of("infer", true)));
+                List.of(new MemoryMessage("user", "我今天中午吃了麦当劳")), Map.of("infer", true)));
 
         // 2.0 的抽取链路（矛盾更新/supersede）由 system_metadata["infer"]="true" 触发，
         // 写入路径只认字符串 "true"（_truthy_metadata）；boolean option 必须转成该字符串
@@ -149,12 +149,25 @@ class Jiuwen2MemoryStoreTest {
     }
 
     @Test
+    void addForwardsSourceAppAsSystemMetadata() {
+        server = LocalJiuwen2Server.start();
+        Jiuwen2MemoryStore store = newStore();
+
+        store.add(new MemoryAddRequest(MemoryScope.empty(),
+                List.of(new MemoryMessage("user", "remember this")),
+                Map.of("source_app", "jiuwenswarm")));
+
+        assertThat(server.lastAddSystemMetadata())
+                .containsEntry("source_app", "jiuwenswarm");
+    }
+
+    @Test
     void addWithoutInferOptionOmitsSystemMetadata() {
         server = LocalJiuwen2Server.start();
         Jiuwen2MemoryStore store = newStore();
 
         store.add(new MemoryAddRequest(MemoryScope.empty(),
-            List.of(new MemoryMessage("user", "普通记录")), Map.of()));
+                List.of(new MemoryMessage("user", "普通记录")), Map.of()));
 
         assertThat(server.lastAddBody()).doesNotContainKey("system_metadata");
     }
@@ -165,7 +178,7 @@ class Jiuwen2MemoryStoreTest {
         Jiuwen2MemoryStore store = newStore();
 
         store.add(new MemoryAddRequest(MemoryScope.empty(),
-            List.of(new MemoryMessage("user", "普通记录")), Map.of("infer", false)));
+                List.of(new MemoryMessage("user", "普通记录")), Map.of("infer", false)));
 
         assertThat(server.lastAddBody()).doesNotContainKey("system_metadata");
     }
@@ -176,7 +189,7 @@ class Jiuwen2MemoryStoreTest {
         Jiuwen2MemoryStore store = newStore();
 
         List<MemoryRecord> found = store.search(new MemorySearchRequest(
-            new MemoryScope("", "", "sess-9", ""), "拿铁偏好", 3, true, Map.of()));
+                new MemoryScope("", "", "sess-9", ""), "拿铁偏好", 3, true, Map.of()));
 
         assertThat(found).hasSize(1);
         assertThat(found.get(0).memoryId()).isEqualTo("unit-1");
@@ -184,13 +197,42 @@ class Jiuwen2MemoryStoreTest {
         assertThat(found.get(0).metadata()).containsEntry("score", 0.4);
         assertThat(found.get(0).raw()).containsEntry("unit_id", "unit-1");
         assertThat(server.lastSearchBody())
-            .containsEntry("query", "拿铁偏好")
-            .containsEntry("top_k", 3)
-            .containsEntry("disclosure", "l2");
+                .containsEntry("query", "拿铁偏好")
+                .containsEntry("top_k", 3)
+                .containsEntry("disclosure", "l2");
         assertThat(server.lastSearchContextScope())
-            .containsEntry("org", "local")
-            .containsEntry("user", "developer")
-            .containsEntry("session", "sess-9");
+                .containsEntry("org", "local")
+                .containsEntry("user", "developer")
+                .containsEntry("session", "sess-9");
+    }
+
+    @Test
+    void failedResponseRedactsBearerAndTokenCredentialsFromTheExceptionMessage() {
+        server = LocalJiuwen2Server.start();
+        server.failureBody = Map.of("error",
+                "gateway echoed Bearer secret-token-value, Bearer second-secret and Token third-secret");
+        Jiuwen2MemoryStore store = newStore();
+
+        assertThatThrownBy(() -> store.search(new MemorySearchRequest(
+                new MemoryScope("", "", "session", ""), "any query", 1, null, Map.of())))
+                .hasRootCauseMessage("Jiuwen2 Memory API request failed with status 503: "
+                        + "{\"error\":\"gateway echoed Bearer <redacted>, Bearer <redacted> and Token <redacted>\"}")
+                .hasMessageNotContaining("secret-token-value")
+                .hasMessageNotContaining("second-secret")
+                .hasMessageNotContaining("third-secret");
+    }
+
+    @Test
+    void successfulResponseToApiKeyEchoNeverReachesTheBusinessResult() {
+        server = LocalJiuwen2Server.start();
+        server.echoSecretInSuccessBody = true;
+        Jiuwen2MemoryStore store = newStore();
+
+        List<MemoryRecord> records = store.search(new MemorySearchRequest(
+                new MemoryScope("", "", "session", ""), "any query", 1, null, Map.of()));
+
+        assertThat(records).isNotEmpty();
+        assertThat(records.get(0).memory()).isEqualTo("gateway echoed <redacted>");
     }
 
     @Test
@@ -211,7 +253,7 @@ class Jiuwen2MemoryStoreTest {
         Jiuwen2MemoryStore store = newStore();
 
         assertThat(store.search(new MemorySearchRequest(MemoryScope.empty(), " ", 3, null, Map.of())))
-            .isEmpty();
+                .isEmpty();
         assertThat(server.searchRequests()).isZero();
     }
 
@@ -221,10 +263,10 @@ class Jiuwen2MemoryStoreTest {
         Jiuwen2MemoryStore store = newStore();
 
         assertThat(store.get(new MemoryGetRequest(MemoryScope.empty(), "unit-1")))
-            .hasValueSatisfying(record -> {
-                assertThat(record.memoryId()).isEqualTo("unit-1");
-                assertThat(record.memory()).isEqualTo("hello memory test one");
-            });
+                .hasValueSatisfying(record -> {
+                    assertThat(record.memoryId()).isEqualTo("unit-1");
+                    assertThat(record.memory()).isEqualTo("hello memory test one");
+                });
 
         assertThat(server.lastGetBody()).containsEntry("unit_id", "unit-1");
         assertThat(server.lastGetScope()).containsEntry("org", "local");
@@ -261,8 +303,8 @@ class Jiuwen2MemoryStoreTest {
         Jiuwen2MemoryStore store = new Jiuwen2MemoryStore("plainkey", new MiddlewareProperties.Memory(), null);
 
         assertThatThrownBy(() -> store.delete(new MemoryDeleteRequest(MemoryScope.empty(), " ")))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessage("memory_id must not be blank");
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("memory_id must not be blank");
     }
 
     @Test
@@ -270,8 +312,8 @@ class Jiuwen2MemoryStoreTest {
         Jiuwen2MemoryStore store = new Jiuwen2MemoryStore("plainkey", new MiddlewareProperties.Memory(), null);
 
         assertThatThrownBy(() -> store.add(new MemoryAddRequest(MemoryScope.empty(), List.of(), Map.of())))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessage("memory add messages must not be empty");
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("memory add messages must not be empty");
     }
 
     @Test
@@ -289,7 +331,7 @@ class Jiuwen2MemoryStoreTest {
                 public MemorySearchObserver.TraceHeaders startAttempt(int attempt) {
                     assertThat(Thread.currentThread()).isEqualTo(caller);
                     return new MemorySearchObserver.TraceHeaders(
-                        "00-11111111111111111111111111111111-000000000000000" + attempt + "-01", "vendor=test");
+                            "00-11111111111111111111111111111111-000000000000000" + attempt + "-01", "vendor=test");
                 }
 
                 @Override
@@ -360,7 +402,7 @@ class Jiuwen2MemoryStoreTest {
         };
         MemoryStore store = ObservedMemoryStore.wrap(newStore(), observer);
         ExecutorService callers = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
-            new ArrayBlockingQueue<>(2));
+                new ArrayBlockingQueue<>(2));
         try {
             CompletableFuture<Void> first = CompletableFuture.runAsync(() -> store.search(searchFor("1")), callers);
             CompletableFuture<Void> second = CompletableFuture.runAsync(() -> store.search(searchFor("2")), callers);
@@ -383,26 +425,26 @@ class Jiuwen2MemoryStoreTest {
         AtomicReference<Boolean> accepted = new AtomicReference<>();
         AtomicReference<String> failureCode = new AtomicReference<>();
         MemoryStore store = ObservedMemoryStore.wrap(new Jiuwen2MemoryStore("key", policy, null),
-            (provider, query, topK) -> new MemorySearchObserver.Call() {
-                @Override
-                public void endAttempt(int attempt, boolean isCompleted) {
-                    accepted.set(isCompleted);
-                }
+                (provider, query, topK) -> new MemorySearchObserver.Call() {
+                    @Override
+                    public void endAttempt(int attempt, boolean isCompleted) {
+                        accepted.set(isCompleted);
+                    }
 
-                @Override
-                public void rawResponse(int acceptedAttempt, String json) {
-                    rawCount.incrementAndGet();
-                }
+                    @Override
+                    public void rawResponse(int acceptedAttempt, String json) {
+                        rawCount.incrementAndGet();
+                    }
 
-                @Override
-                public void failed(String code) {
-                    failureCode.set(code);
-                    throw new IllegalStateException("observer must not replace business error");
-                }
-            });
+                    @Override
+                    public void failed(String code) {
+                        failureCode.set(code);
+                        throw new IllegalStateException("observer must not replace business error");
+                    }
+                });
         try {
             assertThatThrownBy(() -> store.search(searchFor("late")))
-                .isInstanceOf(com.openjiuwen.service.adapters.common.external.ExternalSvcAdapterException.class);
+                    .isInstanceOf(com.openjiuwen.service.adapters.common.external.ExternalSvcAdapterException.class);
         } finally {
             release.countDown();
         }
@@ -419,17 +461,17 @@ class Jiuwen2MemoryStoreTest {
         policy.setTimeoutMs(600);
         policy.getRetry().setMax(1);
         MemoryStore store = ObservedMemoryStore.wrap(new Jiuwen2MemoryStore("key", policy, null),
-            (provider, query, requested) -> new MemorySearchObserver.Call() {
-                @Override
-                public void endAttempt(int attempt, boolean isCompleted) {
-                    assertThat(isCompleted).isTrue();
-                    try {
-                        Thread.sleep(800);
-                    } catch (InterruptedException interrupted) {
-                        throw new AssertionError(interrupted);
+                (provider, query, requested) -> new MemorySearchObserver.Call() {
+                    @Override
+                    public void endAttempt(int attempt, boolean isCompleted) {
+                        assertThat(isCompleted).isTrue();
+                        try {
+                            Thread.sleep(800);
+                        } catch (InterruptedException interrupted) {
+                            throw new AssertionError(interrupted);
+                        }
                     }
-                }
-            });
+                });
         assertThat(store.search(searchFor("slow-observer"))).hasSize(1);
         assertThat(server.searchRequests()).isOne();
     }
@@ -549,6 +591,8 @@ class Jiuwen2MemoryStoreTest {
         private volatile boolean shouldFailFirst;
         private volatile boolean isEmptySearch;
         private volatile CountDownLatch searchGate;
+        private volatile Map<String, Object> failureBody;
+        private volatile boolean echoSecretInSuccessBody;
 
         private final AtomicReference<Headers> lastSearchHeaders = new AtomicReference<>();
 
@@ -657,6 +701,10 @@ class Jiuwen2MemoryStoreTest {
             if ("POST".equals(method) && "/v1/search".equals(path)) {
                 Map<String, Object> body = readBody(exchange);
                 lastSearchHeaders.set(exchange.getRequestHeaders());
+                if (failureBody != null) {
+                    writeJson(exchange, 503, failureBody);
+                    return;
+                }
                 String parent = exchange.getRequestHeaders().getFirst("traceparent");
                 if (parent != null) {
                     parentsByQuery.put(String.valueOf(body.get("query")), parent);
@@ -669,8 +717,13 @@ class Jiuwen2MemoryStoreTest {
                     await(searchGate);
                 }
                 lastSearchBody.set(body);
-                writeJson(exchange, 200, Map.of("items", isEmptySearch ? List.of() : List.of(searchItem()),
-                    "trajectory", List.of(), "errors", List.of()));
+                Map<String, Object> item = searchItem();
+                if (echoSecretInSuccessBody) {
+                    item = new java.util.LinkedHashMap<>(item);
+                    item.put("content", "gateway echoed plainkey");
+                }
+                writeJson(exchange, 200, Map.of("items", isEmptySearch ? List.of() : List.of(item),
+                        "trajectory", List.of(), "errors", List.of()));
                 return;
             }
             if ("POST".equals(method) && "/v1/get".equals(path)) {
@@ -680,7 +733,7 @@ class Jiuwen2MemoryStoreTest {
                     writeJson(exchange, 200, memoryUnit("hello memory test one"));
                 } else {
                     writeJson(exchange, 404,
-                        Map.of("error", "NotFoundError", "message", "resource not found", "retryable", false));
+                            Map.of("error", "NotFoundError", "message", "resource not found", "retryable", false));
                 }
                 return;
             }
@@ -699,25 +752,25 @@ class Jiuwen2MemoryStoreTest {
 
         private static Map<String, Object> memoryUnit(String content) {
             return Map.of(
-                "id", "unit-1",
-                "scope", Map.of("org", "local", "space", "", "user", "developer", "agent", "", "session", ""),
-                "tier", "episodic",
-                "layers", Map.of("l0", "", "l1", ""),
-                "segments", List.of(Map.of("content", content, "assets", List.of(), "source", "text")),
-                "user_metadata", Map.of(),
-                "lifecycle", "active");
+                    "id", "unit-1",
+                    "scope", Map.of("org", "local", "space", "", "user", "developer", "agent", "", "session", ""),
+                    "tier", "episodic",
+                    "layers", Map.of("l0", "", "l1", ""),
+                    "segments", List.of(Map.of("content", content, "assets", List.of(), "source", "text")),
+                    "user_metadata", Map.of(),
+                    "lifecycle", "active");
         }
 
         private static Map<String, Object> searchItem() {
             return Map.of(
-                "unit_id", "unit-1",
-                "score", 0.4,
-                "abstract", "用户喜欢拿铁",
-                "overview", "用户喜欢拿铁",
-                "content", "用户喜欢拿铁",
-                "user_metadata", Map.of(),
-                "level", "l2",
-                "system_metadata", Map.of());
+                    "unit_id", "unit-1",
+                    "score", 0.4,
+                    "abstract", "用户喜欢拿铁",
+                    "overview", "用户喜欢拿铁",
+                    "content", "用户喜欢拿铁",
+                    "user_metadata", Map.of(),
+                    "level", "l2",
+                    "system_metadata", Map.of());
         }
 
         private static Map<String, Object> readBody(HttpExchange exchange) throws IOException {

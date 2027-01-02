@@ -29,6 +29,25 @@ def main() -> int:
         java = Path(os.environ.get("JAVA_LITE_JAVA", "java"))
     command = [str(java), "-jar", str(jar), f"--server.port={port}",
                f"--server.address={host}"]
+    additional_config = os.environ.get("JAVA_LITE_ADDITIONAL_CONFIG", "")
+    if additional_config:
+        command.append(f"--spring.config.additional-location=file:{additional_config}")
+    # The Runtime subprocess environment deliberately uses a small bootstrap
+    # allowlist. Carry the memory endpoint and service credential explicitly
+    # through Spring's bound property names.
+    memory_properties = (
+        ("JIUWEN2_ENDPOINT", "openjiuwen.service.middleware.memory.endpoint"),
+        ("JIUWEN2_API_KEY", "openjiuwen.service.middleware.memory.encrypted-api-key"),
+        ("JIUWEN2_SCOPE_ORG", "openjiuwen.service.middleware.memory.scope-org"),
+        ("JIUWEN2_SCOPE_USER", "openjiuwen.service.middleware.memory.scope-user"),
+        ("JIUWEN2_SCOPE_SPACE", "openjiuwen.service.middleware.memory.scope-space"),
+        ("JIUWEN2_SCOPE_AGENT", "openjiuwen.service.middleware.memory.scope-agent"),
+        ("MEMORY_INFER_ON_SYNC", "openjiuwen.service.middleware.memory.infer-on-sync"),
+    )
+    for name, property_name in memory_properties:
+        value = os.environ.get(name, "")
+        if value:
+            command.append(f"--{property_name}={value}")
     print(f"Starting Java Agent Server on {host}:{port}", flush=True)
     completed = subprocess.run(command, env=os.environ.copy(), check=False)
     return completed.returncode

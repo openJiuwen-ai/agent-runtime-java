@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 并行确保 runtime / gateway / jiuwenswarm 与(Java 实现下)agent-runtime-java / agent-core-java 就位
+# 并行确保 runtime / gateway / jiuwenswarm / agent-memory 与(Java 实现下)agent-runtime-java / agent-core-java 就位
 # (缺则克隆,在则更新到分支最新;product 分支见 config/env.sh)
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -39,6 +39,7 @@ prepare_repo() {
 prepare_repo runtime     "$REPO_RUNTIME"    "$RUNTIME_URL"     "$RUNTIME_BRANCH"     "$REPO_DEV_RUNTIME"
 prepare_repo gateway     "$REPO_GATEWAY"    "$GATEWAY_URL"     "$GATEWAY_BRANCH"     "$REPO_DEV_GATEWAY"
 prepare_repo jiuwenswarm "$REPO_JIUWENCLAW" "$JIUWENCLAW_URL"  "$JIUWENCLAW_BRANCH"  "$REPO_DEV_JIUWENCLAW"
+prepare_repo agent-memory "$REPO_AGENT_MEMORY" "$AGENT_MEMORY_REPO_URL" "$AGENT_MEMORY_BRANCH" "$REPO_DEV_AGENT_MEMORY"
 if [[ "${AGENT_SERVER_IMPLEMENTATION:-python}" == "java" ]]; then
   prepare_repo java-agent "$REPO_JAVA_AGENT" "$JAVA_AGENT_URL"   "$JAVA_AGENT_BRANCH"   "$REPO_DEV_JAVA_AGENT"
   prepare_repo agent-core "$REPO_AGENT_CORE" "$AGENT_CORE_URL"   "$AGENT_CORE_BRANCH"   "$REPO_DEV_AGENT_CORE"

@@ -39,6 +39,11 @@
             <groupId>com.openjiuwen</groupId>
             <artifactId>agent-core-java</artifactId>
         </dependency>
+        <dependency>
+            <groupId>com.openjiuwen</groupId>
+            <artifactId>agent-core-memory-java</artifactId>
+            <version>${agent-core.version}</version>
+        </dependency>
         <!--
           The gateway main database is read over JDBC by the enterprise configuration store (design D1).
           The versions are managed by the root pom; the licences were accepted for this repository (Q13)

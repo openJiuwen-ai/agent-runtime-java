@@ -22,3 +22,6 @@ step "播种实例链(manager API)"
   --out-env "$PID_DIR/seed.env" || exit 1
 
 info "播种完成,env: $PID_DIR/seed.env"
+if [[ -f "$PID_DIR/memory_isolation.env" ]]; then
+  info "记忆隔离 E2E 配置: $PID_DIR/memory_isolation.env"
+fi

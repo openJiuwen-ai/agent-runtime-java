@@ -201,7 +201,7 @@ public interface E2ARequestHandler {
      *
      * @param request the request
      * @return {@code permission_selection} with the new revision, {@code ready} and {@code read_only}, or a
-     *         failure such as {@code PERMISSION_CONFLICT}
+     * failure such as {@code PERMISSION_CONFLICT}
      * @since 2026-12-21
      */
     default HandlerResult setSessionPermission(E2ARequestContext request) {
@@ -236,6 +236,33 @@ public interface E2ARequestHandler {
      * @since 2026-12-21
      */
     default HandlerResult getConfig(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code config.set}. Writes the flat configuration keys the settings page sends.
+     *
+     * <p>Reaches the AgentServer only on the WebSocket transport of the personal edition. The default answer is
+     * {@code METHOD_NOT_FOUND}.
+     *
+     * @param request the request carrying the flat configuration updates
+     * @return the updated keys and whether they took effect without a restart, or a failure
+     * @since 2026-12-30
+     */
+    default HandlerResult setConfig(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code config.save_all}. Saves a settings-page draft when the page submits
+     * {@code config} instead of calling {@code config.set}.
+     *
+     * @param request the request carrying a configuration draft
+     * @return the updated keys and whether they took effect without a restart, or a failure
+     */
+    default HandlerResult saveConfigAll(E2ARequestContext request) {
         return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
                 "Method is not implemented: " + request.method());
     }
@@ -412,7 +439,7 @@ public interface E2ARequestHandler {
      *
      * @param request the request
      * @return the new project identifiers and the {@code project} object, or a failure such as
-     *         {@code PROJECT_DIR_MISSING} / {@code CONFLICT}
+     * {@code PROJECT_DIR_MISSING} / {@code CONFLICT}
      * @since 2026-12-21
      */
     default HandlerResult createProject(E2ARequestContext request) {
@@ -455,7 +482,7 @@ public interface E2ARequestHandler {
      *
      * @param request the request
      * @return {@code project_id}, {@code hidden} and {@code affected_sessions}, or {@code FORBIDDEN} for a
-     *         default project
+     * default project
      * @since 2026-12-21
      */
     default HandlerResult removeProject(E2ARequestContext request) {
@@ -473,6 +500,21 @@ public interface E2ARequestHandler {
      * @since 2026-12-21
      */
     default HandlerResult restoreProject(E2ARequestContext request) {
+        return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
+                "Method is not implemented: " + request.method());
+    }
+
+    /**
+     * Handle {@code memory.portal.open}. Returns the personal memory Portal launch URL.
+     *
+     * <p>Only the personal edition has a local Portal launcher. The default answer is
+     * {@code METHOD_NOT_FOUND}, so handlers without a memory provider keep their previous behavior.
+     *
+     * @param request the Portal open request
+     * @return {@code url} and {@code status}, or a failure such as {@code portal_unavailable}
+     * @since 2026-12-30
+     */
+    default HandlerResult openMemoryPortal(E2ARequestContext request) {
         return HandlerResult.fail(E2AConstants.CODE_METHOD_NOT_FOUND,
                 "Method is not implemented: " + request.method());
     }
@@ -682,7 +724,7 @@ public interface E2ARequestHandler {
      *
      * @param request the request carrying at least one of the five writable sections
      * @return the policy view, the same shape as {@link #getPermissionPolicy}, or {@code INVALID_PARAMS} /
-     *         {@code BUILTIN_READONLY} / {@code FORBIDDEN}
+     * {@code BUILTIN_READONLY} / {@code FORBIDDEN}
      * @since 2026-12-24
      */
     default HandlerResult setPermissionPolicy(E2ARequestContext request) {

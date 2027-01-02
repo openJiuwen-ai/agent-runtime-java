@@ -1293,6 +1293,9 @@ public class E2AHttpController {
      * @return the raw identity triple
      */
     private static E2ARequestContext.TenantIdentity identity(String groupId, String botId, String userId) {
+        if (groupId == null && botId == null && userId == null) {
+            return null;
+        }
         return new E2ARequestContext.TenantIdentity(groupId, botId, userId);
     }
 

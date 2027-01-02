@@ -76,7 +76,7 @@ class GovernedMem0ApiTest {
             bodyBytes = in.readAllBytes();
         }
         requests.add(new RecordedRequest(exchange.getRequestMethod(), exchange.getRequestURI().getPath(),
-            exchange.getRequestHeaders().getFirst("Authorization"), new String(bodyBytes, StandardCharsets.UTF_8)));
+                exchange.getRequestHeaders().getFirst("Authorization"), new String(bodyBytes, StandardCharsets.UTF_8)));
         if (sleepMillis > 0) {
             try {
                 Thread.sleep(sleepMillis);
@@ -106,7 +106,7 @@ class GovernedMem0ApiTest {
 
         responseBody = "{\"results\": []}";
         api.addMemories(baseUrl, API_KEY,
-            List.of(Map.of("role", "user", "content", "hi")), Map.of("user_id", "u1", "agent_id", "a1"), true);
+                List.of(Map.of("role", "user", "content", "hi")), Map.of("user_id", "u1", "agent_id", "a1"), true);
         RecordedRequest add = requests.get(0);
         assertThat(add.method).isEqualTo("POST");
         assertThat(add.path).isEqualTo("/v3/memories/add/");
@@ -115,7 +115,7 @@ class GovernedMem0ApiTest {
 
         responseBody = "{\"results\": [{\"id\":\"m-1\",\"memory\":\"likes coffee\",\"score\":0.9}]}";
         List<Map<String, Object>> results = api.searchMemories(baseUrl, API_KEY, "coffee",
-            GovernedMem0Api.SearchMemoriesOptions.of(Map.of("user_id", "u1"), true, 5));
+                GovernedMem0Api.SearchMemoriesOptions.of(Map.of("user_id", "u1"), true, 5));
         RecordedRequest search = requests.get(1);
         assertThat(search.method).isEqualTo("POST");
         assertThat(search.path).isEqualTo("/v3/memories/search/");
@@ -146,7 +146,7 @@ class GovernedMem0ApiTest {
         GovernedMem0Api api = new GovernedMem0Api(baseUrl, memory);
 
         assertThatThrownBy(() -> api.getMemory(baseUrl, API_KEY, "m-1"))
-            .isInstanceOf(RuntimeException.class);
+                .isInstanceOf(RuntimeException.class);
     }
 
     @Test
@@ -192,8 +192,8 @@ class GovernedMem0ApiTest {
         assertThatThrownBy(() -> api.getMemory(baseUrl, API_KEY, "m-1")).isInstanceOf(RuntimeException.class);
         int hitsBeforeOpen = requests.size();
         assertThatThrownBy(() -> api.getMemory(baseUrl, API_KEY, "m-1"))
-            .isInstanceOf(RuntimeException.class)
-            .hasMessageContaining("circuit breaker is open");
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("circuit breaker is open");
         assertThat(requests.size()).isEqualTo(hitsBeforeOpen);
     }
 
@@ -218,6 +218,19 @@ class GovernedMem0ApiTest {
         } finally {
             auditLogger.detachAppender(appender);
         }
+    }
+
+    @Test
+    void errorResponseRedactsBearerAndTokenCredentials() {
+        status = 503;
+        responseBody = "{\"error\":\"echoed Bearer bearer-secret and Token token-secret\"}";
+        GovernedMem0Api api = new GovernedMem0Api(baseUrl, basePolicy());
+
+        assertThatThrownBy(() -> api.getMemory(baseUrl, API_KEY, "m-1"))
+                .hasRootCauseMessage("Mem0 request failed with status 503: "
+                        + "{\"error\":\"echoed Bearer <redacted> and Token <redacted>\"}")
+                .hasMessageNotContaining("bearer-secret")
+                .hasMessageNotContaining("token-secret");
     }
 
     private record RecordedRequest(String method, String path, String authorization, String body) {

@@ -16,6 +16,7 @@ import com.openjiuwen.service.adapters.common.memory.MemoryStore;
 import com.openjiuwen.service.adapters.common.memory.MemoryWriteResult;
 import com.openjiuwen.service.adapters.common.memory.ObservedMemoryStore;
 import com.openjiuwen.service.adapters.common.middleware.MiddlewareProperties;
+import com.openjiuwen.service.adapters.agentcore.harness.memory.TenantMemoryOptions;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -40,11 +41,11 @@ import java.util.Optional;
  * </ul>
  *
  * <p>Scope mapping: 2.0 authorizes the target scope against the caller identity, so
- * {@code scope.org}/{@code scope.user} come from configuration
- * ({@code scope-org}/{@code scope-user}, matching the server identity in dev mode)
- * instead of the business caller. The business end-user/agent/scope dimensions are
- * preserved in {@code user_metadata}; the business session id maps to
- * {@code scope.session}, which the server does not validate against the identity.
+ * an explicitly attached {@link TenantMemoryOptions} is used for the target
+ * scope. Requests without that server-checked context fall back to the static
+ * configuration ({@code scope-org}/{@code scope-user}) for personal or explicitly
+ * unbound callers. Business dimensions that cannot be represented on the
+ * five-dimension scope are preserved in {@code user_metadata}.
  *
  * @since 0.1.0
  */
@@ -57,6 +58,7 @@ public class Jiuwen2MemoryStore implements MemoryStore, MemorySearchObserver.Tra
     private final String baseUrl;
     private final String scopeOrg;
     private final String scopeUser;
+    private final Map<String, Object> requestScopeOverride;
     private final Jiuwen2MemoryApi api;
 
     public Jiuwen2MemoryStore(String apiKey, MiddlewareProperties.Memory memory, Jiuwen2MemoryApi api) {
@@ -65,8 +67,44 @@ public class Jiuwen2MemoryStore implements MemoryStore, MemorySearchObserver.Tra
         this.baseUrl = config.getEndpoint();
         this.scopeOrg = config.getScopeOrg();
         this.scopeUser = config.getScopeUser();
+        this.requestScopeOverride = Map.of();
         this.api = api != null ? api
-            : new Jiuwen2MemoryApi(config.getEndpoint(), config, this.apiKey);
+                : new Jiuwen2MemoryApi(config.getEndpoint(), config, this.apiKey);
+    }
+
+    /**
+     * Creates a tenant-scoped store whose API client is shared with the other
+     * entries of the same pool.
+     *
+     * @param apiKey decrypted memory API key
+     * @param memory middleware memory configuration
+     * @param api shared memory API transport
+     * @param requestScopeOverride fixed request scope for this store
+     */
+    public Jiuwen2MemoryStore(
+            String apiKey,
+            MiddlewareProperties.Memory memory,
+            Jiuwen2MemoryApi api,
+            Map<String, Object> requestScopeOverride
+    ) {
+        MiddlewareProperties.Memory config = memory != null ? memory : new MiddlewareProperties.Memory();
+        this.apiKey = apiKey != null ? apiKey : "";
+        this.baseUrl = config.getEndpoint();
+        this.scopeOrg = config.getScopeOrg();
+        this.scopeUser = config.getScopeUser();
+        this.requestScopeOverride = requestScopeOverride == null ? Map.of() : Map.copyOf(requestScopeOverride);
+        this.api = api != null ? api
+                : new Jiuwen2MemoryApi(config.getEndpoint(), config, this.apiKey);
+    }
+
+    /**
+     * Exposes the immutable request scope to the pool and lifecycle tests.
+     *
+     * @param requestScope incoming memory scope
+     * @return effective immutable request scope
+     */
+    public Map<String, Object> effectiveRequestScope(MemoryScope requestScope) {
+        return requestScope(requestScope);
     }
 
     @Override
@@ -83,8 +121,8 @@ public class Jiuwen2MemoryStore implements MemoryStore, MemorySearchObserver.Tra
     public MemoryWriteResult add(MemoryAddRequest request) {
         ensureAvailable();
         MemoryAddRequest normalized = request != null
-            ? request
-            : new MemoryAddRequest(MemoryScope.empty(), List.of(), Map.of());
+                ? request
+                : new MemoryAddRequest(MemoryScope.empty(), List.of(), Map.of());
         String content = mergeTurnContent(normalized.messages());
         if (content.isBlank()) {
             throw new IllegalArgumentException("memory add messages must not be empty");
@@ -93,7 +131,7 @@ public class Jiuwen2MemoryStore implements MemoryStore, MemorySearchObserver.Tra
         Map<String, Object> responseScope = requestScope(scope);
         Map<String, Object> userMetadata = businessMetadata(scope);
         List<Map<String, Object>> units = api.add(baseUrl, content, responseScope, userMetadata,
-            inferSystemMetadata(normalized.options()));
+                inferSystemMetadata(normalized.options()));
         return new MemoryWriteResult(toRecords(units, "id"), Map.of());
     }
 
@@ -105,14 +143,14 @@ public class Jiuwen2MemoryStore implements MemoryStore, MemorySearchObserver.Tra
     @Override
     public List<MemoryRecord> search(MemorySearchRequest request, MemorySearchObserver.Call call) {
         return getClass() == Jiuwen2MemoryStore.class
-            ? searchInternal(request, ObservedMemoryStore.protect(call)) : search(request);
+                ? searchInternal(request, ObservedMemoryStore.protect(call)) : search(request);
     }
 
     private List<MemoryRecord> searchInternal(MemorySearchRequest request, MemorySearchObserver.Call call) {
         ensureAvailable();
         MemorySearchRequest normalized = request != null
-            ? request
-            : new MemorySearchRequest(MemoryScope.empty(), "", 0, null, Map.of());
+                ? request
+                : new MemorySearchRequest(MemoryScope.empty(), "", 0, null, Map.of());
         if (normalized.query().isBlank()) {
             if (call != null) {
                 call.skipped();
@@ -125,8 +163,8 @@ public class Jiuwen2MemoryStore implements MemoryStore, MemorySearchObserver.Tra
         }
         Map<String, Object> scope = requestScope(normalized.scope());
         List<Map<String, Object>> items = call == null || api.getClass() != Jiuwen2MemoryApi.class
-            ? api.search(baseUrl, normalized.query(), scope, topK)
-            : api.search(baseUrl, normalized.query(), scope, topK, call);
+                ? api.search(baseUrl, normalized.query(), scope, topK)
+                : api.search(baseUrl, normalized.query(), scope, topK, call);
         return toRecords(items, "unit_id");
     }
 
@@ -138,7 +176,7 @@ public class Jiuwen2MemoryStore implements MemoryStore, MemorySearchObserver.Tra
             return Optional.empty();
         }
         return api.get(baseUrl, normalized.memoryId(), requestScope(normalized.scope()))
-            .map(unit -> toRecord(unit, "id"));
+                .map(unit -> toRecord(unit, "id"));
     }
 
     @Override
@@ -159,16 +197,22 @@ public class Jiuwen2MemoryStore implements MemoryStore, MemorySearchObserver.Tra
     }
 
     /**
-     * Builds the 2.0 request scope. The {@code org}/{@code user} dimensions must match
-     * the server-side caller identity (dev mode: fixed identity), so they come from
-     * configuration; the business session id is accepted on the {@code session}
-     * dimension; {@code space}/{@code agent} stay empty — a non-empty unregistered
-     * space or a foreign agent id is rejected by the server.
+     * Builds the 2.0 request scope. A server-checked tenant override wins over
+     * the static personal configuration; only the session axis is refreshed from
+     * each store call. Without an override, the legacy configuration remains the
+     * personal fallback.
      *
      * @param requestScope the request scope carrying the business session id
      * @return the 2.0 request scope map (org/space/user/agent/session)
      */
     private Map<String, Object> requestScope(MemoryScope requestScope) {
+        if (!requestScopeOverride.isEmpty()) {
+            Map<String, Object> effective = new LinkedHashMap<>(requestScopeOverride);
+            if (requestScope != null && !requestScope.sessionId().isBlank()) {
+                effective.put("session", requestScope.sessionId());
+            }
+            return effective;
+        }
         Map<String, Object> scope = new LinkedHashMap<>();
         scope.put("org", scopeOrg);
         scope.put("space", "");
@@ -213,9 +257,18 @@ public class Jiuwen2MemoryStore implements MemoryStore, MemorySearchObserver.Tra
      * @return {@code {infer: "true"}} when infer is requested, empty otherwise
      */
     private static Map<String, Object> inferSystemMetadata(Map<String, Object> options) {
+        Map<String, Object> metadata = new LinkedHashMap<>();
         Object inferOption = options != null ? options.get("infer") : null;
         boolean shouldInfer = inferOption != null && Boolean.parseBoolean(String.valueOf(inferOption));
-        return shouldInfer ? Map.of("infer", "true") : Map.of();
+        if (shouldInfer) {
+            metadata.put("infer", "true");
+        }
+        Object sourceApp = options != null ? options.get("source_app") : null;
+        String source = sourceApp == null ? "" : String.valueOf(sourceApp).strip();
+        if (!source.isEmpty()) {
+            metadata.put("source_app", source);
+        }
+        return metadata.isEmpty() ? Map.of() : Map.copyOf(metadata);
     }
 
     /**
@@ -229,7 +282,7 @@ public class Jiuwen2MemoryStore implements MemoryStore, MemorySearchObserver.Tra
      *
      * @param messages the turn's messages, may be null
      * @return the merged content with role markers for multi-message turns, blank when no
-     *     message carries text
+     * message carries text
      */
     private String mergeTurnContent(List<MemoryMessage> messages) {
         if (messages == null) {
@@ -267,7 +320,7 @@ public class Jiuwen2MemoryStore implements MemoryStore, MemorySearchObserver.Tra
      * memory units ({@code add}/{@code get}) carry {@code id}, search items carry
      * {@code unit_id}.
      *
-     * @param raws the raw response entries
+     * @param raws    the raw response entries
      * @param idField the response field carrying the record id
      * @return the mapped records, empty when the response carries no entries
      */
@@ -347,7 +400,7 @@ public class Jiuwen2MemoryStore implements MemoryStore, MemorySearchObserver.Tra
      * Appends one segment's text, skipping blank ones and joining with newlines.
      *
      * @param joined the builder collecting segment texts
-     * @param item the raw segment entry
+     * @param item   the raw segment entry
      */
     private static void appendSegment(StringBuilder joined, Object item) {
         if (!(item instanceof Map<?, ?> segment)) {

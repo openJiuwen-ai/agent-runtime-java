@@ -165,6 +165,15 @@ public interface EnterpriseAgentOptions {
     }
 
     /**
+     * Reads the task/experience memory configuration published by the management plane.
+     *
+     * @return the configuration row, empty when task memory is not configured
+     */
+    default Optional<Map<String, Object>> taskMemoryConfig() {
+        return Optional.empty();
+    }
+
+    /**
      * The same options for a request that carries an Agent identity. Such a request reads the Agent template
      * row past its cache, so a change made on the management side applies to it. The default answers the
      * instance unchanged.

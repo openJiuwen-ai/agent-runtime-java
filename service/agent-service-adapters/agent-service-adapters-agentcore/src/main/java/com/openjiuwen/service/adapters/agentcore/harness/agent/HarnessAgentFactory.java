@@ -30,6 +30,7 @@ import com.openjiuwen.service.adapters.agentcore.harness.rails.HarnessStreamEven
 import com.openjiuwen.service.adapters.agentcore.harness.cron.HarnessCronTools;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessToolContext;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessToolRegistry;
+import com.openjiuwen.service.adapters.agentcore.harness.memory.ScopedMemoryToolProvider;
 import com.openjiuwen.service.adapters.common.llm.LlmModelCatalog.ModelDefinition;
 import com.openjiuwen.service.spec.spi.AgentHandler;
 
@@ -96,7 +97,29 @@ public final class HarnessAgentFactory {
             tools.addAll(HarnessCronTools.create(options.cronBackend(), options.cronContext(), LANGUAGE,
                     HARNESS_AGENT_ID));
         }
+        if (options.memoryLifecyclePort() != null) {
+            replaceToolsWithProviderNames(tools, ScopedMemoryToolProvider.create(
+                    options.memoryLifecyclePort(), java.util.UUID.randomUUID().toString()));
+        }
+        if (!options.taskMemoryTools().isEmpty()) {
+            replaceToolsWithProviderNames(tools, options.taskMemoryTools());
+        }
         return buildWithPrompt(model, resolvedWorkspace, options, tools);
+    }
+
+    private static void replaceToolsWithProviderNames(List<Object> tools, List<Tool> replacement) {
+        if (replacement == null || replacement.isEmpty()) {
+            return;
+        }
+        java.util.Set<String> replacedNames = replacement.stream()
+                .filter(java.util.Objects::nonNull)
+                .filter(tool -> tool.getCard() != null && tool.getCard().getName() != null)
+                .map(tool -> tool.getCard().getName())
+                .collect(java.util.stream.Collectors.toSet());
+        tools.removeIf(candidate -> candidate instanceof Tool tool
+                && tool.getCard() != null
+                && replacedNames.contains(tool.getCard().getName()));
+        tools.addAll(replacement);
     }
 
     /**
@@ -351,6 +374,11 @@ public final class HarnessAgentFactory {
                     && result.stream().noneMatch(existing -> existing.getClass().equals(rail.getClass()))) {
                 result.add(rail);
             }
+        }
+        if (options.taskMemoryRail() != null
+                && result.stream().noneMatch(existing ->
+                existing.getClass().equals(options.taskMemoryRail().getClass()))) {
+            result.add(options.taskMemoryRail());
         }
         return result;
     }

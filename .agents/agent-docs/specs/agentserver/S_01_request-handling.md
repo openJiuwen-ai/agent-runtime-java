@@ -68,6 +68,26 @@ The configuration RPCs read and write the gateway's `config.yaml` under `config.
 
 The project RPCs keep the project registry of the workspace. The default projects of the code and ask modes are generated and never stored; they refuse rename, pin and remove. `project.create` answers a missing directory with `PROJECT_DIR_MISSING`; a conflict with an existing project of the same work mode is `CONFLICT`; restoring a visible project is a conflict as well.
 
+## Personal memory Portal
+
+`memory.portal.open` is a personal-edition RPC. The handler reads the
+installation token already stored by the Python personal memory owner at
+`<install-home>/installs/<install-id>/token`, then calls the existing
+`agent-memory` `POST /portal/api/launch` endpoint with `Origin` set to the
+loopback service origin and `Authorization: Bearer <token>`. When the
+read-only `installs/<install-id>/install.json` record contains a project and
+agent, the request carries the Python-owned `write_target` with that `space`,
+`agent`, and an empty `session`; otherwise it sends `{}`. It returns
+`{"status":"ready","url":"..."}` only when the
+service answers 200 and the returned URL is loopback HTTP(S). A missing
+installation, missing token, rejected launch, non-loopback URL, timeout, or
+launcher that is not configured degrades to `portal_unavailable`; ordinary
+chat turns are not failed by Portal availability.
+
+The Java side does not copy the Python Portal page, provider registry,
+installation state machine, storage, or retrieval engine. Those remain owned
+by Python `agent-memory`; Java only exposes the launch boundary.
+
 ## Success, failure and recovery
 
 | Precondition | Operation | Observable outcome | State after return |
@@ -76,6 +96,8 @@ The project RPCs keep the project registry of the workspace. The default project
 | A turn ends, by completion, failure or an approval pause | Chat | A closing frame; the end event carries the version | `processing` is false; the turn is persisted |
 | A request of a tenant arrives with no stored tenant directory | Any | The directory is created on the first request | Later requests of the tenant reuse it |
 | A session is deleted while a command runs | `session.delete` | The runtime state of the session is released | The session is gone from the listing even when the runtime cannot release it |
+| `memory.portal.open` succeeds | Personal Portal launch | `status=ready` with a loopback `url` | No Portal state is created in the Java process |
+| `memory.portal.open` cannot launch | Personal Portal launch | `portal_unavailable` | The turn and session state are unaffected |
 
 ## Implementation and regression checks
 
@@ -90,6 +112,8 @@ The project RPCs keep the project registry of the workspace. The default project
 - [`AgentServerHandlerTest`](../../../../service/agent-service-server/src/test/java/com/openjiuwen/service/server/agent/AgentServerHandlerTest.java) · `permissionSetRefusesWhileTheSessionIsProcessing`
 - [`AgentServerHandlerTest`](../../../../service/agent-service-server/src/test/java/com/openjiuwen/service/server/agent/AgentServerHandlerTest.java) · `permissionMethodsAnswerNotFoundForAMissingSession`
 - [`AgentServerHandlerTest`](../../../../service/agent-service-server/src/test/java/com/openjiuwen/service/server/agent/AgentServerHandlerTest.java) · `chatCarriesThePermissionProfileIntoTheServeRequest`
+- [`AgentServerHandlerTest`](../../../../service/agent-service-server/src/test/java/com/openjiuwen/service/server/agent/AgentServerHandlerTest.java) · `openMemoryPortalReturnsReadyWhenThePythonMemoryServiceAcceptsTheLaunch`
+- [`AgentServerHandlerTest`](../../../../service/agent-service-server/src/test/java/com/openjiuwen/service/server/agent/AgentServerHandlerTest.java) · `openMemoryPortalDegradesWhenTheLauncherIsAbsentOrUnavailable`
 - [`E2AEnterpriseFlowTest`](../../../../service/agent-service-server/src/test/java/com/openjiuwen/service/server/agent/E2AEnterpriseFlowTest.java) · `theTenantWorkspaceFlowGoesThroughTheWholeChain`
 - [`E2AEnterpriseFlowTest`](../../../../service/agent-service-server/src/test/java/com/openjiuwen/service/server/agent/E2AEnterpriseFlowTest.java) · `sessionsOfOneTenantAreInvisibleToAnother`
 - [`ConfigRequestHandlerTest`](../../../../service/agent-service-server/src/test/java/com/openjiuwen/service/server/agent/ConfigRequestHandlerTest.java) · `replaceAllKeepsEveryUntouchedLine`

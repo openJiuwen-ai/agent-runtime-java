@@ -84,9 +84,13 @@ public class MiddlewareProperties {
         this.redis = redis != null ? redis : new HashMap<>();
     }
 
-    /** Checkpointer configuration. */
+    /**
+     * Checkpointer configuration.
+     */
     public static class Checkpointer {
-        /** Default state cache TTL: seven days. */
+        /**
+         * Default state cache TTL: seven days.
+         */
         public static final long DEFAULT_TTL_SECONDS = 604800L;
 
         private String type = "in_memory";
@@ -134,7 +138,9 @@ public class MiddlewareProperties {
         }
     }
 
-    /** Placeholder for future middleware capabilities. */
+    /**
+     * Placeholder for future middleware capabilities.
+     */
     public static class CapabilityPlaceholder {
         private String type = "none";
 
@@ -147,7 +153,9 @@ public class MiddlewareProperties {
         }
     }
 
-    /** Redis endpoint connection settings. */
+    /**
+     * Redis endpoint connection settings.
+     */
     public static class RedisEndpoint {
         private String type = "standalone";
 
@@ -256,6 +264,12 @@ public class MiddlewareProperties {
         private String scopeUser = "";
 
         /**
+         * Whether an automatic conversation turn should ask the provider to extract
+         * memories. Direct memory-tool writes do not depend on this switch.
+         */
+        private boolean isInferOnSync = true;
+
+        /**
          * Relative relevance floor for memory prefetch, as a ratio of the top hit's score:
          * records below {@code ratio × topScore} are dropped from the prompt block. The
          * ratio is score-scale-free; {@code 0} (or any negative value) disables the floor
@@ -359,6 +373,14 @@ public class MiddlewareProperties {
 
         public void setScopeUser(String scopeUser) {
             this.scopeUser = scopeUser != null ? scopeUser.trim() : "";
+        }
+
+        public boolean isInferOnSync() {
+            return isInferOnSync;
+        }
+
+        public void setInferOnSync(boolean isInferOnSync) {
+            this.isInferOnSync = isInferOnSync;
         }
 
         public double getPrefetchMinScoreRatio() {

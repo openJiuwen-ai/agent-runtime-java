@@ -6,11 +6,13 @@ package com.openjiuwen.service.adapters.agentcore.harness.agent;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 
+import com.openjiuwen.core.foundation.tool.Tool;
 import com.openjiuwen.core.foundation.tool.mcp.McpServerConfig;
 import com.openjiuwen.harness.security.HostGuard;
 import com.openjiuwen.harness.security.skillauthorization.SkillGrantStore;
 import com.openjiuwen.service.adapters.agentcore.harness.cron.HarnessCronBackend;
 import com.openjiuwen.service.adapters.agentcore.harness.cron.HarnessCronContext;
+import com.openjiuwen.service.adapters.agentcore.harness.memory.MemoryLifecyclePort;
 import com.openjiuwen.service.adapters.agentcore.harness.mcp.McpLease;
 import com.openjiuwen.service.adapters.agentcore.harness.tools.HarnessJson;
 
@@ -57,6 +59,9 @@ public final class HarnessOptions {
     private final Boolean isKvCacheAffinityEnabled;
     private final HarnessCronBackend cronBackend;
     private final HarnessCronContext cronContext;
+    private final MemoryLifecyclePort memoryLifecyclePort;
+    private final Object taskMemoryRail;
+    private final List<Tool> taskMemoryTools;
 
     private HarnessOptions(Builder builder) {
         this.additionalRails = List.copyOf(builder.additionalRails);
@@ -80,6 +85,9 @@ public final class HarnessOptions {
         this.isKvCacheAffinityEnabled = builder.isKvCacheAffinityEnabled;
         this.cronBackend = builder.cronBackend;
         this.cronContext = builder.cronContext;
+        this.memoryLifecyclePort = builder.memoryLifecyclePort;
+        this.taskMemoryRail = builder.taskMemoryRail;
+        this.taskMemoryTools = List.copyOf(builder.taskMemoryTools);
     }
 
     /**
@@ -339,6 +347,33 @@ public final class HarnessOptions {
     }
 
     /**
+     * Returns the optional provider-independent memory lifecycle and tool port.
+     *
+     * @return the memory port, or {@code null} when none is configured
+     */
+    public MemoryLifecyclePort memoryLifecyclePort() {
+        return memoryLifecyclePort;
+    }
+
+    /**
+     * Returns the optional task/experience-memory rail.
+     *
+     * @return the task-memory rail, or {@code null} when none is configured
+     */
+    public Object taskMemoryRail() {
+        return taskMemoryRail;
+    }
+
+    /**
+     * Returns the optional task/experience-memory tools.
+     *
+     * @return the task-memory tools, never {@code null}
+     */
+    public List<Tool> taskMemoryTools() {
+        return taskMemoryTools;
+    }
+
+    /**
      * Builder for {@link HarnessOptions}.
      *
      * @since 0.1.0
@@ -365,6 +400,9 @@ public final class HarnessOptions {
         private Boolean isKvCacheAffinityEnabled;
         private HarnessCronBackend cronBackend;
         private HarnessCronContext cronContext;
+        private MemoryLifecyclePort memoryLifecyclePort;
+        private Object taskMemoryRail;
+        private final List<Tool> taskMemoryTools = new ArrayList<>();
 
         private Builder() {
         }
@@ -588,6 +626,41 @@ public final class HarnessOptions {
      */
     public Builder permissionDecisionSink(Consumer<RememberedPermission> sink) {
         this.permissionDecisionSink = sink;
+        return this;
+    }
+
+    /**
+     * Sets the memory lifecycle port of this agent.
+     *
+     * @param port memory lifecycle port
+     * @return this builder
+     */
+    public Builder memoryLifecyclePort(MemoryLifecyclePort port) {
+        this.memoryLifecyclePort = port;
+        return this;
+    }
+
+    /**
+     * Sets the task-memory rail of this agent.
+     *
+     * @param rail task-memory rail
+     * @return this builder
+     */
+    public Builder taskMemoryRail(Object rail) {
+        this.taskMemoryRail = rail;
+        return this;
+    }
+
+    /**
+     * Adds task-memory tools to this agent.
+     *
+     * @param tools task-memory tools
+     * @return this builder
+     */
+    public Builder taskMemoryTools(Collection<Tool> tools) {
+        if (tools != null) {
+            this.taskMemoryTools.addAll(tools);
+        }
         return this;
     }
 
